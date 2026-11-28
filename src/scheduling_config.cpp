@@ -25,12 +25,18 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
 
 namespace {
+// Protected by set_config_mtx. A frame can inherit the run only from the
+// accepted pair that its scheduler-owned continuation actually references.
+std::uint64_t next_history_pair{};
+std::uint64_t accepted_history_pair{};
+
 class WtpLocalConfigurationReservation {
 public:
     WtpLocalConfigurationReservation() : held_(wtp_pi_begin_configuration()) {}
@@ -950,11 +956,35 @@ bool set_config(bool force)
 
             // Backend preparation may throw. Publish the candidate plan and its
             // placement only after the request has been accepted.
-            if(native){
-                const auto commit=[&]{commit_execution_request(next_transmission_request,native_start,[native_plan]{return wsprrypi::native_launch_current(native_plan);},wsprrypi::native_execution_callback(native_plan));};
-                if(native_plan->accepted){if(!wsprrypi::native_launch_current(native_plan))return true;commit();}
-                else if(!wsprrypi::accept_native_occurrence(native_plan,commit))return true;
-            }else commit_execution_request(next_transmission_request);
+            wsprrypi::history::OwnerFrame observation_frame{
+                {next_active_wspr_frame_index + 1,
+                    next_active_wspr_plan_in_progress ? next_active_wspr_plan.frameCount() : 1U}};
+            if (observation_frame.frame.count == 2)
+            {
+                if (observation_frame.frame.index == 2)
+                    observation_frame.pair_binding = accepted_history_pair;
+                else if (next_history_pair != std::numeric_limits<std::uint64_t>::max())
+                    observation_frame.pair_binding = ++next_history_pair;
+            }
+            if (native)
+            {
+                const auto commit = [&] {
+                    commit_execution_request(next_transmission_request, native_start,
+                        [native_plan] { return wsprrypi::native_launch_current(native_plan); },
+                        wsprrypi::native_execution_callback(native_plan), observation_frame);
+                };
+                if (native_plan->accepted)
+                {
+                    if (!wsprrypi::native_launch_current(native_plan))
+                        return true;
+                    commit();
+                }
+                else if (!wsprrypi::accept_native_occurrence(native_plan, commit))
+                    return true;
+            }
+            else
+                commit_execution_request(next_transmission_request, {}, {}, {}, observation_frame);
+            accepted_history_pair = observation_frame.pair_binding;
             current_dial_frequency = next_current_dial_frequency;
             current_frequency_entry = next_current_frequency_entry;
             freq_iterator = next_freq_iterator;

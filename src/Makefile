@@ -1556,7 +1556,7 @@ semantics-test:
 
 semantics-test-full: solar-clock-test recurrence-progress-test $(BIN_DIR)/native_recurrence_test $(BIN_DIR)/native_recurrence_main_fixture scheduled-launch-test recurrence-authority-record-test solar-geometry-test solar-policy-test linux-i2c-identity-test linux-i2c-identity-config-test wspr-plan-placement-test test-tone-lifecycle-test si5351-inventory-process-test si5351-inventory-isolation-test calibration-roundtrip-test i2c-bus-inventory-test i2c-bus-selection-test chipset-offsets-test mailbox-memory-flag-test legacy-gpio-clock-model-test gpio-frequency-correction-test rp1-web-backend-persistence-test websocket-lifecycle-test web-server-network-lifecycle-test $(BIN_DIR)/$(SEMANTICS_TEST_OUT) $(BIN_DIR)/$(CLEANUP_LIFECYCLE_TEST_OUT) $(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT) $(BIN_DIR)/$(GPIO_BAND_POLICY_TEST_OUT)
 	# Run deadline-sensitive launch checks after all parallel builds/tests finish.
-	$(Q)$(MAKE) --no-print-directory -j1 native-recurrence-test native-recurrence-main-test
+	$(Q)$(MAKE) --no-print-directory -j1 native-recurrence-test native-recurrence-main-test history-observation-test history-observation-wire-test
 	$(Q)echo "Running runtime semantics tests."
 	$(Q)./$(BIN_DIR)/$(SEMANTICS_TEST_OUT)
 	$(Q)echo "Running cleanup lifecycle tests."
@@ -1586,7 +1586,7 @@ semantics-test-portable:
 
 semantics-test-portable-profile: solar-clock-test recurrence-progress-test $(BIN_DIR)/native_recurrence_test $(BIN_DIR)/native_recurrence_main_fixture scheduled-launch-test recurrence-authority-record-test solar-geometry-test solar-policy-test linux-i2c-identity-test linux-i2c-identity-config-test wspr-plan-placement-test test-tone-lifecycle-test si5351-inventory-isolation-test calibration-roundtrip-test idle-startup-policy-test i2c-bus-inventory-test i2c-bus-selection-test backend-capabilities-regression-test backend-capabilities-make-regression-test debug band-lookup-correlation-test chipset-offsets-test mailbox-memory-flag-test legacy-gpio-clock-model-test gpio-frequency-correction-test websocket-lifecycle-test web-server-network-lifecycle-test $(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT) $(BIN_DIR)/$(GPIO_BAND_POLICY_TEST_OUT)
 	# Run deadline-sensitive launch checks after all parallel builds/tests finish.
-	$(Q)$(MAKE) --no-print-directory -j1 native-recurrence-test native-recurrence-main-test
+	$(Q)$(MAKE) --no-print-directory -j1 native-recurrence-test native-recurrence-main-test history-observation-test history-observation-wire-test
 	$(Q)echo "Running portable UI/source regression tests."
 	$(Q)./$(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT)
 	$(Q)echo "Running portable GPIO band fail-closed policy tests."
@@ -2910,6 +2910,24 @@ $(BIN_DIR)/native_recurrence_test: tests/native_recurrence_test.cpp $(SEMANTICS_
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 native-recurrence-test: $(BIN_DIR)/native_recurrence_test
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 $(BIN_DIR)/native_recurrence_test
+
+.PHONY: history-observation-test
+$(BIN_DIR)/history_observation_test: tests/history_observation_test.cpp $(SEMANTICS_TEST_DEPS)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
+history-observation-test: $(BIN_DIR)/history_observation_test
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 $(BIN_DIR)/history_observation_test
+
+.PHONY: history-observation-wire-test history-observation-socket-test
+$(BIN_DIR)/history_observation_wire_test: tests/history_observation_wire_test.cpp history_observation.cpp history_observation_protocol.cpp history_observation_transport.cpp history_observation.hpp history_observation_protocol.hpp history_observation_transport.hpp
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I. -IWSPR-Transmitter/src -IChipset-Offsets/src $(filter %.cpp,$^) -o $@
+history-observation-wire-test: $(BIN_DIR)/history_observation_wire_test
+	$(Q)$(BIN_DIR)/history_observation_wire_test
+	$(Q)python3 -B tests/history_observation_runtime_test.py
+history-observation-socket-test: $(BIN_DIR)/history_observation_wire_test
+	$(Q)python3 -B tests/history_observation_socket_test.py $(BIN_DIR)/history_observation_wire_test
+
 .PHONY: native-recurrence-main-test
 native-recurrence-main-test: $(BIN_DIR)/native_recurrence_main_fixture
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 tests/native_recurrence_main_test.py --fixture $(BIN_DIR)/native_recurrence_main_fixture

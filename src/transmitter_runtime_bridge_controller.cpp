@@ -19,9 +19,10 @@ bool transmitter_active_execution_is_tone() noexcept { return false; }
 TransmitterRuntimeStatus transmitter_runtime_status() { unavailable(); }
 std::string transmitter_reload_defer_debug_state() { return "local output unavailable"; }
 void transmitter_clear_execution_state_after_stop() noexcept {}
-void transmitter_configure_execution(const TransmissionRequest &) { unavailable(); }
+void transmitter_configure_execution(const TransmissionRequest &, wsprrypi::BackendKind) { unavailable(); }
 void transmitter_configure_execution(const wsprrypi::TransmissionRequest &, const TransmissionRequest &,
-    std::function<bool()>, TransmitterRuntimeCallback) { unavailable(); }
+    std::function<bool()>, TransmitterRuntimeCallback, wsprrypi::history::OwnerFrame,
+    const WsprRuntimeStatusSnapshot::GpioCorrectionProvenance *) { unavailable(); }
 TransmitterRuntimeCallback transmitter_callbacks() { return {}; }
 wsprrypi::StartupQuiesceResult transmitter_quiesce_for_startup() { unavailable(); }
 void transmitter_set_thread_scheduling(int, int) { unavailable(); }
@@ -33,3 +34,14 @@ bool transmitter_output_inactive_confirmed() noexcept { return true; }
 void transmitter_shutdown_for_process_exit() {}
 void transmitter_clear_soft_off() noexcept {}
 void transmitter_poll_events() {}
+void transmitter_set_history_store(wsprrypi::history::Store *) noexcept {}
+void transmitter_history_start() noexcept {}
+void transmitter_history_callback_lost(wsprrypi::history::Generation) noexcept {}
+void transmitter_history_output_replaced() noexcept {}
+void transmitter_history_terminal(wsprrypi::history::SourceOutcome, bool) noexcept {}
+void transmitter_with_history_generation(
+    wsprrypi::history::Generation, const TransmitterRuntimeCallback &callback,
+    WsprTransmissionCallbackEvent event, WsprTransmitLogLevel level, const std::string &message, double value)
+{
+    callback(event, level, message, value);
+}

@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: MIT
+#include "arg_parser.hpp"
+#include "backend_capabilities.hpp"
+#include "config_handler.hpp"
+#include "gpio_output.hpp"
+#include "history_observation_context.hpp"
+#include "recurrence_admission.hpp"
+#include "runtime_config_bridge.hpp"
+#include "scheduling_internal.hpp"
+#include "wspr_transmit.hpp"
+#include "wtp_pi_control.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <thread>
+#ifndef _WIN32
+#include <stdlib.h>
+#endif
+
+namespace wsprrypi::history {
+struct StoreTestAccess {
+    static auto block_publisher(Store &store) { return std::unique_lock(store.replay_mutex_); }
+    static Snapshot view_during_block(const Store &store) { return store.snapshot_locked(); }
+    static void set_head(Store &store, std::uint64_t sequence)
+    {
+        auto lock = block_publisher(store);
+        assert(store.replay_size_ == 0);
+        store.head_ = sequence;
+    }
+};
+}
+
+namespace {
+using namespace std::chrono_literals;
+using namespace wsprrypi;
+using namespace wsprrypi::history;
+constexpr std::string_view executor = "123456789012345678901234567890ab";
+constexpr TerminalEvidence complete{SourceOutcome::Complete, Cleanup::Confirmed};
+
+template <typename Predicate>
+void until(Predicate condition)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 8s;
+    while (!condition())
+    {
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(1ms);
+    }
+}
+
+void wait_head(Store &store, std::uint64_t sequence)
+{
+    until([&] { return store.snapshot().window.head.sequence >= sequence; });
+}
+
+std::vector<Record> retained(Store &store)
+{
+    const auto expected = store.snapshot().window;
+    auto cursor = expected.oldest_start;
+    std::vector<Record> records;
+    for (;;)
+    {
+        auto page = store.read(cursor);
+        assert(page.status == ReadStatus::Ready && page.next);
+        records.insert(records.end(), page.records.begin(), page.records.end());
+        cursor = *page.next;
+        if (!page.more)
+            return records;
+    }
+}
+
+std::vector<Record> terminals(Store &store)
+{
+    auto records = retained(store);
+    std::erase_if(records, [](const Record &record) { return record.kind != RecordKind::Terminal; });
+    return records;
+}
+
+void verify_store()
+{
+    Store store(executor);
+    const auto fresh = store.snapshot();
+    assert(fresh.status == SnapshotStatus::Ready && fresh.window.head == fresh.window.oldest_start);
+    assert(!fresh.active && store.read(fresh.window.head).records.empty());
+    const auto generation = store.admit({});
+    assert(generation);
+    wait_head(store, 1);
+    auto snapshot = store.snapshot();
+    assert(snapshot.status == SnapshotStatus::Ready && snapshot.active &&
+           snapshot.active->run == generation && !snapshot.started);
+
+    store.started(generation);
+    store.terminal(generation, complete, true);
+    wait_head(store, 3);
+    snapshot = store.snapshot();
+    const auto page = store.read(fresh.window.head);
+    const auto retry = store.read(fresh.window.head);
+    assert(!snapshot.active && snapshot.window.head == *page.next && *page.next == *retry.next);
+    assert(page.records.size() == 3 && retry.records.size() == 3 && !page.more);
+    assert(page.records[0].context == page.records[2].context &&
+           page.records[2].terminal.outcome == Outcome::Complete);
+
+    store.terminal(generation, complete, false);
+    store.terminal(generation, {SourceOutcome::Failed, Cleanup::Unavailable}, true);
+    wait_head(store, 4);
+    auto results = terminals(store);
+    assert(results.size() == 2 && results.back().context.run == generation &&
+           results.back().terminal.outcome == Outcome::Conflict &&
+           results.back().terminal.source == SourceOutcome::Failed);
+
+    const auto stale = store.admit({});
+    assert(stale);
+    store.retire(stale);
+    const auto next = store.admit({});
+    assert(next);
+    store.terminal(stale, complete, false);
+    store.terminal(next, {SourceOutcome::Complete, Cleanup::Failed}, true);
+    wait_head(store, 9);
+    results = terminals(store);
+    assert(results.size() == 4 && results[2].context.run == stale &&
+           results[2].terminal.outcome == Outcome::Unknown);
+    assert(results[3].context.run == next && results[3].terminal.outcome == Outcome::Failed &&
+           results[3].terminal.reason == Reason::SchedulerCleanupFailed);
+    assert(store.snapshot().window.loss_epoch && !store.snapshot().window.unknown_loss_range);
+
+    auto current = store.snapshot().window.head;
+    auto wrong = current;
+    ++wrong.sequence;
+    assert(store.read(wrong).status == ReadStatus::Future && !store.read(wrong).next);
+    wrong = current;
+    wrong.epoch[0] ^= 1;
+    assert(store.read(wrong).status == ReadStatus::StreamChanged);
+    wrong = current;
+    ++wrong.policy;
+    assert(store.read(wrong).status == ReadStatus::PolicyChanged);
+    Store restarted(executor);
+    assert(restarted.read(current).status == ReadStatus::BootChanged && !restarted.read(current).next);
+}
+
+void verify_replay_bounds()
+{
+    Store store(executor);
+    const auto empty = store.snapshot().window.head;
+    for (std::uint64_t i = 1; i <= 86; ++i)
+    {
+        const auto generation = store.admit({});
+        assert(generation);
+        store.started(generation);
+        store.terminal(generation, complete, true);
+        wait_head(store, i * 3);
+    }
+    const auto range = store.snapshot().window;
+    assert(range.head.sequence == 258 && range.oldest_start.sequence == 2);
+    const auto expired = store.read(empty);
+    assert(expired.status == ReadStatus::Expired && expired.records.empty() && !expired.next);
+    const auto page = store.read(range.oldest_start);
+    assert(page.more && page.records.size() == Store::page_capacity);
+    const auto records = retained(store);
+    assert(records.size() == Store::replay_capacity && records.front().sequence == 3 &&
+           records.front().kind == RecordKind::Terminal &&
+           records.front().context.run && records.front().terminal.outcome == Outcome::Complete);
+
+    const auto expired_generation = records.front().context.run;
+    const auto new_generation = store.admit({});
+    assert(new_generation);
+    wait_head(store, 259);
+    store.terminal(expired_generation, {SourceOutcome::Failed, Cleanup::Unavailable}, true);
+    wait_head(store, 260);
+    const auto after_late_terminal = store.read(range.head);
+    assert(after_late_terminal.records.size() == 2 &&
+           after_late_terminal.records.back().kind == RecordKind::Loss &&
+           after_late_terminal.records.back().loss == Loss::AttributionLost);
+    const auto active_after_loss = store.snapshot().active;
+    assert(active_after_loss && active_after_loss->run == new_generation);
+    store.retire(new_generation);
+    wait_head(store, 261);
+    const auto before_block = store.snapshot().window.head;
+
+    {
+        auto blocked = StoreTestAccess::block_publisher(store);
+        assert(store.admit({}));
+        const auto pending = StoreTestAccess::view_during_block(store);
+        assert(pending.status == SnapshotStatus::Pending && !pending.active && pending.window.head == before_block);
+        // Hold the replay lock across more reservations than the handoff can
+        // retain. The caller must make progress even with a blocked producer.
+        for (std::size_t i = 1; i < Store::handoff_capacity; ++i)
+            store.started(0);
+        assert(!store.admit({}));
+        const auto uncertain = StoreTestAccess::view_during_block(store);
+        assert(uncertain.status == SnapshotStatus::Uncertain && uncertain.window.unknown_loss_range &&
+               uncertain.window.head == before_block);
+    }
+    until([&] { return store.snapshot().window.unknown_loss_range; });
+    const auto after_loss = store.snapshot();
+    assert(after_loss.status == SnapshotStatus::Uncertain && !after_loss.active &&
+           after_loss.window.loss_epoch > 0);
+
+    Store near_limit(executor);
+    const auto max = std::numeric_limits<std::uint64_t>::max();
+    StoreTestAccess::set_head(near_limit, max - 1);
+    const auto before = near_limit.snapshot().window.head;
+    assert(near_limit.admit({}));
+    wait_head(near_limit, max);
+    const auto last = near_limit.read(before);
+    assert(last.next && last.next->sequence == max && !last.more && last.records.size() == 1);
+    assert(near_limit.read(*last.next).status == ReadStatus::Exhausted);
+    assert(near_limit.snapshot().status == SnapshotStatus::Uncertain);
+}
+
+void verify_snapshot_consistency()
+{
+    Store store(executor);
+    const auto origin = store.snapshot().window.head;
+    std::atomic_bool published{};
+    std::thread writer([&] {
+        for (std::uint64_t frame = 0; frame < 8; ++frame)
+        {
+            const auto generation = store.admit({});
+            assert(generation);
+            wait_head(store, frame * 3 + 1);
+            store.started(generation);
+            wait_head(store, frame * 3 + 2);
+            store.terminal(generation, complete, true);
+            wait_head(store, frame * 3 + 3);
+        }
+        published.store(true, std::memory_order_release);
+    });
+    do
+    {
+        const auto snapshot = store.snapshot();
+        assert(snapshot.status != SnapshotStatus::Uncertain);
+        if (snapshot.status == SnapshotStatus::Ready && snapshot.window.head.sequence)
+        {
+            // The page may include newer records. Only the committed prefix at
+            // the snapshot watermark determines its active state.
+            const auto replay = store.read(origin);
+            const auto &last = replay.records.at(snapshot.window.head.sequence - 1);
+            assert(last.sequence == snapshot.window.head.sequence);
+            if (last.kind == RecordKind::Terminal)
+                assert(!snapshot.active);
+            else
+                assert(snapshot.active == last.context && snapshot.started == (last.kind == RecordKind::Started));
+        }
+        std::this_thread::yield();
+    } while (!published.load(std::memory_order_acquire));
+    writer.join();
+    const auto final = store.snapshot();
+    assert(final.status == SnapshotStatus::Ready && final.window.head.sequence == 24 && !final.active);
+}
+
+void verify_unbound_evidence()
+{
+    Store store(executor);
+    Context first;
+    first.frame = {1, 2};
+    const auto generation = store.admit(first, 101);
+    store.started(generation);
+    store.terminal(generation, complete, true);
+    wait_head(store, 3);
+
+    Context other_pair = first;
+    other_pair.frame.index = 2;
+    const auto missing_first = store.admit(other_pair, 102);
+    store.terminal(missing_first, complete, true);
+    wait_head(store, 5);
+    assert(terminals(store).size() == 1 && store.snapshot().window.loss_epoch);
+
+    Context gpio;
+    gpio.backend = BackendKind::RPI_CLOCK_GPIO;
+    const auto retried = store.admit(gpio);
+    store.started(retried);
+    store.started(retried);
+    store.terminal(retried, complete, true);
+    wait_head(store, 9);
+    assert(terminals(store).back().terminal.outcome == Outcome::Unknown);
+
+    const auto lost_start = store.admit(gpio);
+    store.note_loss();
+    store.started(lost_start);
+    store.terminal(lost_start, complete, true);
+    wait_head(store, 12);
+    assert(terminals(store).back().terminal.outcome == Outcome::Unknown);
+}
+
+#if WSPRRYPI_BACKEND_SIMULATED
+struct Fixture {
+    explicit Fixture(ModeType mode) : store(executor)
+    {
+        char pattern[] = "/tmp/pi-history-observation-XXXXXX";
+        const auto *created = mkdtemp(pattern);
+        assert(created);
+        root = created;
+        init_default_config();
+        clear_current_wspr_runtime_state_for_test();
+        reset_current_transmission_request_for_test();
+        reset_managed_reload_runtime_for_test();
+        clear_wtp_pi_control_hooks();
+        set_wtp_pi_management_readiness({});
+        set_legacy_recurrence_admission({});
+        ini_reload_pending = false;
+        ppm_reload_pending = false;
+        exiting_wspr = false;
+        web_test_tone = false;
+        config.mode = mode;
+        config.use_ini = false;
+        config.transmit = true;
+        config.use_amp = config.use_led = config.use_shutdown = false;
+        config.transmit_backend = TransmitBackendKind::SIMULATED;
+        config.simulated_backend_override = true;
+        config.use_offset = false;
+        config.callsign = config.wspr.callsign = "AA0NT/12";
+        config.grid_square = config.wspr.grid_square = "EM18IG";
+        config.power_dbm = config.wspr.power_dbm = 20;
+        config.frequencies = config.wspr.frequencies = "20m";
+        config.wspr_planner_preference = config.wspr.planner_preference = WsprPlannerPreference::RequirePaired;
+        config.use_system_clock_frequency_estimate = config.gpio_use_direct_pps_calibration = false;
+        config.qrss.message = "E";
+        config.qrss.frequency_hz = 14097000;
+        config.modulation_dot_seconds = config.qrss.dot_seconds = 0.02;
+        resolve_backend_specific_config(config);
+        assert(set_frequencies(config));
+        set_band_gpio_selector_for_test(false, false);
+        wsprTransmitter.setTransmitNow(true);
+        transmitter_clear_soft_off();
+        callback_fixture = this;
+        transmitter_set_callbacks(dispatch);
+        testing::select_native_history_store(&store);
+    }
+
+    ~Fixture()
+    {
+        transmitter_set_callbacks({});
+        transmitter_stop_and_join();
+        testing::select_native_history_store(nullptr);
+        callback_fixture = nullptr;
+        clear_wtp_pi_control_hooks();
+        std::filesystem::remove_all(root);
+    }
+
+    void select(WsprTransmitter::SimulatedRuntimeConfig options = {})
+    {
+        options.trace_path = root + "/trace.json";
+        wsprTransmitter.selectBackend(BackendKind::SIMULATED, WsprTransmitter::Si5351RuntimeConfig{}, options);
+    }
+
+    void wait(unsigned number)
+    {
+        until([&] { return terminal_callbacks.load() >= number; });
+    }
+
+    bool has_trace_event(std::string_view kind) const
+    {
+        std::ifstream stream(root + "/trace.json");
+        nlohmann::json trace;
+        stream >> trace;
+        return std::ranges::any_of(trace.at("events"), [&](const auto &event) {
+            return event.at("kind") == kind;
+        });
+    }
+
+    static void dispatch(WsprTransmissionCallbackEvent event, WsprTransmitLogLevel level,
+                         const std::string &message, double value)
+    {
+        auto &fixture = *callback_fixture;
+        const bool ended = event == WsprTransmissionCallbackEvent::COMPLETE ||
+                           event == WsprTransmissionCallbackEvent::CANCELLED ||
+                           event == WsprTransmissionCallbackEvent::FAILED ||
+                           event == WsprTransmissionCallbackEvent::SKIPPED;
+        if (ended && fixture.terminal_callbacks.load() + 1 >= fixture.stop_after)
+            exiting_wspr = true;
+        transmitter_cb(event, level, message, value);
+        if (ended)
+            ++fixture.terminal_callbacks;
+    }
+
+    Store store;
+    std::string root;
+    std::atomic<unsigned> terminal_callbacks{};
+    unsigned stop_after = 1;
+    static inline Fixture *callback_fixture{};
+};
+
+void verify_qrss()
+{
+    Fixture fixture(ModeType::QRSS);
+    fixture.select();
+    assert(start_non_wspr_transmission_now(config));
+    fixture.wait(1);
+    wait_head(fixture.store, 3);
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 1 && outcomes[0].context.mode == wsprrypi::TransmissionMode::QRSS);
+    assert(outcomes[0].terminal.outcome == Outcome::Complete &&
+           outcomes[0].terminal.cleanup == Cleanup::Confirmed &&
+           outcomes[0].context.frequency_nhz.value == 14097000000000000ULL);
+    assert(fixture.has_trace_event("complete") && fixture.has_trace_event("cleanup"));
+}
+
+void verify_skip()
+{
+    Fixture fixture(ModeType::WSPR);
+    fixture.select();
+    const auto skip = make_skip_window_request(config, 0.0, 0.0, {});
+    commit_execution_request(skip);
+    transmitter_start_async();
+    fixture.wait(1);
+    wait_head(fixture.store, 2);
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 1 && outcomes[0].context.skip_window &&
+           outcomes[0].terminal.outcome == Outcome::Skipped && !outcomes[0].terminal.start_observed);
+}
+
+void verify_launch_refusal()
+{
+    Fixture fixture(ModeType::QRSS);
+    fixture.select();
+    WtpPiControlHooks hooks;
+    hooks.begin_scheduled = [] { return false; };
+    set_wtp_pi_control_hooks(std::move(hooks));
+    bool refused = false;
+    try { start_non_wspr_transmission_now(config); }
+    catch (const std::runtime_error &) { refused = true; }
+    assert(refused);
+    wait_head(fixture.store, 2);
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 1 && outcomes[0].terminal.outcome == Outcome::NotExecuted &&
+           outcomes[0].terminal.reason == Reason::LaunchRefused && !outcomes[0].terminal.start_observed);
+}
+
+void verify_cancelled_before_launch()
+{
+    Fixture fixture(ModeType::WSPR);
+    fixture.select();
+    PreparedWsprTransmission plan;
+    std::size_t index{};
+    double dial{};
+    WsprFrequencyEntry saved_entry;
+    bool continuing = false;
+    std::optional<WsprPlanPlacement> placement;
+    ::TransmissionRequest request;
+    const auto selected = config.wspr_frequency_entries.front();
+    assert(configure_current_wspr_transmission(config, 0.0, selected.dial_frequency_hz, selected,
+        plan, index, dial, saved_entry, continuing, placement, request));
+    commit_execution_request(request, {}, [] { return false; }, {}, {{1, 2}, 1});
+    transmitter_start_async();
+    fixture.wait(1);
+    wait_head(fixture.store, 2);
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 1 && outcomes[0].terminal.source == SourceOutcome::Cancelled &&
+           outcomes[0].terminal.outcome == Outcome::NotExecuted &&
+           outcomes[0].terminal.reason == Reason::StoppedBeforeStart &&
+           !outcomes[0].terminal.start_observed);
+}
+
+void verify_scheduler_pair()
+{
+    Fixture fixture(ModeType::WSPR);
+    fixture.stop_after = 2;
+    fixture.select();
+    assert(set_config(true));
+    fixture.wait(2);
+    wait_head(fixture.store, 6);
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 2);
+    assert(outcomes[0].context.run == outcomes[1].context.run &&
+           outcomes[0].context.frame.index == 1 && outcomes[1].context.frame.index == 2);
+    assert(outcomes[0].terminal.outcome == Outcome::Complete && outcomes[1].terminal.outcome == Outcome::Complete);
+}
+
+void verify_scheduler_single_frame()
+{
+    Fixture fixture(ModeType::WSPR);
+    fixture.select();
+    config.callsign = config.wspr.callsign = "AA0NT";
+    config.grid_square = config.wspr.grid_square = "EM18";
+    config.wspr_planner_preference = config.wspr.planner_preference = WsprPlannerPreference::Auto;
+    assert(set_config(true));
+    fixture.wait(1);
+    wait_head(fixture.store, 3);
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 1 && outcomes[0].terminal.outcome == Outcome::Complete &&
+           outcomes[0].context.frame == FramePlan{} &&
+           outcomes[0].context.wspr.value->plan == WsprPlan::Type1);
+}
+
+void verify_partial_pair()
+{
+    Fixture fixture(ModeType::WSPR);
+    fixture.select();
+    PreparedWsprTransmission plan;
+    std::size_t index{};
+    double dial{};
+    WsprFrequencyEntry saved_entry;
+    bool continuing = false;
+    std::optional<WsprPlanPlacement> placement;
+    const auto selected = config.wspr_frequency_entries.front();
+    auto prepared = [&] {
+        ::TransmissionRequest request;
+        assert(configure_current_wspr_transmission(config, 0.0, selected.dial_frequency_hz, selected,
+            plan, index, dial, saved_entry, continuing, placement, request));
+        return request;
+    };
+
+    auto first = prepared();
+    commit_execution_request(first, {}, {}, {}, {{1, 2}, 2});
+    // A new settings value must not be substituted for the committed frame.
+    config.callsign = config.wspr.callsign = "W1XYZ";
+    transmitter_start_async();
+    fixture.wait(1);
+    wait_head(fixture.store, 3);
+    transmitter_stop_and_join();
+    exiting_wspr = false;
+
+    WsprTransmitter::SimulatedRuntimeConfig failing;
+    failing.fail_event = 0;
+    fixture.select(failing);
+    index = 1;
+    auto second = prepared();
+    commit_execution_request(second, {}, {}, {}, {{2, 2}, 2});
+    transmitter_start_async();
+    fixture.wait(2);
+    wait_head(fixture.store, 6);
+
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 2 && outcomes[0].context.run == outcomes[1].context.run);
+    assert(outcomes[0].context.frame == (FramePlan{1, 2}) && outcomes[1].context.frame == (FramePlan{2, 2}));
+    assert(outcomes[0].context.wspr.value->callsign.value->view() == "AA0NT/12");
+    assert(outcomes[1].context.wspr.value->callsign.value->view() == "AA0NT/12");
+    assert(outcomes[0].terminal.outcome == Outcome::Complete &&
+           outcomes[1].terminal.outcome == Outcome::Unknown &&
+           outcomes[1].terminal.source == SourceOutcome::Failed);
+    assert(fixture.has_trace_event("execution_failure"));
+}
+
+void verify_simulator_failure(WsprTransmitter::SimulatedRuntimeConfig injected, std::string_view trace_kind)
+{
+    Fixture fixture(ModeType::QRSS);
+    fixture.select(injected);
+    assert(start_non_wspr_transmission_now(config));
+    fixture.wait(1);
+    wait_head(fixture.store, 3);
+    const auto outcomes = terminals(fixture.store);
+    assert(outcomes.size() == 1 && outcomes[0].terminal.outcome == Outcome::Unknown &&
+           outcomes[0].terminal.source == SourceOutcome::Failed &&
+           outcomes[0].terminal.reason == Reason::ExecutionOrCleanupFailed);
+    assert(fixture.has_trace_event(trace_kind));
+}
+#endif
+} // namespace
+
+int main()
+{
+    verify_store();
+    verify_replay_bounds();
+    verify_snapshot_consistency();
+    verify_unbound_evidence();
+    wsprrypi::TransmissionRequest tone;
+    tone.mode = wsprrypi::TransmissionMode::TONE;
+    tone.output.backend = BackendKind::SIMULATED;
+    assert(!capture_context(tone, {}, {}, nullptr));
+#if WSPRRYPI_BACKEND_SIMULATED
+    verify_qrss();
+    verify_skip();
+    verify_launch_refusal();
+    verify_cancelled_before_launch();
+    verify_scheduler_single_frame();
+    verify_scheduler_pair();
+    verify_partial_pair();
+    WsprTransmitter::SimulatedRuntimeConfig cancelled;
+    cancelled.cancel_event = 0;
+    verify_simulator_failure(cancelled, "cancelled");
+    WsprTransmitter::SimulatedRuntimeConfig cleanup;
+    cleanup.fail_cleanup = true;
+    verify_simulator_failure(cleanup, "cleanup_failure");
+    transmitter_shutdown_for_process_exit();
+#endif
+    std::cout << "History observation store and native simulator paths passed\n";
+}

@@ -225,12 +225,39 @@ bool native_launch_current(const std::shared_ptr<NativeOccurrence> &plan) noexce
     try{SqliteExecutionReadScope committed_state;
         std::unique_lock lock(config_update_mutex(),std::try_to_lock);return lock.owns_lock()&&plan&&plan->accepted&&current(plan,false);}catch(...){return false;}
 }
+namespace {
+struct NativeExecutionCallback {
+    std::shared_ptr<NativeOccurrence> plan;
+    std::uint64_t generation;
+    TransmitterRuntimeCallback base;
+    history::Generation observation{};
+
+    void operator()(WsprTransmissionCallbackEvent event, WsprTransmitLogLevel level,
+                    const std::string &message, double value) const
+    {
+        if (base && plan->accepted && !plan->resolved &&
+            plan->execution_generation == generation && active_native_occurrence() == plan)
+            transmitter_with_history_generation(observation, base, event, level, message, value);
+        else if (observation && (event == WsprTransmissionCallbackEvent::STARTING ||
+                 event == WsprTransmissionCallbackEvent::COMPLETE ||
+                 event == WsprTransmissionCallbackEvent::CANCELLED ||
+                 event == WsprTransmissionCallbackEvent::FAILED ||
+                 event == WsprTransmissionCallbackEvent::SKIPPED))
+            transmitter_history_callback_lost(observation);
+    }
+};
+}
 TransmitterRuntimeCallback native_execution_callback(const std::shared_ptr<NativeOccurrence> &plan){
-    const auto generation=++plan->execution_generation;const auto callback=transmitter_callbacks();
-    return [plan,generation,callback](auto event,auto level,const auto &message,double value){
-        if(callback&&plan->accepted&&!plan->resolved&&plan->execution_generation==generation&&active_native_occurrence()==plan)
-            callback(event,level,message,value);
-    };
+    return NativeExecutionCallback{plan, ++plan->execution_generation, transmitter_callbacks()};
+}
+bool bind_native_history_generation(TransmitterRuntimeCallback &callback, history::Generation generation) noexcept
+{
+    if (auto *native = callback.target<NativeExecutionCallback>())
+    {
+        native->observation = generation;
+        return true;
+    }
+    return false;
 }
 Json native_recurrence_observation(std::string_view self){
     std::lock_guard lock(state_mutex);if(observation.is_null()||(!self.empty()&&self!=observation_self))return {};

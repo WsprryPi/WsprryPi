@@ -239,6 +239,8 @@ void state_matrix(){
 }
 bool real_message(bool virtual_time,bool reject,bool force_late=false){
     Fixture f;config.mode=ModeType::QRSS;config.qrss.message="E";config.qrss.frequency_hz=14097000;config.modulation_dot_seconds=config.qrss.dot_seconds=.02;resolve_backend_specific_config(config);
+    history::Store observations(f.self);
+    testing::select_native_history_store(&observations);
     const auto sim=recurrence_simulation(f.root+"/trace.json",virtual_time);
     wsprTransmitter.selectBackend(BackendKind::SIMULATED,WsprTransmitter::Si5351RuntimeConfig{},sim);
     set_scheduler_execution_suppressed_for_test(false);
@@ -297,6 +299,21 @@ bool real_message(bool virtual_time,bool reject,bool force_late=false){
         }
     }
     assert(f.snapshot.progress->publication_count()==3);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const auto expected = started ? 3U : 2U;
+    auto observation = observations.snapshot();
+    while (observation.window.head.sequence < expected && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        observation = observations.snapshot();
+    }
+    const auto page = observations.read(observation.window.oldest_start);
+    assert(page.records.size() == expected && page.records.back().kind == history::RecordKind::Terminal);
+    const auto &observed = page.records.back();
+    assert(observed.context.planned_start_utc_ns.value == start &&
+           observed.context.frequency_nhz.value == 14'097'000'000'000'000ULL);
+    assert(observed.terminal.outcome == (started ? history::Outcome::Complete : history::Outcome::NotExecuted));
+    testing::select_native_history_store(nullptr);
     return started;
 }
 void real_message_launch(bool virtual_time){

@@ -61,6 +61,11 @@
 #include "web_socket.hpp"
 #include "wtp_endpoint/identity.hpp"
 #include "web_server_routes.hpp"
+#include "backend_capabilities.hpp"
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+#include "history_observation_transport.hpp"
+#include "transmitter_runtime_bridge.hpp"
+#endif
 
 // Project headers
 #include "arg_parser.hpp"
@@ -283,6 +288,27 @@ static int application_main(int argc, char *argv[])
     wsprrypi::BackendStateArguments state_arguments;
     try{state_arguments=wsprrypi::backend_state_arguments(argc,argv);}
     catch(const std::exception &error){std::cerr<<error.what()<<'\n';return EXIT_FAILURE;}
+    bool history_observation = false;
+    auto &arguments = state_arguments.arguments;
+    for (auto arg = arguments.begin() + 1; *arg; )
+    {
+        const std::string_view value(*arg);
+        if (value == "--")
+            break;
+        if ((value == "--history-observation" && history_observation) ||
+            value.starts_with("--history-observation="))
+        {
+            std::cerr << "--history-observation takes no value and may be specified once.\n";
+            return EXIT_FAILURE;
+        }
+        if (value == "--history-observation")
+        {
+            history_observation = true;
+            arg = arguments.erase(arg);
+        }
+        else
+            ++arg;
+    }
     argc=static_cast<int>(state_arguments.arguments.size())-1;argv=state_arguments.arguments.data();
     if(state_arguments.runtime_directory&&!state_arguments.directory){
         std::cerr<<"A backend runtime directory requires --state-directory.\n";return EXIT_FAILURE;
@@ -440,7 +466,15 @@ static int application_main(int argc, char *argv[])
     std::unique_ptr<wsprrypi::LocalControlServer> browser_server;
     std::unique_ptr<wsprrypi::LocalControlServer> http_server;
     std::unique_ptr<wsprrypi::LocalControlServer> web_presence_server;
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    std::unique_ptr<wsprrypi::history::Store> history_store;
+    std::unique_ptr<wsprrypi::history::ObservationServer> history_server;
+#endif
     wsprrypi::BackendRequestDrain request_drain([&]{
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+        if (history_server)
+            history_server->stop();
+#endif
         if(web_presence_server)web_presence_server->stop();
         if(http_server)http_server->stop();
         wsprrypi::stop_backend_http_domain();
@@ -572,6 +606,34 @@ static int application_main(int argc, char *argv[])
             http_server->start();
             web_presence_server->start();
         }
+        if (history_observation)
+        {
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+            if (controller_only)
+                llog.logS(WARN, "History observation unavailable (unsupported_role).");
+            else
+            {
+                try
+                {
+                    auto store = std::make_unique<wsprrypi::history::Store>(wsprrypi::wtp_pi_device_id());
+                    history_server = std::make_unique<wsprrypi::history::ObservationServer>(*store);
+                    history_store = std::move(store);
+                    transmitter_set_history_store(history_store.get());
+                }
+                catch (const wsprrypi::history::StartupError &error)
+                {
+                    llog.logS(WARN, "History observation unavailable (", error.what(), ").");
+                }
+                catch (...)
+                {
+                    llog.logS(WARN, "History observation unavailable (initialization_failed).");
+                }
+            }
+#else
+            llog.logS(WARN, "History observation unavailable (",
+                      controller_only ? "unsupported_role" : "unsupported_platform", ").");
+#endif
+        }
         if (!wspr_loop())
         {
             retval = EXIT_FAILURE;
@@ -588,6 +650,14 @@ static int application_main(int argc, char *argv[])
         retval = EXIT_FAILURE;
     }
 
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    if (history_server)
+    {
+        history_server->stop();
+        // The local scheduler has stopped and joined its callback worker.
+        transmitter_set_history_store(nullptr);
+    }
+#endif
     if(web_presence_server)web_presence_server->stop();
     if(http_server)http_server->stop();
     wsprrypi::stop_backend_http_domain();

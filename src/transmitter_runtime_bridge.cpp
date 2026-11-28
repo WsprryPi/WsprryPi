@@ -9,11 +9,124 @@
 #include "wtp_pi_control.hpp"
 #include "logging.hpp"
 #include "scheduling.hpp"
+#include "history_observation_context.hpp"
+#include "native_recurrence.hpp"
 #include <mutex>
 #include <stdexcept>
-namespace { std::mutex callback_mutex; TransmitterRuntimeCallback runtime_callback; }
-
 #include <utility>
+
+namespace {
+std::mutex callback_mutex;
+TransmitterRuntimeCallback runtime_callback;
+
+namespace history = wsprrypi::history;
+std::atomic<history::Store *> history_store{};
+std::atomic<history::Generation> active_observation{};
+std::atomic<std::uint64_t> preparation_revision{};
+std::atomic<bool> preparation_exhausted{false};
+thread_local history::Generation callback_observation{};
+
+struct PreparedHistory {
+    std::uint64_t revision;
+    history::Context context;
+    TransmitterRuntimeCallback callback;
+    std::uint64_t pair_binding;
+};
+std::mutex preparation_mutex;
+std::optional<PreparedHistory> prepared_history;
+
+struct DirectHistoryCallback {
+    using Function = decltype(&transmitter_cb);
+    Function target;
+    history::Generation observation;
+
+    void operator()(WsprTransmissionCallbackEvent event, WsprTransmitLogLevel level,
+                    const std::string &message, double value) const
+    {
+        transmitter_with_history_generation(observation, target, event, level, message, value);
+    }
+};
+
+void retire_history(history::Store &store, bool launch_refused = false) noexcept
+{
+    if (const auto generation = active_observation.exchange(0, std::memory_order_acq_rel))
+        store.retire(generation, launch_refused);
+}
+
+std::uint64_t fence_history(history::Store &store) noexcept
+{
+    const auto revision = preparation_revision.fetch_add(1, std::memory_order_acq_rel) + 1;
+    retire_history(store);
+    if (!revision)
+    {
+        preparation_exhausted.store(true, std::memory_order_release);
+        store.note_loss();
+    }
+    return revision;
+}
+
+void stage_history(history::Store &store, std::uint64_t revision, history::Context context,
+                   TransmitterRuntimeCallback callback, std::uint64_t pair_binding = 0) noexcept
+{
+    std::unique_lock lock(preparation_mutex, std::try_to_lock);
+    if (!lock.owns_lock() || revision != preparation_revision.load(std::memory_order_acquire))
+    {
+        store.note_loss();
+        return;
+    }
+    prepared_history = PreparedHistory{revision, context, std::move(callback), pair_binding};
+}
+
+void arm_history(history::Store &store) noexcept
+{
+    std::optional<PreparedHistory> candidate;
+    {
+        std::unique_lock lock(preparation_mutex, std::try_to_lock);
+        if (!lock.owns_lock())
+        {
+            store.note_loss();
+            return;
+        }
+        candidate = std::move(prepared_history);
+        prepared_history.reset();
+    }
+    if (!candidate || candidate->revision != preparation_revision.load(std::memory_order_acquire) ||
+        preparation_exhausted.load(std::memory_order_acquire))
+        return;
+
+    auto &callback = candidate->callback;
+    const auto *direct = callback.target<DirectHistoryCallback::Function>();
+    if (!direct && !wsprrypi::bind_native_history_generation(callback, 0))
+    {
+        store.note_loss();
+        return;
+    }
+    const auto generation = store.admit(candidate->context, candidate->pair_binding);
+    if (!generation)
+        return;
+    active_observation.store(generation, std::memory_order_release);
+    if (candidate->revision != preparation_revision.load(std::memory_order_acquire))
+    {
+        auto expected = generation;
+        if (active_observation.compare_exchange_strong(expected, 0))
+            store.retire(generation);
+        return;
+    }
+    try
+    {
+        if (direct)
+            callback = DirectHistoryCallback{*direct, generation};
+        else
+            wsprrypi::bind_native_history_generation(callback, generation);
+        wsprTransmitter.setTransmissionCallbacks(std::move(callback));
+    }
+    catch (...)
+    {
+        retire_history(store);
+        store.note_loss();
+    }
+}
+} // namespace
 
 WsprTransmitState transmitter_state() noexcept
 {
@@ -46,19 +159,56 @@ void transmitter_clear_execution_state_after_stop() noexcept
     wsprTransmitter.clearExecutionStateAfterStop();
 }
 
-void transmitter_configure_execution(const TransmissionRequest &request)
+void transmitter_configure_execution(const TransmissionRequest &request, wsprrypi::BackendKind skip_backend)
 {
-    wsprTransmitter.setTransmissionCallbacks(transmitter_callbacks());
+    auto *store = history_store.load(std::memory_order_acquire);
+    const auto revision = store ? fence_history(*store) : 0;
+    auto callback = transmitter_callbacks();
+    if (store && request.isSkipWindow())
+    {
+        wsprrypi::TransmissionRequest skip;
+        skip.output.backend = skip_backend;
+        const auto context = history::capture_context(skip, request, {}, nullptr);
+        if (context)
+        {
+            try { wsprTransmitter.setTransmissionCallbacks(callback); }
+            catch (...)
+            {
+                store->note_loss();
+                wsprTransmitter.setTransmissionCallbacks(std::move(callback));
+            }
+            wsprTransmitter.configureExecution(request);
+            if (callback)
+                stage_history(*store, revision, *context, std::move(callback));
+            return;
+        }
+    }
+    wsprTransmitter.setTransmissionCallbacks(std::move(callback));
     wsprTransmitter.configureExecution(request);
 }
 
 void transmitter_configure_execution(
     const wsprrypi::TransmissionRequest &request,
-    const TransmissionRequest &legacy_request,std::function<bool()> launch_guard,TransmitterRuntimeCallback callback)
+    const TransmissionRequest &legacy_request, std::function<bool()> launch_guard,
+    TransmitterRuntimeCallback callback, history::OwnerFrame frame,
+    const WsprRuntimeStatusSnapshot::GpioCorrectionProvenance *correction)
 {
-    if(!callback)callback=transmitter_callbacks();
+    auto *store = history_store.load(std::memory_order_acquire);
+    const auto revision = store ? fence_history(*store) : 0;
+    if (!callback)
+        callback = transmitter_callbacks();
+    const auto context = store ? history::capture_context(request, legacy_request, frame.frame, correction)
+                               : std::nullopt;
+    TransmitterRuntimeCallback observation_callback;
+    if (context)
+    {
+        try { observation_callback = callback; }
+        catch (...) { store->note_loss(); }
+    }
     wsprTransmitter.setTransmissionCallbacks(std::move(callback));
-    wsprTransmitter.configureExecution(request, legacy_request,std::move(launch_guard));
+    wsprTransmitter.configureExecution(request, legacy_request, std::move(launch_guard));
+    if (context && observation_callback)
+        stage_history(*store, revision, *context, std::move(observation_callback), frame.pair_binding);
 }
 TransmitterRuntimeCallback transmitter_callbacks(){std::lock_guard lock(callback_mutex);return runtime_callback;}
 
@@ -85,11 +235,20 @@ std::string transmitter_format_frequency_mhz(double frequency_hz)
 
 void transmitter_start_async()
 {
+    auto *store = history_store.load(std::memory_order_acquire);
+    if (store)
+        arm_history(*store);
     if (!wtp_pi_begin_scheduled())
+    {
+        if (store)
+            retire_history(*store, true);
         throw std::runtime_error("Local output is not available for transmission");
+    }
     try {
         wsprTransmitter.startAsync();
     } catch (...) {
+        if (store)
+            fence_history(*store);
         wsprTransmitter.stopAndJoin();
         wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
         throw;
@@ -98,6 +257,8 @@ void transmitter_start_async()
 
 wsprrypi::CleanupResult transmitter_stop_and_join()
 {
+    if (auto *store = history_store.load(std::memory_order_acquire))
+        fence_history(*store);
     wsprTransmitter.stopAndJoin();
     wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
     return wsprTransmitter.lastCleanupResult();
@@ -112,6 +273,8 @@ bool transmitter_output_inactive_confirmed() noexcept
 void transmitter_shutdown_for_process_exit()
 {
     wsprTransmitter.shutdownForProcessExit();
+    if (auto *store = history_store.load(std::memory_order_acquire))
+        fence_history(*store);
     wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
 }
 
@@ -121,3 +284,59 @@ void transmitter_clear_soft_off() noexcept
 }
 
 void transmitter_poll_events() {}
+
+void transmitter_set_history_store(history::Store *store) noexcept
+{
+    std::lock_guard lock(preparation_mutex);
+    prepared_history.reset();
+    active_observation.store(0, std::memory_order_release);
+    history_store.store(store, std::memory_order_release);
+}
+
+void transmitter_with_history_generation(
+    history::Generation generation, const TransmitterRuntimeCallback &callback,
+    WsprTransmissionCallbackEvent event, WsprTransmitLogLevel level, const std::string &message, double value)
+{
+    struct Scope {
+        history::Generation previous;
+        ~Scope() { callback_observation = previous; }
+    } scope{std::exchange(callback_observation, generation)};
+    callback(event, level, message, value);
+}
+
+void transmitter_history_start() noexcept
+{
+    if (callback_observation)
+        if (auto *store = history_store.load(std::memory_order_acquire))
+            store->started(callback_observation);
+}
+
+void transmitter_history_callback_lost(history::Generation generation) noexcept
+{
+    if (auto *store = history_store.load(std::memory_order_acquire))
+    {
+        store->note_loss();
+        auto expected = generation;
+        if (active_observation.compare_exchange_strong(expected, 0))
+            store->retire(generation);
+    }
+}
+
+void transmitter_history_output_replaced() noexcept
+{
+    if (auto *store = history_store.load(std::memory_order_acquire))
+    {
+        const auto generation = active_observation.load(std::memory_order_acquire);
+        if (generation && generation != callback_observation)
+            fence_history(*store);
+    }
+}
+
+void transmitter_history_terminal(history::SourceOutcome source, bool scheduler_clean) noexcept
+{
+    if (callback_observation)
+        if (auto *store = history_store.load(std::memory_order_acquire))
+            store->terminal(callback_observation,
+                {source, scheduler_clean ? history::Cleanup::Confirmed : history::Cleanup::Failed},
+                callback_observation == active_observation.load(std::memory_order_acquire));
+}

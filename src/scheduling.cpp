@@ -330,7 +330,7 @@ static void commit_execution_request(
 void clear_committed_execution_request() noexcept;
 static bool refresh_committed_band_gpio_selection() noexcept;
 void assert_transmit_gpio_outputs(const char *context) noexcept;
-void deassert_transmit_gpio_outputs(
+bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *context) noexcept;
@@ -653,8 +653,11 @@ static bool append_idle_selector_gpio_reservation(
 bool stop_active_transmission_selectors(
     const ArgParserConfig *runtime_cfg,
     bool keep_initialized,
-    std::string *error_message) noexcept
+    std::string *error_message,
+    bool *deasserted) noexcept
 {
+    if (deasserted)
+        *deasserted = true;
     const BandGPIOConfig *active_config_ptr = bandGPIOSelector.currentConfig();
     if (active_config_ptr == nullptr)
     {
@@ -664,9 +667,12 @@ bool stop_active_transmission_selectors(
         return true;
     }
 
+    transmitter_history_output_replaced();
     const BandGPIOConfig active_config = *active_config_ptr;
     if (!bandGPIOSelector.setBandState(false))
     {
+        if (deasserted)
+            *deasserted = false;
         llog.logS(WARN,
                   "Band GPIO deassert request did not complete during selector teardown.");
     }
@@ -1080,11 +1086,11 @@ static void mark_tx_led_active_state(bool active) noexcept
     tx_led_state_cv.notify_all();
 }
 
-void set_tx_led_state(bool state, const char *context) noexcept
+bool set_tx_led_state(bool state, const char *context) noexcept
 {
     if (!should_control_tx_led())
     {
-        return;
+        return true;
     }
 
     if (state)
@@ -1111,17 +1117,18 @@ void set_tx_led_state(bool state, const char *context) noexcept
                   " request did not complete during ",
                   context,
                   ".");
-        return;
+        return false;
     }
 
     mark_tx_led_active_state(state);
+    return true;
 }
 
-static void set_amp_gpio_state(bool state, const char *context) noexcept
+static bool set_amp_gpio_state(bool state, const char *context) noexcept
 {
     if (!should_control_amp_gpio())
     {
-        return;
+        return true;
     }
 
     if (!ampControl.toggleGPIO(state))
@@ -1132,7 +1139,9 @@ static void set_amp_gpio_state(bool state, const char *context) noexcept
                   " request did not complete during ",
                   context,
                   ".");
+        return false;
     }
+    return true;
 }
 
 void assert_transmit_gpio_outputs(const char *context) noexcept
@@ -1156,18 +1165,23 @@ void assert_transmit_gpio_outputs(const char *context) noexcept
     set_tx_led_state(true, context);
 }
 
-void deassert_transmit_gpio_outputs(
+bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *context) noexcept
 {
     std::lock_guard<std::mutex> lk(transmit_gpio_lifecycle_mtx);
 
-    set_amp_gpio_state(false, context);
-    set_tx_led_state(false, context);
-    stop_active_transmission_selectors(
+    transmitter_history_output_replaced();
+    const bool amp = set_amp_gpio_state(false, context);
+    const bool led = set_tx_led_state(false, context);
+    bool selector_deasserted = false;
+    const bool selector_released = stop_active_transmission_selectors(
         selector_config,
-        keep_selector_gpio_initialized);
+        keep_selector_gpio_initialized,
+        nullptr,
+        &selector_deasserted);
+    return amp && led && selector_deasserted && selector_released;
 }
 
 static bool reconcile_transmit_gpio_after_transmitter_stop(const char *context) noexcept
@@ -1364,7 +1378,9 @@ static void freeze_gpio_correction_provenance(
  * @param request Fully built execution request for one transmitter run.
  */
 void commit_execution_request(
-    const TransmissionRequest &request,std::optional<std::chrono::system_clock::time_point> start,std::function<bool()> launch_guard,TransmitterRuntimeCallback callback)
+    const TransmissionRequest &request, std::optional<std::chrono::system_clock::time_point> start,
+    std::function<bool()> launch_guard, TransmitterRuntimeCallback callback,
+    wsprrypi::history::OwnerFrame frame)
 {
     if (!request.isTone() && !request.isSkipWindow())
     {
@@ -1379,7 +1395,8 @@ void commit_execution_request(
         controller_request.payload = payload;
         if(start)controller_request.slot.start_time=*start;
         if (!suppress_scheduler_execution_for_test)
-            transmitter_configure_execution(controller_request, candidate,std::move(launch_guard),std::move(callback));
+            transmitter_configure_execution(controller_request, candidate, std::move(launch_guard),
+                std::move(callback), frame, &candidate_provenance);
         current_transmission_request = std::move(candidate);
         committed_gpio_correction_provenance = std::move(candidate_provenance);
         current_controller_request_for_test_storage = std::move(controller_request);
@@ -1449,7 +1466,8 @@ void commit_execution_request(
 
     committed_execution_route_for_test_storage =
         CommittedExecutionRouteForTest::LEGACY;
-    transmitter_configure_execution(current_transmission_request);
+    transmitter_configure_execution(current_transmission_request,
+        to_controller_backend(config.transmit_backend));
 }
 
 static wsprrypi::TransmissionMode to_controller_mode(ModeType mode) noexcept
@@ -1519,7 +1537,8 @@ static void commit_execution_request(
         return;
     }
 
-        transmitter_configure_execution(controller_request, current_transmission_request,std::move(launch_guard),std::move(callback));
+    transmitter_configure_execution(controller_request, current_transmission_request, std::move(launch_guard),
+        std::move(callback), {}, &committed_gpio_correction_provenance);
 }
 
 /**
@@ -2128,7 +2147,7 @@ bool scheduler_managed_transmission_enabled_for_test_tone() noexcept
     return runtime_transmit_enabled(config);
 }
 
-void finalize_transmission_stop_cleanup(
+bool finalize_transmission_stop_cleanup(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *led_reason,
@@ -2142,7 +2161,7 @@ void finalize_transmission_stop_cleanup(
             "Finalizing scheduler cleanup after transmitter stop.");
     }
 
-    deassert_transmit_gpio_outputs(
+    const bool cleaned = deassert_transmit_gpio_outputs(
         selector_config,
         keep_selector_gpio_initialized,
         led_reason);
@@ -2152,6 +2171,7 @@ void finalize_transmission_stop_cleanup(
         shutdown_after_wspr_plan.store(false, std::memory_order_release);
         reset_active_wspr_plan_state();
     }
+    return cleaned;
 }
 
 WsprFrequencyEntry next_frequency_entry_from(
@@ -2299,6 +2319,7 @@ BandGPIOPrepareStatus prepare_band_gpio_for_frequency_or_log(
         return BandGPIOPrepareStatus::Failed;
     }
 
+    transmitter_history_output_replaced();
     const auto band = lookup.lookup_ham_band(source_frequency_hz);
     if (!band.has_value())
     {

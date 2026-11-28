@@ -31,6 +31,7 @@ void finish_native_occurrence(bool output_reconciled) noexcept;
 bool native_occurrence_active() noexcept;
 bool native_launch_current(const std::shared_ptr<NativeOccurrence> &) noexcept;
 TransmitterRuntimeCallback native_execution_callback(const std::shared_ptr<NativeOccurrence> &);
+bool bind_native_history_generation(TransmitterRuntimeCallback &, history::Generation) noexcept;
 std::shared_ptr<NativeOccurrence> active_native_occurrence();
 // Closed status field values, combined with authoritative binding/output by
 // the management service. Reading this observation performs no persistence.

@@ -84,15 +84,15 @@ void commit_band_gpio_snapshot_to_request(
     BandGPIOPrepareStatus) noexcept;
 bool stop_active_transmission_selectors(
     const ArgParserConfig * = nullptr, bool = false,
-    std::string * = nullptr) noexcept;
+    std::string * = nullptr, bool *deasserted = nullptr) noexcept;
 void release_idle_selector_gpio_reservations() noexcept;
 bool runtime_should_hold_selector_gpios_initialized(
     const ArgParserConfig &) noexcept;
 bool has_configured_selector_gpios(const ArgParserConfig &) noexcept;
-void deassert_transmit_gpio_outputs(
+bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *, bool, const char *) noexcept;
 void assert_transmit_gpio_outputs(const char *) noexcept;
-void set_tx_led_state(bool, const char *) noexcept;
+bool set_tx_led_state(bool, const char *) noexcept;
 bool reconcile_tx_led_after_transmitter_stop(const char *) noexcept;
 void shutdown_all_configured_selector_gpios(
     const ArgParserConfig &) noexcept;
@@ -127,7 +127,9 @@ bool configure_current_wspr_transmission(
 void refresh_frequency_estimate_for_config();
 GpioFrequencyCorrection select_and_publish_gpio_correction_for_config(
     const ArgParserConfig &);
-void commit_execution_request(const TransmissionRequest &,std::optional<std::chrono::system_clock::time_point> = {},std::function<bool()> = {},TransmitterRuntimeCallback = {});
+void commit_execution_request(const TransmissionRequest &,
+    std::optional<std::chrono::system_clock::time_point> = {}, std::function<bool()> = {},
+    TransmitterRuntimeCallback = {}, wsprrypi::history::OwnerFrame = {});
 std::size_t prepared_wspr_occurrence_frame_count(const ArgParserConfig &);
 void clear_committed_execution_request() noexcept;
 TransmissionRequest make_tone_request(
@@ -135,7 +137,7 @@ TransmissionRequest make_tone_request(
     const WsprFrequencyEntry &);
 bool scheduler_managed_transmission_active_for_test_tone() noexcept;
 bool scheduler_managed_transmission_enabled_for_test_tone() noexcept;
-void finalize_transmission_stop_cleanup(
+bool finalize_transmission_stop_cleanup(
     const ArgParserConfig *, bool, const char *, bool = false,
     bool = false);
 bool start_direct_tone_execution(

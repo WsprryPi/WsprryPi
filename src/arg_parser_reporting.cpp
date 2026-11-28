@@ -81,6 +81,7 @@ void print_usage(const std::string &message, int exit_code)
               << "      --si5351-transport            Report the compiled Si5351 transport; no probe.\n"
               << "      --list-i2c-adapters            List selected transport metadata and stable identities; no probe.\n"
               << "      --state-directory <directory>  Use established SQLite saved state for service operation.\n"
+              << "      --history-observation           Enable the local Linux History observation socket.\n"
               << "      --initialize-state             Explicitly create fresh, unconfirmed saved state.\n"
               << "      --migrate-state --ini-source <file>\n"
               << "                                     Import existing INI state once and retire the source.\n"

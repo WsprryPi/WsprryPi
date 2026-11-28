@@ -100,6 +100,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
     case WsprTransmissionCallbackEvent::STARTING:
     {
         const double frequency = value;
+        transmitter_history_start();
 
         if (config.mode == ModeType::WSPR &&
             (!active_wspr_plan_in_progress || active_wspr_frame_index == 0U))
@@ -231,10 +232,11 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
                       "Completed transmission.");
         }
 
-        finalize_transmission_stop_cleanup(
+        const bool cleaned = finalize_transmission_stop_cleanup(
             &config,
             runtime_should_hold_selector_gpios_initialized(config),
             "transmission completion");
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Complete, cleaned);
 
         // Notify the websocket clients.
         send_ws_message("transmit", "finished");
@@ -320,12 +322,13 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             : msg;
         llog.logS(ERROR, "Transmission failed: ", reason);
 
-        finalize_transmission_stop_cleanup(
+        const bool cleaned = finalize_transmission_stop_cleanup(
             &config,
             false,
             "transmission failure",
             true,
             true);
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Failed, cleaned);
         reset_active_wspr_plan_state();
         const bool native_work=wsprrypi::native_occurrence_active();
         wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
@@ -360,11 +363,12 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
                   s_elapsed,
                   " seconds.");
 
-        finalize_transmission_stop_cleanup(
+        const bool cleaned = finalize_transmission_stop_cleanup(
             &config,
             runtime_should_hold_selector_gpios_initialized(config),
             "transmission cancellation",
             true);
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Cancelled, cleaned);
         reset_active_wspr_plan_state();
         const bool native_work=wsprrypi::native_occurrence_active();
         wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
@@ -395,10 +399,11 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
 
         // Return transmit GPIO outputs to the same idle path used by every
         // terminal transmitter event.
-        deassert_transmit_gpio_outputs(
+        const bool cleaned = deassert_transmit_gpio_outputs(
             &config,
             runtime_should_hold_selector_gpios_initialized(config),
             "transmission skip");
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Skipped, cleaned);
 
         if (!msg.empty())
             llog.logS(to_log_level(level), msg, ".");
@@ -878,14 +883,7 @@ bool wspr_loop()
 #endif
 
     // Set transmission event callbacks
-    transmitter_set_callbacks(
-        [](WsprTransmissionCallbackEvent event,
-           WsprTransmitLogLevel level,
-           const std::string &msg,
-           double value)
-        {
-            transmitter_cb(event, level, msg, value);
-        });
+    transmitter_set_callbacks(transmitter_cb);
 
     llog.logS(INFO, "WSPR loop running.");
     set_startup_diagnostic_deferral(false);

@@ -2,9 +2,11 @@
 
 ## Status and authority
 
-Planning only. No endpoint, account, service, configuration, application behavior, or shared protocol is implemented by this document. This plan covers the remaining WsprryPi supply-side work for TODO item 9 and [issue #477](https://github.com/WsprryPi/WsprryPi/issues/477). The [Wsprry-History implementation plan](https://github.com/WsprryPi/Wsprry-History/blob/main/docs/development/transmission-history-grafana-plan.md) remains authority for collection, analytical storage, dashboards, and advisory analysis. Implementation requires separate authorization; saving or approving this plan does not operate hardware or install services.
+This plan covers the remaining WsprryPi supply-side work for TODO item 9 and [issue #477](https://github.com/WsprryPi/WsprryPi/issues/477). The [Wsprry History implementation plan](https://github.com/WsprryPi/Wsprry-History/blob/main/docs/development/transmission-history-grafana-plan.md) remains authority for collection, analytical storage, dashboards, and advisory analysis. Authorize each implementation slice separately.
 
 Inspected planning baseline: WsprryPi `devel` at `6e0a2174b4cd377fd386311f89cb1c4517506c6a`; local WsprryPico source revision `8dfb4c6e804a67f04255e1dbce31b826df8184c0` is an inventory reference, not an integration-qualified candidate. Reinspect both repositories, working trees, instructions, and the intended paired refs before implementation. Record the History plan revision used by the implementation; do not silently follow changed requirements.
+
+The [producer engineering guide](history-observation/README.md) records native capture, the volatile store, and the dedicated Linux observation socket with its opt-in startup flag. Each Pi supplies executions it owns locally. The [validation manifest](history-observation/validation.md) records the integrated software results, and the [Wsprry History consumer handoff](history-observation/consumer-handoff.md) defines the collection boundary. Pico completion coverage remains a separate TODO #9 slice.
 
 ## Outcome and boundaries
 
@@ -13,7 +15,7 @@ An explicitly provisioned local History reader can discover a closed observation
 | Ownership | Work in this plan |
 | --- | --- |
 | WsprryPi | Dedicated producer endpoint, observer authorization, approved runtime evidence capture, bounded volatile retention, source schema and fixtures, lifecycle integration, opt-in producer provisioning, tests, and engineering documentation |
-| Wsprry-History | Journal reader/helper, helper-to-forwarder socket, spool and persistent checkpoints, journal allowlists and parsing, source reconciliation, credentials and outbound HTTPS, central ingestion, database, dashboards, deployment, and its operator documentation |
+| Wsprry History | Journal reader/helper, helper-to-forwarder socket, spool and persistent checkpoints, journal allowlists and parsing, source reconciliation, credentials and outbound HTTPS, central ingestion, database, dashboards, deployment, and its operator documentation |
 | WsprryPico | Existing observations only; inventory actual available identity, terminal evidence, and bindings. No new firmware capability or carrier access is assumed |
 
 The first implementation targets a filesystem Unix-domain endpoint on Linux stations. macOS and Windows controller behavior remains supported and unchanged; the optional Linux observation facility is unavailable there, with no TCP, named-pipe, root, or broader-role fallback. Supporting History collection on additional operating systems requires separate scope. Native Pi executors are covered; managed Pi/Pico observations are exportable only where existing production owners already provide authoritative identity and execution-bound evidence. Do not advertise a device as supported merely because it appears in the Fleet selector.
