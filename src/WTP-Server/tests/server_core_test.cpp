@@ -1,9 +1,7 @@
 #include "wtp_server/inhibited_rf_engine.hpp"
 #include "wtp_server/job_service.hpp"
-#include "wtp_server/sha256.hpp"
 
 #include <cstdint>
-#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -27,13 +25,6 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-Request request(const char* op, RequestBody body, char id) {
-    const std::string payload(1, id);
-    const auto digest = sha256(std::span<const std::uint8_t>(
-        reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size()));
-    return {"WTP/1", std::string(32, '1'), std::string(32, id),
-            "local-network", op, digest, std::move(body)};
-}
 } // namespace
 
 int main() {
@@ -42,15 +33,9 @@ int main() {
     InhibitedRfEngine engine;
     JobService service(clock, engine, ids);
     require(!service.status().output_active, "startup must inhibit output");
-    require(service.handle(request("CLAIM", ClaimBody{std::string(32, '2'), 10'000}, 'a'))
-                .error == ErrorCode::HelloRequired,
-            "CLAIM before HELLO must fail");
-    require(service.handle(request("HELLO", HelloBody{{"WTP/1"}}, 'b')).ok,
-            "HELLO must succeed");
-    const auto claim = request("CLAIM", ClaimBody{std::string(32, '2'), 10'000}, 'c');
-    require(service.handle(claim).ok, "CLAIM must succeed");
-    require(service.handle(claim).ok, "identical CLAIM replay must succeed");
-    require(service.status().owner_id.has_value(), "claim must establish ownership");
+    service.poll();
     require(service.local_abort().ok, "local safety abort must succeed");
-    require(!service.status().output_active, "local abort must leave output inactive");
+    require(service.local_abort().ok, "repeated local abort must remain safe");
+    require(!service.status().output_active && !service.status().owner_id.has_value(),
+            "local abort must leave inactive and unowned output");
 }

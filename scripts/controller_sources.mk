@@ -171,7 +171,6 @@ CONTROLLER_CPP_SOURCES := \
     wtp_integration/management_identity.cpp \
     wtp_integration/management_resolver.cpp \
     wtp_integration/network_http.cpp \
-    wtp_integration/output_lease.cpp \
     wtp_integration/pi_configuration_recovery.cpp \
     wtp_integration/pi_managed_records.cpp \
     wtp_integration/pi_managed_startup.cpp \

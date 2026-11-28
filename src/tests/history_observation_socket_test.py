@@ -281,10 +281,23 @@ class TestSocket(unittest.TestCase):
         self.accounts(groups=self.groups.replace("reader,observer", "reader,wsprry-history-forwarder,observer"))
         with self.server("principal_conflict"):
             pass
+        journal_group = "systemd-journal:x:999:wsprry-history-reader"
+        self.accounts(groups=self.groups + journal_group + ",wsprry-history-forwarder\n")
+        with self.server("principal_conflict"):
+            pass
+        self.accounts(
+            passwd=self.passwd.replace(f":{FORWARDER}:{FORWARDER}:", f":{FORWARDER}:999:"),
+            groups=self.groups + journal_group + "\n",
+        )
+        with self.server("principal_conflict"):
+            pass
+        self.accounts(groups=self.groups + journal_group + "\n")
+        with self.server():
+            self.assertEqual(self.exchange(request("describe"))["kind"], "descriptor")
         self.accounts()
         with self.server("unsafe_path", mask=0o022):
             pass
-        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.endpoint.exists())
 
 if __name__ == "__main__":
     argument = sys.argv.pop(1) if len(sys.argv) > 1 else None

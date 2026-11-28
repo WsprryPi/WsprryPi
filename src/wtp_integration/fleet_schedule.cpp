@@ -3,7 +3,6 @@
 #include "WSPR-Transmitter/src/execution_plan_compiler.hpp"
 #include "WSPR-Transmitter/src/wspr_reference_adapter.hpp"
 #include <cmath>
-#include <limits>
 #include <set>
 #include <stdexcept>
 namespace wsprrypi {
@@ -95,16 +94,5 @@ void validate_wtp_fleet_schedule(const nlohmann::json& schedule) {
             schedule.at("period_seconds").get<std::uint64_t>() * second)
         throw std::runtime_error("Finite job must fit inside its repeat period and 512 events");
 }
-std::uint64_t wtp_fleet_next_slot(const nlohmann::json& schedule,
-    std::uint64_t earliest_ns, std::uint64_t last_start_ns) {
-    const auto period = integer(schedule, "period_seconds", 60, 86400) * second;
-    auto phase = integer(schedule, "phase_seconds", 0, period / second - 1) * second;
-    if (schedule.at("mode") == "wspr") phase += second;
-    const auto max = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-    if (last_start_ns >= max || earliest_ns > max - period) throw std::runtime_error("Fleet UTC overflow");
-    const auto earliest = std::max(earliest_ns, last_start_ns + 1);
-    const auto next = earliest <= phase ? phase : ((earliest - phase + period - 1) / period) * period + phase;
-    if (next > max) throw std::runtime_error("Fleet UTC overflow");
-    return next;
-}
+
 }

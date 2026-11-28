@@ -9,12 +9,12 @@
 #include <string>
 
 namespace wsprrypi {
-enum class PicoCdcRole : unsigned { Console = 0, Wtp = 2, Management = 4, Logging = 6 };
+enum class PicoCdcRole : unsigned { Console = 0, Reserved = 2, Management = 4, Logging = 6 };
 struct PicoCdcSelection {
   std::string path, usb_serial;
   std::uint16_t vendor_id{},
       product_id{}; // Explicit; cafe:4012 is development identity only.
-  PicoCdcRole role{PicoCdcRole::Wtp};
+  PicoCdcRole role{PicoCdcRole::Management};
 };
 struct CdcIdentity {
   std::string path, interface_path, usb_serial;
@@ -64,15 +64,10 @@ PicoCdcSelection paired_linux_cdc(const PicoCdcSelection &, PicoCdcRole,
     const std::filesystem::path &sysfs_root = "/sys",
     const std::filesystem::path &dev_root = "/dev");
 
-// Management profiles may select interface 4 directly. Existing explicit
-// interface-2 locators resolve only their own physical parent's management role.
+// An interface-2 locator can identify its physical USB parent. Only the
+// dedicated management interface can carry management requests.
 // No protocol probing, Console fallback, or tty-number inference is permitted.
 PicoCdcSelection management_linux_cdc(const PicoCdcSelection &,
-    const std::filesystem::path &sysfs_root = "/sys",
-    const std::filesystem::path &dev_root = "/dev");
-// Transitional execution lookup while WTP remains supported. A profile found
-// through management still selects only its exact physical parent's WTP role.
-PicoCdcSelection wtp_linux_cdc(const PicoCdcSelection &,
     const std::filesystem::path &sysfs_root = "/sys",
     const std::filesystem::path &dev_root = "/dev");
 PicoCdcSelection logging_linux_cdc(const PicoCdcSelection &,

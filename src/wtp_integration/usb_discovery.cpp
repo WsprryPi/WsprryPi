@@ -36,8 +36,8 @@ std::string usb_id(const CdcIdentity &identity) {
 } // namespace
 namespace {
 nlohmann::json discover_usb(const std::filesystem::path &root,
-                           const std::filesystem::path &dev, PicoCdcRole role) {
-  auto result = nlohmann::json{{"scope", role==PicoCdcRole::Management?"pico-management-usb/1":"wtp-usb/1"}, {"available", false},
+                           const std::filesystem::path &dev) {
+  auto result = nlohmann::json{{"scope", "pico-management-usb/1"}, {"available", false},
       {"reason", "USB discovery is unavailable on this host."},
       {"candidates", nlohmann::json::array()}};
   if (hardware_access_disabled()) {
@@ -58,9 +58,8 @@ nlohmann::json discover_usb(const std::filesystem::path &root,
       try {
         const auto identity = inspect_linux_cdc((dev / entry.path().filename()).string(), root);
         const auto interface = std::filesystem::path(identity.interface_path);
-        if (identity.control_interface != static_cast<unsigned>(role) ||
-            text(interface / "interface") != (role == PicoCdcRole::Management
-                ? "WsprryPico Management" : "WsprryPico WTP") ||
+        if (identity.control_interface != static_cast<unsigned>(PicoCdcRole::Management) ||
+            text(interface / "interface") != "WsprryPico Management" ||
             text(interface.parent_path() / "product") != "WsprryPico" ||
             identity.usb_serial.size() > 128 || !identity.vendor_id || !identity.product_id)
           continue;
@@ -104,8 +103,8 @@ nlohmann::json discover_usb(const std::filesystem::path &root,
 } // namespace
 #ifndef __linux__
 namespace {
-nlohmann::json discover_native_usb(PicoCdcRole role) {
-  auto result=nlohmann::json{{"scope",role==PicoCdcRole::Management?"pico-management-usb/1":"wtp-usb/1"},
+nlohmann::json discover_native_usb() {
+  auto result=nlohmann::json{{"scope","pico-management-usb/1"},
       {"available",false},{"reason","USB discovery is unavailable on this host."},{"candidates",nlohmann::json::array()}};
   if(hardware_access_disabled()) {
     result["reason"]="USB discovery is disabled for hardware-free validation";return result;
@@ -116,8 +115,7 @@ nlohmann::json discover_native_usb(PicoCdcRole role) {
     std::map<std::string,unsigned> counts;
     for(const auto &endpoint:native_cdc_inventory()) {
       const auto &identity=endpoint.identity;
-      if(identity.control_interface!=static_cast<unsigned>(role)||endpoint.interface_name!=(role==PicoCdcRole::Management?
-          "WsprryPico Management":"WsprryPico WTP"))continue;
+      if(identity.control_interface!=static_cast<unsigned>(PicoCdcRole::Management)||endpoint.interface_name!="WsprryPico Management")continue;
       WtpSettings settings;settings.path=identity.path;settings.usb_serial=identity.usb_serial;
       settings.vendor_id=identity.vendor_id;settings.product_id=identity.product_id;
       const auto id=usb_id(identity);++counts[id];
@@ -135,19 +133,12 @@ nlohmann::json discover_native_usb(PicoCdcRole role) {
 }
 }
 #endif
-nlohmann::json wtp_usb_discovery(const std::filesystem::path &root,
-                                const std::filesystem::path &dev) {
-#ifndef __linux__
-  if(root=="/sys"&&dev=="/dev")return discover_native_usb(PicoCdcRole::Wtp);
-#endif
-  return discover_usb(root, dev, PicoCdcRole::Wtp);
-}
 nlohmann::json pico_management_usb_discovery(const std::filesystem::path &root,
                                             const std::filesystem::path &dev) {
 #ifndef __linux__
-  if(root=="/sys"&&dev=="/dev")return discover_native_usb(PicoCdcRole::Management);
+  if(root=="/sys"&&dev=="/dev")return discover_native_usb();
 #endif
-  return discover_usb(root, dev, PicoCdcRole::Management);
+  return discover_usb(root, dev);
 }
 void validate_discovered_usb(const nlohmann::json &snapshot,
                              const std::string &id, const WtpSettings &settings) {

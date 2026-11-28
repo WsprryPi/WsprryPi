@@ -157,5 +157,5 @@ with contextlib.closing(Server(large=True)) as server:
     probe(server, True)
 with contextlib.closing(Server(backpressure=True)) as server:
     probe(server, True, mode='backpressure')
-subprocess.run([str(build / 'wtp_tls_contract_test'), str(credentials)], check=True, timeout=15)
+subprocess.run([str(build / 'pico_management_tls_contract_test'), str(credentials)], check=True, timeout=15)
 print(f'{count} actual TLS identity/certificate/version/ALPN/partial-I/O/failure cases passed')

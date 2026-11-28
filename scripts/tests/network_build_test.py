@@ -87,8 +87,8 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
 ''')
         parent = (ROOT / 'src/Makefile').read_text()
         owners = []
-        for target in ('wtp-api-cpp-test', 'wtp-config-cpp-test', 'wtp-plain-tcp-test',
-                       'pico-usb-management-contract-test', 'wtp-tls-probe-build', 'wtp-tls-build', 'wtp-tls-test'):
+        for target in ('pico-management-http-test', 'pico-management-config-test', 'pico-consumer-tcp-test',
+                       'pico-usb-management-contract-test', 'wtp-tls-probe-build', 'wtp-tls-build', 'pico-management-tls-test'):
             start = parent.index('\n'+target+':')+1
             owners.append(parent[start:parent.index('\n\n', start)])
         (self.src / 'Makefile').write_text('Q := @\nWTP_NETWORK_BUILD_DIR := build/network\n'
@@ -97,8 +97,8 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
             'WTP_NETWORK_FLAGS := -std=c++20 -I. $(EXTRA_FLAGS)\n'
             'OPENSSL_LIBS := $(shell pkg-config --libs openssl 2>/dev/null)\n'
             'include ../scripts/network_build_rules.mk\n'
-            '.PHONY: wtp-api-cpp-test wtp-config-cpp-test wtp-plain-tcp-test pico-usb-management-contract-test help clean\n'
-            '.PHONY: wtp-tls-probe-build wtp-tls-build wtp-tls-test wtp-network-client-build\n'
+            '.PHONY: pico-management-http-test pico-management-config-test pico-consumer-tcp-test pico-usb-management-contract-test help clean\n'
+            '.PHONY: wtp-tls-probe-build wtp-tls-build pico-management-tls-test wtp-network-client-build\n'
             'wtp-network-client-build:\n\t@printf "%s\\n" interop-build >> interop-calls\n'
             'help:\n\t@true\nclean:\n\t@rm -rf build\n'+ '\n\n'.join(owners)+'\n')
         self.env = os.environ.copy()
@@ -106,9 +106,9 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
             self.env.pop(key, None)
         self.env.update(COMPILE_LOG=str(self.root/'commands'), RUN_LOG=str(self.root/'runs'),
             PREPROCESS_LOG=str(self.root/'preprocessing'))
-        (self.src/'tests/wtp_tls_test.py').write_text('import os, pathlib, subprocess, sys\n'
+        (self.src/'tests/pico_management_tls_test.py').write_text('import os, pathlib, subprocess, sys\n'
             'root=pathlib.Path(sys.argv[1])\n'
-            'for name in ("wtp_tls_probe","wtp_tls_contract_test"):\n'
+            'for name in ("wtp_tls_probe","pico_management_tls_contract_test"):\n'
             ' subprocess.run([str(root.resolve()/name)],check=True,timeout=5)\n')
 
     def make(self, *goals, **env):
@@ -121,9 +121,9 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         return result
 
     def changed_api(self, *flags):
-        result = self.make('wtp-api-cpp-test',*flags)
+        result = self.make('pico-management-http-test',*flags)
         self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertEqual(subprocess.run([str(self.src/'build/network/wtp_browser_api_test')],
+        self.assertEqual(subprocess.run([str(self.src/'build/network/pico_management_http_test')],
             env=self.env,timeout=5).returncode,1)
 
     def commands(self):
@@ -197,20 +197,20 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         self.passed('-j2', 'wtp-network-tools-build')
         self.assertEqual(self.commands(), [])
         self.assertTrue((self.root/'preprocessing').read_text().splitlines())
-        qualified = next((self.src/'build').rglob('bin/wtp_browser_api_test'))
+        qualified = next((self.src/'build').rglob('bin/pico_management_http_test'))
         qualified.write_bytes(b'corrupt executable')
-        self.passed('wtp-api-cpp-test')
+        self.passed('pico-management-http-test')
         self.assertEqual(sum('-c' in c for c in self.commands()),0)
         self.assertEqual(sum('-c' not in c for c in self.commands()),1)
         self.reset_log()
         (self.root/'runs').unlink()
-        goals = ('wtp-api-cpp-test', 'wtp-config-cpp-test', 'wtp-plain-tcp-test', 'pico-usb-management-contract-test')
+        goals = ('pico-management-http-test', 'pico-management-config-test', 'pico-consumer-tcp-test', 'pico-usb-management-contract-test')
         for _ in range(2): self.passed(*goals)
         self.assertEqual(self.commands(), [])
         self.assertEqual(len((self.root/'runs').read_text().splitlines()), 8)
 
     def test_tls_runs_without_unused_interop_build_but_public_aggregate_keeps_it(self):
-        for _ in range(2): self.passed('wtp-tls-test')
+        for _ in range(2): self.passed('pico-management-tls-test')
         self.assertFalse((self.src/'interop-calls').exists())
         self.assertEqual(len((self.root/'runs').read_text().splitlines()), 4)
         self.reset_log()
@@ -241,21 +241,21 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         self.assertNotEqual(self.make('wtp-network-unit-build').returncode, 0)
 
     def test_flags_compiler_and_switch_back_select_correct_artifact(self):
-        self.passed('wtp-api-cpp-test')
-        self.assertNotEqual(self.make('wtp-api-cpp-test', 'EXTRA_FLAGS=-DPROFILE=1').returncode, 0)
+        self.passed('pico-management-http-test')
+        self.assertNotEqual(self.make('pico-management-http-test', 'EXTRA_FLAGS=-DPROFILE=1').returncode, 0)
         self.reset_log()
-        self.passed('wtp-api-cpp-test')
+        self.passed('pico-management-http-test')
         self.assertEqual(self.commands(), [])
         self.compiler.write_text(self.compiler.read_text()+'\n# changed compiler adapter\n')
-        self.passed('wtp-api-cpp-test')
+        self.passed('pico-management-http-test')
         self.assertEqual(sum('-c' in c for c in self.commands()), 4)
 
     def test_corrupted_dependency_or_object_state_cannot_admit_stale_code(self):
         for damage in ('empty','missing-header','malformed','missing-state','object'):
             with self.subTest(damage=damage):
                 self.passed('clean')
-                self.passed('wtp-api-cpp-test')
-                dep = next((self.src/'build').rglob('wtp_browser_api_test.d'))
+                self.passed('pico-management-http-test')
+                dep = next((self.src/'build').rglob('pico_management_http_test.d'))
                 if damage == 'empty': dep.write_text('')
                 elif damage == 'missing-header':
                     dep.write_text(dep.read_text().replace('transitive.hpp','shared.hpp'))
@@ -265,31 +265,31 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
                 (self.src/'transitive.hpp').write_text('#define LEVEL 1\n')
                 self.dirty('transitive.hpp')
                 self.reset_log()
-                result = self.make('wtp-api-cpp-test')
+                result = self.make('pico-management-http-test')
                 self.assertNotEqual(result.returncode, 0, 'changed header must reach executed main')
-                self.assertTrue(any('-c' in c and 'tests/wtp_browser_api_test.cpp' in c for c in self.commands()))
+                self.assertTrue(any('-c' in c and 'tests/pico_management_http_test.cpp' in c for c in self.commands()))
                 self.assertEqual(len((self.root/'runs').read_text().splitlines()), 2)
-                self.assertEqual(subprocess.run([str(self.src/'build/network/wtp_browser_api_test')],
+                self.assertEqual(subprocess.run([str(self.src/'build/network/pico_management_http_test')],
                     env=self.env,timeout=5).returncode, 1)
                 (self.root/'runs').unlink()
                 (self.src/'transitive.hpp').write_text('#define LEVEL 0\n')
 
     def test_invalid_object_relinks_even_when_compiler_timestamp_does_not_advance(self):
-        self.passed('wtp-api-cpp-test')
-        binary = next((self.src/'build').rglob('bin/wtp_browser_api_test'))
+        self.passed('pico-management-http-test')
+        binary = next((self.src/'build').rglob('bin/pico_management_http_test'))
         stamp = binary.stat().st_mtime_ns
-        obj = next((self.src/'build').rglob('wtp_browser_api_test.o'))
+        obj = next((self.src/'build').rglob('pico_management_http_test.o'))
         obj.write_bytes(b'invalid object publication')
         header = self.src/'transitive.hpp'
         header.write_text('#define LEVEL 1\n')
         os.utime(header,ns=(1_000_000_000,1_000_000_000))
         self.reset_log()
-        result = self.make('wtp-api-cpp-test',FIXED_OBJECT_TIME=str(stamp))
+        result = self.make('pico-management-http-test',FIXED_OBJECT_TIME=str(stamp))
         self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(obj.stat().st_mtime_ns,stamp)
         self.assertEqual(sum('-c' in c for c in self.commands()),4)
         self.assertEqual(sum('-c' not in c for c in self.commands()),1)
-        self.assertEqual(subprocess.run([str(self.src/'build/network/wtp_browser_api_test')],
+        self.assertEqual(subprocess.run([str(self.src/'build/network/pico_management_http_test')],
             env=self.env,timeout=5).returncode,1)
 
     def test_library_and_generated_header_changes_invalidate(self):
@@ -337,48 +337,48 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
 
     def test_custom_library_search_and_response_files_cannot_hide_changes(self):
         code, obj, library = (self.src/name for name in ('library.cpp','library.o','libfixture.a'))
-        main = self.src/'tests/wtp_browser_api_test.cpp'
+        main = self.src/'tests/pico_management_http_test.cpp'
         main.write_text('extern int fixture_value();\n'+main.read_text().replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+fixture_value();'))
         flags = 'WTP_NETWORK_LDFLAGS=-L'+str(self.src)+' -lfixture'
         for value in (0,1,0):
             code.write_text(f'int fixture_value() {{ return {value}; }}\n')
             subprocess.run([shutil.which('c++'),'-c',str(code),'-o',str(obj)],check=True,timeout=30)
             self.archive(library,obj)
-            result = self.make('wtp-api-cpp-test',flags)
+            result = self.make('pico-management-http-test',flags)
             self.assertEqual(result.returncode == 0, value == 0, result.stdout+result.stderr)
-            self.assertEqual(subprocess.run([str(self.src/'build/network/wtp_browser_api_test')],
+            self.assertEqual(subprocess.run([str(self.src/'build/network/pico_management_http_test')],
                 env=self.env,timeout=5).returncode, value)
 
         # An unchanged response-file pathname must not conceal changed definitions.
         response = self.src/'flags.rsp'
         for value in (0,1,0):
             response.write_text(f'-DPROFILE={value}\n')
-            result = self.make('wtp-api-cpp-test',flags,'EXTRA_FLAGS=@flags.rsp')
+            result = self.make('pico-management-http-test',flags,'EXTRA_FLAGS=@flags.rsp')
             self.assertEqual(result.returncode == 0, value == 0, result.stdout+result.stderr)
-            self.assertEqual(subprocess.run([str(self.src/'build/network/wtp_browser_api_test')],
+            self.assertEqual(subprocess.run([str(self.src/'build/network/pico_management_http_test')],
                 env=self.env,timeout=5).returncode, value)
 
     def test_new_header_in_earlier_include_directory_changes_executed_code(self):
         early, late = self.root/'early', self.root/'late'
         early.mkdir()
         late.mkdir()
-        main = self.src/'tests/wtp_browser_api_test.cpp'
+        main = self.src/'tests/pico_management_http_test.cpp'
         original = main.read_text()
         for header in ('choice.hpp','choice.ipp','choice.def','choice.custom'):
             (late/header).write_text('#define CHOICE 0\n')
             main.write_text('#include "'+header+'"\n'+original.replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+CHOICE;'))
-            self.dirty('tests/wtp_browser_api_test.cpp')
+            self.dirty('tests/pico_management_http_test.cpp')
             for option in ('-I','-idirafter'):
                 with self.subTest(option=option,header=header):
                     flags = f'EXTRA_FLAGS={option} {early} {option} {late}'
-                    self.passed('wtp-api-cpp-test',flags)
+                    self.passed('pico-management-http-test',flags)
                     (early/header).write_text('#define CHOICE 1\n')
-                    result = self.make('wtp-api-cpp-test',flags)
+                    result = self.make('pico-management-http-test',flags)
                     self.assertNotEqual(result.returncode, 0, 'new earlier header must invalidate selected main')
-                    self.assertEqual(subprocess.run([str(self.src/'build/network/wtp_browser_api_test')],
+                    self.assertEqual(subprocess.run([str(self.src/'build/network/pico_management_http_test')],
                         env=self.env,timeout=5).returncode, 1)
                     (early/header).unlink()
-                    self.passed('wtp-api-cpp-test',flags)
+                    self.passed('pico-management-http-test',flags)
 
     def test_symlink_namespaces_and_excluded_generated_headers_cannot_hide_changes(self):
         early, late, external = (self.root/name for name in ('early','late','external'))
@@ -386,15 +386,15 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         (early/'sub').symlink_to(external, target_is_directory=True)
         (late/'sub').mkdir()
         (late/'sub/choice.hpp').write_text('#define CHOICE 0\n')
-        main = self.src/'tests/wtp_browser_api_test.cpp'
+        main = self.src/'tests/pico_management_http_test.cpp'
         original = main.read_text()
         main.write_text('#include "sub/choice.hpp"\n'+original.replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+CHOICE;'))
         flags = f'EXTRA_FLAGS=-I {early} -I {late}'
-        self.passed('wtp-api-cpp-test',flags)
+        self.passed('pico-management-http-test',flags)
         (external/'choice.hpp').write_text('#define CHOICE 1\n')
         self.changed_api(flags)
         (external/'choice.hpp').unlink()
-        self.passed('wtp-api-cpp-test',flags)
+        self.passed('pico-management-http-test',flags)
         (early/'sub').unlink()
         old, changed = self.root/'old.hpp', self.root/'changed.hpp'
         old.write_text('#define CHOICE 0\n')
@@ -402,8 +402,8 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         os.utime(changed,ns=(1_000_000_000,1_000_000_000))
         (early/'choice.hpp').symlink_to(old)
         main.write_text('#include "choice.hpp"\n'+original.replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+CHOICE;'))
-        self.dirty('tests/wtp_browser_api_test.cpp')
-        self.passed('wtp-api-cpp-test',flags)
+        self.dirty('tests/pico_management_http_test.cpp')
+        self.passed('pico-management-http-test',flags)
         (early/'choice.hpp').unlink()
         (early/'choice.hpp').symlink_to(changed)
         self.changed_api(flags)
@@ -411,42 +411,42 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
             alias = external/name
             alias.symlink_to(old)
             main.write_text('#include "'+str(alias)+'"\n'+original.replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+CHOICE;'))
-            self.dirty('tests/wtp_browser_api_test.cpp')
-            self.passed('wtp-api-cpp-test')
+            self.dirty('tests/pico_management_http_test.cpp')
+            self.passed('pico-management-http-test')
             alias.unlink()
             alias.symlink_to(changed)
             self.changed_api()
         generated = self.src/'build/network/generated.custom'
         generated.write_text('#define CHOICE 0\n')
         main.write_text('#include "build/network/generated.custom"\n'+original.replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+CHOICE;'))
-        self.dirty('tests/wtp_browser_api_test.cpp')
-        self.passed('wtp-api-cpp-test')
+        self.dirty('tests/pico_management_http_test.cpp')
+        self.passed('pico-management-http-test')
         generated.write_text('#define CHOICE 1\n')
         os.utime(generated,ns=(1_000_000_000,1_000_000_000))
         self.changed_api()
         generated.unlink()
-        result = self.make('wtp-api-cpp-test')
+        result = self.make('pico-management-http-test')
         self.assertNotEqual(result.returncode,0)
         self.assertIn('generated.custom',result.stderr)
 
     def test_optional_external_quoted_headers_and_alias_swaps_change_executed_code(self):
-        main = self.src/'tests/wtp_browser_api_test.cpp'
+        main = self.src/'tests/pico_management_http_test.cpp'
         body = main.read_text().replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+CHOICE;')
         optional = self.src/'build/network/optional.custom'
         main.write_text('#if __has_include("build/network/optional.custom")\n'
             '#include "build/network/optional.custom"\n#else\n#define CHOICE 0\n#endif\n'+body)
-        self.passed('wtp-api-cpp-test')
+        self.passed('pico-management-http-test')
         optional.write_text('#define CHOICE 1\n')
         self.changed_api()
         optional.unlink()
-        self.passed('wtp-api-cpp-test')
+        self.passed('pico-management-http-test')
         external = self.root/'external'
         external.mkdir()
         first = external/'first.hpp'
         first.write_text('#include "choice.custom"\n')
         (self.src/'choice.custom').write_text('#define CHOICE 0\n')
         main.write_text('#include "'+str(first)+'"\n'+body)
-        self.passed('wtp-api-cpp-test')
+        self.passed('pico-management-http-test')
         (external/'choice.custom').write_text('#define CHOICE 1\n')
         self.changed_api()
         a,b,x,y = (external/name for name in ('a.hpp','b.hpp','x.hpp','y.hpp'))
@@ -455,59 +455,59 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
             os.utime(path,ns=(1_000_000_000,1_000_000_000))
         x.symlink_to(b);y.symlink_to(a)
         main.write_text('#include "'+str(x)+'"\n#include "'+str(y)+'"\n'+body)
-        self.passed('wtp-api-cpp-test')
+        self.passed('pico-management-http-test')
         x.unlink();y.unlink();x.symlink_to(a);y.symlink_to(b)
         self.changed_api()
 
     def test_unknown_compiler_option_retains_conservative_compilation(self):
         for option in ('-fno-inline','-I=unselected-sysroot-path','-g3'):
             with self.subTest(option=option):
-                self.passed('wtp-api-cpp-test','EXTRA_FLAGS='+option)
+                self.passed('pico-management-http-test','EXTRA_FLAGS='+option)
                 self.reset_log()
-                self.passed('wtp-api-cpp-test','EXTRA_FLAGS='+option)
+                self.passed('pico-management-http-test','EXTRA_FLAGS='+option)
                 self.assertEqual(sum('-c' in c for c in self.commands()),4)
                 self.assertEqual(sum('-c' not in c for c in self.commands()),1)
 
     def test_selected_header_bytes_and_opaque_pch_preserve_debug_inputs(self):
         header = self.src/'transitive.hpp'
         header.write_text(header.read_text()+'#define UNUSED_HEADER_VALUE 0\ninline int debug_header_value() { return 0; }\n')
-        main = self.src/'tests/wtp_browser_api_test.cpp'
+        main = self.src/'tests/pico_management_http_test.cpp'
         main.write_text(main.read_text().replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+debug_header_value();'))
-        self.passed('wtp-api-cpp-test','EXTRA_FLAGS=-g')
+        self.passed('pico-management-http-test','EXTRA_FLAGS=-g')
         self.reset_log()
         header.write_text(header.read_text().replace('UNUSED_HEADER_VALUE 0','UNUSED_HEADER_VALUE 1'))
         os.utime(header,ns=(1_000_000_000,1_000_000_000))
-        self.passed('wtp-api-cpp-test','EXTRA_FLAGS=-g')
+        self.passed('pico-management-http-test','EXTRA_FLAGS=-g')
         self.assertEqual(sum('-c' in c for c in self.commands()),4)
         self.reset_log()
-        self.passed('wtp-api-cpp-test','EXTRA_FLAGS=-g')
+        self.passed('pico-management-http-test','EXTRA_FLAGS=-g')
         self.assertEqual(self.commands(),[])
         (self.src/'shared.hpp.gch').mkdir()
-        self.passed('wtp-api-cpp-test','EXTRA_FLAGS=-g')
+        self.passed('pico-management-http-test','EXTRA_FLAGS=-g')
         self.reset_log()
-        self.passed('wtp-api-cpp-test','EXTRA_FLAGS=-g')
+        self.passed('pico-management-http-test','EXTRA_FLAGS=-g')
         self.assertEqual(sum('-c' in c for c in self.commands()),4)
 
     def test_compiler_and_linker_failure_never_publish_partial_artifacts(self):
         for phase in ('preprocessing','compile','link'):
             with self.subTest(phase=phase):
                 self.passed('clean')
-                result = self.make('wtp-api-cpp-test', FAIL_PHASE=phase)
+                result = self.make('pico-management-http-test', FAIL_PHASE=phase)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('stage='+phase+'; deliberate failure', result.stderr)
-                self.assertFalse((self.src/'build/network/wtp_browser_api_test').exists())
+                self.assertFalse((self.src/'build/network/pico_management_http_test').exists())
                 self.assertEqual(list((self.src/'build').rglob('*.tmp')), [])
-                self.passed('wtp-api-cpp-test')
+                self.passed('pico-management-http-test')
 
     def test_compiler_and_cleanup_failures_both_remain_visible(self):
         if os.geteuid()==0: self.skipTest('permission refusal requires an unprivileged process')
         try:
-            result = self.make('wtp-api-cpp-test',FAIL_PHASE='compile',DENY_CLEANUP='1')
+            result = self.make('pico-management-http-test',FAIL_PHASE='compile',DENY_CLEANUP='1')
             self.assertNotEqual(result.returncode,0)
             self.assertIn('stage=compile; deliberate failure',result.stderr)
             self.assertIn('build operation and cleanup failed',result.stderr)
             self.assertIn('PermissionError',result.stderr)
-            self.assertFalse((self.src/'build/network/wtp_browser_api_test').exists())
+            self.assertFalse((self.src/'build/network/pico_management_http_test').exists())
         finally:
             for directory in (self.src/'build').rglob('*'):
                 if directory.is_dir(): directory.chmod(0o755)
@@ -536,10 +536,10 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
             'BUILD_METADATA_HEADER='+str(self.root/'admission-generated/build_metadata.hpp')]),
             cwd=ROOT/'src',env=self.env,stage='noncompiler-admission',watchdog=30)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        result = self.make('wtp-api-cpp-test','CXX=true','CXX_VERSION_LINE=')
+        result = self.make('pico-management-http-test','CXX=true','CXX_VERSION_LINE=')
         self.assertNotEqual(result.returncode,0)
         self.assertIn('stage=dependency-publication',result.stderr)
-        self.assertFalse((self.src/'build/network/wtp_browser_api_test').exists())
+        self.assertFalse((self.src/'build/network/pico_management_http_test').exists())
         self.assertEqual(list((self.src/'build').rglob('*.tmp')),[])
 
     def test_actual_ci_job_budget_and_low_memory_limits(self):

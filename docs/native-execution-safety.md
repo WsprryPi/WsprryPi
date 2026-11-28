@@ -34,4 +34,4 @@ A lost response is unknown. Preserve drafts and use explicit stop-status readbac
 
 ## Authority and migration
 
-Retain protected management/retirement channels, credentials, durable receipts, and recovery journals. Stored active WTP backend selection, enabled inbound listener, or unresolved legacy recurrence/cleanup duties refuse affected execution. Inactive dormant WTP connection values remain private storage data and must not be erased by ordinary autosave. Complete retirement with WTP-capable software before replacing it; see [migration and recovery](wtp-status-recovery.md).
+Retain protected management and controller-retirement channels, credentials, durable receipts, and recovery journals. Configuration validation rejects unsupported backends and obsolete configuration sections, including inactive values. Resolve unresolved recurrence through the management owner before enabling local execution. Local output reconciliation requires confirmed inactivity from the native transmitter and fences work, configuration, and Stop reservations. See [configuration and output recovery](wtp-status-recovery.md).

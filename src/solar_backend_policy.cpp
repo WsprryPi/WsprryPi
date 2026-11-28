@@ -25,32 +25,18 @@ bool solar_backend_frequencies(const ArgParserConfig &cfg,ModeType mode,std::spa
         if((mode!=ModeType::WSPR&&mode!=ModeType::QRSS&&mode!=ModeType::FSKCW&&mode!=ModeType::DFCW)||tones.empty()||!transmit_backend_is_compiled(cfg.transmit_backend))return false;
         const auto expected=mode==ModeType::WSPR?4U:mode==ModeType::QRSS?1U:2U;
         if(tones.size()!=expected)return false;
-        const auto wiremode=mode==ModeType::WSPR?"wspr":mode==ModeType::QRSS?"qrss":mode==ModeType::FSKCW?"fskcw":"dfcw";
         const auto native=mode==ModeType::WSPR?TransmissionMode::WSPR:mode==ModeType::QRSS?TransmissionMode::QRSS:mode==ModeType::FSKCW?TransmissionMode::FSKCW:TransmissionMode::DFCW;
-        const auto backend=cfg.transmit_backend==TransmitBackendKind::SIMULATED?BackendKind::SIMULATED:cfg.transmit_backend==TransmitBackendKind::SI5351?BackendKind::SI5351:cfg.transmit_backend==TransmitBackendKind::WTP?BackendKind::WTP:cfg.transmit_backend==TransmitBackendKind::RP1_GPCLK?BackendKind::RP1_GPCLK:BackendKind::RPI_CLOCK_GPIO;
+        const auto backend=cfg.transmit_backend==TransmitBackendKind::SIMULATED?BackendKind::SIMULATED:cfg.transmit_backend==TransmitBackendKind::SI5351?BackendKind::SI5351:cfg.transmit_backend==TransmitBackendKind::RP1_GPCLK?BackendKind::RP1_GPCLK:BackendKind::RPI_CLOCK_GPIO;
         HardwareProfile profile=HardwareProfile::UNSPECIFIED;std::optional<LegacyGpioProcessorProfile> processor;
         if(backend==BackendKind::RPI_CLOCK_GPIO){const auto generation=get_raspberry_pi_generation();if(generation==1)processor=LegacyGpioProcessorProfile::Bcm2835;else if(generation==2||generation==3)processor=LegacyGpioProcessorProfile::Bcm2836Bcm2837;else if(generation==4)processor=LegacyGpioProcessorProfile::Bcm2711;else return false;profile=legacyHardwareProfile(*processor);}
         if(backend==BackendKind::RP1_GPCLK)profile=HardwareProfile::RP1_GPCLK;
         if(backend==BackendKind::SI5351)profile=HardwareProfile::SI5351;
-        nlohmann::json remote;
-        // Called by the configuration owner under config_update_mutex. A new
-        // endpoint cannot borrow the old endpoint's cached capabilities.
-        if(backend==BackendKind::WTP){
-            if(cfg.wtp!=config.wtp)return false;
-            remote=nlohmann::json::parse(wtp_runtime_json());
-            if(!remote.value("ready",false)||!remote.contains("identity")||remote["identity"].is_null()||
-               (!cfg.wtp.device_id.empty()&&remote["identity"].at("device_id")!=cfg.wtp.device_id)||
-               !remote.contains("capabilities")||remote["capabilities"].is_null())return false;
-            const auto &modes=remote["capabilities"]["modes"];
-            if(std::find(modes.begin(),modes.end(),wiremode)==modes.end())return false;
-        }
         std::vector<Si5351Planner::ToneEntry> synth;double low=INFINITY,high=0;
         for(const auto ticks:tones){
             const double hz=static_cast<double>(static_cast<long double>(ticks)/1e9L);if(!ticks||!std::isfinite(hz))return false;
             if(!evaluate_frequency_policy(backend,native,hz,cfg.allow_unqualified_frequency,cfg.allow_non_amateur_frequency,profile).allowed)return false;
             if(backend==BackendKind::SI5351&&(hz<Si5351Planner::minimum_output_hz||hz>Si5351Planner::maximum_output_hz))return false;
             if(backend==BackendKind::RP1_GPCLK&&(hz<kRp1GpclkNominalParentFrequencyHz/65535.99998474121||hz>kRp1GpclkMaximumDirectOutputHz))return false;
-            if(backend==BackendKind::WTP){bool found=false;for(const auto &range:remote["capabilities"]["frequency_ranges"]){const auto decimal=[](const nlohmann::json &v){const auto text=v.get<std::string>();std::uint64_t value{};const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value);if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||!value)throw std::invalid_argument("invalid_frequency_range");return value;};const auto minimum=decimal(range.at("minimum_nhz")),maximum=decimal(range.at("maximum_nhz"));if(minimum>maximum)return false;if(ticks>=minimum&&ticks<=maximum)found=true;}if(!found)return false;}
             low=std::min(low,hz);high=std::max(high,hz);synth.push_back({hz});
         }
         // The current Pi compatibility path constructs four numerical tones

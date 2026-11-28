@@ -66,24 +66,18 @@ public:
             assert(!response->has_header("Access-Control-Allow-Origin"));
         };
 
-        // Production Pico routes: reads are snapshots and unselected recovery cannot open USB.
+        // Host status stays read-only, and local output recovery requires browser intent.
         {
             httplib::Client client("127.0.0.1", port);
             httplib::Headers headers{{"Host", "wsprrypi"}};
-            auto observation = client.Get("/api/wtp", headers);
+            auto observation = client.Get("/api/control/v1/status", headers);
             assert(observation && observation->status == 200);
             const auto snapshot = nlohmann::json::parse(observation->body);
-            assert(snapshot.at("selected") == false);
-            assert(snapshot.at("firmware_maintenance") == false);
+            assert(snapshot.at("host").at("firmware_maintenance") == false);
             assert(observation->get_header_value("Cache-Control") == "no-store");
-            for (const auto &body : {"{}", "[]", "{\"operation\":\"resume\"}", "{\"operation\":\"reconcile\",\"operation\":\"reconcile\"}"}) {
-                auto response = client.Post("/api/wtp/recover", headers, body, "application/json");
-                assert(response && response->status == 400);
-            }
-            auto response = client.Post("/api/wtp/recover", headers, "{\"operation\":\"reconcile\"}", "application/json");
-            assert(response && response->status == 409);
-            response = client.Post("/api/wtp/recover", headers, "{\"operation\":\"reconcile\"}", "application/jsonx");
-            assert(response && response->status == 400);
+            auto response = client.Post("/api/control/v1/host/local-output/recover",
+                headers, R"({"confirmed":true})", "application/json");
+            assert(response && response->status == 403);
         }
 
         // The same listener remains live while current authorization changes.

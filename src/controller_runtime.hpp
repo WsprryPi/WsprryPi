@@ -11,7 +11,7 @@
 bool controller_only_requested(int argc, char *argv[]) noexcept;
 bool controller_only_mode() noexcept;
 bool controller_only_ready() noexcept;
-void configure_controller_only(int argc, char *argv[]);
+void configure_controller_only(int argc, char *argv[], bool *history_observation = nullptr);
 // Tests may supply an explicit identity without changing the production machine
 // identity provider. No CLI, environment, INI, or HTTP path exposes this seam.
 bool controller_only_loop(const std::string &fixture_identity = {});

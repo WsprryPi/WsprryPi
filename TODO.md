@@ -25,9 +25,18 @@ Remaining feature items:
 
 9. ⏳ Implement WsprryPi supply-side observations and Wsprry History collection for reception charts and confirmed-completion transmission history. Track [WsprryPi issue #477](https://github.com/WsprryPi/WsprryPi/issues/477). Each implementation slice requires its own authorization.
 
-   - ⏳ Implement and validate the WsprryPi observation producer in software. Each Pi supplies observations for executions it owns locally through the opt-in Linux socket and volatile replay. The [validation manifest](docs/development/history-observation/validation.md) records both production carrier suites, resource measurements, the rendered operator documentation review, and separate physical qualification. The [Wsprry History handoff](docs/development/history-observation/consumer-handoff.md) defines the consumer boundary.
-   - ▧ Add confirmed Pico completion coverage in a later authorized slice. Join device-owned terminal results to accepted job/frame evidence under the existing management and USB logging owners.
-   - ▧ Implement Wsprry History collection and analysis in the [Wsprry History repository](https://github.com/WsprryPi/Wsprry-History). Follow its [implementation plan](https://github.com/WsprryPi/Wsprry-History/blob/main/docs/development/transmission-history-grafana-plan.md). Keep collection health and advisory calibration evidence separate; Wsprry History is the sole initial consumer of the product-neutral station observation interface, and other consumers require separate scope and access authorization.
+   - ⏳ WsprryPi producer. Follow the [implementation prompt](docs/development/history-observation-producer-implementation-prompt.md).
+     - ✅ Slice 1. Contract and feasibility.
+     - ✅ Slice 2. Native execution evidence and volatile store for transmissions each Pi executes locally.
+     - ✅ Slice 3. Dedicated Linux transport and opt-in lifecycle.
+     - ⏳ Slice 4. Integrated validation, documentation, and handoff. The repaired candidate passed the local Linux, macOS, and production Pi/Pico checks after reassessment. The [validation manifest](docs/development/history-observation/validation.md) records the repairs and completed local replays. Revised operator prerequisites and the [consumer handoff](docs/development/history-observation/consumer-handoff.md) cover the assessed behavior. Hosted verification of the follow-up is pending.
+     - ▧ Later slice. Add confirmed Pico completion coverage by joining device-owned terminal results to accepted job/frame evidence under the existing management and USB logging owners.
+   - Wsprry History consumer. Follow the [implementation plan](https://github.com/WsprryPi/Wsprry-History/blob/main/docs/development/transmission-history-grafana-plan.md). Wsprry History is the sole initial consumer of the station observation interface. Additional consumers require separate scope and access authorization.
+     - ▧ Slice A. Data foundation and access verification.
+     - ▧ Slice B. Spot collector and reception dashboard.
+     - ▧ Slice C. Pi/Pico transmission collection and timeline.
+     - ▧ Slice D. Combined transmission/reception view.
+     - ▧ Slice E. Advisory frequency-consensus calibration.
 
 10. ✅ Verify and correct nominal drive-current mappings across WsprryPi and WsprryPico, including direct GPIO, Si5351, RP1, backend validation, and operator documentation. Both production carrier suites passed hardware-free validation. See [WsprryPi issue #478](https://github.com/WsprryPi/WsprryPi/issues/478) and the [implementation plan](docs/development/legacy-gpio-drive-label-implementation-plan.md).
 

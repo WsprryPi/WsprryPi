@@ -50,6 +50,35 @@ Json request(std::string_view op)
     return {{"contract", "wsprrypi.history-observation"}, {"major", 1}, {"op", op}};
 }
 
+void replay_rejection()
+{
+    Store store(executor);
+    auto read = request("read");
+    read["position"] = call(store, describe)["window"]["head"];
+    auto invalid = simulated();
+    invalid.wspr.value.emplace().callsign.value.emplace().length = 18;
+    const auto generation = store.admit(invalid);
+    assert(generation);
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (store.snapshot().status == SnapshotStatus::Pending)
+    {
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(1ms);
+    }
+    const auto page = call(store, read.dump());
+    const auto &coverage = page["coverage"];
+    assert(page["records"].size() == 1 && page["records"][0]["loss"]["reason"] == "observation_invalid");
+    assert(coverage["state"] == "known_loss" && coverage["loss_epoch"] == "1" &&
+           coverage["range"] == "sequenced");
+    assert(call(store, read.dump()) == page);
+    assert(call(store, describe)["coverage"] == coverage);
+    const auto snapshot = call(store, request("snapshot").dump());
+    assert(snapshot["coverage"] == coverage && snapshot["reason"] == "baseline_uncertain");
+
+    read["position"] = page["next"];
+    assert(call(store, read.dump())["coverage"] == coverage);
+}
+
 void protocol()
 {
     Store store(executor);
@@ -158,5 +187,6 @@ int main(int argc, char **argv)
     if (argc != 1)
         return 2;
     protocol();
+    replay_rejection();
     std::cout << "History observation wire contract passed\n";
 }

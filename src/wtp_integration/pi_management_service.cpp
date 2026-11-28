@@ -69,7 +69,6 @@ PiLocalManagementService::PolicyInstallation PiLocalManagementService::install_l
     if(authority["state"]!="legacy"||!local_migration_inventory(authority,self_)||!authority["jobs"].empty())
         return PolicyInstallation::Held;
     const auto saved=store_.settings();
-    if(saved["configuration"]["Operation"]["Transmit Backend"]=="wtp")return PolicyInstallation::Held;
     const auto state=observe();
     if(!state||!migration_idle(*state)||!state->reserve_configuration())return PolicyInstallation::Held;
     struct Reservation {std::function<void()> release;~Reservation(){release();}} reservation{state->release_configuration};
@@ -381,12 +380,6 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
             return operation_document(*receipt);
         }
         if(migration){
-            // A device-owned replacement must execute on this device. Keep
-            // explicit old-software rollback available, but never turn a
-            // controller's remote output into a native recurrence authority.
-            if(!rollback&&(config.transmit_backend==TransmitBackendKind::WTP||
-                saved["configuration"]["Operation"]["Transmit Backend"]=="wtp"))
-                return refuse(409,"unsupported_resource");
             const auto authority=store_.recurrence_authority();
             if(body["expected_authority_generation"]!=authority["generation"])return refuse(412,"revision_conflict");
             const bool draining=!rollback&&authority["state"]!="retiring"&&writable(*state)&&legacy_recurrence_has_accepted_work();

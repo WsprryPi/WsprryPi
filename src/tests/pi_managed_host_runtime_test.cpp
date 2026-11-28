@@ -38,7 +38,6 @@ void fixture(const std::string &ini){
     config.use_ini=true;config.ini_filename=ini;config.transmit=false;config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
     config.callsign="AA0NT";config.grid_square="EM18";config.power_dbm=20;config.frequencies="20m";
     config.wspr.callsign=config.callsign;config.wspr.grid_square=config.grid_square;config.wspr.power_dbm=config.power_dbm;config.wspr.frequencies=config.frequencies;
-    config.wtp.transport="network_plain";config.wtp.hostname="127.0.0.1";config.wtp.device_id=std::string(32,'b');config.wtp.tcp_port=31417;
     resolve_backend_specific_config(config);config_to_json();jConfig["Operation"]["Transmit Backend"]="gpio";
     {std::ofstream output(ini);output<<"[Security]\nPrivileged Network Safety = enforced\n";}
     check(!chmod(ini.c_str(),0600),"Private runtime fixture");iniFile.set_filename(ini);iniFile.set_raw_passthrough_keys({{"Security","Privileged Network Safety"}});json_to_ini();
@@ -111,7 +110,7 @@ void gateway(const nlohmann::json &valid,int port){
     check(outside&&outside->status==403,"Legacy recovery document enforces protected proxy-client admission");
     const auto cross_origin=client.Get("/api/control/v1/host/configuration-recovery",{{"Origin","http://outside.invalid"}});
     check(cross_origin&&cross_origin->status==403,"Recovery reads reject a foreign Origin");
-    for(const auto *path:{"/status","/config/si5351-addresses","/api/wtp","/api/network-safety"}){
+    for(const auto *path:{"/status","/config/si5351-addresses","/api/network-safety"}){
         const auto denied=client.Get(path);check(denied&&denied->status==503,"Legacy reads cannot fabricate output status or probe hardware during recovery");
     }
     const auto current=client.Get("/api/control/v1/host/configuration-recovery");check(current&&current->status==200,"Production recovery document");
@@ -172,7 +171,7 @@ int main(int argc,char **argv){
     check(pi_managed_host_held(),"All selected unready owners enforce the route hold");
     for(const auto *path:{"/api/control/v1/host/readiness","/api/control/v1/host/configuration-recovery","/config","/version"})
         check(pi_managed_host_http_allowed("GET",path),"Recovery reads remain available");
-    for(const auto *path:{"/config","/status","/control/stop","/api/control/v1/host/config","/api/control/v1/host/wtp-endpoint/recover","/api/control/v1/targets"})
+    for(const auto *path:{"/config","/status","/control/stop","/api/control/v1/host/config","/api/control/v1/host/local-output/recover","/api/control/v1/targets"})
         for(const auto *method:{"POST","PUT","DELETE"})
             check(!pi_managed_host_http_allowed(method,path),"Legacy actions and unrelated writes cannot bypass startup");
     check(!pi_managed_host_http_allowed("GET","/status")&&!pi_managed_host_http_allowed("GET","/api/control/v1/host/config"),

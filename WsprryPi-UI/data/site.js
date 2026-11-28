@@ -1788,11 +1788,8 @@ function populateConfig(callback = null) {
                         "gpio"
                     ) || "gpio"
                 ).toLowerCase();
-                if (transmitBackend === "wtp") {
-                    throw new Error("Migration required: retire the saved WTP backend before loading native settings.");
-                }
                 if (!["gpio", "rp1-gpclk", "si5351"].includes(transmitBackend)) {
-                    transmitBackend = "gpio";
+                    throw new Error("The saved settings select an unsupported transmitter backend.");
                 }
                 let enableOnBoot = String(
                     getConfigValue(

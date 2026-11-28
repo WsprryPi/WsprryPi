@@ -26,10 +26,7 @@
  * SOFTWARE.
  */
 
-#include "wtp_settings_json.hpp"
-#include "wtp_server_settings_json.hpp"
 #include "wtp_pi_control.hpp"
-#include "wtp_retirement.hpp"
 #include "wtp_endpoint/runtime.hpp"
 #include "wtp_runtime_bridge.hpp"
 #include "config_handler.hpp"
@@ -151,8 +148,6 @@ bool transmit_backend_is_compiled(TransmitBackendKind backend) noexcept
         return WSPRRYPI_BACKEND_SI5351;
     case TransmitBackendKind::SIMULATED:
         return WSPRRYPI_BACKEND_SIMULATED;
-    case TransmitBackendKind::WTP:
-        return false;
     }
     return false;
 }
@@ -162,7 +157,6 @@ bool transmit_backend_requires_root(TransmitBackendKind backend) noexcept
     switch (backend)
     {
     case TransmitBackendKind::SIMULATED:
-    case TransmitBackendKind::WTP:
         return false;
     case TransmitBackendKind::SI5351:
         return build_has_physical_gpio_capability();
@@ -682,9 +676,6 @@ void init_default_config()
     config.transmit = false;
     config.transmit_backend = TransmitBackendKind::GPIO;
     config.simulated_backend_override = false;
-    config.wtp = WtpSettings{};
-    config.wtp_server = WtpServerSettings{};
-    config.wtp_server_port_override.reset();
     config.enable_on_boot = EnableOnBootBehavior::Never;
 
     // WSPR
@@ -776,13 +767,6 @@ TestTonePlanningConfigSnapshot current_test_tone_planning_config_snapshot()
 
 void resolve_backend_specific_config(ArgParserConfig &config) noexcept
 {
-    if (config.transmit_backend == TransmitBackendKind::WTP) {
-        config.tx_pin = 0;
-        config.power_level = 0;
-        config.ppm = 0;
-        config.use_system_clock_frequency_estimate = false;
-        return;
-    }
     config.tx_pin = config.gpio_tx_pin;
     if (config.transmit_backend == TransmitBackendKind::SI5351)
     {
@@ -1433,11 +1417,7 @@ namespace
         target.use_offset = source.use_offset;
         target.power_level = source.power_level;
         target.transmit_backend = source.transmit_backend;
-        target.stored_wtp_backend = source.stored_wtp_backend;
         target.simulated_backend_override = source.simulated_backend_override;
-        target.wtp = source.wtp;
-        target.wtp_server = source.wtp_server;
-        target.wtp_server_port_override = source.wtp_server_port_override;
         target.gpio_tx_pin = source.gpio_tx_pin;
         target.gpio_power_level = source.gpio_power_level;
         target.rp1_gpio_drive_ma = source.rp1_gpio_drive_ma;
@@ -1586,6 +1566,8 @@ namespace
         const std::map<std::string, std::unordered_map<std::string, std::string>> &ini_data,
         nlohmann::json &target,bool normalize_legacy=true)
     {
+        if (ini_data.contains("WTP") || ini_data.contains("WTP Server"))
+            throw std::runtime_error("Unsupported configuration section.");
         nlohmann::json patch;
 
         if (ini_data.find("Operation") == ini_data.end())
@@ -1830,10 +1812,6 @@ namespace
                 missing_required_tx_item);
 
             ini_to_json_impl(filename, ini_data, candidate_json);
-            // Validate the stored selection before applying a transient
-            // simulator override or decoding unsupported endpoint fields.
-            if (wsprrypi::wtp_retirement_source_active(candidate_json))
-                throw std::runtime_error("Migration required: unsupported transmitter configuration.");
             config_handler_deserialization::deserialize_json_to_runtime_config(
                 candidate_json, candidate_config);
             candidate_config.enable_web = config.enable_web;
@@ -1930,7 +1908,12 @@ std::map<std::pair<std::string,std::string>,std::string> migration_ini_values(co
     while(std::getline(input,line)) {
         const auto text=trim_copy(line);
         if(text.empty()||text.front()==';'||text.front()=='#')continue;
-        if(text.front()=='['&&text.back()==']'){section=text.substr(1,text.size()-2);continue;}
+        if(text.front()=='['&&text.back()==']'){
+            section=text.substr(1,text.size()-2);
+            if(section=="WTP"||section=="WTP Server")
+                throw wsprrypi::StateStorageError(wsprrypi::StateStorageError::Code::InvalidInput);
+            continue;
+        }
         const auto equal=text.find('=');if(equal==std::string::npos)continue;
         const auto key=trim_copy(text.substr(0,equal));
         if(key.empty())continue;
@@ -2534,9 +2517,7 @@ void commit_config_candidate(const PreparedConfigCandidate &candidate)
     if(config_snapshot_validator&&candidate.normalized_config.use_ini)
         config_snapshot_validator(candidate.normalized_json);
 
-    const auto process_wtp_port = config.wtp_server_port_override;
     copy_config(candidate.normalized_config, config);
-    config.wtp_server_port_override = process_wtp_port;
     wsprrypi::wtp_pi_configuration_committed(config);
     if (!candidate.preserve_interactive_takeover || !config.transmit)
         wtp_pi_config_transmit_committed(config.transmit);
@@ -2579,6 +2560,9 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
         config_file_stamp(config.ini_filename) == interactive_enable_file_stamp;
     if (interactive && j != nlohmann::json{{"Operation", {{"Transmit", true}}}})
         throw std::runtime_error("Interactive Enable only changes local output enable");
+    // Check retired sections on the input, before merge-patch can erase a null.
+    if (j.contains("WTP") || j.contains("WTP Server"))
+        throw std::runtime_error("Unsupported configuration section.");
     config_handler_deserialization::validate_drive_settings_patch(j);
     nlohmann::json candidate_public_json =
         config_handler_serialization::public_config_from_internal_json(jConfig);
@@ -2602,7 +2586,6 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
         candidate_config.simulated_backend_override = config.simulated_backend_override;
         if (candidate_config.simulated_backend_override)
             candidate_config.transmit_backend = TransmitBackendKind::SIMULATED;
-        candidate_config.wtp_server_port_override = config.wtp_server_port_override;
 
         // Validate new selections against fresh host metadata, never client Platform data.
         // An unchanged unavailable bus must not prevent recovery to another backend.
@@ -2721,12 +2704,8 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
             throw ConfigValidationError(error_message, error_details);
         }
 
-        const auto wtp_selection_error = wtp_runtime_selection_error(
-            candidate_config.transmit_backend == TransmitBackendKind::WTP
-                ? std::optional<WtpSettings>(candidate_config.wtp) : std::nullopt);
-        if (!wtp_selection_error.empty()) throw std::runtime_error(wtp_selection_error);
-        if (wtp_runtime_selected() && wtp_runtime_defers_reload() && candidate_config.mode != config.mode)
-            throw std::runtime_error("Stop Pico work before changing modes");
+        const auto reservation_error = management_configuration_error();
+        if (!reservation_error.empty()) throw std::runtime_error(reservation_error);
         config_handler_serialization::serialize_runtime_config_to_json(
             candidate_config, candidate_json);
     }
@@ -2741,9 +2720,7 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
             std::string("Configuration update rejected: ") + e.what());
     }
 
-    // A failed INI write must not publish a new active [WTP] endpoint in
-    // memory while the previous endpoint remains on disk. The catalog is a
-    // separate saved list and never acts as a second runtime authority.
+    // Publish the candidate only after persistence succeeds.
     auto persist = [&] {
         if (candidate_config.use_ini) persist_config_json(candidate_json);
         interactive_enable_file_stamp = (interactive || retain_interactive_choice) && candidate_config.use_ini

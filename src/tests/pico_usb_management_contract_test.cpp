@@ -199,7 +199,7 @@ int main() {
     if(resource=="member/management")return PicoHttpResponse{200,Json{{"carrier","usb_physical"},{"selection_id",selection}}.dump(),{}};
     if(method!="GET")++writes;
     return PicoHttpResponse{200,R"({"contract":"Wsprry-Control/1"})","\"r1\""};
-  },[](auto){return PicoHttpResponse{};});
+  });
   for(const auto resource:{"wifi","hostname"}) {
     const std::string path="/api/control/v1/member/"+std::string(resource);
     CHECK(classify_privileged_http_operation("GET",path)==PrivilegedOperationClass::protected_operation);

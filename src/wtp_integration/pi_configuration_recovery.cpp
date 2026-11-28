@@ -9,9 +9,6 @@
 namespace wsprrypi {
 namespace {
 using Json=nlohmann::json;
-bool private_reference(const std::string &section,const std::string &key){
-    return section=="WTP"&&(key=="TLS CA File"||key=="TLS Client Certificate"||key=="TLS Client Key");
-}
 Json unavailable(const char *reason,const Json *value=nullptr){
     Json text=nullptr;
     if(value)try{const auto encoded=value->dump(-1,' ',true);if(encoded.size()<=256)text=encoded;}catch(...){}
@@ -36,10 +33,6 @@ Json project(const Json &internal,const Json &raw,std::size_t maximum_bytes){
                 value=config_handler_serialization::config_serialization_si5351_i2c_address(saved->get<int>());
                 continue;
             }
-            if(private_reference(section,key)){
-                value=valid_pi_configuration_field(section,key,*saved)?Json{{"state","preserved"}}:unavailable("invalid_shape");
-                continue;
-            }
             if(valid_pi_configuration_field(section,key,*saved)){value=*saved;continue;}
             const bool large=saved->is_string()&&saved->get_ref<const std::string&>().size()>32768;
             const Json *original=saved;
@@ -58,7 +51,6 @@ Json project(const Json &internal,const Json &raw,std::size_t maximum_bytes){
                 if(value["saved_text"].is_null())continue;
                 reduced=value;reduced["saved_text"]=nullptr;
             }else{
-                if(private_reference(section,key))continue;
                 reduced=unavailable("too_large");
             }
             const auto before=value.dump().size(),after=reduced.dump().size();

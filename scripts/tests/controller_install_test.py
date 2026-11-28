@@ -214,6 +214,21 @@ class ControllerInstall(unittest.TestCase):
 
 
 class MacServiceContract(unittest.TestCase):
+    def test_native_host_requires_macos_27_on_apple_silicon(self):
+        with mock.patch.object(sys, 'platform', 'darwin'), \
+             mock.patch.object(controller_macos, 'run') as version, \
+             mock.patch.object(controller_macos.platform, 'machine') as machine:
+            version.return_value = b'27.0.1\n'
+            machine.return_value = 'arm64'
+            self.assertEqual(controller_macos.host(), ('macos-27', 'arm64'))
+            for release, architecture in (('26.7.2', 'arm64'), ('26.7.2', 'x86_64'),
+                                          ('27.0.1', 'x86_64'), ('28.0', 'arm64')):
+                with self.subTest(release=release, architecture=architecture):
+                    version.return_value = release.encode() + b'\n'
+                    machine.return_value = architecture
+                    with self.assertRaisesRegex(ValueError, 'macOS 27 on Apple silicon'):
+                        controller_macos.host()
+
     @unittest.skipUnless(sys.platform == 'darwin', 'Requires the macOS system Bash and Python')
     def test_controller_dispatch_under_system_bash(self):
         result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/install.sh'), '--controller-only', '--help'],

@@ -4,7 +4,6 @@
 #include "wtp_integration/pi_pair_contract.hpp"
 #include "wtp_integration/fleet_limits.hpp"
 #include "wtp_integration/fleet_schedule.hpp"
-#include "wtp_integration/output_lease.hpp"
 #include "wtp_integration/fleet_runtime.hpp"
 #include "wtp_integration/fleet_test.hpp"
 #include "wtp_integration/fleet_observation_age.hpp"
@@ -483,9 +482,6 @@ int main(){
           "rejected assignment shape preserves the document and revision");
     WtpFleetStore unchanged(file,self);
     check(unchanged.snapshot().first==two,"rejected assignment shape is never persisted");
-    check(wtp_fleet_next_slot(a.at("schedule"),61000000000ULL,0)==120000000000ULL,"next future slot");
-    check(wtp_fleet_next_slot(b.at("schedule"),61000000000ULL,0)==90000000000ULL,"independent phase");
-    check(wtp_fleet_next_slot(a.at("schedule"),61000000000ULL,120000000000ULL)==180000000000ULL,"consumed slot never repeats after restart");
     auto bad=a.at("schedule");bad["duration_ms"]=60001;
     rejects([&]{validate_wtp_fleet_schedule(bad);},"job must fit repeat interval");
     bad=a.at("schedule");bad["duration_ms"]=-1;
@@ -513,7 +509,6 @@ int main(){
     }
 
     check(seen[0] && seen[1] && seen[2] && seen[3], "Fleet emits all four expected tone targets");
-    check(wtp_fleet_next_slot(wspr,10000000000ULL,0)==121000000000ULL,"WSPR uses second one of two-minute slot");
     for(const auto* mode:{"qrss","fskcw","dfcw"}){
         Json morse={{"mode",mode},{"frequency_hz",14097000},{"message","E"},{"dot_ms",3000},{"period_seconds",60},{"phase_seconds",0}};
         if(std::string(mode)!="qrss")morse["shift_hz"]=4;
@@ -582,11 +577,6 @@ int main(){
     auto [after,after_revision]=restarted.snapshot();(void)after_revision;
     check(after.at("assignments").size()==1 && after.at("assignments")[0].at("device_id")==std::string(32,'b'),"offline takeover durably removes only its output");
     check(after.at("removals")[0].at("revocation_generation")=="8","revocation reason retained");
-    auto lease=wtp_reserve_output_identity(std::string(32,'a'));
-    rejects([&]{(void)wtp_reserve_output_identity(std::string(32,'a'));},"legacy/fleet duplicate authority blocked");
-    auto other=wtp_reserve_output_identity(std::string(32,'b'));(void)other;
-    lease.reset();check(!wtp_output_identity_in_use(std::string(32,'a')),"identity released with context");
-    other.reset();
     const auto fifo=root+"/fifo";
     check(mkfifo(fifo.c_str(),0600)==0,"create nonregular state fixture");
     rejects([&]{WtpFleetStore invalid(fifo,self);invalid.snapshot();},"nonregular state rejected without blocking");
@@ -618,5 +608,5 @@ int main(){
     WtpFleetStore stopped(ini+".wtp-assignments.json",self);
     check(stopped.snapshot().first.at("assignments")[0].at("in_flight")==true,
           "stopping an unconnected controller preserves prior-process dispatch uncertainty");
-    std::cout<<"Fleet schedules, persistence, revocation and identity tests passed.\n";
+    std::cout<<"Fleet validation, persistence, and retained authority tests passed.\n";
 }

@@ -25,13 +25,13 @@ endif
 NETWORK_ARTIFACT_DIR := $(WTP_NETWORK_BUILD_DIR)/incremental/$(NETWORK_BUILD_ID)
 NETWORK_OBJECT_DIR := $(WTP_NETWORK_BUILD_DIR)/incremental/$(NETWORK_COMPILE_ID)/obj
 NETWORK_BIN_DIR := $(NETWORK_ARTIFACT_DIR)/bin
-NETWORK_NAMES := wtp_tls_probe wtp_tls_contract_test wtp_plain_tcp_test wtp_configuration_test wtp_browser_api_test wtp_usb_management_test
+NETWORK_NAMES := wtp_tls_probe pico_management_tls_contract_test pico_consumer_tcp_test pico_management_config_test pico_management_http_test pico_usb_management_contract_test
 wtp_tls_probe_SOURCES := tests/wtp_tls_probe.cpp wtp_integration/tls.cpp
-wtp_tls_contract_test_SOURCES := tests/wtp_tls_contract_test.cpp wtp_integration/tls.cpp
-wtp_plain_tcp_test_SOURCES := tests/wtp_plain_tcp_test.cpp wtp_integration/plain_tcp.cpp wtp_integration/tls.cpp
-wtp_configuration_test_SOURCES := tests/wtp_configuration_test.cpp wtp_integration/configuration.cpp wtp_integration/controller_contract.cpp wtp_integration/pico_usb_settings.cpp wtp_integration/consumer_radio.cpp wtp_integration/plain_tcp.cpp wtp_integration/browser_api.cpp wtp_integration/network_http.cpp wtp_integration/tls.cpp
-wtp_browser_api_test_SOURCES := tests/wtp_browser_api_test.cpp wtp_integration/browser_api.cpp privileged_network_policy.cpp httplib.cpp
-wtp_usb_management_test_SOURCES := tests/wtp_usb_management_test.cpp wtp_integration/usb_management.cpp wtp_integration/browser_api.cpp privileged_network_policy.cpp
+pico_management_tls_contract_test_SOURCES := tests/pico_management_tls_contract_test.cpp wtp_integration/tls.cpp
+pico_consumer_tcp_test_SOURCES := tests/pico_consumer_tcp_test.cpp wtp_integration/plain_tcp.cpp wtp_integration/tls.cpp
+pico_management_config_test_SOURCES := tests/pico_management_config_test.cpp wtp_integration/configuration.cpp wtp_integration/controller_contract.cpp wtp_integration/pico_usb_settings.cpp wtp_integration/consumer_radio.cpp wtp_integration/plain_tcp.cpp wtp_integration/browser_api.cpp wtp_integration/network_http.cpp wtp_integration/tls.cpp
+pico_management_http_test_SOURCES := tests/pico_management_http_test.cpp wtp_integration/browser_api.cpp privileged_network_policy.cpp httplib.cpp
+pico_usb_management_contract_test_SOURCES := tests/pico_usb_management_contract_test.cpp wtp_integration/usb_management.cpp wtp_integration/browser_api.cpp privileged_network_policy.cpp
 NETWORK_OBJECTS := $(addprefix $(NETWORK_OBJECT_DIR)/,$(sort $(foreach name,$(NETWORK_NAMES),$($(name)_SOURCES:.cpp=.o))))
 $(foreach source,$(sort $(foreach name,$(NETWORK_NAMES),$($(name)_SOURCES))),$(eval $(NETWORK_OBJECT_DIR)/$(source:.cpp=.o): $(source)))
 ifneq ($(NETWORK_BUILD_ID),nonbuild)
@@ -54,7 +54,7 @@ $(NETWORK_OBJECT_DIR)/%.o: %.cpp
 	$(Q)$(call network_object_command,$@,$<)
 
 define NETWORK_BINARY
-network_link_$(1) = python3 ../scripts/build_identity.py --binary $(call shell_quote,$(NETWORK_BIN_DIR)/$(1)) $(addprefix $(NETWORK_OBJECT_DIR)/,$($(1)_SOURCES:.cpp=.o)) --identity=$$(call shell_quote,$$(NETWORK_BUILD_ID)) --compiler=$$(call shell_quote,$$(CXX)) --flags=$$(call shell_quote,$$(WTP_NETWORK_FLAGS)) --link=$$(call shell_quote,$(if $(filter wtp_browser_api_test wtp_usb_management_test,$(1)),,$(OPENSSL_LIBS)) $(WTP_NETWORK_LDFLAGS)) $$(foreach file,$$(NETWORK_SYSTEM_LIBRARIES),--file=$$(call shell_quote,$$(file))) $$(if $$(NETWORK_CUSTOM_LINK),--conservative,)
+network_link_$(1) = python3 ../scripts/build_identity.py --binary $(call shell_quote,$(NETWORK_BIN_DIR)/$(1)) $(addprefix $(NETWORK_OBJECT_DIR)/,$($(1)_SOURCES:.cpp=.o)) --identity=$$(call shell_quote,$$(NETWORK_BUILD_ID)) --compiler=$$(call shell_quote,$$(CXX)) --flags=$$(call shell_quote,$$(WTP_NETWORK_FLAGS)) --link=$$(call shell_quote,$(if $(filter pico_management_http_test pico_usb_management_contract_test,$(1)),,$(OPENSSL_LIBS)) $(WTP_NETWORK_LDFLAGS)) $$(foreach file,$$(NETWORK_SYSTEM_LIBRARIES),--file=$$(call shell_quote,$$(file))) $$(if $$(NETWORK_CUSTOM_LINK),--conservative,)
 $(NETWORK_BIN_DIR)/$(1): $(addprefix $(NETWORK_OBJECT_DIR)/,$($(1)_SOURCES:.cpp=.o)) $(NETWORK_SYSTEM_LIBRARIES) $$(if $$(NETWORK_QUERY),$$(shell $$(network_link_$(1)) --check || printf FORCE_NETWORK_ADMISSION),FORCE_NETWORK_ADMISSION)
 	$$(Q)$$(network_link_$(1))
 endef
@@ -68,5 +68,5 @@ endif
 $(foreach name,$(NETWORK_NAMES),$(eval $(call NETWORK_BINARY,$(name))))
 
 .PHONY: wtp-network-unit-build wtp-network-tools-build
-wtp-network-unit-build: $(NETWORK_BIN_DIR)/wtp_configuration_test $(NETWORK_BIN_DIR)/wtp_browser_api_test
-wtp-network-tools-build: wtp-network-unit-build $(NETWORK_BIN_DIR)/wtp_tls_probe $(NETWORK_BIN_DIR)/wtp_tls_contract_test $(NETWORK_BIN_DIR)/wtp_plain_tcp_test
+wtp-network-unit-build: $(NETWORK_BIN_DIR)/pico_management_config_test $(NETWORK_BIN_DIR)/pico_management_http_test
+wtp-network-tools-build: wtp-network-unit-build $(NETWORK_BIN_DIR)/wtp_tls_probe $(NETWORK_BIN_DIR)/pico_management_tls_contract_test $(NETWORK_BIN_DIR)/pico_consumer_tcp_test

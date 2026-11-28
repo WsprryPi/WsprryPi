@@ -944,9 +944,9 @@ int main(int argc, char *argv[])
 {
     if (const auto inventory_exit = si5351_inventory_process::helper_main(argc, argv))
         return *inventory_exit;
-    if (argc == 2 && std::string(argv[1]) == "--wtp-transient-ini-only")
+    if (argc == 2 && std::string(argv[1]) == "--native-transient-ini-only")
     {
-        ScopedTemporaryFile ini("/tmp/wsprrypi-wtp-transient-XXXXXX");
+        ScopedTemporaryFile ini("/tmp/wsprrypi-native-transient-XXXXXX");
         auto data = make_managed_ini_data(
             "AA0NT", "EM18", "20m", true, WsprPlannerPreference::Auto, "Follow");
         data["Operation"]["Transmit Backend"] = "gpio";
@@ -956,21 +956,7 @@ int main(int argc, char *argv[])
         data["Experimental"] = {
             {"Allow Unqualified Frequency", "true"},
             {"Allow Non-Amateur Frequency", "true"}};
-        data["WTP"] = {
-            {"Transport", "network"},
-            {"Hostname", "wsprrypico-0a60df.local"},
-            {"TCP Port", "18443"},
-            {"TLS Server Identity", "wsprrypico-0a60df.local"},
-            {"TLS CA File", "/tmp/ca.crt"},
-            {"TLS Client Certificate", "/tmp/client.crt"},
-            {"TLS Client Key", "/tmp/client.key"},
-            {"Endpoint", ""},
-            {"USB Serial", ""},
-            {"USB Vendor ID", "0"},
-            {"USB Product ID", "0"},
-            {"Device ID", "fd6127d11d6aca42a9905fa3fb1bf1d5"},
-            {"Allow Frequency Adjustment", "true"},
-            {"Start Uncertainty ns", "500000000"}};
+
         write_managed_ini_file(ini.path(), data);
         reset_getopt_state();
         std::vector<std::string> args = {
@@ -1007,9 +993,7 @@ int main(int argc, char *argv[])
             // Preserve a valid saved native backend while selecting the
             // simulated execution profile explicitly for this fixture.
             data["Operation"]["Transmit Backend"] = "gpio";
-            data["WTP"] = {{"Endpoint", "/dev/calibration-test"},
-                {"USB Serial", "calibration-test"}, {"USB Vendor ID", "1"},
-                {"USB Product ID", "2"}, {"Device ID", std::string(32, 'a')}};
+
             const auto text = nlohmann::json(value).dump();
             data["Calibration"]["PPM"] = text;
             data["GPIO"]["Manual PPM"] = text;
@@ -1060,9 +1044,7 @@ int main(int argc, char *argv[])
         {
             auto data = make_managed_ini_data("AA0NT", "EM18", "20m", false);
             data["Operation"]["Transmit Backend"] = "gpio";
-            data["WTP"] = {{"Endpoint", "/dev/calibration-test"},
-                {"USB Serial", "calibration-test"}, {"USB Vendor ID", "1"},
-                {"USB Product ID", "2"}, {"Device ID", std::string(32, 'a')}};
+
             data["GPIO"]["Manual PPM"] = "5e-324";
             iniFile.setData(data);
             PreparedConfigCandidate candidate;
@@ -7033,15 +7015,6 @@ int main(int argc, char *argv[])
     {
         init_default_config();
         config.use_ini = true;
-        config.ini_filename = "/tmp/retired_listener_settings.ini";
-        config_to_json();
-        require(!config.wtp_server.enabled && !get_public_config_json().contains("WTP Server") && !get_public_config_json().contains("WTP"),
-                "retirement defaults must disable listeners and omit retired public settings");
-    }
-
-    {
-        init_default_config();
-        config.use_ini = true;
         config.ini_filename = "/tmp/mode_clock_estimate_patch.ini";
         config.mode = ModeType::QRSS;
         config.transmit = false;
@@ -7598,7 +7571,7 @@ int main(int argc, char *argv[])
     }
 
     {
-        ScopedTemporaryFile ini("/tmp/wsprrypi-wtp-transient-XXXXXX");
+        ScopedTemporaryFile ini("/tmp/wsprrypi-native-transient-XXXXXX");
         auto data = make_managed_ini_data(
             "AA0NT", "EM18", "20m", true, WsprPlannerPreference::Auto, "Follow");
         data["Operation"]["Transmit Backend"] = "gpio";
@@ -7608,21 +7581,7 @@ int main(int argc, char *argv[])
         data["Experimental"] = {
             {"Allow Unqualified Frequency", "true"},
             {"Allow Non-Amateur Frequency", "true"}};
-        data["WTP"] = {
-            {"Transport", "network"},
-            {"Hostname", "wsprrypico-0a60df.local"},
-            {"TCP Port", "18443"},
-            {"TLS Server Identity", "wsprrypico-0a60df.local"},
-            {"TLS CA File", "/tmp/ca.crt"},
-            {"TLS Client Certificate", "/tmp/client.crt"},
-            {"TLS Client Key", "/tmp/client.key"},
-            {"Endpoint", ""},
-            {"USB Serial", ""},
-            {"USB Vendor ID", "0"},
-            {"USB Product ID", "0"},
-            {"Device ID", "fd6127d11d6aca42a9905fa3fb1bf1d5"},
-            {"Allow Frequency Adjustment", "true"},
-            {"Start Uncertainty ns", "500000000"}};
+
         write_managed_ini_file(ini.path(), data);
         reset_getopt_state();
         std::vector<std::string> args = {

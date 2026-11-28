@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 const assert=require('node:assert/strict');
-const {browser,reply,target}=require('./wtp_usb_settings_test.js');
+const {browser,reply,target}=require('./pico_usb_settings_test.js');
 async function main(){
  let enabled=false,severity=6,revision=1,fail=false,pending=null;
  const resource=()=>({schema:'logging',target,saved:{enabled,maximum_severity:severity},active:{enabled,maximum_severity:severity,streaming:false,dropped:'0'}});

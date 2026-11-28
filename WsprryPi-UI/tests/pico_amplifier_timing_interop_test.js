@@ -9,7 +9,7 @@ function lines(child){const queue=[],waiters=[];readline.createInterface({input:
  try{
   let readServer;
   if(carrier==='engineering'){server=spawn(path.join(build,'pico_tls_server'),['0','a','settings'],{stdio:['pipe','pipe','inherit']});readServer=lines(server);assert.match(await readServer(),/^READY /);}
-  client=spawn(path.join(build,carrier==='engineering'?'wtp_configuration_client':'consumer_interop'),carrier==='engineering'?[path.join(build,'credentials-v3')]:['--stdio',carrier],{stdio:['pipe','pipe','inherit']});const next=lines(client);if(carrier!=='engineering')assert.match(await next(),/^READY /);
+  client=spawn(path.join(build,carrier==='engineering'?'pico_management_config_client':'consumer_interop'),carrier==='engineering'?[path.join(build,'credentials-v3')]:['--stdio',carrier],{stdio:['pipe','pipe','inherit']});const next=lines(client);if(carrier!=='engineering')assert.match(await next(),/^READY /);
   const call=async r=>{r=controlRequest(r);client.stdin.write(JSON.stringify(r)+'\n');return JSON.parse(await next());};
   const get=resource=>call({method:'GET',path:'/api/control/v1/member/'+resource});
   const post=(resource,body,revision)=>call({method:resource==='gpio-drive'?'PUT':'POST',path:'/api/control/v1/member/'+resource,body:JSON.stringify(body),revision});

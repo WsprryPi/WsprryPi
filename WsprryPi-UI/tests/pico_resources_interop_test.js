@@ -25,7 +25,7 @@ async function cases(carrier, failure="storage") {
       server=spawn(path.join(build,'pico_tls_server'),['0','a',failure==='blank'?'blank':'settings'],{stdio:['pipe','pipe','inherit']});
       serverLine=lines(server); assert.match(await serverLine(),/^READY /);
     }
-    client=spawn(path.join(build,consumer?'consumer_interop':'wtp_configuration_client'),consumer?['--stdio',(carrier==='consumer_ap'?'ap':'station')+(failure==='blank'?'-blank':'')]:[path.join(build,'credentials-v3')],{stdio:['pipe','pipe','inherit']});
+    client=spawn(path.join(build,consumer?'consumer_interop':'pico_management_config_client'),consumer?['--stdio',(carrier==='consumer_ap'?'ap':'station')+(failure==='blank'?'-blank':'')]:[path.join(build,'credentials-v3')],{stdio:['pipe','pipe','inherit']});
     const next=lines(client),calls=[];
     if (consumer) assert.match(await next(),/^READY /);
     const call=async request=>{request=controlRequest(request);trace(carrier,request.method||request.control,request.path||request.corruption);if(request.headers){request.headers={...request.headers};if(Object.hasOwn(request,'revision'))request.headers['If-Match']=request.revision;if(Object.hasOwn(request,'member_context'))request.headers['X-WsprryPi-Member-Context']=request.member_context;}client.stdin.write(JSON.stringify(request)+'\n');const result=JSON.parse(await next());calls.push({request,result});return result;};

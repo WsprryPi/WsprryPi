@@ -116,7 +116,7 @@ enum class Reason {
     Confirmed, SkipWindow, Stopped, SchedulerCleanupFailed, ExecutionOrCleanupFailed,
     LaunchRefused, StoppedBeforeStart, AttributionUnavailable, ContradictoryTerminal
 };
-enum class Loss { InvalidObservation, AttributionLost };
+enum class Loss { InvalidObservation, AttributionLost, OversizedObservation };
 
 struct TerminalEvidence {
     SourceOutcome source;
@@ -193,6 +193,7 @@ public:
     void note_loss() noexcept;
 
     Page read(const Position &) const;
+    Window reject_record(std::uint64_t sequence, Loss reason);
     Snapshot snapshot() const;
     std::string_view executor_id() const noexcept { return {executor_.data(), executor_.size()}; }
 
@@ -261,6 +262,7 @@ private:
     std::size_t replay_size_{};
     std::uint64_t head_{};
     std::uint64_t loss_epoch_{};
+    std::uint64_t last_wire_rejection_{};
     bool unknown_range_{};
     bool baseline_uncertain_{};
     std::optional<Active> active_;

@@ -153,7 +153,7 @@ def main():
                         get(path); requests.append(path); now[0] += .01
                     normal_browser_schedule(0, seconds, Stop(), read,
                                             lambda kind, value: events.append((kind, value)), clock=lambda: now[0])
-                    assert len(requests) == 14 and requests.count('/api/wtp') == 8
+                    assert len(requests) == 14 and requests.count('/api/control/v1/status') == 8
                     assert len(events) == 16
                 assert state_image() == before, 'Read-only load wrote SQLite state'
                 assert not ini.exists() and retired.read_text() == template, 'Runtime consulted or recreated retired INI'

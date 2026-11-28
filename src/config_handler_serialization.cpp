@@ -3,8 +3,6 @@
  * @brief Serializes accepted runtime configuration into its JSON model.
  */
 
-#include "wtp_settings_json.hpp"
-#include "wtp_server_settings_json.hpp"
 #include "config_handler.hpp"
 #include "config_handler_serialization.hpp"
 #include "arg_parser.hpp"
@@ -41,8 +39,6 @@ void serialize_runtime_config_to_json(
     target["Operation"]["Mode"] = config_serialization_mode_name(
         source.mode == ModeType::TONE ? ModeType::WSPR : source.mode);
     target["Operation"]["Transmit"] = source.transmit;
-    target["WTP"] = wtp_settings_json(source.wtp);
-    target["WTP Server"] = wtp_server_settings_json(source.wtp_server);
     if (source.transmit_backend != TransmitBackendKind::SIMULATED)
         target["Operation"]["Transmit Backend"] =
             transmit_backend_kind_to_string(source.transmit_backend);
@@ -311,9 +307,7 @@ void apply_public_config_to_internal_json(
     nlohmann::json &internal_json)
 {
     if (public_json.contains("WTP") || public_json.contains("WTP Server"))
-        throw std::runtime_error("Retired WTP settings are not current control fields.");
-
-
+        throw std::runtime_error("Unsupported configuration section.");
 
     if (public_json.contains("Meta"))
     {

@@ -87,7 +87,6 @@ def main():
                 assert status == 200, body
                 observed = json.loads(body)
                 assert observed["destination_id"] == self_id and observed["transmit_effective"] is False and observed["phase"] == "waiting" and observed["waiting_reason"] in ("disabled", "transmit_off"), observed
-                status, body = request(port, "GET", "/api/wtp");assert status == 200 and json.loads(body) == {"selected": False, "firmware_maintenance": False}
                 auth = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json", "X-WsprryPico-Request": "1"}
                 status, body, session = request_managed(port, "POST", "/api/control/v1/host/management-session",
                     json.dumps({"contract": "Wsprry-Control/1", "schema": "controller-browser-session"}), auth, with_headers=True)
@@ -122,8 +121,6 @@ def main():
                 assert retained["schema"] == "local-settings/1" and not ini.exists()
                 assert retained["configuration"]["Si5351"]["TX Output"] == source["Si5351"]["TX Output"]
                 assert retained["configuration"]["CW"]["Fade Shape"] == source["CW"]["Fade Shape"]
-                status, body = request(port, "POST", "/api/wtp/recover", json.dumps({"operation": "reconcile"}), auth)
-                assert status == 409 and json.loads(body)["ok"] is False, body
                 status, body = request_managed(port, "GET", "/api/control/v1/host/readiness")
                 assert status == 200 and json.loads(body)["state"] == "ready", (status, body)
                 assert not Path(str(ledger) + ".simulated-trace.json").exists()

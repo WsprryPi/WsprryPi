@@ -28,8 +28,7 @@ bool identity(const std::string &s){return s.size()==32&&s.find_first_not_of("01
 PicoManagementContext::PicoManagementContext(WtpSettings settings,std::string controller,std::string directory,
     std::string profile,std::string connection,PicoManagementTarget::Fixtures fixtures,PicoManagementHistoryAuthority authority)
     :target_(settings,std::move(fixtures)),journal_(std::move(directory),controller,settings.device_id,std::move(authority)),
-     browser_([]{return nlohmann::json::object();},[this](const auto &r,const auto &m,const auto &b,const auto &v,const auto &s){return forward(r,m,b,v,s);},
-        [](const auto &){return refuse(404,"unsupported_resource");}),controller_(std::move(controller)),device_(settings.device_id),
+     browser_([]{return nlohmann::json::object();},[this](const auto &r,const auto &m,const auto &b,const auto &v,const auto &s){return forward(r,m,b,v,s);}),controller_(std::move(controller)),device_(settings.device_id),
      profile_(generation(std::move(profile))),connection_(generation(std::move(connection))),id_(context_id()) {
     if(!journal_.authority_bound())throw std::invalid_argument("Catalog management-history authority required");
     target_epoch_=journal_.target_epoch();

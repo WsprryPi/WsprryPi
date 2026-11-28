@@ -238,6 +238,6 @@ void emit_deferred_startup_diagnostics();
  * @param argv Argument vector.
  * @return true if parsing succeeds; false otherwise.
  */
-bool parse_command_line(int argc, char *argv[]);
+bool parse_command_line(int argc, char *argv[], bool *history_observation = nullptr);
 
 #endif // ARG_PARSER_HPP

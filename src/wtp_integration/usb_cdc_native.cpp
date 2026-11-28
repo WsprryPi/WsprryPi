@@ -46,7 +46,7 @@ PicoCdcSelection select_native_cdc_role(const std::vector<NativeCdcEndpoint> &ro
     require(role==PicoCdcRole::Management||role==PicoCdcRole::Logging);
     const auto &source=find(rows,selected.path);require(matches(source.identity,selected));
     require(source.identity.control_interface==static_cast<unsigned>(PicoCdcRole::Management)||
-        source.identity.control_interface==static_cast<unsigned>(PicoCdcRole::Wtp));
+        source.identity.control_interface==static_cast<unsigned>(PicoCdcRole::Reserved));
     const NativeCdcEndpoint *result=nullptr;
     for(const auto &row:rows) {
         // Duplicate serials on another physical device cannot be selected safely.

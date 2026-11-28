@@ -75,6 +75,7 @@ def main():
     parser.add_argument("--network-safety-off", action="store_true")
     parser.add_argument("--initialization", action="store_true")
     parser.add_argument("--policy-upgrade", action="store_true")
+    parser.add_argument("--unsupported-backend", action="store_true")
     args = parser.parse_args()
     executable = str(Path(args.fixture).resolve())
     with backend_admission(executable), tempfile.TemporaryDirectory(prefix="pi-managed-main-") as temporary:
@@ -82,10 +83,10 @@ def main():
         ini = root / "native.ini"
         ledger = root / "revocation-v1"
         trace = Path(str(ledger) + ".simulated-trace.json")
-        for backend in ("gpio", "si5351", "wtp"):
+        for backend in ("gpio", "si5351"):
             rejected = subprocess.run([executable, str(ledger), "--backend", "simulated", "--backend", backend],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-            assert rejected.returncode == 2, "The fixture must reject every physical or external override before main"
+            assert rejected.returncode == 2, "The fixture must reject every physical override before main"
         assert not trace.exists() and not ledger.exists()
         source = configparser.ConfigParser(interpolation=None)
         source.optionxform = str
@@ -97,7 +98,7 @@ def main():
         source["Operation"]["Enable on Boot"] = "Never"
         source["WSPR"].update({"Call Sign": "AA0NT", "Grid Square": "EM18", "TX Power": "20"})
         source["CW"]["Fade Shape"] = "raised_cosine"
-        if not args.initialization and not args.policy_upgrade:
+        if not args.initialization and not args.policy_upgrade and not args.unsupported_backend:
             source["CW"]["Fade In Ms"] = "-1"
         if args.policy_upgrade:
             start = time.localtime(time.time() + 3)
@@ -112,6 +113,19 @@ def main():
         ini.chmod(0o600)
         original = ini.read_bytes()
         state = root / "state"
+        if args.unsupported_backend:
+            for section in ("WTP", "WTP Server"):
+                obsolete = root / "obsolete.ini"
+                obsolete_bytes = original + f"\n[{section}]\nEnabled = false\n".encode()
+                obsolete.write_bytes(obsolete_bytes)
+                obsolete.chmod(0o600)
+                refused = subprocess.run([executable, str(ledger), "--migrate-state",
+                    "--state-directory", str(state), "--ini-source", str(obsolete)],
+                    capture_output=True, text=True, timeout=15)
+                assert refused.returncode != 0, refused
+                assert obsolete.read_bytes() == obsolete_bytes
+                assert not (state / "current").exists()
+                assert not trace.exists() and not ledger.exists()
         if args.initialization:
             ini.unlink()
             prepare = [executable, str(ledger), "--initialize-state", "--state-directory", str(state)]
@@ -128,6 +142,23 @@ def main():
         command = [executable, str(ledger), "--backend", "simulated", "--state-directory", str(state),
                    "--web-port", str(port), "--socket-port", str(port + 1),
                    "--socket-loopback-only", "--socket-loopback-family", "ipv4"]
+        if args.unsupported_backend:
+            # The migration command already rejects unsupported backends. Seed
+            # the stored document directly to exercise ordinary process startup.
+            unsupported_backend = "unsupported-backend"
+            payload = record("configuration")
+            payload["configuration"]["Operation"]["Transmit Backend"] = unsupported_backend
+            configuration_before_startup = json.dumps(payload).encode()
+            with sqlite3.connect(state / "generation-1/state.sqlite3") as connection:
+                connection.execute("UPDATE records SET payload=? WHERE kind='configuration'",
+                                   (configuration_before_startup,))
+            refused = subprocess.run(command, capture_output=True, text=True, timeout=10)
+            assert refused.returncode != 0 and "state_invalid_input" in refused.stdout + refused.stderr, refused
+            assert not trace.exists() and not ledger.exists(), "Refused configuration initialized the transmitter owner"
+            assert records()["configuration"] == configuration_before_startup
+            assert Path(str(ini) + ".sqlite-migrated").read_bytes() == original
+            print("PASS: obsolete INI sections and unsupported saved backend refused before transmitter selection or configuration rewrite")
+            return
         with (root / "service.log").open("w") as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             web = start_software_web_service([executable,str(ledger)],ledger,log)

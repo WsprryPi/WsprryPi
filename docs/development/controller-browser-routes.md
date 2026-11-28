@@ -29,8 +29,8 @@ The local browser transport classifies methods in `src/application_control/http_
 | `/api/control/v1/host/pairing` | GET state, discovery, and operation receipts. POST window, connect, and removal through the pairing owner. `/api/pair/v1/` uses the existing strictly admitted machine bootstrap methods and credentials. |
 | `/api/recovery/` | POST session via the backend. GET current review, jobs, job status, or download. POST review and existing job creation, upload, validation, confirmation, reconciliation, and cancel actions through the separate maintenance owner. Local-output release is unavailable for the controller role. |
 | `/config`, `/config/repair`, `/config/si5351-addresses`, `/control/stop` | Refuses direct GET, PUT, PATCH, or POST as applicable to the local configuration, inventory, repair, and stop routes. |
-| `/api/network-safety`, `/api/rp1-gpclk-route`, `/api/wtp`, `/api/wtp/recover`, `/api/support-{bundles,intake}` | Local Pi configuration, route, execution, and support actions refuse their GET or mutation methods. |
-| `/api/control/v1/host/{config,readiness,configuration-recovery,wtp-endpoint,logging,udp-logging}` and resource suffixes | Refuses local transmitter or Pi host-resource access. Browser Target views use the controller's verified identity instead of fetching Pi readiness. |
+| `/api/network-safety`, `/api/rp1-gpclk-route`, `/api/support-{bundles,intake}` | Local Pi configuration, route, execution, and support actions refuse their GET or mutation methods. |
+| `/api/control/v1/host/{config,readiness,configuration-recovery,local-output,logging,udp-logging}` and resource suffixes | Refuses local transmitter or Pi host-resource access. Browser Target views use the controller's verified identity instead of fetching Pi readiness. |
 | `/api/control/v1/member/*`, `/api/control/v1/network`, `/api/control/v1/capabilities` | Selected-member aliases are retired. The standalone member firmware route refuses GET and POST in controller mode. Target capabilities come from the negotiated target context. |
 
 ## WebSocket commands

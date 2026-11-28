@@ -105,7 +105,7 @@ bool current(const std::shared_ptr<NativeOccurrence> &plan,bool accepting){
         if(now<0||plan->starts.empty()||static_cast<std::uint64_t>(now)>=plan->starts.front())return false;
     }
     if(!snapshot.ordinary.transmit||!runtime_transmit_preparation_enabled(snapshot.ordinary)||
-        (snapshot.ordinary.transmit_backend!=TransmitBackendKind::WTP&&!wtp_pi_local_effective()))return false;
+        !wtp_pi_local_effective())return false;
     if(snapshot.policy.solar_enabled){const auto now=clock(true);if(!solar_clock_ready(now)||now.generation!=plan->evaluation.observation.clock.generation)return false;}
     return solar_backend_frequencies(snapshot.ordinary,snapshot.ordinary.mode,plan->realized_tones.empty()?plan->evaluation.intent->nominal_tones_nhz:plan->realized_tones);
 }
@@ -175,7 +175,7 @@ bool reserve_native_occurrence(const std::shared_ptr<NativeOccurrence> &plan,con
             const auto now=current_native_solar_snapshot();
             if(!now.native||!now.policy.schedule_enabled||now.intent_revision!=plan->snapshot.intent_revision||now.generation!=plan->snapshot.generation)return false;
             if(!now.ordinary.transmit||!wtp_pi_management_ready()||!runtime_transmit_preparation_enabled(now.ordinary)||
-                (now.ordinary.transmit_backend!=TransmitBackendKind::WTP&&!wtp_pi_local_effective()))return false;
+                !wtp_pi_local_effective())return false;
             if(now.policy.solar_enabled){const auto sampled=clock(true);if(!solar_clock_ready(sampled)||sampled.generation!=plan->evaluation.observation.clock.generation)return false;}
             const auto utc=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             if(utc<0||static_cast<std::uint64_t>(utc)<plan->starts.front()||static_cast<std::uint64_t>(utc)-plan->starts.front()>1'500'000'000ULL)return false;
@@ -203,7 +203,7 @@ void refuse_native_occurrence(const std::shared_ptr<NativeOccurrence> &plan) noe
     {std::lock_guard state(state_mutex);if(active==plan)active.reset();}
     if(!transmitter_output_inactive_confirmed()){
         {std::lock_guard state(state_mutex);pending_refusal=plan;}
-        if(!wtp_runtime_selected())wtp_pi_end_scheduled(false);
+        wtp_pi_end_scheduled(false);
         publish(plan,"fault","recovery");return;
     }
     try{plan->snapshot.progress->resolve(false,plan->digests);plan->resolved=true;publish(plan,"waiting","recovery");}
@@ -238,12 +238,8 @@ struct NativeExecutionCallback {
         if (base && plan->accepted && !plan->resolved &&
             plan->execution_generation == generation && active_native_occurrence() == plan)
             transmitter_with_history_generation(observation, base, event, level, message, value);
-        else if (observation && (event == WsprTransmissionCallbackEvent::STARTING ||
-                 event == WsprTransmissionCallbackEvent::COMPLETE ||
-                 event == WsprTransmissionCallbackEvent::CANCELLED ||
-                 event == WsprTransmissionCallbackEvent::FAILED ||
-                 event == WsprTransmissionCallbackEvent::SKIPPED))
-            transmitter_history_callback_lost(observation);
+        else if (observation)
+            transmitter_history_callback_fenced(observation, event);
     }
 };
 }
@@ -325,10 +321,10 @@ void poll_native_recurrence(){
 }
 void defer_native_skip(const std::shared_ptr<NativeOccurrence> &plan){std::lock_guard lock(state_mutex);pending_skip=plan;}
 void reset_native_recurrence_observation() noexcept{std::lock_guard lock(state_mutex);active.reset();pending_skip.reset();pending_refusal.reset();observation=nullptr;observation_self.clear();last_poll={};forecast_key.clear();forecast_start.reset();}
-std::uint64_t next_native_wspr_start(const ArgParserConfig &cfg){
+std::uint64_t next_native_wspr_start(const ArgParserConfig &){
     if(wspr_start)return wspr_start();
     const auto now=std::chrono::system_clock::now();
-    const auto lead=cfg.transmit_backend==TransmitBackendKind::WTP?wtp_runtime_preparation_lead():std::chrono::seconds(2);
+    const auto lead=std::chrono::seconds(2);
     const auto earliest=std::chrono::duration_cast<std::chrono::nanoseconds>((now+lead).time_since_epoch()).count();
     if(earliest<=0||static_cast<std::uint64_t>(earliest)>UINT64_MAX-120'000'000'000ULL)throw std::runtime_error("recurrence_time_hold");
     return ((static_cast<std::uint64_t>(earliest)-1'000'000'000ULL+119'999'999'999ULL)/120'000'000'000ULL)*120'000'000'000ULL+1'000'000'000ULL;

@@ -31,7 +31,6 @@ void fixture(const std::string &ini){
     config.callsign="AA0NT";config.grid_square="EM18";config.power_dbm=20;config.frequencies="20m";
     config.wspr.callsign=config.callsign;config.wspr.grid_square=config.grid_square;
     config.wspr.power_dbm=config.power_dbm;config.wspr.frequencies=config.frequencies;
-    config.wtp.transport="network_plain";config.wtp.hostname="127.0.0.1";config.wtp.device_id=std::string(32,'b');config.wtp.tcp_port=31417;
     resolve_backend_specific_config(config);config_to_json();
     jConfig["Operation"]["Transmit Backend"]="gpio";
     put(ini,"; startup fixture\n[Security]\nPrivileged Network Safety = enforced\n");
@@ -47,24 +46,6 @@ int main(int argc,char **argv){
     char pattern[]="/tmp/pi-managed-startup-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary,"Private startup fixture");const std::string root=temporary;
     struct Remove{std::string root;~Remove(){std::filesystem::remove_all(root);}} remove{root};
     const std::string self(32,'a');
-    {
-        const auto legacy=root+"/legacy.ini";fixture(legacy);
-        jConfig["Operation"]["Transmit Backend"]="wtp";json_to_ini();
-        const auto before=bytes(legacy);
-        PiManagedStartup owner(legacy,self);owner.prepare();std::string error;
-        check(!load_json(legacy,&error,nullptr)&&error.find("Migration required")!=std::string::npos,
-            "A simulated process override cannot hide the stored WTP backend");
-        check(!owner.admission_ready()&&!owner.configuration_validated()&&bytes(legacy)==before,
-            "Legacy startup holds output and preserves the original source");
-        PiRecoveryService recovery(owner,self,std::string(32,'c'),[]{return PiHostReadiness::ConfigurationRecovery;});
-        const auto read=recovery.handle({"GET","/api/control/v1/host/configuration-recovery"},true);
-        const auto report=nlohmann::json::parse(read.body);
-        check(read.status==200&&report["writable"]==false&&report["validation"]=="migration_required",
-            "Legacy recovery is readable and explicitly migration-held");
-        const auto rejected=recovery.handle({"POST","/api/control/v1/host/configuration-recovery","{}",{},true},true);
-        check(rejected.status==409&&bytes(legacy)==before&&!owner.store().initialized(),
-            "Recovery reset/save cannot erase outstanding legacy duties");
-    }
     const auto ini=root+"/settings.ini";fixture(ini);
     std::string recovered_ini;
     {
@@ -87,7 +68,7 @@ int main(int argc,char **argv){
             "Owner exposes typed immutable solar/ordinary generation snapshot");
         check(initial_draft&&initial_draft->source["WSPR"]["Call Sign"]=="AA0NT"&&owner.configuration_validated(),
             "Read-only saved draft is captured by the owning parser independently of native readiness");
-        const auto profiles=owner.catalog().snapshot(config.wtp).first;
+        const auto profiles=owner.catalog().snapshot({}).first;
         check(profiles["profiles"].empty(),"Native startup does not synthesize a remote-output profile from dormant WTP settings");
         unsigned reservations=0;bool permit=true;
         owner.activate([&](const auto &action){++reservations;if(!permit)throw std::runtime_error("native authority held");action();});
@@ -200,7 +181,7 @@ int main(int argc,char **argv){
         refuses([&]{owner.execute_recovery(invalid_request,[&]{persist_recovery_configuration(invalid_request.request["configuration"],invalid_draft->source);});});
         check(bytes(invalid)==invalid_bytes&&!owner.store().initialized()&&get_public_config_snapshot()==runtime_before,
             "Semantic recovery refusal preserves original INI, absent history, and runtime state");
-        auto different_target=request["configuration"];different_target["WTP"]["Device ID"]=std::string(32,'f');
+        auto different_target=request["configuration"];different_target["CW"]["Message"]="OTHER VALID MESSAGE";
         refuses([&]{owner.execute_recovery(recovery,[&]{persist_recovery_configuration(different_target,invalid_draft->source);});});
         check(bytes(invalid)==invalid_bytes&&!owner.store().initialized(),
             "A validated but unauthorized complete candidate cannot seed initial managed history");

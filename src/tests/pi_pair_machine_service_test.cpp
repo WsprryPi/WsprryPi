@@ -53,7 +53,7 @@ void check(bool value,const std::source_location at=std::source_location::curren
     const auto count=++checks;if(!value)throw std::runtime_error("machine service check "+std::to_string(count)+" at "+std::to_string(at.line()));}
 std::string id(char c){return std::string(32,c);}
 PiPairSecret key(){std::array<unsigned char,32> value{};value.fill(7);return PiPairSecret(value);}
-std::unique_ptr<PiPairHistory> history(const std::string &directory,bool controller=false){
+std::unique_ptr<PiPairHistory> provision_pair_history(const std::string &directory,bool controller=false){
     const auto self=id(controller?'b':'a');auto result=std::make_unique<PiPairHistory>(directory,self);ManagementBrowserSessions sessions;
     httplib::Request request;request.method="POST";request.path="/api/control/v1/host/pairing/window";request.target=request.path;request.remote_addr="192.168.1.20";
     request.headers={{"Host","device.local"},{"Origin","http://device.local"},{"Content-Type","application/json"},{"X-WsprryPico-Request","1"}};
@@ -135,7 +135,7 @@ int main(int argc,char **argv){try{
         [&](const auto &internal,const auto &image){store.persist_stock(internal,image);});
     iniFile.set_file_writer([&](const auto &path,const auto &image){check(path==ini);store.write_committed_ini(image);});
     struct Clear {~Clear(){iniFile.set_file_writer({});set_config_persistence_owner({},{},{});}} clear;
-    auto paired=history(root+"/pairing");std::shared_ptr<PiPairHistory> controller=history(root+"/controller",true);Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;
+    auto paired=provision_pair_history(root+"/pairing");std::shared_ptr<PiPairHistory> controller=provision_pair_history(root+"/controller",true);Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;
     wsprrypico::wtp::JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);bool turn_off=false,revoke=false;
     ManagementBrowserSessions removal_sessions;Json removal_receipt;
     PiLocalManagementService service(store,id('a'),"This Pi",[&]()->std::optional<PiManagementObservation>{
@@ -504,7 +504,7 @@ int main(int argc,char **argv){try{
             // Reclamation uses this actual complete native owner, not an
             // empty catalog, age, pairing status or a caller-supplied boolean.
             {
-                auto retention=history(root+"/closed-key-retention");const auto saved=retention->snapshot();
+                auto retention=provision_pair_history(root+"/closed-key-retention");const auto saved=retention->snapshot();
                 auto catalog=parse_pi_pair_catalog(saved.catalog.bytes,id('a'));auto old=catalog["active"];
                 old["state"]="revoked";old["current"]=nullptr;old["pending"]=nullptr;old["previous"]=nullptr;
                 catalog["retired"].push_back(old);catalog["active"]=nullptr;catalog["authorization_generation"]="2";
@@ -669,7 +669,7 @@ int main(int argc,char **argv){try{
         // The protected browser owner retains an actual service Call through
         // its remote TLS exchange. Listener failure must leave local owners
         // alone, while a known remote can never fall through to them.
-        std::shared_ptr<PiPairHistory> web_history=history(root+"/web-controller",true);
+        std::shared_ptr<PiPairHistory> web_history=provision_pair_history(root+"/web-controller",true);
         PiPairAdmission web_admission;ManagementBrowserSessions web_sessions;PiPairDiscovery discovery(id('b'));
         WtpCatalog web_catalog(root+"/web-controller-devices.json");
         auto remote=std::make_shared<PiPairRemoteController>([&]{return web_history;},web_admission,id('b'),web_catalog,root+"/web-management",

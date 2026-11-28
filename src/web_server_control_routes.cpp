@@ -256,13 +256,7 @@ void register_control(
     });
     static wsprrypi::WtpBrowserApi api(
         [] { return nlohmann::json::parse(wtp_runtime_json()); },
-        wtp_runtime_management,
-        [](const std::string &job) {
-            const auto result = wtp_runtime_cancel_job(job);
-            return wsprrypi::PicoHttpResponse{result.ok ? 200U : 409U,
-                result.ok ? R"({"cleanup_ok":true})" :
-                    nlohmann::json{{"error", {{"code", "not_owner_or_cleanup_unresolved"}}}}.dump(), {}};
-        });
+        wtp_runtime_management);
     const auto shared = [pairing=std::move(pairing),snapshot=std::move(snapshot)](const httplib::Request &request, httplib::Response &response) {
         const auto browser_request = wsprrypi::wtp_browser_http_request(request);
         if (!browser_request) {
@@ -384,42 +378,34 @@ void register_control(
                 ? wsprrypi::wtp_fleet_api(request.method, request.body, request.get_header_value("If-Match"),
                     actions?"actions":operations?"operations":"fleet",actions?*action_ids:"")
                 : wsprrypi::PicoHttpResponse{403, R"({"error":{"code":"origin_or_content_type"}})", {}};
-        } else if (request.path == "/api/control/v1/host/wtp-endpoint" && request.method == "GET") {
-            result = {200, wsprrypi::wtp_pi_endpoint_status_json(), {}};
-        } else if (request.path == "/api/control/v1/host/wtp-endpoint/recover" && request.method == "POST") {
+        } else if (request.path == "/api/control/v1/host/local-output" && request.method == "GET") {
+            result = {200, wsprrypi::native_output_status_json(), {}};
+        } else if (request.path == "/api/control/v1/host/local-output/recover" && request.method == "POST") {
             if (!context) result = {403, R"({"error":{"code":"origin_or_content_type"}})", {}};
             else try {
                 if (wsprrypi::strict_browser_json(request.body) != nlohmann::json{{"confirmed", true}})
                     throw std::runtime_error("Recovery requires local confirmation");
-                const bool ok = wsprrypi::wtp_pi_recover_remote_output();
-                result = {ok ? 200U : 409U, wsprrypi::wtp_pi_endpoint_status_json(), {}};
+                const bool ok = wsprrypi::reconcile_native_output();
+                result = {ok ? 200U : 409U, wsprrypi::native_output_status_json(), {}};
             } catch (const std::exception &error) {
                 result = {409, nlohmann::json{{"error", {{"message", error.what()}}}}.dump(), {}};
             }
-        } else if (request.path == "/api/control/v1/host/wtp-endpoint/enable" && request.method == "POST") {
+        } else if (request.path == "/api/control/v1/host/local-output/enable" && request.method == "POST") {
             if (!context) result = {403, R"({"error":{"code":"origin_or_content_type"}})", {}};
             else if (request.get_header_value("If-Match").empty())
                 result = {428, R"({"error":{"code":"revision_required"}})", {}};
             else try {
-                const auto body = wsprrypi::strict_browser_json(request.body);
-                if (!body.is_object() || body.size() != 4 ||
-                    !body.contains("choice") || !body.contains("confirmed") ||
-                    !body.at("confirmed").is_boolean())
+                if (wsprrypi::strict_browser_json(request.body) != nlohmann::json::object())
                     throw std::runtime_error("invalid_enable_request");
-                const auto choice = body.at("choice").get<std::string>();
-                if (choice != "end_now" && choice != "finish_current")
-                    throw std::runtime_error("invalid_enable_choice");
                 const auto revision = patch_all_from_web_revision(
                     {{"Operation", {{"Transmit", true}}}}, request.get_header_value("If-Match"),
-                    choice == "end_now" ? LocalEnableAction::EndNow : LocalEnableAction::FinishCurrent,
-                    body.at("confirmed").get<bool>(),
-                    body.at("observed_owner").get<std::string>(), body.at("observed_job").get<std::string>());
-                result = {200, wsprrypi::wtp_pi_endpoint_status_json(), revision};
+                    LocalEnableAction::EndNow);
+                result = {200, wsprrypi::native_output_status_json(), revision};
             } catch (const std::exception &error) {
                 const std::string reason = error.what();
                 result = {reason == "revision_conflict" ? 412U : 409U,
                     nlohmann::json{{"error", {{"code", reason}}},
-                        {"status", nlohmann::json::parse(wsprrypi::wtp_pi_endpoint_status_json())}}.dump(), {}};
+                        {"status", nlohmann::json::parse(wsprrypi::native_output_status_json())}}.dump(), {}};
             }
         } else if (request.path == "/api/control/v1/host/discovery" ||
             request.path == "/api/control/v1/host/discovery/identify" ||
@@ -478,33 +464,6 @@ void register_control(
     server.Put(R"(/api/control/v1/.*)", shared);
     server.Post(R"(/api/control/v1/.*)", shared);
     server.Delete(R"(/api/control/v1/.*)", shared);
-    server.Get("/api/wtp", [](const httplib::Request &, httplib::Response &response) {
-        response.set_header("Cache-Control", "no-store");
-        response.set_content(wtp_runtime_json(), "application/json");
-    });
-    server.Post("/api/wtp/recover", [](const httplib::Request &request, httplib::Response &response) {
-        response.set_header("Cache-Control", "no-store");
-        try {
-            const auto type = request.get_header_value("Content-Type");
-            if ((type != "application/json" && !type.starts_with("application/json;")) || request.body.size() > 256)
-                throw std::runtime_error("Expected a bounded JSON reconciliation request");
-            bool key_seen = false;
-            const auto body = nlohmann::json::parse(request.body, [&](int, nlohmann::json::parse_event_t event, nlohmann::json &) {
-                if (event == nlohmann::json::parse_event_t::key && std::exchange(key_seen, true))
-                    throw std::runtime_error("Expected one reconciliation operation");
-                return true;
-            });
-            if (!body.is_object() || body.size() != 1 || body.value("operation", "") != "reconcile")
-                throw std::runtime_error("Expected operation reconcile");
-            auto result = wtp_runtime_recover();
-            response.status = result.ok ? 200 : 409;
-            response.set_content(nlohmann::json{{"ok", result.ok}, {"error", result.error},
-                {"status", nlohmann::json::parse(wtp_runtime_json())}}.dump(), "application/json");
-        } catch (const std::exception &error) {
-            response.status = 400;
-            response.set_content(nlohmann::json{{"ok",false},{"error",error.what()}}.dump(), "application/json");
-        }
-    });
     server.Post(
         "/control/stop",
         [set_cors_headers](

@@ -415,9 +415,10 @@ def uninstall(receipt, profile):
 def host():
     bundles.require(sys.platform == 'darwin', 'A native macOS installation requires Darwin')
     major = run('/usr/bin/sw_vers', '-productVersion').decode().split('.')[0]
-    machine = {'arm64': 'arm64', 'x86_64': 'amd64'}.get(platform.machine())
+    machine = platform.machine()
     profile = 'macos-' + major
-    bundles.require(machine in bundles.TARGETS.get(profile, ()), 'Unsupported macOS version or architecture')
+    bundles.require(machine in bundles.TARGETS.get(profile, ()),
+                    'The macOS controller requires macOS 27 on Apple silicon')
     return profile, machine
 
 
@@ -430,8 +431,8 @@ def main():
     add.add_argument('--bundle', type=Path, required=True)
     add.add_argument('--sha256', required=True)
     add.add_argument('--dry-run', action='store_true')
-    add.add_argument('--platform', choices=('macos-26', 'macos-27'))
-    add.add_argument('--architecture', choices=('amd64', 'arm64'))
+    add.add_argument('--platform', choices=('macos-27',))
+    add.add_argument('--architecture', choices=('arm64',))
     actions.add_parser('uninstall')
     args = parser.parse_args()
     try:

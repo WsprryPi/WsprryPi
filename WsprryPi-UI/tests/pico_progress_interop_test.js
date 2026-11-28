@@ -21,7 +21,7 @@ async function scenario(carrier) {
         if(!consumer) {
             server=spawn(path.join(build,"pico_tls_server"),["0","a","settings"],{stdio:["pipe","pipe","inherit"]});
             serverLine=channel(server);assert.match(await serverLine(),/^READY /);
-            client=spawn(path.join(build,"wtp_configuration_client"),[path.join(build,"credentials-v3")],{stdio:["pipe","pipe","inherit"]});
+            client=spawn(path.join(build,"pico_management_config_client"),[path.join(build,"credentials-v3")],{stdio:["pipe","pipe","inherit"]});
         } else client=spawn(path.join(build,"consumer_interop"),["--stdio",carrier==="consumer_ap"?"ap":"station"],{stdio:["pipe","pipe","inherit"]});
         const next=channel(client),calls=[];
         if(consumer)assert.match(await next(),/^READY /);

@@ -36,7 +36,8 @@ void transmitter_clear_soft_off() noexcept {}
 void transmitter_poll_events() {}
 void transmitter_set_history_store(wsprrypi::history::Store *) noexcept {}
 void transmitter_history_start() noexcept {}
-void transmitter_history_callback_lost(wsprrypi::history::Generation) noexcept {}
+void transmitter_history_callback_fenced(
+    wsprrypi::history::Generation, WsprTransmissionCallbackEvent) noexcept {}
 void transmitter_history_output_replaced() noexcept {}
 void transmitter_history_terminal(wsprrypi::history::SourceOutcome, bool) noexcept {}
 void transmitter_with_history_generation(

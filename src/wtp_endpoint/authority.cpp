@@ -41,9 +41,8 @@ bool WtpPiAuthority::reserve_observed_stop(const std::string &self,const std::st
 void WtpPiAuthority::release_observed_stop(){std::lock_guard lock(mutex_);observed_stop_reserved_=false;}
 
 WtpPiAuthority::WtpPiAuthority(wsprrypico::wtp::JobService& service,
-                               bool local_enabled, WtpRevocationJournal* journal,
-                               std::function<bool()> admission_ready)
-    : service_(service), journal_(journal),admission_ready_(std::move(admission_ready)), requested_local_enable_(local_enabled),
+                               bool local_enabled, WtpRevocationJournal* journal)
+    : service_(service), journal_(journal), requested_local_enable_(local_enabled),
       effective_local_enable_(local_enabled),
       remote_admission_closed_(local_enabled) {
     if (journal_ && !journal_->load()) {
@@ -58,58 +57,6 @@ WtpPiAuthority::WtpPiAuthority(wsprrypico::wtp::JobService& service,
 bool WtpPiAuthority::remote_job_active(wsprrypico::wtp::State state) {
     return state == wsprrypico::wtp::State::Armed ||
            state == wsprrypico::wtp::State::Running;
-}
-
-wsprrypico::wtp::Response WtpPiAuthority::handle(wsprrypico::wtp::Request&& request) {
-    std::lock_guard lock(mutex_);
-    OutputTransition transition(*this);
-    const auto session = request.session_id;
-    const bool hello = request.operation == "HELLO";
-    auto response = service_.handle(std::move(request), [this](const auto& candidate) {
-        if(admission_ready_&&(candidate.operation=="CLAIM"||candidate.operation=="LOAD"||candidate.operation=="ARM")){
-            try{if(!admission_ready_())return false;}catch(...){return false;}
-        }
-        if((observed_stop_reserved_||output_generation_exhausted_)&&
-            (candidate.operation=="CLAIM"||candidate.operation=="LOAD"||candidate.operation=="ARM"))return false;
-        const auto status = service_.status();
-        if (candidate.operation == "CLAIM") {
-            const auto epoch = session_generations_.find(candidate.session_id);
-            return epoch != session_generations_.end() && epoch->second == revocation_generation_ &&
-                   !(requested_local_enable_ || effective_local_enable_ ||
-                     local_work_active_ || remote_admission_closed_ ||
-                     configuration_users_ != 0 || configuration_pending_ ||
-                     output_unknown_ || status.output_active);
-        }
-        if (configuration_pending_ && (candidate.operation == "LOAD" || candidate.operation == "ARM"))
-            return false;
-        if (!finishing_remote_job_) return true;
-        if (candidate.operation == "LOAD") {
-            const auto* job = std::get_if<wsprrypico::wtp::Job>(&candidate.body);
-            const auto* replay =
-                std::get_if<wsprrypico::wtp::LoadReplayBody>(&candidate.body);
-            return status.job_id &&
-                   ((job && job->job_id == *status.job_id) ||
-                    (replay && replay->job_id == *status.job_id));
-        }
-        if (candidate.operation == "ARM") {
-            const auto* arm = std::get_if<wsprrypico::wtp::ArmBody>(&candidate.body);
-            return status.job_id && arm && arm->job_id == *status.job_id;
-        }
-        return true;
-    });
-    // Retain the first observed epoch for a session, including across reconnect.
-    // A controller queued before takeover cannot reacquire after local Disable;
-    // it must reconcile the durable record and create a fresh assignment/session.
-    // Exhaustion admits inspection only until service restart/recovery.
-    if (hello && response.ok && session_generations_.size() < 512)
-        session_generations_.try_emplace(session, revocation_generation_);
-    return response;
-}
-
-wsprrypico::wtp::Response WtpPiAuthority::handle(
-    const wsprrypico::wtp::Request& request) {
-    auto copy = request;
-    return handle(std::move(copy));
 }
 
 WtpPiAuthority::EnableResult WtpPiAuthority::enable_interactive(
@@ -286,20 +233,6 @@ void WtpPiAuthority::end_configuration() {
     if (configuration_users_) --configuration_users_;
 }
 
-bool WtpPiAuthority::recover_output(bool output_inactive) {
-    std::lock_guard lock(mutex_);
-    OutputTransition transition(*this);
-    if (observed_stop_reserved_ || output_generation_exhausted_ || !output_inactive || local_work_active_ || revocation_unavailable_ ||
-        service_.status().output_active ||
-        service_.status().state == wsprrypico::wtp::State::Failed)
-        return false;
-    output_unknown_ = false;
-    if (requested_local_enable_ && !finishing_remote_job_ &&
-        !service_.status().owner_id)
-        effective_local_enable_ = true;
-    return true;
-}
-
 void WtpPiAuthority::suspend_remote_admission() {
     std::lock_guard lock(mutex_);
     configuration_pending_ = true;
@@ -328,10 +261,14 @@ bool WtpPiAuthority::local_stop() {
            service_.status().state != wsprrypico::wtp::State::Failed;
 }
 
-bool WtpPiAuthority::recover_remote_output() {
+bool WtpPiAuthority::reconcile_output(const std::function<bool()> &confirm_native_inactive) {
     std::lock_guard lock(mutex_);
     OutputTransition transition(*this);
-    if (observed_stop_reserved_ || local_work_active_ || configuration_users_ || revocation_unavailable_) return false;
+    if (observed_stop_reserved_ || output_generation_exhausted_ || local_work_active_ ||
+        configuration_users_ || revocation_unavailable_ || !confirm_native_inactive())
+        return false;
+    if (!output_unknown_)
+        return true;
     remote_admission_closed_ = true;
     // Recovery is a local takeover even while local scheduling stays disabled.
     // Record it durably before replacing sessions so an absent controller
@@ -344,7 +281,6 @@ bool WtpPiAuthority::recover_remote_output() {
     }
     revocation_generation_ = journal_ ? journal_->generation() : revocation_generation_ + 1;
     service_.reset(); // New boot identity invalidates every old session/replay.
-    session_generations_.clear();
     const auto state = service_.status();
     output_unknown_ = state.output_active || state.state == wsprrypico::wtp::State::Failed;
     finishing_remote_job_ = false;
@@ -363,11 +299,6 @@ void WtpPiAuthority::poll() {
 wsprrypico::wtp::ServiceStatus WtpPiAuthority::status() const {
     std::lock_guard lock(mutex_);
     return service_.status();
-}
-
-std::string WtpPiAuthority::active_load_replay_id() const {
-    std::lock_guard lock(mutex_);
-    return service_.active_load_replay_id();
 }
 
 const wsprrypico::wtp::ServiceConfig& WtpPiAuthority::config() const {

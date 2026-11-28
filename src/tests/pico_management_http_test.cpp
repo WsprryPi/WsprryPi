@@ -22,7 +22,7 @@ int main() {
     CHECK(!wtp_browser_http_request(query));
     query.method="GET";query.path="/api/control/v1/status";query.target=query.path+"?ids="+std::string(32,'a');
     CHECK(!wtp_browser_http_request(query));
-    int reads = 0, mutations = 0, management = 0;
+    int reads = 0, management = 0;
     WtpBrowserApi api([&] { ++reads; return nlohmann::json{{"transport", "network"}, {"start_utc_ns", "18446744073709551615"}}; },
       [&](auto resource, auto method, auto, auto revision, auto) {
         if (resource == "member/management" && method == "GET")
@@ -31,9 +31,9 @@ int main() {
           return PicoHttpResponse{200,R"({"config":null})","\"revision\""};
         ++management; CHECK(resource == "config"); CHECK(method == "PUT"); CHECK(revision == "\"revision\"");
         return PicoHttpResponse{412, R"({"error":{"code":"revision_conflict"}})", {}};
-      }, [&](auto job) { ++mutations; CHECK(job == std::string(32, 'a')); return PicoHttpResponse{200, R"({"cleanup_ok":true})", {}}; });
+      });
     for (auto path : {"/api/control/v1/status", "/api/control/v1/capabilities"}) CHECK(api.handle({"GET", path, {}, {}, false}).status == 200);
-    CHECK(reads == 2 && mutations == 0 && management == 0);
+    CHECK(reads == 2 && management == 0);
     for (const std::string_view operation : {"review","start","status","stop"}) {
       const auto resource=std::string("test-tone/")+std::string(operation);
       const auto method=operation=="status" ? "GET" : "POST";
@@ -52,7 +52,7 @@ int main() {
     CHECK(!wtp_browser_http_request(query));
     CHECK(!pi_management_route("test-tone/status?request_id="+std::string(32,'a'),"GET"));
     CHECK(!pi_consumer_session_route("test-tone/status?request_id="+std::string(32,'a'),"GET"));
-    CHECK(reads == 2 && mutations == 0 && management == 0);
+    CHECK(reads == 2 && management == 0);
     auto status = nlohmann::json::parse(api.handle({"GET", "/api/control/v1/status", {}, {}, false}).body);
     CHECK(status["host"]["start_utc_ns"] == "18446744073709551615");
     CHECK(api.handle({"PUT", "/api/control/v1/config", R"({"contract":"Wsprry-Control/1"})", {}, false}).status == 403);
@@ -80,20 +80,20 @@ int main() {
     nlohmann::json body{{"contract","Wsprry-Control/1"},{"session_id", std::string(32, '1')}, {"request_id", std::string(32, '2')}, {"operation", "ABORT"}, {"body", {{"job_id", std::string(32, 'a')}}}};
     BrowserRequest request{"POST", "/api/control/v1/jobs/" + std::string(32, 'a') + "/abort", body.dump(), {}, true};
     const auto first = api.handle(request);
-    CHECK(first.status == 404 && api.handle(request).body == first.body && mutations == 0);
+    CHECK(first.status == 404 && api.handle(request).body == first.body);
     body["body"]["job_id"] = std::string(32, 'b'); request.path = "/api/control/v1/jobs"; request.body = body.dump();
-    CHECK(api.handle(request).status == 404 && mutations == 0);
+    CHECK(api.handle(request).status == 404);
     request.body = std::string(32769, 'a'); CHECK(api.handle(request).status == 404);
     for (const auto path : {"/api/control/v1/config", "/api/control/v1/network", "/api/control/v1/schedules", "/api/control/v1/host/config"}) {
       CHECK(classify_privileged_http_operation("GET", path) == PrivilegedOperationClass::protected_operation);
       CHECK(classify_privileged_http_operation("PUT", path) == PrivilegedOperationClass::protected_operation);
       CHECK(classify_privileged_http_operation("DELETE", path) == PrivilegedOperationClass::reject);
     }
-    for (const auto path : {"/api/control/v1/host/devices", "/api/control/v1/host/discovery", "/api/control/v1/host/wtp-endpoint", "/api/control/v1/host/fleet"}) {
+    for (const auto path : {"/api/control/v1/host/devices", "/api/control/v1/host/discovery", "/api/control/v1/host/local-output", "/api/control/v1/host/fleet"}) {
       CHECK(classify_privileged_http_operation("GET", path) == PrivilegedOperationClass::protected_operation);
       CHECK(classify_privileged_http_operation("PUT", path) == PrivilegedOperationClass::reject);
     }
-    for (const auto path : {"/api/control/v1/host/devices", "/api/control/v1/host/devices/use", "/api/control/v1/host/discovery/identify", "/api/control/v1/host/fleet", "/api/control/v1/host/wtp-endpoint/enable", "/api/control/v1/host/wtp-endpoint/recover"}) {
+    for (const auto path : {"/api/control/v1/host/devices", "/api/control/v1/host/devices/use", "/api/control/v1/host/discovery/identify", "/api/control/v1/host/fleet", "/api/control/v1/host/local-output/enable", "/api/control/v1/host/local-output/recover"}) {
       CHECK(classify_privileged_http_operation("POST", path) == PrivilegedOperationClass::protected_operation);
       CHECK(classify_privileged_http_operation("GET", std::string(path) + "/other") == PrivilegedOperationClass::reject);
     }

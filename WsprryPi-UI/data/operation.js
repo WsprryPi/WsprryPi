@@ -106,15 +106,14 @@ function isTransientNetworkFailure(xhr, textStatus = "") {
 }
 
 function selectedRuntimeTransmitBackend() {
-    return ["si5351", "wtp"].includes(currentRuntimeTransmitBackend) ? currentRuntimeTransmitBackend : "gpio";
+    return ["si5351", "rp1-gpclk"].includes(currentRuntimeTransmitBackend) ? currentRuntimeTransmitBackend : "gpio";
 }
 
 function setSelectedRuntimeTransmitBackend(backend) {
-    currentRuntimeTransmitBackend = ["si5351", "wtp"].includes(backend) ? backend : "gpio";
+    currentRuntimeTransmitBackend = ["si5351", "rp1-gpclk"].includes(backend) ? backend : "gpio";
 }
 
 function hasAnySupportedTransmitBackend() {
-    if (selectedRuntimeTransmitBackend() === "wtp") return true;
     const platform = window.WSPRRYPI_PLATFORM || {};
     return (
         platform.gpioClockTransmissionSupported !== false ||
@@ -461,8 +460,8 @@ function requestTransmitEnabledChange(enabled, previousEnabled) {
 
     $transmit.prop("disabled", true);
 
-    const interactiveEnable = enabled && !(currentRuntimeTransmitBackend === "wtp") && window.LocalWtp;
-    return (interactiveEnable ? window.LocalWtp.enable() : ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
+    const interactiveEnable = enabled && window.LocalOutput;
+    return (interactiveEnable ? window.LocalOutput.enable() : ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,

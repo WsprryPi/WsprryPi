@@ -1,4 +1,3 @@
-#include "wtp_retirement.hpp"
 /**
  * @file arg_parser.cpp
  * @brief Parse runtime startup choices and frequency-entry syntax.
@@ -638,7 +637,6 @@ static TransmitBackendKind parse_transmit_backend_option(
             return static_cast<char>(std::tolower(c));
         });
 
-    if (lowered == "wtp") throw std::invalid_argument("Migration required: WTP transmitter backend is retired.");
     if (lowered == "gpio")
     {
         if (require_compiled &&
@@ -1485,10 +1483,6 @@ bool validate_config_candidate(
     {
         error_message->clear();
     }
-    if (const auto refusal = wsprrypi::wtp_retirement_configuration_refusal(candidate); !refusal.empty()) {
-        if (error_message) *error_message = refusal;
-        return false;
-    }
     if (!transmit_backend_is_compiled(candidate.transmit_backend))
     {
         if (error_message != nullptr)
@@ -1496,18 +1490,6 @@ bool validate_config_candidate(
             *error_message =
                 transmit_backend_unavailable_message(candidate.transmit_backend);
         }
-        return false;
-    }
-
-    try {
-        validate_native_wtp_settings(candidate.wtp, candidate.transmit_backend == TransmitBackendKind::WTP);
-        if (candidate.transmit_backend == TransmitBackendKind::WTP &&
-            (candidate.use_led || candidate.use_amp || candidate.use_shutdown || candidate.frequencies.find('@') != std::string::npos ||
-             std::any_of(candidate.band_gpio.begin(), candidate.band_gpio.end(),
-                         [](const BandGPIOConfig &entry) { return entry.enabled; })))
-            throw std::runtime_error("Pico WTP requires TX LED, amplifier, shutdown-button and band GPIO controls disabled.");
-    } catch (const std::exception &e) {
-        if (error_message) *error_message = e.what();
         return false;
     }
 
@@ -2046,16 +2028,6 @@ bool validate_config_data()
                 ? "Missing required parameters."
                 : "Invalid configuration.");
 
-        if (config.transmit_backend == TransmitBackendKind::WTP)
-        {
-            // WTP validation can stop before legacy derived fields are populated.
-            // Preserve the actual endpoint/admission failure instead of reporting
-            // an unrelated empty derived frequency list.
-            llog.logE(ERROR, " - ", validation_error);
-            if (config.use_ini) return false;
-            std::exit(EXIT_FAILURE);
-        }
-
         if (validation_error_is_capability_failure(validation_error))
         {
             llog.logE(ERROR, " - ", validation_error);
@@ -2560,10 +2532,10 @@ bool handle_early_cli_options(int argc, char *argv[])
     return false;
 }
 
-bool parse_command_line(int argc, char *argv[])
+bool parse_command_line(int argc, char *argv[], bool *history_observation)
 {
 #if WSPRRYPI_CONTROLLER_ONLY
-    (void)argc;(void)argv;
+    (void)argc;(void)argv;(void)history_observation;
     throw std::logic_error("Local transmitter command parsing is unavailable in the controller build");
 #else
     startup_config_handoff_ready.store(false, std::memory_order_release);
@@ -2764,6 +2736,7 @@ bool parse_command_line(int argc, char *argv[])
     resolve_backend_specific_config(config);
 
     bool explicit_power_level = false;
+    bool history_observation_seen = false;
 
     static struct option long_options[] = {
         {"help", no_argument, nullptr, 'h'},
@@ -2781,6 +2754,7 @@ bool parse_command_line(int argc, char *argv[])
         {"no-allow-non-amateur-frequency", no_argument, nullptr, 1059},
         {"no-web", no_argument, nullptr, 1020},
         {"no-http", no_argument, nullptr, 1061},
+        {"history-observation", optional_argument, nullptr, 1064},
         {"no-offset", no_argument, nullptr, 1021},
         {"no-system-clock-frequency-estimate", no_argument, nullptr, 1022},
         {"gpio-frequency-residual-ppm", required_argument, nullptr, 1051},
@@ -2881,6 +2855,14 @@ bool parse_command_line(int argc, char *argv[])
             break;
         case 1061:
             config.enable_http = false;
+            break;
+        case 1064:
+            if (history_observation_seen || optarg ||
+                std::string_view(argv[optind - 1]) != "--history-observation")
+                print_usage("--history-observation takes no value and may be specified once using its full name.", EXIT_FAILURE);
+            history_observation_seen = true;
+            if (history_observation)
+                *history_observation = true;
             break;
         case 1062:
         {
@@ -3877,9 +3859,7 @@ bool parse_command_line(int argc, char *argv[])
         !qrss_dot_seconds_arg.empty();
     if (any_qrss_arg)
     {
-        // A managed WTP run may take its authenticated transport identity
-        // from the INI while binding one explicit finite startup request.
-        if (config.use_ini && config.transmit_backend != TransmitBackendKind::WTP)
+        if (config.use_ini)
         {
             print_usage("QRSS test mode is invalid when using saved settings.", EXIT_FAILURE);
         }
@@ -3919,7 +3899,7 @@ bool parse_command_line(int argc, char *argv[])
         !fskcw_dot_seconds_arg.empty();
     if (any_fskcw_arg)
     {
-        if (config.use_ini && config.transmit_backend != TransmitBackendKind::WTP)
+        if (config.use_ini)
         {
             print_usage("FSKCW test mode is invalid when using saved settings.", EXIT_FAILURE);
         }
@@ -3970,7 +3950,7 @@ bool parse_command_line(int argc, char *argv[])
     }
     if (any_dfcw_arg)
     {
-        if (config.use_ini && config.transmit_backend != TransmitBackendKind::WTP)
+        if (config.use_ini)
         {
             print_usage("DFCW test mode is invalid when using saved settings.", EXIT_FAILURE);
         }

@@ -289,26 +289,6 @@ static int application_main(int argc, char *argv[])
     try{state_arguments=wsprrypi::backend_state_arguments(argc,argv);}
     catch(const std::exception &error){std::cerr<<error.what()<<'\n';return EXIT_FAILURE;}
     bool history_observation = false;
-    auto &arguments = state_arguments.arguments;
-    for (auto arg = arguments.begin() + 1; *arg; )
-    {
-        const std::string_view value(*arg);
-        if (value == "--")
-            break;
-        if ((value == "--history-observation" && history_observation) ||
-            value.starts_with("--history-observation="))
-        {
-            std::cerr << "--history-observation takes no value and may be specified once.\n";
-            return EXIT_FAILURE;
-        }
-        if (value == "--history-observation")
-        {
-            history_observation = true;
-            arg = arguments.erase(arg);
-        }
-        else
-            ++arg;
-    }
     argc=static_cast<int>(state_arguments.arguments.size())-1;argv=state_arguments.arguments.data();
     if(state_arguments.runtime_directory&&!state_arguments.directory){
         std::cerr<<"A backend runtime directory requires --state-directory.\n";return EXIT_FAILURE;
@@ -495,13 +475,13 @@ static int application_main(int argc, char *argv[])
             throw std::invalid_argument("Controller startup requires --state-directory");
         if (controller_only)
         {
-            configure_controller_only(argc, argv);
+            configure_controller_only(argc, argv, &history_observation);
         }
         else
         {
             if(wsprrypi::application_database_selected())
                 managed_host=wsprrypi::prepare_pi_managed_host(wsprrypi::application_database());
-            if(!parse_command_line(argc, argv))
+            if(!parse_command_line(argc, argv, &history_observation))
                 print_usage("Failure parsing command line.", EXIT_FAILURE);
             if(managed_host)managed_host->parsed();
         }

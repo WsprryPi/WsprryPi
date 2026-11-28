@@ -413,8 +413,9 @@ function restorePersistedConfigDraft() {
         return false;
     }
 
-    if (String(payload.Operation?.["Transmit Backend"] || "").toLowerCase() === "wtp") {
-        showBackendStatus("Migration required: the saved browser draft selects a retired WTP backend. The draft remains saved and has not been applied.", "warning", "config-draft");
+    const backend = payload.Operation?.["Transmit Backend"];
+    if (backend !== undefined && !["gpio", "rp1-gpclk", "si5351"].includes(String(backend).toLowerCase())) {
+        showBackendStatus("The saved browser draft selects an unsupported transmitter backend. The draft remains saved and has not been applied.", "warning", "config-draft");
         return false;
     }
 
@@ -865,8 +866,8 @@ function requestTransmitEnabledChange(enabled, previousEnabled, options = {}) {
 
     $transmit.prop("disabled", true);
 
-    const interactiveEnable = enabled && !(selectedTransmitBackend() === "wtp") && window.LocalWtp;
-    return (interactiveEnable ? window.LocalWtp.enable() : ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
+    const interactiveEnable = enabled && window.LocalOutput;
+    return (interactiveEnable ? window.LocalOutput.enable() : ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
         headers: window.WtpUi?.hostRevision ? { "If-Match": window.WtpUi.hostRevision } : {},
         contentType: "application/merge-patch+json",

@@ -36,18 +36,6 @@ assert.equal(defaults["Start Uncertainty ns"], 100000000);
 assert.equal(named.Hostname, "PiCo.LoCaL.");
 assert(errors({ ...named, "TLS Server Identity": "pico.local:443" }, true)["TLS Server Identity"]);
 assert(errors({ ...named, Transport: "usb", Hostname: "pico..local" }, false).Hostname);
-const status = { selected: true, ready: true, phase: "idle", session_phase: "ready", now_ms: "9007199254749999", status_observed_ms: "9007199254740999", remote: { output_active: false }, identity: { device_id: "d", boot_id: "b" }, last_report: { outcome: "complete", job_id: "old" } };
-assert.match(summarize(status).output, /Inactive \(9 s ago/);
-assert.equal(summarize({ ...status, remote: null }).output, "Unknown");
-assert.match(summarize({ ...status, recovery_required: true }).text, /unresolved/);
-const bindingMismatch=summarize({...status,usb:{binding_fault:true}});
-assert.match(bindingMismatch.text,/USB device identity changed.*Reconcile/);
-assert.doesNotMatch(bindingMismatch.text,/safety remains unresolved/);
-assert.equal(bindingMismatch.recover,true);
-assert.match(bindingMismatch.output,/Inactive/);
-assert.equal(summarize({ ...status, worker_active: true }).recover, false);
-assert.equal(summarize({ ...status, session_phase: "identity_changed" }).recover, false);
-assert.match(summarize({ ...status, remote: { output_active: true } }).output, /^Active/); // historical completion cannot override current output
 const markup = fs.readFileSync(path.join(__dirname, "../data/views/wtp-controls.php"), "utf8");
 assert.match(markup, /value="network_plain">Consumer Wi-Fi/);
 assert.match(markup,/Engineering HTTPS/);
@@ -63,26 +51,25 @@ function browser(storage = new Map(), storageBlocked = false) {
     for (const [key, value] of Object.entries(defaults)) field(key, key, typeof value === "number" ? "number" : typeof value === "boolean" ? "checkbox" : "text");
     const writes = [], calls = [], events = {}, timers = new Map();
     let nextTimer = 0;
-    let response = status;
+    const response = {selected: false, firmware_maintenance: false};
     const root = { document: { readyState: "loading", getElementById: id => fields.get(id), querySelectorAll: () => [...fields.values()].filter(f => f.dataset.wtpKey), addEventListener: (name, fn) => { events[name] = fn; } }, localStorage: { getItem: k => { if (storageBlocked) throw new Error("Storage blocked"); return storage.get(k); }, setItem: (k, v) => { if (storageBlocked) throw new Error("Storage blocked"); storage.set(k, v); writes.push(v); } }, addEventListener() {}, fetch: async (url, options) => { calls.push({ url, options }); return { ok: true, json: async () => response }; } };
     const context = { window: root, AbortController, setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; }, clearTimeout: id => timers.delete(id), console };
     vm.runInNewContext(source, context);
     return { root, fields, calls, writes, events, timers };
 }
 (async()=>{
-    for(const preference of ['true','false']) {
-        const storage=new Map([['wsprrypi.pico-development-controls',preference]]);
-        const {root,calls,writes,events,timers}=browser(storage);
+    {
+        const {root,calls,writes,events,timers}=browser();
         events.DOMContentLoaded();await new Promise(setImmediate);
         root.WtpUi.populate(settings);root.WtpUi.select(true);
         assert.equal(root.WtpUi.selected(),false,'management never selects an RF backend');
         assert.equal(root.WtpUi.read()['Device ID'],settings['Device ID']);
         assert(calls.every(call=>(call.options.method||'GET')==='GET'));
-        assert(calls.every(call=>!/jobs|devices\/use|wtp-endpoint/.test(call.url)));
-        assert.deepEqual(writes,[],'management browsing preserves old preference storage');
+        assert(calls.every(call=>!/jobs|devices\/use|local-output/.test(call.url)));
+        assert.deepEqual(writes,[],'management browsing leaves preferences alone');
         assert([...timers.values()].some(timer=>timer.ms===5000));
     }
     assert.doesNotMatch(markup,/id="fleet-use"|id="wtp_use"|Plain LAN/);
     assert.match(markup,/Device management/);
-    console.log('Management-only catalog, explicit identity validation, legacy preferences, and no backend/job mutation passed');
+    console.log('Management-only catalog, explicit identity validation and read-only navigation passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

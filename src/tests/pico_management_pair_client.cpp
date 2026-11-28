@@ -73,7 +73,7 @@ int main(int argc,char **argv) {
                 command.value("context",target.id()),command.value("operation_id",""));
             const auto recovery=target.recovery_hint();
             std::cout<<nlohmann::json{{"status",response.status},{"body",wsprrypi::strict_browser_json(response.body)},
-                {"etag",response.etag},{"binding",target.binding()},{"context",target.id()},{"readback_revision",target.readback_revision()},{"recovery_operation",recovery.first},{"recovery_resource",recovery.second},{"mutations",mutations},{"execution_ready",wtp_runtime_ready()}}.dump()<<std::endl;
+                {"etag",response.etag},{"binding",target.binding()},{"context",target.id()},{"readback_revision",target.readback_revision()},{"recovery_operation",recovery.first},{"recovery_resource",recovery.second},{"mutations",mutations}}.dump()<<std::endl;
         }
     } catch(const std::exception &e) {std::cerr<<e.what()<<'\n';return 1;}
 }

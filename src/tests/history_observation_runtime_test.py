@@ -36,9 +36,9 @@ def packaging():
     print("History observation service template and opt-in override fixture passed")
 
 def cli(binary):
-    for arguments in ([OPTION + "=true"], [OPTION, OPTION]):
-        failed = subprocess.run([binary, *arguments], capture_output=True, text=True, timeout=5)
-        assert failed.returncode != 0 and "takes no value" in failed.stderr, failed
+    for arguments in ([OPTION + "=true"], [OPTION + "="], [OPTION, OPTION], ["--history-observatio"]):
+        failed = subprocess.run([binary, *SIMULATED, *arguments], capture_output=True, text=True, timeout=5)
+        assert failed.returncode != 0 and "takes no value" in failed.stdout + failed.stderr, failed
     help_text = subprocess.run([binary, "--help"], capture_output=True, text=True, timeout=5)
     assert help_text.returncode == 0 and OPTION in help_text.stdout + help_text.stderr, help_text
     print("History observation actual-main flag and duplicate/value refusal passed")
@@ -57,6 +57,16 @@ def linux_unprovisioned(binary, work):
     assert not RUNTIME.parent.exists(), "Requires a clean disposable /run"
     log = completed(native_run(binary, work))
     assert "History observation" not in log and not RUNTIME.parent.exists()
+    for message in (OPTION, OPTION + "=true"):
+        # Leading dashes can be part of a valid keyed message. Verify that
+        # option-shaped values do not reach the runtime switch parser.
+        arguments = SIMULATED.copy()
+        arguments[arguments.index("--qrss-message") + 1] = message
+        result = subprocess.run([binary, *arguments], cwd=work, umask=0o077,
+                                env={**os.environ, "WSPRRYPI_DISABLE_HARDWARE_ACCESS": "1"},
+                                capture_output=True, text=True, timeout=20)
+        log = completed(result)
+        assert "History observation" not in log and not RUNTIME.parent.exists()
     log = completed(native_run(binary, work, OPTION))
     assert "History observation unavailable (missing_identity)" in log and not RUNTIME.parent.exists()
     print("Actual Linux main completed simulated execution with observation disabled and with missing identities")

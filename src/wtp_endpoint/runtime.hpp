@@ -42,7 +42,7 @@ bool start_wtp_pi_endpoint(const ArgParserConfig& config, std::string* error);
 void activate_wtp_pi_endpoint();
 void poll_wtp_pi_endpoint() noexcept;
 void stop_wtp_pi_endpoint() noexcept;
-std::string wtp_pi_endpoint_status_json();
+std::string native_output_status_json();
 void wtp_pi_enable_interactive(bool finish_current, bool confirmed,
                                const std::function<void()>& persist,
                                const std::string& observed_owner, const std::string& observed_job);
@@ -53,7 +53,7 @@ void wtp_pi_configuration_committed(const ArgParserConfig& config);
 void wtp_pi_with_configuration(const std::function<void()>&);
 std::optional<PiManagementObservation> wtp_pi_management_observation();
 bool wtp_pi_stop_remote_work();
-bool wtp_pi_recover_remote_output();
+bool reconcile_native_output();
 
 namespace testing {
 // Isolated native-main fixtures only. No CLI, INI, environment, or HTTP setting

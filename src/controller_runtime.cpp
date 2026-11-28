@@ -61,12 +61,13 @@ bool controller_only_ready() noexcept {
     return true;
 }
 
-void configure_controller_only(int argc, char *argv[]) {
+void configure_controller_only(int argc, char *argv[], bool *history_observation) {
     if (controller_only_mode()) throw std::logic_error("Controller role is already configured");
     std::string ini;
     std::optional<int> web_port, socket_port;
     std::optional<bool> debug_override;
     bool role_seen = false;
+    bool history_observation_seen = false;
     // Parse the complete invocation before loading files. Reject transmitter
     // flags and positional arguments rather than ignoring conflicting intent.
     for (int i = 1; i < argc; ++i) {
@@ -86,6 +87,13 @@ void configure_controller_only(int argc, char *argv[]) {
         else if (option == "--socket-loopback-only") config.socket_loopback_only = true;
         else if (option == "--no-web") config.enable_web = false;
         else if (option == "--no-http") config.enable_http = false;
+        else if (option == "--history-observation" || option.starts_with("--history-observation=")) {
+            if (history_observation_seen || option != "--history-observation")
+                throw std::invalid_argument("--history-observation takes no value and may be specified once using its full name.");
+            history_observation_seen = true;
+            if (history_observation)
+                *history_observation = true;
+        }
         else if (option == "--journald" || option == "-J") config.use_journald = true;
         else if (option == "--date-time-log" || option == "-D") config.date_time_log = true;
         else if (option == "--debug-logging") {config.debug_logging = true;debug_override=true;}

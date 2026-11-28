@@ -73,27 +73,80 @@ def fingerprints(directory):
             for p in directory.iterdir() if p.is_file() and p.name != "service.log" and not p.name.endswith(".web-listeners.json")}
 
 
+def check_si5351_refusals(launcher, directory):
+    env = {**os.environ, "WSPRRYPI_DISABLE_HARDWARE_ACCESS": "1"}
+    def invoke(options):
+        return subprocess.run(launcher + options, cwd=directory, env=env,
+                              capture_output=True, text=True, timeout=5)
+
+    backends = invoke(["--list-backends"])
+    assert backends.returncode == 0 and backends.stdout.strip() == "si5351", backends
+    state = directory / "state"
+    state_args = ["--controller-only", "--state-directory", str(state)]
+    initialized = invoke(["--initialize-state", *state_args])
+    assert initialized.returncode == 0, initialized
+
+    runtime = directory / "runtime"
+    startup = state_args + ["--runtime-directory", str(runtime), "--no-web", "--no-http"]
+    for options in (["--backend", "si5351"], ["--test-tone", "20m"],
+                    ["--transmit-pin", "4"], ["--list-i2c-adapters"],
+                    ["AA0NT", "EM18", "20", "20m"]):
+        refused = invoke(startup + options)
+        assert refused.returncode == 1 and (
+            "Controller startup refused: Unsupported or repeated option in controller-only mode"
+            in refused.stderr
+        ), refused
+        assert not runtime.exists(), options
+
+    log_path = directory / "controller.log"
+    with log_path.open("w") as log, subprocess.Popen(launcher + startup, cwd=directory, env=env,
+                                                    stdout=log, stderr=subprocess.STDOUT) as process:
+        try:
+            deadline = time.monotonic() + 5
+            while not ((runtime / "control.sock").is_socket() and
+                       "Controller ready; no local transmitter output." in log_path.read_text()):
+                assert process.poll() is None and time.monotonic() < deadline, log_path.read_text()
+                time.sleep(0.02)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=8)
+                except subprocess.TimeoutExpired as error:
+                    process.kill()
+                    process.wait()
+                    raise AssertionError(log_path.read_text()) from error
+    assert process.returncode == 0, log_path.read_text()
+    print("Controller mode refused local transmitter arguments before opening a runtime endpoint (Si5351 compiled in)")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", required=True)
     parser.add_argument("--production-main", action="store_true")
     parser.add_argument("--private-state", action="store_true")
+    parser.add_argument("--si5351-refusals-only", action="store_true")
     arguments = parser.parse_args()
+    if arguments.si5351_refusals_only and not (arguments.production_main and arguments.private_state):
+        parser.error("--si5351-refusals-only requires the private production-main fixture")
     fixture = str(Path(arguments.fixture).resolve())
     rejection_exit = 1 if arguments.production_main else 2
     def rejected(command):
         return subprocess.run(command, timeout=5, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL).returncode
-    with backend_admission(fixture), tempfile.TemporaryDirectory(prefix="wsprrypi-controller-") as temporary:
+    temporary_root = Path("/tmp").resolve() if arguments.si5351_refusals_only else None
+    with backend_admission(fixture), tempfile.TemporaryDirectory(prefix="wsprrypi-controller-", dir=temporary_root) as temporary:
         directory = Path(temporary)
         launcher = [fixture] + ([str(directory / "fixture-ledger")] if arguments.private_state else [])
+        if arguments.si5351_refusals_only:
+            check_si5351_refusals(launcher, directory)
+            return
         ini = directory / "controller.ini"
-        # All local station, startup-transmit, endpoint, and GPIO intent must be
+        # All local station, startup-transmit and GPIO intent must be
         # irrelevant to this role, without being rewritten or defaulted on disk.
         original = ("[Operation]\nTransmit = True\nTransmit Backend = nonexistent\n"
                     "Enable on Boot = Always\nUse LED = True\nUse Shutdown = True\n"
                     "[WSPR]\nCall Sign =\nGrid Square = invalid\n"
-                    "[WTP Server]\nEnabled = True\nPort = 31417\n"
                     "[Security]\nPrivileged Network Safety = enforced\n")
         ini.write_text(original)
         ini.chmod(0o600)
@@ -242,9 +295,9 @@ def main():
                     assert request(port, "GET", path)[0] == 200, path
                 for method, path in (("GET", "/config"), ("PATCH", "/config"),
                                      ("POST", "/config/repair"), ("GET", "/config/si5351-addresses"),
-                                     ("POST", "/control/stop"), ("POST", "/api/wtp/recover"),
+                                     ("POST", "/control/stop"),
                                      ("POST", "/api/control/v1/host/devices/use"),
-                                     ("POST", "/api/control/v1/host/wtp-endpoint/enable"),
+                                     ("POST", "/api/control/v1/host/local-output/enable"),
                                      ("POST", "/api/rp1-gpclk-route"),
                                      ):
                     status, body = request(port, method, path, "{}", {"Content-Type": "application/json"})

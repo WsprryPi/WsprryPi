@@ -64,7 +64,7 @@ inline NativeCdcEndpoint windows_cdc_endpoint(const WindowsCdcProperties &row){
     const auto path=ascii(row.path);require(path.starts_with("\\\\?\\")&&path.find('"')==std::string::npos&&path.find('/')==std::string::npos);
     const auto owner=ascii(row.parent_instance),instance=ascii(row.function_instance),name=ascii(row.interface_name);
     const auto control=(*identifiers)[2];
-    require((control==0&&name=="WsprryPico Console")||(control==2&&(name=="WsprryPico Reserved"||name=="WsprryPico WTP"))||
+    require((control==0&&name=="WsprryPico Console")||(control==2&&name=="WsprryPico Reserved")||
         (control==4&&name=="WsprryPico Management")||(control==6&&name=="WsprryPico Logging"));
     return {{path,"windows-pnp:"+instance,serial,row.device_number,static_cast<std::uint16_t>((*identifiers)[0]),
         static_cast<std::uint16_t>((*identifiers)[1]),control},owner,"WsprryPico",name,{}};

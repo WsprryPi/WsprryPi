@@ -1074,8 +1074,7 @@ void interactive(bool ap,bool configured=true) {
   if (ap) { t.authority="192.168.4.1"; t.origin="http://192.168.4.1"; t.interface=pico::network::ConsumerInterface::AccessPoint; }
   NativeManagementFixture owner(t);
   pi::WtpBrowserApi api([]{return Json{{"selected",false},{"ready",false}};},
-      [&](auto r,auto m,auto b,auto e,auto selected){return owner.request(r,m,b,e,selected);},
-      [](auto){return pi::PicoHttpResponse{404,R"({"error":{"code":"unsupported_resource"}})",{}};});
+      [&](auto r,auto m,auto b,auto e,auto selected){return owner.request(r,m,b,e,selected);});
   std::cout<<"READY consumer"<<std::endl;
   std::string line;
   while (std::getline(std::cin,line)) {

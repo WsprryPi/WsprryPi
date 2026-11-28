@@ -52,7 +52,7 @@ int main(int argc,char **argv) {
   wtp::ByteStream *selected{};
   const auto expected=physical?std::string(argv[4]):std::string(32,'a');
   if(physical) {
-    const auto management=paired_linux_cdc({argv[2],argv[3],0xcafe,0x4012},PicoCdcRole::Management);
+    const auto management=management_linux_cdc({argv[2],argv[3],0xcafe,0x4012});
     if(!usb.begin_open(management,now_ms()))throw std::runtime_error(usb.diagnostic());
     while(usb.state()==CdcState::Resetting){usb.poll_open(now_ms());std::this_thread::sleep_for(std::chrono::milliseconds(5));}
     if(usb.state()!=CdcState::Ready)throw std::runtime_error(usb.diagnostic());
@@ -88,7 +88,7 @@ int main(int argc,char **argv) {
       if(resource.starts_with("member/progress"))return pico_progress_request(exchange,client.device(),client.boot(),resource.substr(7),method,body,revision,"usb_physical");
       if(resource=="member/wifi"||resource=="member/hostname"||resource=="member/logging"||resource=="member/restart"||resource=="member/ap")return pico_usb_settings_request(exchange,client.device(),client.boot(),resource.substr(7),method,body,revision);
       return exchange(resource=="member/wifi"?"/api/usb/v1/wifi":resource=="member/hostname"?"/api/control/v1/hostname":resource=="member/ap"?"/api/usb/v1/ap":resource=="member/restart"?"/api/control/v1/restart":resource,method,body,revision);
-    },[](auto){return PicoHttpResponse{409,"{}",{}};});
+    });
   std::string line;
   while(std::getline(std::cin,line)) {
     try {

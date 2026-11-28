@@ -159,12 +159,12 @@ PrivilegedOperationClass classify_privileged_http_operation(
                                  path == "/api/control/v1/host/fleet" ||
                                  path == "/api/control/v1/host/fleet/operations" ||
                                  path == "/api/control/v1/host/fleet/actions" ||
-                                 path == "/api/control/v1/host/wtp-endpoint")) ||
+                                 path == "/api/control/v1/host/local-output")) ||
             (method == "POST" && (path == "/api/control/v1/host/devices" ||
                                   path == "/api/control/v1/host/devices/use" ||
                                   path == "/api/control/v1/host/fleet" ||
-                                  path == "/api/control/v1/host/wtp-endpoint/enable" ||
-                                  path == "/api/control/v1/host/wtp-endpoint/recover" ||
+                                  path == "/api/control/v1/host/local-output/enable" ||
+                                  path == "/api/control/v1/host/local-output/recover" ||
                                   path == "/api/control/v1/host/discovery/identify")))
             return PrivilegedOperationClass::protected_operation;
 
@@ -179,7 +179,7 @@ PrivilegedOperationClass classify_privileged_http_operation(
     if (method == "POST" &&
         (path == "/config/repair" || path == "/control/stop" ||
          path == "/api/network-safety" ||
-         path == "/api/rp1-gpclk-route" || path == "/api/wtp/recover")) {
+         path == "/api/rp1-gpclk-route")) {
         return PrivilegedOperationClass::protected_operation;
     }
     if (method == "GET" &&
@@ -191,7 +191,7 @@ PrivilegedOperationClass classify_privileged_http_operation(
     if (method == "GET" && path == "/api/network-safety") {
         return PrivilegedOperationClass::read_only;
     }
-    if (method == "GET" && (path == "/api/rp1-gpclk-route" || path == "/api/wtp")) {
+    if (method == "GET" && (path == "/api/rp1-gpclk-route")) {
         return PrivilegedOperationClass::read_only;
     }
     return PrivilegedOperationClass::reject;

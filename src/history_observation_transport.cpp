@@ -248,7 +248,8 @@ Principal resolve_principal(const std::string &path)
     if (!observer || !private_group)
         throw StartupError("missing_identity");
     if (!*observer || *observer == reader->group || *observer == forwarder->group ||
-        (journal && (!*journal || *journal == *observer || *journal == reader->group)))
+        (journal && (!*journal || *journal == *observer || *journal == reader->group ||
+                     *journal == forwarder->group)))
         conflict();
 
     rows<7>(passwd, [&](const auto &fields) {
@@ -273,6 +274,8 @@ Principal resolve_principal(const std::string &path)
             if (member(fields[3], forwarder_name))
                 conflict();
         }
+        else if (fields[0] == "systemd-journal" && member(fields[3], forwarder_name))
+            conflict();
         else if (includes_reader && fields[0] != reader_name && fields[0] != "systemd-journal")
             conflict();
     });

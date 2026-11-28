@@ -32,16 +32,16 @@ unsigned checks{};
       throw std::runtime_error("line " + std::to_string(__LINE__) + ": " #x);  \
   } while (false)
 PicoCdcSelection selection() {
-  return {"/dev/serial/by-id/test-wtp", "PICO123", 0xcafe, 0x4012};
+  return {"/dev/serial/by-id/test-management", "PICO123", 0xcafe, 0x4012};
 }
 CdcIdentity identity() {
   return {"/dev/ttyACM9",
-          "/sys/devices/usb/board:1.2",
+          "/sys/devices/usb/board:1.4",
           "PICO123",
           99,
           0xcafe,
           0x4012,
-          2};
+          4};
 }
 
 struct Fake : CdcSystem {
@@ -124,7 +124,7 @@ void open_ready(UsbCdcStream &stream, std::uint64_t now = 0) {
 }
 
 void setup_and_identity() {
-  for (unsigned role : {0U, 1U, 3U, 999U}) {
+  for (unsigned role : {0U, 1U, 2U, 3U, 999U}) {
     Fake os;
     os.device.control_interface = role;
     UsbCdcStream stream(os);
@@ -500,8 +500,8 @@ struct Tree {
 void pairing() {
  for (unsigned role_number : {4U, 6U}) {
   const auto selected_role = static_cast<PicoCdcRole>(role_number);
-  Pty wtp_port, management_port, other_port;
-  Tree tree(wtp_port.slave);
+  Pty reserved_port, management_port, other_port;
+  Tree tree(reserved_port.slave);
   const auto devices=tree.root/"device-nodes";
   std::filesystem::create_directories(tree.root/"class/tty");
   std::filesystem::create_directories(devices);
@@ -517,7 +517,7 @@ void pairing() {
     std::filesystem::create_directory(tree.root/"class/tty"/name);
     std::filesystem::create_symlink(port.slave,devices/name);
   };
-  auto missing=selection();missing.path=wtp_port.slave;
+  auto missing=selection();missing.path=reserved_port.slave;missing.role=PicoCdcRole::Reserved;
   bool unsupported=false;
   try { (void)paired_linux_cdc(missing,selected_role,tree.root,devices); }
   catch(const std::exception &e) {
@@ -526,24 +526,18 @@ void pairing() {
   CHECK(unsupported); // Metadata-only: never open or fall back to Console.
   add(management_port,tree.usb,"arbitrary-role-name");
   add(other_port,tree.root/"devices/usb/other-board","not-this-board");
-  auto selected=selection();selected.path=wtp_port.slave;
+  auto selected=missing;
   const auto paired=paired_linux_cdc(selected,selected_role,tree.root,devices);
   CHECK(paired.path==management_port.slave && paired.role==selected_role);
   // Duplicate serials on other physical parents do not select another board.
   CHECK(paired.path!=other_port.slave);
   if (selected_role == PicoCdcRole::Management) {
-    const auto from_legacy = management_linux_cdc(selected,tree.root,devices);
-    CHECK(from_legacy.path == management_port.slave);
+    const auto from_reserved = management_linux_cdc(selected,tree.root,devices);
+    CHECK(from_reserved.path == management_port.slave);
     auto direct = selected;
     direct.path = management_port.slave;
     const auto resolved = management_linux_cdc(direct,tree.root,devices);
     CHECK(resolved.path == management_port.slave && resolved.role == PicoCdcRole::Management);
-    CHECK(wtp_linux_cdc(selected,tree.root,devices).path == wtp_port.slave);
-    const auto wtp_name = tree.root / "class/tty/legacy-execution";
-    std::filesystem::create_directory(wtp_name);
-    std::filesystem::create_symlink(wtp_port.slave,devices / "legacy-execution");
-    const auto execution = wtp_linux_cdc(direct,tree.root,devices);
-    CHECK(execution.path == wtp_port.slave && execution.role == PicoCdcRole::Wtp);
     auto wrong = direct;
     wrong.usb_serial = "OTHER";
     bool mismatch = false;
@@ -568,17 +562,15 @@ void pairing() {
     CHECK(ambiguous);
     std::filesystem::remove(devices / "duplicate-role-alias");
     std::filesystem::remove(tree.root / "class/tty/duplicate-role-alias");
-    // A management-only device remains usable without any WTP sibling.
+    // A management-only device remains usable without a reserved sibling.
     std::filesystem::remove_all(tree.interface);
     CHECK(management_linux_cdc(direct,tree.root,devices).path == management_port.slave);
-    bool no_execution = false;
-    try { (void)wtp_linux_cdc(direct,tree.root,devices); } catch (...) { no_execution = true; }
-    CHECK(no_execution);
   }
   Fake system;system.device.control_interface=role_number;UsbCdcStream stream(system);
   auto role=selection();role.role=selected_role;
   CHECK(stream.begin_open(role,0));stream.close();
-  CHECK(!stream.begin_open(selection(),0));
+  role.role=PicoCdcRole::Reserved;
+  CHECK(!stream.begin_open(role,0));
   if (selected_role == PicoCdcRole::Logging) {
     std::filesystem::remove(devices / "duplicate-role-alias");
     std::filesystem::remove(tree.root / "class/tty/duplicate-role-alias");
@@ -671,7 +663,7 @@ void metadata() {
 #endif
 }
 
-void discovery(bool management = false) {
+void discovery() {
   Pty port;
   Tree tree(port.slave);
   const auto devices = tree.root / "nodes";
@@ -679,11 +671,11 @@ void discovery(bool management = false) {
   std::filesystem::create_directories(devices / "serial/by-id");
   std::filesystem::create_symlink(port.slave, devices / "arbitrary-name");
   Tree::write(tree.usb / "product", "WsprryPico\n");
-  Tree::write(tree.interface / "interface", management ? "WsprryPico Management\n" : "WsprryPico WTP\n");
-  const auto role = management ? "04\n" : "02\n";
+  Tree::write(tree.interface / "interface", "WsprryPico Management\n");
+  const auto role = "04\n";
   Tree::write(tree.interface / "bInterfaceNumber", role);
   const auto discover = [&](const auto &root, const auto &dev) {
-    return management ? pico_management_usb_discovery(root,dev) : wtp_usb_discovery(root,dev);
+    return pico_management_usb_discovery(root,dev);
   };
   // Discovery reads synthetic metadata only. The PTY stays unopened by it.
   const char *disabled = std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS");
@@ -701,11 +693,11 @@ void discovery(bool management = false) {
   bool refused = false;
   try { validate_discovered_usb(snapshot, id, settings); } catch (...) { refused = true; }
   CHECK(refused);
-  const auto stable = devices / "serial/by-id/pico-role2";
+  const auto stable = devices / "serial/by-id/pico-management";
   std::filesystem::create_symlink(port.slave, stable);
   CHECK(discover(tree.root, devices).at("candidates").at(0).at("settings").at("Endpoint") == stable.string());
   // Other roles never become candidates for the requested function.
-  for (const auto &other : {"00\n", management ? "02\n" : "04\n", "06\n"}) {
+  for (const auto &other : {"00\n", "02\n", "06\n"}) {
     Tree::write(tree.interface / "bInterfaceNumber", other);
     CHECK(discover(tree.root, devices).at("candidates").empty());
   }
@@ -737,7 +729,6 @@ int main() {
     io_contract();
     metadata();
     discovery();
-    discovery(true);
     pseudo_terminal();
     std::cout << "Management USB CDC checks passed: " << checks
               << " (fakes, synthetic sysfs and PTYs only)\n";

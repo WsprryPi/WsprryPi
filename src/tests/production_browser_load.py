@@ -18,7 +18,7 @@ def browser_schedule(start,end,stop,get,clock=time.monotonic,grant_control=None)
             pages.extend(('/', '/version', '/config'));page_at+=30
         if now>=status_at:
             require(now-status_at<=1,'Browser nominal sampling fell behind')
-            get('/api/wtp');status_at+=5
+            get('/api/control/v1/status');status_at+=5
             slots_left=round((page_at-status_at)/5)+1
             # A completed status may already have consumed the next polling slot.
             # Keep its due successor ahead of reads or control; do not drop either.
@@ -38,9 +38,9 @@ def normal_actions(seconds):
     """Finite ordinary-browser actions with explicit refresh and reload slots."""
     require(seconds in (180, 300), 'Normal browser interval is not frozen')
     refresh = (20, 40, 60, 100, 130, 160) if seconds == 180 else (30, 70, 110, 190, 230, 270)
-    page = ('/', '/version', '/api/wtp', '/config')
+    page = ('/', '/version', '/api/control/v1/status', '/config')
     return sorted([(0, 'initialize', page), (seconds // 2, 'reload', page)] +
-                  [(offset, 'refresh', ('/api/wtp',)) for offset in refresh])
+                  [(offset, 'refresh', ('/api/control/v1/status',)) for offset in refresh])
 
 
 def normal_browser_schedule(start, seconds, stop, get, note, clock=time.monotonic, grant_control=None):

@@ -311,11 +311,27 @@ void transmitter_history_start() noexcept
             store->started(callback_observation);
 }
 
-void transmitter_history_callback_lost(history::Generation generation) noexcept
+void transmitter_history_callback_fenced(
+    history::Generation generation, WsprTransmissionCallbackEvent event) noexcept
 {
     if (auto *store = history_store.load(std::memory_order_acquire))
     {
-        store->note_loss();
+        using Event = WsprTransmissionCallbackEvent;
+        using Source = history::SourceOutcome;
+        Source source;
+        switch (event)
+        {
+        case Event::STARTING: source = Source::Unavailable; break;
+        case Event::COMPLETE: source = Source::Complete; break;
+        case Event::FAILED: source = Source::Failed; break;
+        case Event::CANCELLED: source = Source::Cancelled; break;
+        case Event::SKIPPED: source = Source::Skipped; break;
+        default: return;
+        }
+        if (source == Source::Unavailable)
+            store->note_loss();
+        else
+            store->terminal(generation, {source, history::Cleanup::Unavailable}, false);
         auto expected = generation;
         if (active_observation.compare_exchange_strong(expected, 0))
             store->retire(generation);

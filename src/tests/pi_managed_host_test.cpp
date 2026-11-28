@@ -29,7 +29,6 @@ Json fixture(const std::string &ini){
     config.use_ini=true;config.ini_filename=ini;config.transmit=false;config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
     config.callsign="AA0NT";config.grid_square="EM18";config.power_dbm=20;config.frequencies="20m";
     config.wspr.callsign=config.callsign;config.wspr.grid_square=config.grid_square;config.wspr.power_dbm=config.power_dbm;config.wspr.frequencies=config.frequencies;
-    config.wtp.transport="network_plain";config.wtp.hostname="127.0.0.1";config.wtp.device_id=std::string(32,'b');config.wtp.tcp_port=31417;
     resolve_backend_specific_config(config);config_to_json();jConfig["Operation"]["Transmit Backend"]="gpio";
     put(ini,"; host fixture\n[Security]\nPrivileged Network Safety = enforced\n");iniFile.set_filename(ini);
     iniFile.set_raw_passthrough_keys({{"Security","Privileged Network Safety"}});json_to_ini();return jConfig;

@@ -108,8 +108,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             consume_tx_iteration_if_needed();
         }
 
-        if (config.transmit_backend != TransmitBackendKind::WTP)
-            assert_transmit_gpio_outputs("transmission start");
+        assert_transmit_gpio_outputs("transmission start");
 
         // Notify clients of start.
         send_ws_message("transmit", "starting");
@@ -192,9 +191,6 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
 
     case WsprTransmissionCallbackEvent::COMPLETE:
     {
-        if (config.transmit_backend == TransmitBackendKind::WTP && config.mode == ModeType::WSPR &&
-            (!active_wspr_plan_in_progress || active_wspr_frame_index == 0U))
-            consume_tx_iteration_if_needed();
         const double elapsed = value;
         bool do_config = true;
         const std::size_t previous_wspr_frame_index = active_wspr_frame_index;
@@ -262,7 +258,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
         if(!continuing_wspr_plan&&wsprrypi::native_occurrence_active()){
             const bool inactive=transmitter_output_inactive_confirmed();
             wsprrypi::finish_native_occurrence(inactive);
-            if(config.transmit_backend!=TransmitBackendKind::WTP)wtp_pi_end_scheduled(inactive);
+            wtp_pi_end_scheduled(inactive);
         }
 
         if (shutdown_when_idle && do_config)
@@ -332,7 +328,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
         reset_active_wspr_plan_state();
         const bool native_work=wsprrypi::native_occurrence_active();
         wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
-        if(native_work&&config.transmit_backend!=TransmitBackendKind::WTP)wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
+        if(native_work)wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
         send_ws_message("transmit", "failed", reason);
 
         if (config.use_ini)
@@ -372,7 +368,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
         reset_active_wspr_plan_state();
         const bool native_work=wsprrypi::native_occurrence_active();
         wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
-        if(native_work&&config.transmit_backend!=TransmitBackendKind::WTP)wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
+        if(native_work)wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
         if (suppress_ws_event)
         {
             llog.logS(
@@ -733,10 +729,7 @@ bool wspr_loop()
     const bool startup_quiesced=run_startup_quiesce_gate(config);
     if (!startup_quiesced)
     {
-        if (config.transmit_backend == TransmitBackendKind::WTP)
-            llog.logS(ERROR, "Pico startup is not ready; inspect endpoint status and explicitly reconcile before scheduling.");
-        else
-            llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
+        llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
     }
 
     if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
@@ -761,7 +754,7 @@ bool wspr_loop()
         std::string endpoint_error;
         endpoint_ready=wsprrypi::start_wtp_pi_endpoint(config, &endpoint_error);
         if (!endpoint_ready)
-            llog.logS(ERROR, "WTP Pi endpoint unavailable: ", endpoint_error);
+            llog.logS(ERROR, "Local output authority unavailable: ", endpoint_error);
     }
 
     if (config.use_ini) {
@@ -772,12 +765,7 @@ bool wspr_loop()
         catch (const std::exception&) { llog.logS(ERROR, "USB log collector unavailable; review its saved settings."); }
     }
     if(const auto host=wsprrypi::pi_managed_host()){
-        // WTP peer readiness is separate from the verified host/storage owner.
-        // An offline peer keeps its existing explicit reconciliation path and
-        // cannot dispatch: its application and managed-state gate still refuse.
-        // Physical startup inhibition remains a process-lifetime hold.
-        if((startup_quiesced||config.transmit_backend==TransmitBackendKind::WTP)&&
-            !startup_quiesce_inhibited_state()&&endpoint_ready){
+        if(startup_quiesced&&!startup_quiesce_inhibited_state()&&endpoint_ready){
             wsprrypi::wtp_pi_with_configuration([&]{host->activate(wsprrypi::wtp_pi_with_configuration);});
         }else host->hold_output();
     }

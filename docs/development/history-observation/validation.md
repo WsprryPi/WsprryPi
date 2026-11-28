@@ -4,6 +4,8 @@ This manifest records the selected source pair, the software validation through 
 
 ## Inspected source pair and dependencies
 
+This table records the original implementation baseline. See the [adversarial reassessment](#adversarial-reassessment) for the subsequent local candidate based on the delivered producer commit.
+
 | Source | Local ref and revision | Candidate status |
 | --- | --- | --- |
 | WsprryPi | `devel`, `33755200527c7f272b288f26a40353f16a6f6d25`, tree `0e576fdff7c0654a91a2cebfb1dc6485fc5c4997` | Clean before work. The uncommitted candidate includes the approved contract and fixtures, parent-owned capture and replay, Linux transport and opt-in, and focused tests. |
@@ -133,3 +135,50 @@ The local ARM64 Linux probe used the production typed store, socket, and wire di
 | USB status | Actual Pi USB client and Pico endpoint production handlers reported p99 3.41–3.54 ms disabled and 3.15 ms under a stalled reader and authorized reconnects. All 2,115 reads preserved the idle target and execution state. The test loaded the producer in the Pi USB fixture process and used its existing host carrier. |
 
 The read-rate sample covers retained typed evidence, with real separate reader credentials and Linux socket framing. The local control sample kept recovery-held saved state fixed, and the USB sample kept the existing management connection idle with respect to RF. An enabled transmitter's normal execution and cleanup were exercised separately through explicit simulation. The workload qualifies software resource budgets in the fixture environment. The observations give no physical USB, RF, installed-service, hard real-time scheduling, or deployment evidence.
+
+## Hosted CI follow-up
+
+The [first hosted run for `4d30fb34`](https://github.com/WsprryPi/WsprryPi/actions/runs/46185070635) passed both network lanes and the USB production pair. The table records the failures on the current CI profiles.
+
+| Failed job | Cause and repair |
+| --- | --- |
+| [Linux non-hardware validation](https://github.com/WsprryPi/WsprryPi/actions/runs/46185070635/job/141103125545) | The RP1 source-wiring test expected the old scheduler calls. The new observation context changed a call signature and reformatted the native block. The test now checks the two commit paths between route admission and plan publication, including the native launch guard and acceptance. It ignores whitespace and the trailing observation context in that section. The failed RP1 step prevented later trace-producing steps from running, and the final hardware-access audit rejected those missing traces. |
+| [macOS controller recovery on Xcode 27](https://github.com/WsprryPi/WsprryPi/actions/runs/46185070635/job/141103125503) | The new `wsprrypi::history` namespace collided with the machine-service test helper `history` under the fixture's namespace import. The fixture now uses `provision_pair_history` at each call site. |
+
+Review of the RP1 job also found an existing fixture gap. The diagnostics test omitted the extracted `diagnostic_value` reader and still passed. It now runs the production reader against both a saved-route record and missing backend diagnostics, and checks for stderr. All repairs affect test fixtures. The published producer, hardware access audit, and Pi/Pico contracts retain their tested behavior.
+
+The [non-hardware validation recipe](../../../.github/workflows/debian-non-hardware.yml) passed in a network-isolated Debian 13 ARM64 container as an unprivileged test user. This included full Linux semantics, the RP1 regression targets, simulated QRSS and WSPR, and the final audit of all six syscall traces. Before/after source manifests matched for the test candidate. The local runner used the pinned dependency cache and an `origin` URL matching the hosted checkout for executable naming.
+
+The macOS controller-recovery recipe passed on an ARM64 macOS 27.0.1 host with the pinned local pairing provider selected explicitly. This included the controller binary audit, recovery matrix, nine pairing targets, and support tests. A separate Clang check reproduced the original name collision and accepted the corrected fixture with deployment target 27.0.
+
+Adversarial source fixtures verified that harmless whitespace and observation-argument renaming pass, while removing either commit path or bypassing route admission, the launch guard, or native acceptance fails. Moving a commit ahead of admission, into a denial block, or after plan publication also fails. Diagnostics fixtures rejected a missing reader, a discarded saved route, and an invented fallback route. The local recipe commands and evidence are in `/private/tmp/wsprrypi-ci-46185070635-fixes`. The corrected candidate has no hosted result yet.
+
+## Adversarial reassessment
+
+The follow-up candidate is based on WsprryPi `4d30fb342bf85dcb9167a50c35f3b4ca2392ddf4` plus local producer and CI fixture repairs. The candidate uses WsprryPico `8dfb4c6e804a67f04255e1dbce31b826df8184c0` without edits and the same pinned TLS and browser tools. The closed major-1 schema and the approved source eligibility matrix still apply.
+
+| Finding | Correction and regression surface |
+| --- | --- |
+| The opt-in pre-scan could mistake QRSS message content for the runtime switch. | The native option parser distinguishes the switch from an option value. The actual simulated binary exercises both literal message forms, valid enablement, abbreviated switches, assignments, and duplicate switches. Controller parsing accepts the full bare switch and reports the unsupported role during startup. |
+| The forwarder could pass startup checks with direct journal group access. | Provisioning rejects both primary and supplementary `systemd-journal` membership for the forwarder. The separate-UID tests exercise both forms and accept journal membership for the helper alone. |
+| A replay encoding rejection could appear on one page while discovery reported continuous coverage. | The producer records the rejection at its original sequence and keeps the loss episode visible in discovery, snapshots, and later pages. A repeated read of the same rejection preserves its sequence and coverage. The new wire assertion reproduces the original discovery discrepancy. |
+| A late transmitter result could leave a contradicted completion in place. | Direct and native recurrence callback paths preserve a different transmitter outcome for a retained generation. A stale native callback bypasses scheduler cleanup and cannot invalidate a later execution. Tests cover duplicate evidence, late cleanup differences, a bound contradictory result, and a newer active generation. |
+
+The engineering guide, Wsprry History handoff, and operator service setup instructions record the verified account and replay behavior. Pico completion coverage remains in TODO #9 for a later slice.
+
+The schema and semantic checks matched 27 valid and 25 invalid documents, plus 14 framed requests. Six responses from the final Linux dispatcher validated against the closed major-1 schema. The seven separate-UID Linux socket tests and simulated actual-main tests passed, including missing prerequisites, literal option-shaped messages, authorized replay, progress during a stalled request, and owned-socket removal at shutdown.
+
+The final typed-store probe published 120 transitions at 20/s and a 64-transition burst with zero observed allocations or loss on capture. CPU p99 was 33.04 μs and the observed maximum was 35.79 μs. Dispatcher heap high water was 183,296 bytes for a rich 32-record page and 31,384 bytes for an 8,192-byte request. A complete page stayed within the wire cap at 58,325 bytes. The process probe saw two added threads and at most 536 KiB of peak RSS over the lower disabled sample. Under 1,225 refused connections during a stalled request and 1,663 authorized reconnects, control IPC p99 was 2.30–2.36 ms, compared with 2.34–2.40 ms disabled. Saved settings stayed identical across the sampling workload.
+
+WsprryPi-Docs built with Sphinx from its local virtual environment. The updated service section was rendered in Chrome at 1,440, 390, and 360 pixels using the repository's existing design. The Impeccable review checked the prerequisite list, literal group names, navigation, link targets, and mobile wrapping. The page had no horizontal overflow, and existing long command examples retained their own scroll regions.
+
+The full [Debian non-hardware recipe](../../../.github/workflows/debian-non-hardware.yml) passed with hardware access disabled, including Linux semantics, the repaired RP1 fixtures, deterministic QRSS and WSPR simulation, and the audit of all six syscall traces. The initial local attempt exhausted Docker memory during a concurrent link. The successful rerun used reduced concurrency. The appended root-only socket check passed and emitted a Git ownership warning for the disposable checkout. A separate root-only socket replay set the intended checkout as safe explicitly and passed without that warning.
+
+| Final gate | Result |
+| --- | --- |
+| Network interoperability and browser lane | Both `pico-network-management-pair` recipes passed. Coverage included `pi-network-runtime-regression-test`, `pico-https-management-interop-test`, `pico-control-interop-test`, the actual Fleet and shared Setup surfaces, and Pico production HTTP and crypto in Chrome. |
+| USB production pair | `pico-usb-management-pair` passed, including the actual Pico `usb_management_driver`, Pi `pico-usb-control-client-build` and `pico-usb-management-contract-test`, and `WsprryPi-UI/tests/pico_usb_control_pair_test.js` through production framing and handlers. |
+| macOS | `make -C src -j4 semantics-test-portable SUDO=`, focused observation tests, simulated actual-main startup, and the macOS 27.0.1 controller recovery recipe passed. The pairing fixture passed the Clang syntax check with deployment target 27.0. |
+| USB fixture resources | 1,888 readbacks preserved status and execution state. Observer load shifted p99 from 4.91–4.95 ms disabled to 4.81–5.03 ms enabled, within the trial budget. Peak RSS rose by at most 596 KiB. The reader drained 255 records in eight pages in 9.53–10.14 ms. |
+
+The three carrier lane manifests match the frozen source pair before and after the recipes. The final source diff, exact local wrapper commands, manifests, and logs are in `/private/tmp/wsprrypi-history-adversarial-pass3`. Sphinx and Chrome evidence is in `/private/tmp/wsprrypi-history-adversarial-final`. The final reassessment found no further actionable findings in the four producer slices. All evidence is hardware-free. Hosted macOS verification uses macOS 27 on Apple silicon. Hosted CI verification and physical USB, RF, and installed service qualification remain separate.

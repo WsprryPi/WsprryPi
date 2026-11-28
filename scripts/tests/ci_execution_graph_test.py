@@ -20,7 +20,7 @@ from fixture_commands import run_shell
 ROOT = Path(__file__).resolve().parents[2]
 SELECT = ROOT / 'scripts/ci/selected_source.py'
 WORKFLOW = ROOT / '.github/workflows/debian-non-hardware.yml'
-MACOS_RUNTIME_JOBS = ('macos-simulated-profile', 'macos-controller-recovery', 'macos-pico-carriers')
+MACOS_RUNTIME_JOBS = ('macos-simulated-profile', 'macos-controller-recovery')
 SPEC = importlib.util.spec_from_file_location('selected_source', SELECT)
 SOURCE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SOURCE)
@@ -231,32 +231,23 @@ class SourceIdentityTests(unittest.TestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text())
         # PyYAML's YAML 1.1 loader reads the Actions `on` key as True.
         triggers = workflow.get('on', workflow.get(True))
-        selection = triggers['workflow_dispatch']['inputs']['macos_runtime_only']
+        inputs = triggers['workflow_dispatch']['inputs']
+        selection = inputs['macos_runtime_only']
         self.assertEqual(selection['type'], 'boolean')
         self.assertIs(selection['default'], False)
-        profiles = triggers['workflow_dispatch']['inputs']['macos_runtime_profiles']
-        self.assertEqual(profiles['type'], 'choice')
-        self.assertEqual(profiles['default'], 'all')
-        expression = workflow['jobs']['macos-simulated-profile']['strategy']['matrix']['runner']
-        pattern = r"\$\{\{ fromJSON\('(.+)'\)\[\(inputs\.macos_runtime_only && inputs\.macos_runtime_profiles\) \|\| 'all'\] \}\}"
-        match = re.fullmatch(pattern, expression)
-        self.assertIsNotNone(match, 'full dispatch must ignore partial profile selection')
-        mapping = json.loads(match[1])
-        self.assertEqual(set(profiles['options']), set(mapping))
-        self.assertEqual(mapping['all'], ['macos-26', 'xcode-27'])
-        self.assertEqual(mapping['arm64'], mapping['all'])
-        for runner in mapping['all']:
-            self.assertEqual(mapping[runner], [runner])
-        self.assertIsNone(mapping.get('self-hosted'))
+        self.assertNotIn('macos_runtime_profiles', inputs)
         jobs = workflow['jobs']
         self.assertNotIn('if', jobs['change_scope'])
+        for step in jobs['change_scope']['steps']:
+            if step.get('id') in ('requested-pico', 'pico-output') or step.get('with', {}).get('repository') == 'WsprryPi/WsprryPico':
+                self.assertEqual(step['if'], "steps.classify.outputs.run_full_ci != 'false' && inputs.macos_runtime_only != true")
         runtime_guard = "${{ !cancelled() && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}"
         for name in MACOS_RUNTIME_JOBS:
             job = jobs[name]
             self.assertEqual(job['if'], runtime_guard, name)
             self.assertEqual(job['needs'], 'change_scope', name)
-            self.assertEqual(job['strategy']['matrix']['runner'], expression, name)
-            self.assertIs(job['strategy']['fail-fast'], False, name)
+            self.assertEqual(job['runs-on'], 'xcode-27', name)
+            self.assertNotIn('runner', job.get('strategy', {}).get('matrix', {}), name)
         build_checks = jobs['ci-build-regressions']
         self.assertEqual(build_checks['needs'], 'change_scope')
         self.assertEqual(build_checks['if'], runtime_guard)
@@ -284,19 +275,19 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(state['if'], '${{ ' + scope + ' }}')
         goals = make_goals({'steps': [state]})
         for target in ('sqlite-state-store-test', 'state-migration-test', 'controller-identity-store-test',
-                       'recovery-capture-backend-test', 'usb-cdc-native-test', 'native-socket-test',
+                       'recovery-capture-backend-test',
                        'local-control-transport-test', 'database-controller-runtime-test'):
             self.assertEqual(goals[target], 1, target)
         self.assertNotIn('if', steps['Run controller and target management contracts'])
-        browser_unit = steps['Run the WTP browser unit test when Linux UI checks are excluded']
+        browser_unit = steps['Run the Pico target summary unit test when Linux UI checks are excluded']
         self.assertEqual(browser_unit['if'], '${{ inputs.macos_runtime_only == true }}')
-        self.assertEqual(shlex.split(browser_unit['run']), ['node', 'WsprryPi-UI/tests/wtp_ui_test.js'])
+        self.assertEqual(shlex.split(browser_unit['run']), ['node', 'WsprryPi-UI/tests/pico_target_summary_ui_test.js'])
         linux_ui = next(step for step in jobs['debian-browser-validation']['steps']
                         if step.get('name') == 'Run UI component and browser regressions')
         self.assertIn('npm test', linux_ui['run'].splitlines())
         package = json.loads((ROOT / 'WsprryPi-UI/package.json').read_text())
         self.assertEqual(package['scripts']['test'], 'npm run test:unit')
-        self.assertIn('node tests/wtp_ui_test.js', package['scripts']['test:unit'].split(' && '))
+        self.assertIn('node tests/pico_target_summary_ui_test.js', package['scripts']['test:unit'].split(' && '))
         self.assertNotIn('Check container build export handling', steps)
         container = next(step for step in jobs['ci-build-regressions']['steps']
                          if step.get('name') == 'Check container build export handling')
@@ -316,24 +307,7 @@ class SourceIdentityTests(unittest.TestCase):
         # Do not rerun their precision-dependent launches in a later step.
         core_goals = make_goals(job)
         self.assertNotIn('native-recurrence-test', core_goals)
-        self.assertEqual(core_goals['wtp-managed-output-test'], 1)
-        self.assertEqual(core_goals['pico-usb-management-contract-test'], 0)
-        carriers = jobs['macos-pico-carriers']
-        self.assertEqual(carriers['strategy']['matrix']['carrier'], ['network', 'usb'])
-        self.assertFalse(carriers['strategy']['fail-fast'])
-        self.assertEqual(make_goals(carriers)['pico-usb-management-contract-test'], 1)
-        carrier_steps = {step.get('name'): step for step in carriers['steps']}
-        for name, carrier in (
-                ('Exercise actual native Mac controller and Pico network peers', 'network'),
-                ('Build the actual software Pico USB endpoint on native Mac', 'usb'),
-                ('Exercise native Mac clients through production Pico USB handlers', 'usb')):
-            step = carrier_steps[name]
-            self.assertEqual(step['if'], f"matrix.carrier == '{carrier}'")
-            self.assertFalse(step.get('continue-on-error', False))
-            if carrier == 'usb':
-                self.assertNotIn('credentials-v3', step['run'])
-        mbedtls, = [step for step in carriers['steps'] if step.get('with', {}).get('repository') == 'Mbed-TLS/mbedtls']
-        self.assertEqual(mbedtls['if'], "matrix.carrier == 'network'")
+        self.assertEqual(core_goals['management-output-reservation-test'], 1)
         source = (ROOT / 'src/Makefile').read_text()
         self.assertIn('-j1 native-recurrence-test native-recurrence-main-test', source)
         self.assertRegex(source, r'(?m)^semantics-test-full semantics-test-portable-profile: .*\brecovery-worker-process-test\b')
@@ -345,8 +319,9 @@ class SourceIdentityTests(unittest.TestCase):
             'ubuntu-gcc13-release', 'non-hardware-validation', 'native-controller-components',
             'linux-native-contracts', 'debian-browser-validation', 'debian-installer-support',
             'ci-build-regressions'})
-        self.assertEqual(jobs['macos-si5351-profile']['strategy']['matrix']['runner'], ['macos-26', 'xcode-27'])
-        self.assertEqual(jobs['native-controller-components']['strategy']['matrix']['runner'], ['ubuntu-24.04', 'macos-26', 'xcode-27', 'windows-2025'])
+        self.assertEqual(jobs['macos-si5351-profile']['runs-on'], 'xcode-27')
+        self.assertNotIn('strategy', jobs['macos-si5351-profile'])
+        self.assertEqual(jobs['native-controller-components']['strategy']['matrix']['runner'], ['ubuntu-24.04', 'xcode-27', 'windows-2025'])
         native_steps = {step['name']: step for step in jobs['native-controller-components']['steps'] if 'name' in step}
         for name, condition, script in (
                 ('Check native controller bundle and proxy contracts', "runner.os != 'Linux'", 'controller_native_bundle_test.py'),
@@ -356,12 +331,15 @@ class SourceIdentityTests(unittest.TestCase):
             self.assertEqual(shlex.split(step['run']), ['python', '-B', f'scripts/tests/{script}'])
             self.assertFalse(step.get('continue-on-error', False))
         for profile in (*MACOS_RUNTIME_JOBS, 'macos-si5351-profile'):
-            self.assertEqual(jobs[profile]['env']['MACOSX_DEPLOYMENT_TARGET'], "${{ matrix.runner == 'xcode-27' && '27.0' || '26.0' }}")
+            self.assertEqual(jobs[profile]['env']['MACOSX_DEPLOYMENT_TARGET'], '27.0')
             self.assertEqual(jobs[profile]['env']['WSPRRYPI_DISABLE_HARDWARE_ACCESS'], '1')
             steps = jobs[profile]['steps']
             self.assertEqual(steps[0]['with']['persist-credentials'], False)
             preflight = next(i for i, step in enumerate(steps) if step.get('name') == 'Record the native minimum-OS software profile')
             self.assertTrue(all('make ' not in step.get('run', '') for step in steps[:preflight]))
+            self.assertIn('test "$(sw_vers -productVersion | cut -d. -f1)" = 27', steps[preflight]['run'])
+            self.assertIn('test "$(uname -m)" = arm64', steps[preflight]['run'])
+            self.assertIn('test "$MACOSX_DEPLOYMENT_TARGET" = 27.0', steps[preflight]['run'])
         resolver = jobs['change_scope']
         self.assertEqual(reference(resolver['outputs']['pico_sha']), ('steps', 'pico-output', 'outputs', 'pico_sha'))
         selected = [s for s in resolver['steps'] if s.get('with', {}).get('repository') == 'WsprryPi/WsprryPico']
@@ -371,7 +349,7 @@ class SourceIdentityTests(unittest.TestCase):
         recorder = next(s for s in resolver['steps'] if s.get('id') == 'pico-output')
         self.assertEqual(source_arguments(recorder), ['record', selected[0]['with']['path']])
         self.assertFalse(recorder.get('continue-on-error', False))
-        for carrier in ('pico-network-management-pair', 'pico-usb-management-pair', 'macos-pico-carriers'):
+        for carrier in ('pico-network-management-pair', 'pico-usb-management-pair'):
             steps = jobs[carrier]['steps']
             checkout = next(i for i, s in enumerate(steps) if s.get('with', {}).get('repository') == 'WsprryPi/WsprryPico')
             self.assertEqual(reference(steps[checkout]['with']['ref']), ('needs', 'change_scope', 'outputs', 'pico_sha'))
@@ -386,7 +364,7 @@ class SourceIdentityTests(unittest.TestCase):
                     self.assertEqual(source_arguments(step), expected)
                     self.assertNotIn('if', step, 'admitted carrier source gates must be unconditional')
                     self.assertFalse(step.get('continue-on-error', False))
-                if operation == 'verify' and carrier != 'macos-pico-carriers':
+                if operation == 'verify':
                     recorded = next(i for i, step in enumerate(steps) if step.get('name') == 'Record frozen pair source manifests')
                     budget = next(i for i, step in enumerate(steps) if step.get('name') == 'Select bounded build budget')
                     checked = next(i for i, step in enumerate(steps) if step.get('name') == 'Verify frozen pair sources after the complete recipe')
@@ -422,8 +400,9 @@ class SourceIdentityTests(unittest.TestCase):
             self.assertEqual(job['env']['WSPRRYPI_DISABLE_HARDWARE_ACCESS'], '1')
         self.assertEqual(native['if'], semantics['if'])
         semantics_goals, native_goals = make_goals(semantics), make_goals(native)
-        for required in ('wtp-managed-output-test', 'wtp-fleet-test',
-                         'wtp-production-cpp-test', 'wtp-api-cpp-test', 'wtp-config-cpp-test'):
+        for required in ('management-output-reservation-test', 'fleet-operations-test',
+                         'host-configuration-http-test', 'unsupported-backend-config-test',
+                         'native-execution-core-test', 'native-output-authority-test'):
             self.assertEqual(native_goals[required], 1, required)
             self.assertEqual(semantics_goals[required], 0, required)
         for required in ('semantics-test', 'startup-quiesce-parent-test', 'ci-focused-state-test',
@@ -434,7 +413,9 @@ class SourceIdentityTests(unittest.TestCase):
         for required in ('ci-installer-offline-test', 'php2shell-test', 'support-bundle-age-roundtrip-test'):
             self.assertEqual(installer_goals[required], 1, required)
             self.assertEqual(semantics_goals[required] + native_goals[required], 0, required)
-        for duplicate in ('wtp-production-test', 'wtp-api-test', 'wtp-config-test', 'legacy-tone-frequency-test', 'test-tone-lifecycle-test'):
+        for duplicate in ('pico-management-http-test', 'pico-management-config-test',
+                          'pico-management-http-suite', 'pico-management-config-suite',
+                          'legacy-tone-frequency-test', 'test-tone-lifecycle-test'):
             self.assertEqual(semantics_goals[duplicate] + native_goals[duplicate], 0, duplicate)
         self.assertEqual(native_goals['native-recurrence-test'], 0)
         makefile = (ROOT / 'src/Makefile').read_text()
@@ -443,49 +424,97 @@ class SourceIdentityTests(unittest.TestCase):
         macos_goals = make_goals(jobs['macos-simulated-profile'])
         self.assertEqual(macos_goals['semantics-test-portable'], 1)
         self.assertEqual(macos_goals['native-recurrence-test'], 0)
-        self.assertEqual(make_goals(jobs['pico-network-management-pair'])['wtp-tls-test'], 0)
+        self.assertEqual(make_goals(jobs['pico-network-management-pair'])['pico-management-tls-test'], 0)
         self.assertEqual(make_goals(jobs['pico-network-management-pair'])['pi-network-runtime-regression-test'], 1)
-        self.assertEqual(macos_goals['wtp-pi-identity-test'], 1)
-        self.assertEqual(make_goals(jobs['macos-si5351-profile'])['wtp-pi-identity-test'], 0)
+        self.assertEqual(macos_goals['pi-device-identity-test'], 1)
+        self.assertEqual(macos_goals['usb-cdc-windows-metadata-test'], 0)
+        self.assertEqual(macos_goals['semantics-make-regression-test'], 0)
+        self.assertEqual(semantics_goals['semantics-make-regression-test'], 1)
+        self.assertEqual(make_goals(jobs['macos-si5351-profile'])['pi-device-identity-test'], 0)
 
-    def test_independent_macos_carriers_verify_both_sources_and_run_the_real_recipes(self):
-        job = yaml.safe_load(WORKFLOW.read_text())['jobs']['macos-pico-carriers']
-        self.assertEqual(job['strategy']['matrix']['carrier'], ['network', 'usb'])
-        steps = job['steps']
-        names = [step.get('name') for step in steps]
-        pi = [i for i, name in enumerate(names) if name == 'Verify immutable Pi source for native Mac carriers']
-        pico = [i for i, name in enumerate(names) if name == 'Verify immutable Pico source for native Mac carriers']
-        self.assertEqual(len(pi), 2)
-        self.assertEqual(len(pico), 2)
-        for index in (*pi, *pico):
-            self.assertNotIn('if', steps[index])
-            self.assertFalse(steps[index].get('continue-on-error', False))
-        for name, carrier in (('Exercise actual native Mac controller and Pico network peers', 'network'),
-                              ('Build the actual software Pico USB endpoint on native Mac', 'usb'),
-                              ('Exercise native Mac clients through production Pico USB handlers', 'usb')):
-            index = names.index(name)
-            self.assertEqual(steps[index]['if'], "matrix.carrier == '" + carrier + "'")
-            self.assertLess(max(pi[0], pico[0]), index)
-            self.assertLess(index, min(pi[1], pico[1]))
-        tls = next(step for step in steps if step.get('with', {}).get('repository') == 'Mbed-TLS/mbedtls')
-        self.assertEqual(tls['if'], "matrix.carrier == 'network'")
+    def test_linux_owns_shared_unit_checks_and_mac_keeps_native_wire(self):
+        makefile = (ROOT / 'src/Makefile').read_text()
+        for pair, unit in (('pico-control-interop-test', 'pico-management-config-test'),
+                           ('pico-https-management-interop-test', 'pico-management-http-test')):
+            dependencies = rule(makefile, pair).splitlines()[0].split(':', 1)[1].split()
+            self.assertIn(unit, dependencies)
+            self.assertNotIn(unit.removesuffix('-test') + '-suite', dependencies)
+        self.assertEqual(rule(makefile, 'pi-network-runtime-regression-test').split(),
+                         ['pi-network-runtime-regression-test:', 'pico-management-tls-test', 'pico-consumer-tcp-test'])
+        self.assertNotIn('history_observation_runtime_test.py', rule(makefile, 'history-observation-wire-test'))
+        self.assertIn('history_observation_runtime_test.py', rule(makefile, 'history-observation-packaging-test'))
+        full = makefile.split('semantics-test-full: solar-clock-test ', 1)[1].split('semantics-test-portable:', 1)[0]
+        portable = makefile.split('semantics-test-portable-profile: solar-clock-test ', 1)[1].split('\nrp1-web-backend-persistence-test:', 1)[0]
+        self.assertIn('history-observation-wire-test', portable)
+        self.assertIn('history-observation-wire-test history-observation-packaging-test', full)
+        for name in ('linux-i2c-identity-test', 'chipset-offsets-test', 'mailbox-memory-flag-test',
+                     'legacy-gpio-clock-model-test', 'log_timestamp_display_test.js',
+                     'update_check_comparison_test.js', 'gpio_correction_provenance_test.js'):
+            self.assertIn(name, full)
+            self.assertNotIn(name, portable)
+        self.assertNotIn('backend-capabilities-regression-test', portable)
+        self.assertIn('backend-capabilities-make-regression-test', portable)
+
+    def test_linux_owns_complete_carriers_and_macos_exercises_native_adapters(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
+        network_name = 'pico-network-management-pair'
+        usb_name = 'pico-usb-management-pair'
+        for target, owner in (
+                ('pi-network-runtime-regression-test', network_name),
+                ('pico-https-management-interop-test', network_name),
+                ('pico-control-interop-test', network_name),
+                ('pico-usb-management-contract-test', usb_name)):
+            self.assertEqual({name: count for name, job in jobs.items()
+                              if (count := make_goals(job)[target])}, {owner: 1}, target)
+
+        network = jobs[network_name]['steps']
+        tls = next(step for step in network if step.get('with', {}).get('repository') == 'Mbed-TLS/mbedtls')
         self.assertEqual(tls['with']['ref'], '0bebf8b8c7f07abe3571ded48a11aa907a1ffb20')
         self.assertEqual(tls['with']['submodules'], 'recursive')
-        network = steps[names.index('Exercise actual native Mac controller and Pico network peers')]
-        for target in ('pi-network-runtime-regression-test', 'pico-https-management-interop-test', 'pico-control-interop-test'):
-            self.assertEqual(make_goals({'steps': [network]})[target], 1)
-        usb = steps[names.index('Exercise native Mac clients through production Pico USB handlers')]
-        commands = [shlex.split(line) for line in usb['run'].splitlines()]
+        usb_steps = {step.get('name'): step for step in jobs[usb_name]['steps']}
+        driver = usb_steps['Build actual production Pico USB endpoint without SDK or network']
+        self.assertIn('--target usb_management_driver', driver['run'])
+        build = usb_steps['Build Pi USB clients and negative contract checks']
+        self.assertIn('pico-usb-control-client-build', shlex.split(build['run']))
+        pair = usb_steps['Actual UI producer through production Pi and Pico USB handlers']
+        commands = [shlex.split(line) for line in pair['run'].splitlines()]
         self.assertEqual([next(word for word in line if word.endswith('.js')).rsplit('/', 1)[-1] for line in commands],
-                         ['pico_usb_control_pair_test.js', 'pico_management_usb_pair_test.js', 'fleet_operations_pair_test.js'])
-        self.assertEqual(len(commands[-1]), 5, 'Fleet USB must launch without network credentials')
+                         ['pico_usb_settings_test.js', 'pico_usb_control_pair_test.js',
+                          'pico_management_usb_pair_test.js', 'fleet_operations_pair_test.js'])
+        self.assertEqual(len(commands[-1]), 6, 'Fleet USB must launch without network credentials')
+        for step in (driver, build, pair):
+            self.assertNotIn('if', step)
+            self.assertFalse(step.get('continue-on-error', False))
 
-        gate = steps[pi[0]]['run']
-        sha = self.git('rev-parse', 'HEAD')
-        self.assertEqual(run(['bash', '-e', '-c', gate], self.repo, GITHUB_SHA=sha).returncode, 0)
-        self.assertNotEqual(run(['bash', '-e', '-c', gate], self.repo, GITHUB_SHA='0'*40).returncode, 0)
-        (self.repo / 'untracked').touch()
-        self.assertNotEqual(run(['bash', '-e', '-c', gate], self.repo, GITHUB_SHA=sha).returncode, 0)
+        native = jobs['macos-simulated-profile']
+        adapters = next(step for step in native['steps']
+                        if step.get('name') == 'Exercise native sockets, TLS, and CDC without hardware')
+        self.assertNotIn('if', adapters)
+        self.assertFalse(adapters.get('continue-on-error', False))
+        for target in ('native-socket-test', 'pico-management-tls-test', 'pico-consumer-tcp-test', 'usb-cdc-native-test',
+                       'usb-cdc-descriptors-test', 'usb-cdc-native-inventory-test', 'pico-cdc-transport-test',
+                       'pi-device-identity-test'):
+            self.assertEqual(make_goals({'steps': [adapters]})[target], 1, target)
+            self.assertEqual(make_goals(native)[target], 1, target)
+        for name, job in jobs.items():
+            if name.startswith('macos-'):
+                repositories = {step.get('with', {}).get('repository') for step in job['steps']}
+                self.assertTrue(repositories.isdisjoint({'WsprryPi/WsprryPico', 'Mbed-TLS/mbedtls'}), name)
+
+    def test_macos_si5351_refusal_preserves_the_compiled_backend_boundary(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
+        self.assertEqual(make_goals(jobs['macos-simulated-profile'])['controller-only-test'], 1)
+        si5351 = jobs['macos-si5351-profile']
+        self.assertEqual(make_goals(si5351)['controller-only-test'], 0)
+        self.assertEqual(make_goals(si5351)['controller-only-si5351-refusal-test'], 1)
+        step = next(step for step in si5351['steps'] if 'controller-only-si5351-refusal-test' in step.get('run', ''))
+        self.assertNotIn('if', step)
+        self.assertFalse(step.get('continue-on-error', False))
+        self.assertEqual(shlex.split(step['run']), ['make', '-C', 'src', 'controller-only-si5351-refusal-test',
+                                                    'BACKENDS=si5351', 'ANCILLARY_GPIO=0', 'SUDO='])
+        recipe = rule((ROOT / 'src/Makefile').read_text(), 'controller-only-si5351-refusal-test')
+        self.assertIn('$(CONTROLLER_PRODUCTION_FIXTURE)', recipe)
+        self.assertIn('--production-main --private-state --si5351-refusals-only', recipe)
 
     def test_pico_browser_independence_and_production_readback_order(self):
         pair = yaml.safe_load(WORKFLOW.read_text())['jobs']['pico-network-management-pair']
@@ -511,13 +540,21 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertIn('make pico-control-interop-test ', producer['run'])
         readbacks = recipes['Render network and recovery controls with production readbacks']
         self.assertLess(pair['steps'].index(producer), pair['steps'].index(readbacks))
-        for script in ('wtp_network_ui_integration_test.js', 'wtp_recovery_ui_integration_test.js'):
+        for script in ('pico_network_ui_integration_test.js', 'pico_management_recovery_ui_integration_test.js'):
             self.assertIn(script, readbacks['run'])
             self.assertNotIn(script, recipes['Render logging, USB, and Fleet controls with mocked responses']['run'])
 
     def test_parallel_jobs_keep_browser_and_release_coverage(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
         semantics = jobs['non-hardware-validation']
+        history_socket = next(step for step in semantics['steps']
+                              if step.get('name') == 'Verify History observation socket and separate UIDs')
+        self.assertEqual(history_socket['shell'], 'bash')
+        self.assertEqual(history_socket['working-directory'], 'src')
+        self.assertEqual(history_socket['run'],
+                         'python3 -B tests/history_observation_socket_test.py build/bin/history_observation_wire_test')
+        self.assertTrue(any(step.get('id') == 'traced-semantics'
+                            for step in semantics['steps'][:semantics['steps'].index(history_socket)]))
         browser = jobs['debian-browser-validation']
         for field in ('needs', 'if', 'container', 'env', 'defaults'):
             self.assertEqual(browser[field], semantics[field], field)
@@ -665,22 +702,26 @@ class MakeDispatchTests(unittest.TestCase):
 
     def fixture(self, root):
         source = (ROOT / 'src/Makefile').read_text()
-        targets = ('$(BIN_DIR)/wtp_production_test', 'wtp-production-cpp-test', 'wtp-api-cpp-test',
-            'wtp-config-cpp-test', 'wtp-production-test', 'wtp-api-test', 'wtp-config-test',
-            'wtp-ui-test', 'wtp-management-ui-test', 'pico-usb-installer-cpp-test',
-            'pico-usb-installer-offline-test', 'pico-usb-installer-test', 'support-bundle-runtime-installer-test', 'ci-installer-offline-test')
+        targets = ('$(BIN_DIR)/host_configuration_http_test', 'host-configuration-http-test', 'pico-management-http-test',
+            'pico-management-config-test', 'pico-management-http-suite', 'pico-management-config-suite',
+            'pico-target-summary-ui-test', 'pico-management-ui-test', 'pico-usb-installer-cpp-test',
+            'pico-usb-installer-offline-test', 'pico-usb-installer-test', 'support-bundle-runtime-installer-test',
+            'application-state-installer-test', 'recovery-runtime-package-test',
+            'browser-service-installer-test', 'ci-installer-offline-test')
         rules = '\n'.join(rule(source, target) for target in targets)
         phony = '\n'.join(line for line in source.splitlines() if line.startswith('.PHONY:'))
         (root / 'tests').mkdir()
-        (root / 'tests/wtp_retirement_runtime_test.cpp').touch()
+        (root / 'tests/host_configuration_http_test.cpp').touch()
         (root / 'bin').mkdir()
         spy = root / 'bin/node'
         spy.write_text('#!'+sys.executable+'''
 import os, pathlib, sys
 if sys.argv[1] != 'compiler':
     allowed = {
-      'node': [('..', 'WsprryPi-UI', 'tests', x) for x in ('wtp_ui_test.js', 'wtp_management_test.js', 'wtp_firmware_test.js')],
-      'python3': [('..', 'scripts', 'tests', x) for x in ('pico_usb_deploy_test.py', 'pico_usb_bundle_test.py', 'apache_privileged_network_policy_renderer_test.py')],
+      'node': [('..', 'WsprryPi-UI', 'tests', x) for x in ('pico_target_summary_ui_test.js', 'pico_management_ui_test.js', 'pico_firmware_test.js')],
+      'python3': [('..', 'scripts', 'tests', x) for x in ('pico_usb_deploy_test.py', 'pico_usb_bundle_test.py', 'apache_privileged_network_policy_renderer_test.py',
+         'application_state_install_test.py', 'application_state_install_shell_test.py',
+         'recovery_runtime_install_test.py', 'recovery_proxy_test.py', 'browser_service_install_test.py')],
       'bash': [('..', 'scripts', 'tests', 'support_bundle_runtime_install_test.sh')],
     }
     program = pathlib.Path(sys.argv[0]).name
@@ -694,7 +735,7 @@ if sys.argv[1] != 'compiler':
         sys.exit(19)
     sys.exit(0)
 name = pathlib.Path(sys.argv[sys.argv.index('-o')+1])
-if name.name not in ('wtp_production_test', 'wtp_browser_api_test', 'wtp_configuration_test', 'pico_usb_installer_test'): sys.exit(64)
+if name.name not in ('host_configuration_http_test', 'pico_management_http_test', 'pico_management_config_test', 'pico_usb_installer_test'): sys.exit(64)
 if os.environ.get('OMIT_OUTPUT'): sys.exit(0)
 name.parent.mkdir(parents=True, exist_ok=True)
 name.write_text('#!/bin/sh\\nprintf "%s\\\\n" '+name.name+' >> "$GRAPH_LOG"\\nif [ "$FAIL_CASE" = '+name.name+' ]; then echo stage=child-failure\\;child='+name.name+' >&2; exit 17; fi\\n')
@@ -722,15 +763,17 @@ name.chmod(0o755)
             return result
 
     def test_cpp_owners_and_standalone_aggregates_execute_each_required_child(self):
-        cpp = ['wtp_production_test', 'wtp_browser_api_test', 'wtp_configuration_test']
-        self.dispatch(['wtp-production-cpp-test', 'wtp-api-cpp-test', 'wtp-config-cpp-test'], cpp)
-        self.dispatch(['wtp-production-test', 'wtp-api-test', 'wtp-config-test'], cpp+['wtp_ui_test.js', 'wtp_management_test.js'])
+        cpp = ['host_configuration_http_test', 'pico_management_http_test', 'pico_management_config_test']
+        self.dispatch(['host-configuration-http-test', 'pico-management-http-test', 'pico-management-config-test'], cpp)
+        self.dispatch(['host-configuration-http-test', 'pico-management-http-suite', 'pico-management-config-suite'], cpp+['pico_target_summary_ui_test.js', 'pico_management_ui_test.js'])
 
     def test_offline_installer_owner_keeps_cpp_python_shell_and_standalone_ui(self):
         expected = ['pico_usb_installer_test', 'pico_usb_deploy_test.py', 'pico_usb_bundle_test.py',
-                    'support_bundle_runtime_install_test.sh', 'apache_privileged_network_policy_renderer_test.py']
+                    'support_bundle_runtime_install_test.sh', 'apache_privileged_network_policy_renderer_test.py',
+                    'application_state_install_test.py', 'application_state_install_shell_test.py',
+                    'recovery_runtime_install_test.py', 'recovery_proxy_test.py', 'browser_service_install_test.py']
         self.dispatch(['ci-installer-offline-test'], expected)
-        self.dispatch(['pico-usb-installer-test'], expected[:3]+['wtp_firmware_test.js'])
+        self.dispatch(['pico-usb-installer-test'], expected[:3]+['pico_firmware_test.js'])
         for leaf in expected:
             with self.subTest(leaf=leaf):
                 result = self.dispatch(['ci-installer-offline-test'], None, FAIL_CASE=leaf)
@@ -738,14 +781,14 @@ name.chmod(0o755)
                 self.assertIn('stage=child-failure;child='+leaf, result.stderr)
 
     def test_cpp_ui_failures_and_missing_executable_propagate(self):
-        for leaf in ('wtp_production_test', 'wtp_browser_api_test', 'wtp_configuration_test', 'wtp_ui_test.js', 'wtp_management_test.js'):
+        for leaf in ('host_configuration_http_test', 'pico_management_http_test', 'pico_management_config_test', 'pico_target_summary_ui_test.js', 'pico_management_ui_test.js'):
             with self.subTest(leaf=leaf):
-                result = self.dispatch(['wtp-production-test', 'wtp-api-test', 'wtp-config-test'], None, FAIL_CASE=leaf)
+                result = self.dispatch(['host-configuration-http-test', 'pico-management-http-suite', 'pico-management-config-suite'], None, FAIL_CASE=leaf)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('stage=child-failure;child='+leaf, result.stderr.replace('; child=', ';child='))
-        missing = self.dispatch(['wtp-api-cpp-test'], None, OMIT_OUTPUT='1')
+        missing = self.dispatch(['pico-management-http-test'], None, OMIT_OUTPUT='1')
         self.assertNotEqual(missing.returncode, 0)
-        self.assertIn('wtp_browser_api_test', missing.stderr)
+        self.assertIn('pico_management_http_test', missing.stderr)
 
 
 if __name__ == '__main__':

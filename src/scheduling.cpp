@@ -1413,8 +1413,7 @@ void commit_execution_request(
 
     if (current_transmission_request.isTone() &&
         (config.transmit_backend == TransmitBackendKind::SI5351 ||
-         config.transmit_backend == TransmitBackendKind::RP1_GPCLK ||
-         config.transmit_backend == TransmitBackendKind::WTP))
+         config.transmit_backend == TransmitBackendKind::RP1_GPCLK))
     {
         wsprrypi::TransmissionRequest controller_request =
             build_controller_request_from_legacy(
@@ -1488,7 +1487,7 @@ static wsprrypi::HardwareProfile to_controller_profile(
 {
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::HardwareProfile::SI5351;
-    if (backend == TransmitBackendKind::SIMULATED || backend == TransmitBackendKind::WTP)
+    if (backend == TransmitBackendKind::SIMULATED)
         return wsprrypi::HardwareProfile::UNSPECIFIED;
     if (backend == TransmitBackendKind::RP1_GPCLK)
         return wsprrypi::HardwareProfile::RP1_GPCLK;
@@ -1830,7 +1829,6 @@ static wsprrypi::StartupQuiesceResult invoke_startup_quiesce()
 bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
 {
     const wsprrypi::StartupQuiesceResult result = invoke_startup_quiesce();
-    if (cfg.transmit_backend == TransmitBackendKind::WTP) return result.ok;
     if (!result.ok)
     {
         std::lock_guard<std::mutex> lock(startup_quiesce_error_mtx);
@@ -1873,9 +1871,7 @@ bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept
 bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept
 {
     return runtime_transmit_requested(cfg) &&
-           (cfg.transmit_backend == TransmitBackendKind::WTP ||
-            !cfg.use_ini || wtp_pi_local_effective()) &&
-           (cfg.transmit_backend != TransmitBackendKind::WTP || wtp_runtime_ready()) &&
+           (!cfg.use_ini || wtp_pi_local_effective()) &&
            !managed_reload_tx_inhibited &&
            !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
            !rp1_route_transaction_inhibited.load(std::memory_order_acquire);
@@ -1937,8 +1933,6 @@ bool websocket_server_start_enabled(const ArgParserConfig &cfg) noexcept
 static wsprrypi::BackendKind to_controller_backend(
     TransmitBackendKind backend) noexcept
 {
-    if (backend == TransmitBackendKind::WTP)
-        return wsprrypi::BackendKind::WTP;
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::BackendKind::SI5351;
     if (backend == TransmitBackendKind::SIMULATED)
@@ -1951,8 +1945,6 @@ static wsprrypi::BackendKind to_controller_backend(
 static wsprrypi::ClockSource to_controller_clock_source(
     const ArgParserConfig &cfg) noexcept
 {
-    if (cfg.transmit_backend == TransmitBackendKind::WTP)
-        return wsprrypi::ClockSource::UNSPECIFIED;
     if (cfg.transmit_backend != TransmitBackendKind::SI5351)
     {
         return wsprrypi::ClockSource::GPIO_CLK;
@@ -1989,7 +1981,6 @@ void set_managed_reload_tx_inhibited(
 
 bool transmitter_reload_should_defer() noexcept
 {
-    if (wtp_runtime_selected()) return wtp_runtime_defers_reload();
     const WsprTransmitState state = transmitter_state();
 
     if (state == WsprTransmitState::TRANSMITTING ||
@@ -2997,14 +2988,6 @@ void schedule_next_non_wspr_launch(const ArgParserConfig &cfg)
     auto next_launch = next_non_wspr_schedule_time(cfg);
     if(native){
         try{
-            if(cfg.transmit_backend==TransmitBackendKind::WTP){
-                const auto earliest=std::chrono::system_clock::now()+wtp_runtime_preparation_lead();
-                if(next_launch<earliest){
-                    if(cfg.schedule_repeat_minutes<=0)return;
-                    const auto interval=std::chrono::minutes(cfg.schedule_repeat_minutes);
-                    const auto count=(earliest-next_launch)/interval+1;next_launch+=interval*count;
-                }
-            }
             const auto start=std::chrono::duration_cast<std::chrono::nanoseconds>(next_launch.time_since_epoch()).count();if(start<=0)return;
             const std::array<std::uint64_t,1> starts{static_cast<std::uint64_t>(start)};
             const auto plan=wsprrypi::prepare_native_occurrence(cfg,starts);
@@ -3018,16 +3001,6 @@ void schedule_next_non_wspr_launch(const ArgParserConfig &cfg)
             }catch(...){wsprrypi::refuse_native_occurrence(plan);throw;}
             if(!plan->accepted)wsprrypi::refuse_native_occurrence(plan);
         }catch(const std::exception &error){llog.logS(WARN,"Native recurrence waiting: ",error.what());}
-        return;
-    }
-    if (cfg.transmit_backend == TransmitBackendKind::WTP) {
-        if (cfg.schedule_repeat_minutes <= 0) throw std::runtime_error("Pico repeat interval must be positive");
-        const auto earliest = std::chrono::system_clock::now() + wtp_runtime_preparation_lead();
-        while (next_launch < earliest)
-            next_launch += std::chrono::minutes(cfg.schedule_repeat_minutes);
-        non_wspr_schedule_generation.fetch_add(1, std::memory_order_acq_rel);
-        if (!start_non_wspr_transmission_now(cfg, next_launch))
-            request_wspr_shutdown("Pico scheduled request preparation failed");
         return;
     }
     const std::uint64_t generation =

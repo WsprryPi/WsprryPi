@@ -67,8 +67,6 @@ SolarPolicyConfig parse_solar_configuration(const Json &value,const ArgParserCon
         }
         if(!source.at("wspr_override").is_null()){
             period->wspr_override=parse_list(source.at("wspr_override"),ordinary);
-            if(validate_changes&&ordinary.transmit_backend==TransmitBackendKind::WTP&&(!old||source.at("wspr_override")!=old->at("wspr_override")))
-                for(const auto &entry:period->wspr_override->entries)require(entry.selector_gpio==kSelectorGpioUnset);
             if(validate_changes&&(!old||source.at("wspr_override")!=old->at("wspr_override"))){
                 for(const auto &entry:period->wspr_override->entries)if(entry.selector_gpio!=kSelectorGpioUnset){
                     require(has_ancillary_gpio());

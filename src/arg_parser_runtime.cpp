@@ -1,4 +1,3 @@
-#include "wtp_retirement.hpp"
 /**
  * @file arg_parser_runtime.cpp
  * @brief Applies validated argument-parser configuration to runtime services.
@@ -31,7 +30,7 @@ std::function<void()> application_simulation_idle;
 void wsprrypi::testing::set_application_simulation_fixture(
     const WsprTransmitter::SimulatedRuntimeConfig &options, std::function<void()> owner_idle)
 {
-    if(application_simulation_fixture||wsprTransmitter.hasSelectedBackend()||wtp_runtime_selected())
+    if(application_simulation_fixture||wsprTransmitter.hasSelectedBackend())
         throw std::logic_error("Simulation fixture must precede application runtime selection");
     application_simulation_fixture=options;
     application_simulation_idle = std::move(owner_idle);
@@ -45,8 +44,8 @@ void wsprrypi::testing::visit_application_simulation_idle()
 
 void apply_runtime_config_side_effects()
 {
-    if (const auto refusal = wsprrypi::wtp_retirement_configuration_refusal(config); !refusal.empty())
-        throw std::runtime_error(refusal);
+    if (!transmit_backend_is_compiled(config.transmit_backend))
+        throw std::runtime_error("Unsupported transmitter backend.");
 
     const wsprrypi::BackendKind backend_kind =
         config.transmit_backend == TransmitBackendKind::SIMULATED
@@ -117,7 +116,7 @@ void apply_runtime_config_side_effects()
                 " held in a safe non-transmitting state; internal PLL remains parked.");
         }
     }
-    else if (config.transmit_backend != TransmitBackendKind::WTP)
+    else
     {
         llog.logS(INFO, "Transmit GPIO: ", config.tx_pin);
     }
@@ -129,7 +128,7 @@ void apply_runtime_config_side_effects()
                                    std::setprecision(2),
                                    config.ppm);
     }
-    else if (config.transmit_backend != TransmitBackendKind::WTP && !config.use_system_clock_frequency_estimate && config.ppm == 0.0)
+    else if (!config.use_system_clock_frequency_estimate && config.ppm == 0.0)
     {
         log_startup_config_message(WARN, "System-clock frequency estimate disabled and manual GPIO PPM is zero.");
     }

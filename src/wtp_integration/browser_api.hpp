@@ -19,9 +19,8 @@ class WtpBrowserApi {
 public:
   using Status = std::function<nlohmann::json()>;
   using Management = std::function<PicoHttpResponse(const std::string &, const std::string &, const std::string &, const std::string &, const std::string &)>;
-  using Cancel = std::function<PicoHttpResponse(const std::string &)>;
-  WtpBrowserApi(Status status, Management management, Cancel cancel)
-      : status_(std::move(status)), management_(std::move(management)), cancel_(std::move(cancel)) {}
+  WtpBrowserApi(Status status, Management management)
+      : status_(std::move(status)), management_(std::move(management)) {}
   PicoHttpResponse handle(const BrowserRequest &);
   // Actual paired-Pi gateway observation, restricted to typed Pico resources.
   // This does not grant WTP jobs, carrier selection or firmware administration.
@@ -32,7 +31,6 @@ private:
   PicoHttpResponse handle_control(const BrowserRequest &,bool paired);
   Status status_;
   Management management_;
-  Cancel cancel_;
   std::mutex management_mutex_;
   std::string member_context_, member_revision_, member_selection_;
   std::set<std::string> alias_reads_required_;

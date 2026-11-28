@@ -118,14 +118,6 @@ def main():
             body=json.dumps(document,separators=(',',':'))
             header += '  if (name == '+json.dumps(name)+') return R"CTRL('+body+')CTRL";\n'
         header += '  return "{}";\n}\n'
-    # Protected storage remains independently versioned. This schema is never
-    # returned by a control descriptor or admitted on a control route.
-    storage=json.loads((DEST/'pi-managed-settings-storage.schema.json').read_text())['$defs']
-    storage_bytes=json.dumps(storage,separators=(',',':'))
-    header += 'inline std::string_view pi_stored_candidate_definitions() {\n  static const std::string document = [] {\n    std::string value;\n'
-    for start in range(0,len(storage_bytes),16384):
-        header += '    value.append(R"STORE('+storage_bytes[start:start+16384]+')STORE");\n'
-    header += '    return value;\n  }();\n  return document;\n}\n'
     capshape=json.dumps(spec['$defs']['capabilities'],separators=(',',':'))
     header += 'inline std::string_view control_capabilities_shape() { return R\"CTRL('+capshape+')CTRL\"; }\n'
     # Existing native reply definitions for the paired-Pi consumer. Resolve

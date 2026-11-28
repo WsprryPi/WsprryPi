@@ -60,9 +60,9 @@ USB management preserves native execution limits, waveform modes, recurrence aut
 Hardware-free checks from src:
 
 ```sh
-make wtp-usb-test pico-usb-management-contract-test wtp-api-test wtp-config-test SUDO=
-make wtp-production-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-node ../WsprryPi-UI/tests/wtp_usb_settings_test.js
+make pico-cdc-transport-test pico-usb-management-contract-test pico-management-http-suite pico-management-config-suite SUDO=
+make host-configuration-http-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+node ../WsprryPi-UI/tests/pico_usb_settings_test.js
 ```
 
 Use an identified Linux environment for C++ builds. The actual-pair runner builds pico-usb-control-client-build and Pico's usb_management_driver. It executes production Pi framing/browser/configuration adapters against production Pico USB/application/time handlers over fragmented anonymous pipes with erased volatile flash and no network. The pair verifies that PUT, merge, and replace preserve the Pico-owned hostname and an incomplete saved draft independently of the applied station. Run the UI producer with the executable pair:

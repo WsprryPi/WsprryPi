@@ -68,7 +68,9 @@ No controller-side solar evaluation or remote recurrence dispatch is introduced.
 Legacy Fleet authority follows #473's completed migration rules; never re-enable
 retired assignments or use a legacy loop to replace device-owned scheduling.
 
-Qualify each controller host profile independently. The selected profiles are Ubuntu 26.04 arm64, macOS 27 on Apple silicon, and Windows 11 x64 build 26300 with MSVC 19.51. Apple silicon remains covered by macOS 26 and 27 software regressions in CI. Earlier Ubuntu 24.04 and Intel Mac runs are historical evidence. Advertise a profile only after its native gates pass.
+Qualify each controller host profile independently. The selected profiles are Ubuntu 26.04 arm64, macOS 27 on Apple silicon, and Windows 11 x64 build 26300 with MSVC 19.51. CI runs macOS software regressions on macOS 27 Apple silicon with deployment target 27.0. Advertise a profile only after its native gates pass.
+
+Routine CI runs the complete, source-pinned Pi/Pico network and USB suites on Linux. macOS CI exercises native sockets, TCP and TLS, CDC inventory and pseudo-terminal I/O, controller identity, and process and recovery behavior. The simulated macOS job owns the complete controller-role test. The Si5351 profile checks transmitter-argument refusal in the actual controller entry path with Si5351 compiled in.
 
 Native host qualification in slice 2 covers the no-output controller profile: private state and identity, management/pairing, both production software carriers, and encrypted recovery. It does not promise local-transmitter execution on macOS or Windows. Retain ordinary Pi regression coverage on the Linux profile and keep the full/portable semantics entry points unchanged. An explicitly selected controller-host subset is not a pass of ordinary-transmitter semantics; record failed timing checks separately without weakening launch deadlines or accepting output where admission refused.
 
@@ -267,6 +269,10 @@ and change-classification coverage. Keep privileged install/reboot tests in an
 explicitly authorized disposable-host harness. Linux canonical pair suites remain
 required; native runtime tests additionally qualify each platform's adapters.
 Emulation/cross-compilation alone is not native runtime or installation evidence.
+
+The macOS 27 workflow runs native socket, TLS, Consumer Wi-Fi TCP, USB CDC and identity checks. Its Si5351 profile also checks controller startup and rejection of transmitter arguments. Linux owns the paired management suites, shared JavaScript and Make dispatch checks, Wsprry History systemd packaging assertion, and Pi hardware-model fixtures. Windows owns its CDC metadata check.
+
+The native Linux suite runs `unsupported-backend-config-test` with the production-main software fixture. An unknown saved transmitter backend must stop startup before selecting a transmitter or changing the stored configuration. Device-owned execution, native admission, and output reservation have their own fixtures.
 
 - Build without Pi hardware packages; inspect source/link manifests and native
   binary dependencies. Audit startup, requests, worker creation, and shutdown

@@ -170,7 +170,7 @@ refuses status mutations, firmware actions and other application endpoints.
 
 Run `npm test` and `npm run test:browser` from this component. The process
 regression covers an exited leader with a stubborn writer and verifies that an
-unrelated sentinel survives. `node tests/wtp_pi_fleet_ui_integration_test.js`
+unrelated sentinel survives. `node tests/pi_fleet_ui_integration_test.js`
 exercises the separate Fleet browser fixture. These use synthetic local
 controller responses; network-isolated loopback fixtures may explicitly model browser connectivity
 to their owned local peers; production offline guards remain active.

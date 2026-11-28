@@ -16,7 +16,7 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
    // The paired mode uses the actual listener's 10/s source quota. Pace the
    // fixture rather than weakening production admission or retrying a write.
    if(mode)await new Promise(resolve=>setTimeout(resolve,110));
-   child.stdin.write(JSON.stringify(command)+'\n');const result=JSON.parse(await line());assert.equal(result.execution_selected,false,'Settings/time must not select a WTP execution backend');assert.equal(result.execution_ready,false,'Settings must not construct/select a WTP execution backend');return result;
+   child.stdin.write(JSON.stringify(command)+'\n');const result=JSON.parse(await line());return result;
   };
   const refreshOwner=async()=>{
    // Refresh only between operation chains: observation can retire a browser
@@ -39,7 +39,7 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
    assert.equal(native.body.job.owner_id,null);assert.equal(native.body.job.output_active,false);
    await call({control:'time-owner',qualified:false});
    await waitTime(time=>time?.reason==='host_utc_unqualified');
-   console.log('PASS: independent management owner supplies actual Pico UTC without a browser/WTP backend; loss of host qualification refuses new samples without output');
+   console.log('PASS: independent management owner supplies actual Pico UTC without browser access or transmitter selection; loss of host qualification refuses new samples without output');
   }
   if(mode){
    const gateway=await call({resource:'context',method:'GET'});assert.equal(gateway.status,200,JSON.stringify(gateway));

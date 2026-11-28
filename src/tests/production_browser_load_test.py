@@ -16,7 +16,7 @@ class BrowserLoadTests(unittest.TestCase):
             load.normal_browser_schedule(0,seconds,Stop(),get,
                 lambda kind,value:events.append((kind,value)),clock=lambda:now[0])
             self.assertEqual(len(requests),14)
-            self.assertEqual(requests.count('/api/wtp'),8)
+            self.assertEqual(requests.count('/api/control/v1/status'),8)
             self.assertNotIn('/style.css',requests)
             self.assertNotIn('/app.js',requests)
             self.assertEqual(len(events),16)
@@ -63,7 +63,7 @@ class BrowserLoadTests(unittest.TestCase):
             requests.append((path,now[0]))
             now[0]+=2.022 if path=='/' else 1.498
         load.browser_schedule(0,180,Stop(),get,clock=lambda:now[0])
-        status=[t for path,t in requests if path=='/api/wtp']
+        status=[t for path,t in requests if path=='/api/control/v1/status']
         self.assertEqual(len(status),36)
         self.assertLess(max(abs(t-i*5) for i,t in enumerate(status)),.101)
         for path in ('/','/version','/config'):
@@ -82,11 +82,11 @@ class BrowserLoadTests(unittest.TestCase):
             requests.append((path,now[0]))
             now[0]+=5.5 if len(requests)==1 else 1
         load.browser_schedule(0,180,Stop(),get,clock=lambda:now[0])
-        self.assertEqual(requests[:2],[('/api/wtp',0.0),('/api/wtp',5.5)])
-        self.assertEqual(sum(path=='/api/wtp' for path,t in requests),36)
+        self.assertEqual(requests[:2],[('/api/control/v1/status',0.0),('/api/control/v1/status',5.5)])
+        self.assertEqual(sum(path=='/api/control/v1/status' for path,t in requests),36)
         for begin in range(0,180,30):
             self.assertEqual(sorted(path for path,t in requests
-                if begin<=t<begin+30 and path!='/api/wtp'),['/','/config','/version'])
+                if begin<=t<begin+30 and path!='/api/control/v1/status'),['/','/config','/version'])
         now[0]=0
         def failed_measurement(path):now[0]+=6.013358513
         with self.assertRaisesRegex(ValueError,'fell behind'):
@@ -106,9 +106,9 @@ class BrowserLoadTests(unittest.TestCase):
             return True
         load.browser_schedule(0,180,Stop(),get,clock=lambda:now[0],grant_control=grant)
         self.assertEqual(len(controls),13)
-        self.assertEqual(sum(p=='/api/wtp' for p,t in requests),36)
+        self.assertEqual(sum(p=='/api/control/v1/status' for p,t in requests),36)
         for begin in range(0,180,30):
-            self.assertEqual(sorted(p for p,t in requests if begin<=t<begin+30 and p!='/api/wtp'),
+            self.assertEqual(sorted(p for p,t in requests if begin<=t<begin+30 and p!='/api/control/v1/status'),
                              ['/','/config','/version'])
 
     def test_slow_response_latency_defers_reads_without_dropping_work(self):
@@ -120,7 +120,7 @@ class BrowserLoadTests(unittest.TestCase):
             def wait(self,seconds):now[0]+=seconds
         def get(path):
             requests.append((path,now[0]))
-            now[0]+=next(status_times,1.6) if path=='/api/wtp' else next(asset_times,1.6)
+            now[0]+=next(status_times,1.6) if path=='/api/control/v1/status' else next(asset_times,1.6)
         def grant(deadline):
             if len(controls)>=4 or (len(controls)==3 and now[0]<30):return False
             controls.append(now[0]);now[0]+=1.6
@@ -128,11 +128,11 @@ class BrowserLoadTests(unittest.TestCase):
             return True
         load.browser_schedule(0,180,Stop(),get,clock=lambda:now[0],grant_control=grant)
         self.assertEqual(len(controls),4)
-        status=[t for path,t in requests if path=='/api/wtp']
+        status=[t for path,t in requests if path=='/api/control/v1/status']
         self.assertEqual(len(status),36)
         self.assertLessEqual(max(t-i*5 for i,t in enumerate(status)),1)
         for begin in range(0,180,30):
-            self.assertEqual(sorted(p for p,t in requests if begin<=t<begin+30 and p!='/api/wtp'),
+            self.assertEqual(sorted(p for p,t in requests if begin<=t<begin+30 and p!='/api/control/v1/status'),
                              ['/','/config','/version'])
 
 

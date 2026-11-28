@@ -1,6 +1,5 @@
 #include "WTP-Server/include/wtp_server/observation.hpp"
 #include "wtp_endpoint/runtime.hpp"
-#include "wtp_retirement.hpp"
 #ifdef _WIN32
 #include "native_windows_owners.hpp"
 #else
@@ -17,6 +16,7 @@
 #include "wtp_pi_control.hpp"
 #include "wtp_managed_output.hpp"
 #include "recurrence_authority.hpp"
+#include "transmitter_runtime_bridge.hpp"
 #include "wtp_integration/pi_management_journal.hpp"
 
 #include "json.hpp"
@@ -62,9 +62,6 @@
 #endif
 
 namespace wsprrypi {
-#if !WSPRRYPI_CONTROLLER_ONLY
-static WtpExternalReconcileResult reconcile_native_external_output(const WtpManagedOutput &);
-#endif
 namespace {
 std::string fixture_private_state_path;
 std::string fixture_controller_owner_home;
@@ -84,14 +81,14 @@ std::string private_state_path() {
     if(!fixture_private_state_path.empty())return fixture_private_state_path;
     const passwd* owner = getpwuid(geteuid());
     if (!owner || !owner->pw_dir || !*owner->pw_dir)
-        throw std::runtime_error("WTP endpoint state home unavailable");
+        throw std::runtime_error("Local output state home unavailable");
     const std::string directory = std::string(owner->pw_dir) + "/.wsprrypi-wtp";
     if (mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST)
-        throw std::runtime_error("Unable to create WTP endpoint state directory");
+        throw std::runtime_error("Unable to create the local output state directory");
     struct stat info{};
     if (lstat(directory.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
         info.st_uid != geteuid() || (info.st_mode & 0077) != 0)
-        throw std::runtime_error("WTP endpoint state directory is not private");
+        throw std::runtime_error("Local output state directory is not private");
     return directory + "/revocation-v1";
 }
 
@@ -114,7 +111,7 @@ public:
                 case 1: profile = HardwareProfile::BCM2835; break;
                 case 2: case 3: profile = HardwareProfile::BCM2836_BCM2837; break;
                 case 4: profile = HardwareProfile::BCM2711; break;
-                default: throw std::runtime_error("GPIO WTP processor profile unavailable");
+                default: throw std::runtime_error("GPIO processor profile unavailable");
             }
             const auto processor = profile == HardwareProfile::BCM2711
                 ? LegacyGpioProcessorProfile::Bcm2711 : profile == HardwareProfile::BCM2835
@@ -155,7 +152,7 @@ public:
                     return true;
                 }, true};
             if (!backend_->setScheduledExecutionHooks(std::move(hooks)))
-                throw std::runtime_error("Native backend has no scheduled WTP launch contract");
+                throw std::runtime_error("Native backend has no scheduled launch contract");
             engine_ = std::make_unique<WtpPiToneEngine>(
                 *backend_, inputs, backend_->info().kind, clock_,
                 [this](const wsprrypico::wtp::Job&)
@@ -211,15 +208,15 @@ public:
 #endif
         if (backend_) caps = wtp_backend_caps(*backend_);
         if (engine_ && !engine_->startup_safe())
-            throw std::runtime_error("WTP startup output quiescence failed");
-        if (!engine_) listener_error_ = "WTP server cannot use the selected transmit backend";
+            throw std::runtime_error("Local startup output quiescence failed");
+        if (!engine_) listener_error_ = "Local output safety cannot use the selected backend";
         service_ = std::make_unique<wsprrypico::wtp::JobService>(
             clock_, engine_ ? static_cast<wsprrypico::wtp::RfEngine&>(*engine_) :
                              static_cast<wsprrypico::wtp::RfEngine&>(unavailable_engine_),
             boot_identity_, caps);
-        authority_ = std::make_shared<WtpPiAuthority>(*service_, false, &journal_,wtp_pi_management_ready);
+        authority_ = std::make_shared<WtpPiAuthority>(*service_, false, &journal_);
         if (authority_->snapshot().revocation_unavailable)
-            throw std::runtime_error("WTP takeover revocation journal unavailable");
+            throw std::runtime_error("Local output safety journal unavailable");
         if (settings.transmit)
             (void)authority_->enable_noninteractive();
     }
@@ -233,7 +230,7 @@ public:
 
     std::string status_json() const {
         std::lock_guard lock(state_mutex_);
-        nlohmann::json status{{"schema", "wsprrypi-wtp-endpoint/1"},
+        nlohmann::json status{{"schema", "wsprrypi-local-output/1"},
                               {"device_id", device_id_},
                               {"enabled", false},
                               {"listener_running", false},
@@ -283,7 +280,7 @@ private:
                                level == WsprTransmitLogLevel::FATAL) ? ERROR :
                               level == WsprTransmitLogLevel::WARN ? WARN :
                               level == WsprTransmitLogLevel::INFO ? INFO : DEBUG;
-        llog.logS(severity, "WTP native: ", message);
+        llog.logS(severity, "Local output: ", message);
     }};
 #endif
     WtpPiSimulationContext simulation_context_;
@@ -310,8 +307,8 @@ auto output_settings(const ArgParserConfig& s) {
         s.gpio_use_system_clock_frequency_estimate, s.gpio_use_direct_pps_calibration, s.gpio_frequency_residual_ppm,
         s.gpio_manual_ppm, s.rp1_development_confirmation_json, s.si5351_i2c_bus, s.si5351_adapter_identity, s.si5351_i2c_address,
         s.si5351_reference_hz, s.si5351_reference_source, s.si5351_crystal_load_capacitance_pf,
-        s.si5351_tx_output, s.si5351_power_level, s.si5351_ppm, s.wtp_server,
-        s.wtp_server_port_override, s.allow_unqualified_frequency,
+        s.si5351_tx_output, s.si5351_power_level, s.si5351_ppm,
+        s.allow_unqualified_frequency,
         s.allow_non_amateur_frequency};
 }
 #endif
@@ -435,7 +432,6 @@ PiRecurrenceStorage prepare_pi_recurrence_storage(const std::string &device,cons
 #if !WSPRRYPI_CONTROLLER_ONLY
 bool start_wtp_pi_endpoint(const ArgParserConfig& settings, std::string* error) {
     std::lock_guard lifecycle(lifecycle_mutex);
-    if(const auto refusal=wtp_retirement_configuration_refusal(settings);!refusal.empty()){if(error)*error=refusal;return false;}
     if (!settings.use_ini) return true;
     try {
         auto candidate = std::make_shared<Runtime>(settings);
@@ -454,8 +450,7 @@ bool start_wtp_pi_endpoint(const ArgParserConfig& settings, std::string* error) 
             [candidate] {
                 const auto state=candidate->authority()->snapshot();
                 return !state.output_unknown&&!state.revocation_unavailable;
-            },
-            [](const WtpManagedOutput &expected){return reconcile_native_external_output(expected);}});
+            }});
         std::lock_guard lock(runtime_mutex);
         runtime = std::move(candidate);
         runtime_start_error.clear();
@@ -512,7 +507,7 @@ void stop_wtp_pi_endpoint() noexcept {
     pending_settings.reset();
 }
 
-std::string wtp_pi_endpoint_status_json() {
+std::string native_output_status_json() {
     std::shared_ptr<Runtime> current;
     std::string start_error;
     {
@@ -523,7 +518,7 @@ std::string wtp_pi_endpoint_status_json() {
     if (current) return current->status_json();
     std::string id;
     try { id = wtp_pi_device_id(); } catch (...) {}
-    return nlohmann::json{{"schema", "wsprrypi-wtp-endpoint/1"},
+    return nlohmann::json{{"schema", "wsprrypi-local-output/1"},
                       {"device_id", id},
                       {"enabled", false}, {"error", start_error}}.dump();
 }
@@ -540,7 +535,7 @@ void wtp_pi_enable_interactive(bool finish_current, bool confirmed,
                          WtpPiAuthority::EnableChoice::EndNow,
         confirmed, persist, std::pair{observed_owner, observed_job});
     if (result == WtpPiAuthority::EnableResult::ConfirmationRequired)
-        throw std::runtime_error("local_takeover_confirmation_required");
+        throw std::runtime_error("local_output_busy");
     // A saved request can remain inhibited until cleanup/recovery succeeds;
     // report its effective state through the endpoint status resource.
 }
@@ -579,18 +574,18 @@ void wtp_pi_with_configuration(const std::function<void()>& action) {
 
 #else
 bool start_wtp_pi_endpoint(const ArgParserConfig &, std::string *error) {
-    if(error)*error="Local WTP execution is unavailable in the controller build";
+    if(error)*error="Local output is unavailable in the controller build";
     return false;
 }
-void activate_wtp_pi_endpoint() { throw std::logic_error("Local WTP execution is unavailable"); }
+void activate_wtp_pi_endpoint() { throw std::logic_error("Local output is unavailable"); }
 void poll_wtp_pi_endpoint() noexcept {}
 void stop_wtp_pi_endpoint() noexcept {}
-std::string wtp_pi_endpoint_status_json() { throw std::logic_error("Local WTP execution is unavailable"); }
+std::string native_output_status_json() { throw std::logic_error("Local output is unavailable"); }
 void wtp_pi_enable_interactive(bool,bool,const std::function<void()> &,const std::string &,const std::string &) {
-    throw std::logic_error("Local WTP execution is unavailable");
+    throw std::logic_error("Local output is unavailable");
 }
-void wtp_pi_configuration_committed(const ArgParserConfig &) { throw std::logic_error("Local WTP execution is unavailable"); }
-void wtp_pi_with_configuration(const std::function<void()> &) { throw std::logic_error("Local WTP execution is unavailable"); }
+void wtp_pi_configuration_committed(const ArgParserConfig &) { throw std::logic_error("Local output is unavailable"); }
+void wtp_pi_with_configuration(const std::function<void()> &) { throw std::logic_error("Local output is unavailable"); }
 #endif
 
 #if !WSPRRYPI_CONTROLLER_ONLY
@@ -622,34 +617,8 @@ std::optional<PiManagementObservation> wtp_pi_management_observation(){
             // cleanup path does not save again or change scheduling.enabled.
             (void)stop_transmission_by_user_request(false);
         }};
-    if(current->settings().transmit_backend!=TransmitBackendKind::WTP){
-        result.destination_id=current->device_id();return result;
-    }
-    const auto outgoing=wtp_runtime_managed_output();if(!outgoing)return {};
-    result.destination_id=outgoing->destination_id;result.output=outgoing->output;
-    result.authority.output_unknown=result.authority.output_unknown||outgoing->unknown;
-    result.authority.stop_reserved=result.authority.stop_reserved||outgoing->stop_reserved;
-    result.authority.effective_local_enable=result.authority.requested_local_enable&&outgoing->ready&&!outgoing->unknown;
-    const auto native_reserve=result.reserve_configuration;
-    const auto native_release=result.release_configuration;
-    if(outgoing->reserve_configuration&&outgoing->release_configuration){
-        result.reserve_configuration=[native_reserve,native_release,outgoing]{
-            if(!native_reserve())return false;
-            if(outgoing->reserve_configuration())return true;
-            native_release();return false;
-        };
-        result.release_configuration=[native_release,outgoing]{native_release();outgoing->release_configuration();};
-    }else {result.reserve_configuration={};result.release_configuration={};}
-    const auto native_stop=result.reserve_stop;
-    const auto release_stop=result.release_stop;
-    if(outgoing->reserve_stop&&outgoing->release_stop){
-        result.reserve_stop=[native_stop,release_stop,outgoing,native_output=observed.second](const auto &expected){
-            if(!native_stop(native_output))return false;
-            if(outgoing->reserve_stop(expected))return true;
-            release_stop();return false;
-        };
-        result.release_stop=[release_stop,outgoing]{release_stop();outgoing->release_stop();};
-    }else {result.reserve_stop={};result.release_stop={};result.cancel_reserved_stop={};}
+
+    result.destination_id=current->device_id();
     return result;
 }
 
@@ -660,34 +629,19 @@ bool wtp_pi_stop_remote_work() {
     return !current || current->authority()->local_stop();
 }
 
-static WtpExternalReconcileResult reconcile_native_external_output(const WtpManagedOutput &expected){
-    std::shared_ptr<Runtime> current;
-    {std::lock_guard lock(runtime_mutex);current=runtime;}
-    if(!current)return WtpExternalReconcileResult::NotApplicable;
-    std::unique_lock lifecycle(lifecycle_mutex,std::try_to_lock);
-    if(!lifecycle.owns_lock())return WtpExternalReconcileResult::Held;
-    {std::lock_guard lock(runtime_mutex);if(current!=runtime)return WtpExternalReconcileResult::Held;}
-    if(current->settings().transmit_backend!=TransmitBackendKind::WTP)return WtpExternalReconcileResult::NotApplicable;
-    if(pending_settings)return WtpExternalReconcileResult::Held;
-    const auto observed=wtp_runtime_managed_output();
-    if(!observed||observed->output!=expected.output||observed->destination_id!=expected.destination_id||
-        !observed->destination_id||!observed->ready||observed->unknown||observed->output.owner_id||observed->output.job_id)return WtpExternalReconcileResult::Held;
-    return current->authority()->recover_output(true)?WtpExternalReconcileResult::Confirmed:WtpExternalReconcileResult::Held;
-}
-
-bool wtp_pi_recover_remote_output() {
-    std::lock_guard lifecycle(lifecycle_mutex);
+bool reconcile_native_output() {
+    std::unique_lock tone(test_tone_lifecycle_mutex(), std::try_to_lock);
+    if (!tone.owns_lock()) return false;
+    std::unique_lock lifecycle(lifecycle_mutex, std::try_to_lock);
+    if (!lifecycle.owns_lock()) return false;
     std::shared_ptr<Runtime> current;
     { std::lock_guard lock(runtime_mutex); current = runtime; }
     if (!current) return false;
-    current->withdraw();
-    const bool recovered = current->authority()->recover_remote_output();
-    if (recovered && !pending_settings) current->activate();
-    return recovered;
+    return current->authority()->reconcile_output(transmitter_output_inactive_confirmed);
 }
 #else
 std::optional<PiManagementObservation> wtp_pi_management_observation(){ return {}; }
 bool wtp_pi_stop_remote_work(){ return true; }
-bool wtp_pi_recover_remote_output(){ return false; }
+bool reconcile_native_output(){ return false; }
 #endif
 } // namespace wsprrypi

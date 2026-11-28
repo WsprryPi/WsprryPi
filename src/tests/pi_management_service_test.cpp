@@ -12,11 +12,9 @@
 #include "wtp_integration/pi_management_service.hpp"
 #include "wtp_integration/controller_contract.hpp"
 #include "WTP-Server/include/wtp_server/inhibited_rf_engine.hpp"
-#include "WTP-Server/include/wtp_server/sha256.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <span>
 #include <iomanip>
 #include <sstream>
 #include <thread>
@@ -32,11 +30,6 @@ void check(bool value,const char *message){if(!value)throw std::runtime_error(me
 std::string bytes(const std::string &path){std::ifstream input(path,std::ios::binary);return {(std::istreambuf_iterator<char>(input)),{}};}
 class TestClock final:public Clock {public:ClockSnapshot snapshot() const override{return {ClockState::Synchronized,1000000000000ULL,10000000000ULL,1000,0,LeapState::Normal,std::nullopt};}};
 class TestIdentity final:public IdentitySource {public:std::string boot=std::string(32,'1');std::string new_boot_id() override{return boot;}};
-Request request(const char *operation,RequestBody body,char id){
-    const std::string text(1,id);const auto digest=sha256(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(text.data()),text.size()));
-    return {"WTP/1",std::string(32,'7'),std::string(32,id),"local-network",operation,digest,std::move(body)};
-}
-
 void check_drive_contract(const Json &settings, const std::string &ini)
 {
     for (const auto &[model, expected] : {
@@ -119,18 +112,23 @@ int main(){
   iniFile.set_file_writer([&](const std::string &path,const std::string &image){check(path==ini,"Fixed owning INI publication");store.write_committed_ini(image);});
   struct Clear{~Clear(){iniFile.set_file_writer({});set_config_persistence_owner({},{},{});}} clear;
   TestClock clock;TestIdentity identity;InhibitedRfEngine engine;JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);
-  bool available=true,race_claim=false,race_stop=false,fail_cancel=false;unsigned cancellations=0;std::string stopping_id,management_boot;
+  bool available=true,race_save_with_stop=false,race_stop=false,fail_cancel=false;unsigned cancellations=0;std::string stopping_id,management_boot;
   bool wrong_identity=false;
   try{PiLocalManagementService wrong(store,std::string(32,'b'),"Other Pi",[]()->std::optional<PiManagementObservation>{return {};});}
   catch(const std::invalid_argument &){wrong_identity=true;}
   check(wrong_identity,"A service cannot advertise an identity different from its durable store");
-  const auto claim=[&]{check(authority.handle(request("HELLO",HelloBody{{"WTP/1"}},'a')).ok,"Fixture inspection");
-      check(authority.handle(request("CLAIM",ClaimBody{std::string(32,'2'),10000},'b')).ok,"Fixture remote claim");};
   PiLocalManagementService service(store,self,"This Pi",[&]()->std::optional<PiManagementObservation>{
       if(!available)return {};
       auto observed=authority.management_snapshot(self);
       if(!management_boot.empty())observed.first.remote.boot_id=management_boot;
-      return PiManagementObservation{self,std::move(observed.first),std::move(observed.second),[&]{if(race_claim){race_claim=false;claim();}return authority.begin_configuration();},[&]{authority.end_configuration();},
+      return PiManagementObservation{self,std::move(observed.first),std::move(observed.second),[&]{
+          if(race_save_with_stop){
+              race_save_with_stop=false;
+              const auto output=authority.observed_output(self);
+              check(authority.reserve_observed_stop(self,identity.boot,output),"Racing native Stop reservation");
+          }
+          return authority.begin_configuration();
+      },[&]{authority.end_configuration();},
           [&](const WtpPiAuthority::ObservedOutput &expected){
               if(race_stop){race_stop=false;check(authority.begin_test_tone(),"Racing output admission");}
               return authority.reserve_observed_stop(self,identity.boot,expected);
@@ -179,7 +177,7 @@ int main(){
   invalid=save;invalid["binding"]["connection_generation"]="0";negative(invalid);
   invalid=save;invalid["capability_revision"]=std::string(64,'b');negative(invalid);
   invalid=save;invalid["candidate"]["configuration"]["Operation"]["Web Port"]=31419;negative(invalid);
-  invalid=save;invalid["candidate"]["configuration"]["WTP"]["TLS Client Key"]="/never-open-this-key";negative(invalid);
+  invalid=save;invalid["candidate"]["configuration"]["unsupported-settings"]={{"Unexpected",true}};negative(invalid);
   invalid=save;invalid["candidate"]["configuration"]["CW"]["Fade Shape"]="invalid";negative(invalid);
   invalid=save;invalid["candidate"]["scheduling"]["enabled"]=false;negative(invalid);
   invalid=save;invalid["candidate"]["configuration"]["CW"]["Message"]="";
@@ -199,10 +197,14 @@ int main(){
   save["operation_id"]=std::string(32,'d');save["expected_revision"]=fresh_settings["revision"];save["binding"]=fresh_context["binding"];
   save["capability_revision"]=fresh_context["capability_revision"];save["candidate"]=fresh_settings["saved"];
   save["candidate"]["configuration"]["CW"]["Message"]="SHOULD NOT SAVE";
-  race_claim=true;
-  check(call("settings","PUT",save,"\""+save["expected_revision"].get<std::string>()+"\"").status==409&&bytes(ini)==after&&authority.snapshot().remote.owner_id==std::string(32,'2'),"A racing claim wins without a hidden takeover or persistence");
-  check(call("settings").status==200&&authority.snapshot().remote.owner_id==std::string(32,'2'),"Management read preserves another owner's claim");
-  check(authority.local_stop(),"Retire fixture remote owner");identity.boot=std::string(32,'3');check(authority.recover_remote_output(),"New native boot fixture");
+  race_save_with_stop=true;
+  check(call("settings","PUT",save,"\""+save["expected_revision"].get<std::string>()+"\"").status==409&&
+      bytes(ini)==after&&authority.snapshot().stop_reserved,"A racing native Stop fences Save before persistence");
+  check(call("settings").status==200&&authority.snapshot().stop_reserved,
+      "Management reads preserve another operation's Stop reservation");
+  authority.release_observed_stop();
+  identity.boot=std::string(32,'3');jobs.reset();
+  check(authority.snapshot().remote.boot_id==identity.boot,"New native boot fixture");
   check(call("settings","PUT",save,"\""+save["expected_revision"].get<std::string>()+"\"").status==409&&bytes(ini)==after,"New native boot retires earlier edit binding");
   auto stop_context=Json::parse(call("context").body),stop_settings=Json::parse(call("settings").body);
   const auto stop_request=[&](char id){return Json{{"contract","Wsprry-Control/1"},{"schema","target-stop"},
@@ -242,15 +244,7 @@ int main(){
       "A retained cancellation fence reports held application and no effective transmit permission");
   for(const auto &cap:held_context["capabilities"])check(cap["write"]==(cap["resource"]=="pi-scheduling"),"A retained cancellation fence permits only safe scheduling disable");
   authority.release_observed_stop();authority.end_local_work(true);
-  fail_cancel=false;claim();
-  stop_context=Json::parse(call("context").body);stop_settings=Json::parse(call("settings").body);
-  stop=stop_request('6');stopping_id=stop["operation_id"];
-  const auto remote_stop=call("stop","POST",stop,"\""+stop["expected_revision"].get<std::string>()+"\"");
-  check(remote_stop.status==200,"Remote-owner Stop acceptance");
-  check(cancellations==3&&!authority.snapshot().remote.owner_id,"Remote-owner cancellation dispatch");
-  check(Json::parse(call("context").body)["capability_revision"]!=stop_context["capability_revision"],"Remote-owner Stop changes writable capabilities");
-  check(call("stop","POST",stop,"\""+stop["expected_revision"].get<std::string>()+"\"").body==remote_stop.body&&cancellations==3,
-      "Stop's own remote-owner transition can change capabilities without losing its exact accepted replay");
+  fail_cancel=false;
   PiManagedStore cold(ini,self,catalog.pi_management_anchor(self,{}));cold.recover();
   check(cold.receipt(self,"1",stopping_id).has_value()&&cold.settings()==store.settings(),"Accepted Stop survives cold storage recovery");
   const auto final_bytes=bytes(ini);available=false;check(call("context").status==503&&bytes(ini)==final_bytes,"Unavailable output authority is never replaced with a fabricated idle target");
@@ -259,6 +253,7 @@ int main(){
   // Exercise actual bounded receipt publication, rather than only the pure
   // retention helper. An evicted ID must never become a fresh write under an
   // earlier browser context, even when its candidate happens to be unchanged.
+  const auto initial_epoch=store.context_epoch();
   Json before_eviction,evicted_request;
   for(unsigned index=1;index<=257;++index){
       const auto current_context=Json::parse(call("context").body);
@@ -273,7 +268,7 @@ int main(){
       if(index==257)before_eviction=current_context;
   }
   const auto retired_context=Json::parse(call("context").body);
-  check(store.context_epoch()==6&&retired_context["binding"]["connection_generation"]!=before_eviction["binding"]["connection_generation"],
+  check(store.context_epoch()==initial_epoch+4&&retired_context["binding"]["connection_generation"]!=before_eviction["binding"]["connection_generation"],
       "Actual terminal eviction retires the previous edit context");
   const auto retained_ini=bytes(ini);
   const auto retained_saved=store.settings();
@@ -360,11 +355,6 @@ int main(){
       const std::array<std::uint64_t,1> impossible{201000000000000000ULL};
       check(!solar_backend_frequencies(si,ModeType::QRSS,impossible),"Si5351 envelope refuses an impossible new override");
   }
-  auto different_peer=config;different_peer.transmit_backend=TransmitBackendKind::WTP;
-  different_peer.wtp.hostname="unobserved.invalid";
-  const std::array<std::uint64_t,1> proposed_tone{14097000000000000ULL};
-  check(!solar_backend_frequencies(different_peer,ModeType::QRSS,proposed_tone),
-      "Changed WTP endpoint cannot borrow a previous peer's capabilities or negotiate during validation");
   // Retention is lexical, not a new grant to use an unavailable frequency.
   auto retained_unsupported=draft;retained_unsupported["solar"]["night"]["cw_base_hz"]="200000000";
   check(parse_solar_configuration(retained_unsupported,config,&retained_unsupported,true).night.cw_base_nhz==200000000000000000ULL,
@@ -392,14 +382,6 @@ int main(){
       {"controllers",migration_state["controllers"]}};
   const auto migration_etag="\""+migrate["expected_revision"].get<std::string>()+"\"";
   const auto pre_migration=bytes(ini);
-  const auto native_backend=config.transmit_backend;
-  const auto prior_authority=store.recurrence_authority();
-  config.transmit_backend=TransmitBackendKind::WTP;
-  const auto remote_replacement=call("migration","POST",migrate,migration_etag);
-  check(remote_replacement.status==409&&Json::parse(remote_replacement.body)["error"]["code"]=="unsupported_resource"&&
-      bytes(ini)==pre_migration&&store.recurrence_authority()==prior_authority,
-      "A remote WTP output cannot become device-owned recurrence or mutate migration state");
-  config.transmit_backend=native_backend;
   auto omitted=migrate;omitted["controllers"]=Json::array();
   check(call("migration","POST",omitted,migration_etag).status==409&&bytes(ini)==pre_migration,"Caller omission cannot replace authoritative inventory");
   check(authority.begin_test_tone(),"Independent manual output fixture");
@@ -505,6 +487,6 @@ int main(){
       check(refused,"Established progress cannot be reinitialized even after rollback and staging");
       check(!rename(backup.c_str(),path.c_str()),"Restore isolated progress evidence");
   }
-  std::cout<<"PASS: Pi local context/settings/status, policy-bound capabilities, semantic/read-only/binding refusals, actual configuration/WAL writes, exact replay/lookup, and racing-claim preservation without output\n";
+  std::cout<<"PASS: Pi local context/settings/status, policy-bound capabilities, semantic/read-only/binding refusals, actual configuration/WAL writes, exact replay/lookup, and native output and Stop reservation races\n";
  }catch(const std::exception &error){std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -21,7 +21,7 @@ function lines(process) {
   try {
     server=spawn(path.join(build,'pico_tls_server'),['0','a','settings'],{stdio:['pipe','pipe','inherit']});
     const serverLine=lines(server); assert.match(await serverLine(),/^READY /);
-    client=spawn(path.join(build,'wtp_configuration_client'),[path.join(build,'credentials-v3')],{stdio:['pipe','pipe','inherit']});
+    client=spawn(path.join(build,'pico_management_config_client'),[path.join(build,'credentials-v3')],{stdio:['pipe','pipe','inherit']});
     const clientLine=lines(client), calls=[];
     const call=async request=>{request=controlRequest(request);
       client.stdin.write(JSON.stringify(request)+'\n');

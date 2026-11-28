@@ -283,9 +283,16 @@ void Store::apply(const Input &input) noexcept
                 auto &prior = replay_[(replay_first_ + i - 1) % replay_capacity];
                 if (prior.generation != input.generation || prior.record.kind != RecordKind::Terminal)
                     continue;
-                if (prior.record.terminal.outcome == Outcome::Conflict || prior.evidence == input.evidence)
+                if (prior.record.terminal.outcome == Outcome::Conflict || prior.evidence == input.evidence ||
+                    (!input.current && input.evidence.scheduler_cleanup == Cleanup::Unavailable &&
+                     prior.evidence.source == input.evidence.source))
                     return;
-                if (!input.current || prior.evidence.source == SourceOutcome::Unavailable)
+                // A retired callback can still contradict the transmitter's
+                // outcome for its retained generation. Scheduler cleanup for
+                // that callback may belong to the current execution.
+                if (prior.evidence.source == SourceOutcome::Unavailable ||
+                    input.evidence.source == SourceOutcome::Unavailable ||
+                    (!input.current && prior.evidence.source == input.evidence.source))
                     break;
                 auto conflict = prior.record;
                 conflict.terminal = {Outcome::Conflict, input.evidence.source,
@@ -449,5 +456,36 @@ Page Store::read(const Position &position) const
     page.next->sequence += count;
     page.more = page.next->sequence < head_;
     return page;
+}
+
+Window Store::reject_record(std::uint64_t sequence, Loss reason)
+{
+    std::lock_guard lock(replay_mutex_);
+    const auto oldest_start = head_ - replay_size_;
+    if (sequence > oldest_start && sequence <= head_)
+    {
+        const auto offset = static_cast<std::size_t>(sequence - oldest_start - 1);
+        auto &entry = replay_[(replay_first_ + offset) % replay_capacity];
+        if (entry.record.kind != RecordKind::Loss)
+        {
+            if (active_ && entry.generation == active_->generation)
+                baseline_uncertain_ = true;
+            Record loss;
+            loss.kind = RecordKind::Loss;
+            loss.sequence = sequence;
+            loss.loss = reason;
+            entry = {.record = loss};
+            loss_epoch_ = next_loss(loss_epoch_);
+            last_wire_rejection_ = std::max(last_wire_rejection_, sequence);
+        }
+    }
+    else if (sequence <= oldest_start && sequence > last_wire_rejection_)
+    {
+        // The publisher may evict a record while its copied page is encoded.
+        // The page still carries the rejected sequence.
+        loss_epoch_ = next_loss(loss_epoch_);
+        last_wire_rejection_ = sequence;
+    }
+    return window();
 }
 } // namespace wsprrypi::history

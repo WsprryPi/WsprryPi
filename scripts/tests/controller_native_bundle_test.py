@@ -88,12 +88,20 @@ class NativeBinaryTests(unittest.TestCase):
                     binary.mach(invalid, cpu, 'macos-27', 'bin/wsprrypi', allowed, main=True)
 
     def test_macos_rpath_is_confined_and_platform_specific(self):
-        image = macho(machine=0x01000007, target=26 << 16, dependencies=('@rpath/libapr.dylib',),
+        cpu = binary.PROFILES['macos-27']['arm64']
+        image = macho(dependencies=('@rpath/libapr.dylib',),
                       search=('@loader_path/../lib',))
-        self.assertEqual(binary.mach(image, 0x01000007, 'macos-26', 'runtime/bin/httpd',
+        self.assertEqual(binary.mach(image, cpu, 'macos-27', 'runtime/bin/httpd',
                                     {'runtime/lib/libapr.dylib'}, main=True), ['@rpath/libapr.dylib'])
         with self.assertRaises(ValueError):
-            binary.mach(image, 0x0100000C, 'macos-26', 'runtime/bin/httpd', {'runtime/lib/libapr.dylib'})
+            binary.mach(image, 0x01000007, 'macos-27', 'runtime/bin/httpd', {'runtime/lib/libapr.dylib'})
+
+    def test_unsupported_macos_profiles_refuse_before_opening_the_bundle(self):
+        for profile, architecture in (('macos-26', 'arm64'), ('macos-26', 'amd64'),
+                                      ('macos-27', 'amd64'), ('macos-28', 'arm64')):
+            with self.subTest(profile=profile, architecture=architecture):
+                with self.assertRaisesRegex(ValueError, 'Unsupported controller host profile'):
+                    bundle.verify(None, 'a' * 64, architecture, None, profile)
 
     def test_windows_resolves_only_the_role_loader_search_paths(self):
         cpu = binary.PROFILES['windows-26300']['amd64']

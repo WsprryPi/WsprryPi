@@ -3,7 +3,7 @@
 const controlRequest=require('./control_pair_request.js');
 const assert=require("node:assert/strict"), readline=require("node:readline");
 const {spawnFixtureChild:spawn,finishChildren}=require("./browser_fixture_process.js");
-const {browser,reply,target}=require("./wtp_usb_settings_test.js");
+const {browser,reply,target}=require("./pico_usb_settings_test.js");
 const {grayLineCases}=require('./gray_line_pair_cases.js');
 const {driveCases}=require("./gpio_drive_pair_cases.js");
 (async()=>{

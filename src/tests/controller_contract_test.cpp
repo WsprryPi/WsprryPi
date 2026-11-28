@@ -41,8 +41,6 @@ int main(int argc,char **argv) {
         for(const auto &item:vectors.at("cases"))if(item.at("name")=="Pi closed structural save"){
             auto source=item.at("value").at("candidate").at("configuration");
             source["Security"]={{"Private Key","never-leak-private-value"}};
-            source["WTP"]["Password"]="never-leak-private-value";
-            source["WTP"]["TLS Client Key"]="/never-leak-private-value";
             source["CW"]["Message"]="Custom snowman ☃";
             auto draft=wsprrypi::pi_configuration_recovery_draft(source);
             auto document=nlohmann::json{{"contract","Wsprry-Control/1"},{"schema","configuration-recovery"},

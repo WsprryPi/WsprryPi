@@ -43,7 +43,7 @@ WtpSettings settings(char id) {
 int main() {
     std::string temporary;
     try {
-        WtpBrowserApi host_api([]{return Json::object();},[](const auto &,const auto &,const auto &,const auto &,const auto &){return PicoHttpResponse{404,"{}",{}};},[](const auto &){return PicoHttpResponse{404,"{}",{}};});
+        WtpBrowserApi host_api([]{return Json::object();},[](const auto &,const auto &,const auto &,const auto &,const auto &){return PicoHttpResponse{404,"{}",{}};});
         const auto host_caps=Json::parse(host_api.handle({"GET","/api/control/v1/capabilities",{},{},false,{}}).body);
         CHECK(!host_caps.contains("member_resources")&&!host_caps.contains("management_carriers")&&!host_caps.contains("management_scope"));
         CHECK(!host_caps["features"].contains("member_configuration")&&!host_caps["features"].contains("member_resources")&&!host_caps["features"].contains("network"));

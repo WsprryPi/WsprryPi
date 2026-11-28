@@ -48,11 +48,11 @@ class ProviderBuildTest(unittest.TestCase):
     def test_macos_deployment_targets_have_distinct_provider_builds(self):
         with patch.object(BUILD.platform, "system", return_value="Darwin"), \
              patch.object(BUILD.subprocess, "check_output", return_value="clang fixture"):
-            with patch.dict(os.environ, {"MACOSX_DEPLOYMENT_TARGET": "26.0"}):
-                tahoe = BUILD.build_key({}, "clang++", "arm64")
             with patch.dict(os.environ, {"MACOSX_DEPLOYMENT_TARGET": "27.0"}):
+                baseline = BUILD.build_key({}, "clang++", "arm64")
+            with patch.dict(os.environ, {"MACOSX_DEPLOYMENT_TARGET": "27.1"}):
                 newer = BUILD.build_key({}, "clang++", "arm64")
-        self.assertNotEqual(tahoe, newer)
+        self.assertNotEqual(baseline, newer)
 
     def test_provider_cannot_inherit_parent_git_revision(self):
         # A real nested archive tree must not discover the enclosing repository.

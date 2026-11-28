@@ -36,7 +36,6 @@ int main() {
     }
     expect_http("POST", "/config/repair", Classification::protected_operation);
     expect_http("POST", "/control/stop", Classification::protected_operation);
-    expect_http("POST", "/api/wtp/recover", Classification::protected_operation);
     expect_http("GET","/api/control/v1/host/pairing",Classification::protected_operation);
     expect_http("GET","/api/control/v1/host/pairing/discovery",Classification::protected_operation);
     expect_http("GET","/api/control/v1/host/pairing/operations/"+std::string(32,'a'),Classification::protected_operation);
@@ -51,9 +50,6 @@ int main() {
     }
     for(const auto *method:{"POST","PUT","DELETE","PATCH"})expect_http(method,"/api/control/v1/host/pairing",Classification::reject);
     expect_http("POST","/api/control/v1/host/pairing/window/extra",Classification::reject);
-    expect_http("GET", "/api/wtp", Classification::read_only);
-    expect_http("GET", "/api/wtp/recover", Classification::reject);
-    expect_http("PUT", "/api/wtp", Classification::reject);
     for(const auto *method:{"GET","POST"})expect_http(method,"/api/control/v1/host/retirements",Classification::protected_operation);
     for(const auto *method:{"PUT","DELETE","PATCH"})expect_http(method,"/api/control/v1/host/retirements",Classification::reject);
     const std::string target="/api/control/v1/targets/"+std::string(32,'a');
@@ -79,19 +75,19 @@ int main() {
         expect_http("DELETE", path, PrivilegedOperationClass::reject);
         expect_http("GET", std::string(path) + "/other", PrivilegedOperationClass::reject);
     }
-    for (const auto* path : {"/api/control/v1/host/fleet", "/api/control/v1/host/fleet/operations", "/api/control/v1/host/fleet/actions", "/api/control/v1/host/wtp-endpoint"}) {
+    for (const auto* path : {"/api/control/v1/host/fleet", "/api/control/v1/host/fleet/operations", "/api/control/v1/host/fleet/actions", "/api/control/v1/host/local-output"}) {
         expect_http("GET", path, Classification::protected_operation);
         expect_http("DELETE", path, Classification::reject);
     }
-    for (const auto* path : {"/api/control/v1/host/fleet", "/api/control/v1/host/wtp-endpoint/enable", "/api/control/v1/host/wtp-endpoint/recover"}) {
+    for (const auto* path : {"/api/control/v1/host/fleet", "/api/control/v1/host/local-output/enable", "/api/control/v1/host/local-output/recover"}) {
         expect_http("POST", path, Classification::protected_operation);
         expect_http("PUT", path, Classification::reject);
     }
     for(const auto* path:{"/api/control/v1/host/fleet/operations","/api/control/v1/host/fleet/actions"}) {
         expect_http("POST",path,Classification::reject);expect_http("PUT",path,Classification::reject);
     }
-    expect_http("GET", "/api/control/v1/host/wtp-endpoint/enable", Classification::reject);
-    expect_http("POST", "/api/control/v1/host/wtp-endpoint", Classification::reject);
+    expect_http("GET", "/api/control/v1/host/local-output/enable", Classification::reject);
+    expect_http("POST", "/api/control/v1/host/local-output", Classification::reject);
     expect_http("POST", "/api/network-safety", Classification::protected_operation);
     expect_http("GET", "/api/network-safety", Classification::read_only);
     expect_http("PUT", "/api/network-safety", Classification::reject);

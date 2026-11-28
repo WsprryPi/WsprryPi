@@ -52,10 +52,8 @@ void publish_status(std::string state, bool owned, std::string message,
 }
 bool stop_tone_output()
 {
-    const auto cleanup = transmitter_stop_and_join();
-    // Pico owns remote RF cleanup. The generic query intentionally cannot
-    // prove its inactivity; use this transaction's WTP stop result instead.
-    return wtp_runtime_selected() ? cleanup.ok : transmitter_output_inactive_confirmed();
+    transmitter_stop_and_join();
+    return transmitter_output_inactive_confirmed();
 }
 class LocalToneReservation
 {
@@ -76,7 +74,6 @@ private:
 wsprrypi::BackendKind to_controller_backend(
     TransmitBackendKind backend) noexcept
 {
-    if (backend == TransmitBackendKind::WTP) return wsprrypi::BackendKind::WTP;
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::BackendKind::SI5351;
     if (backend == TransmitBackendKind::SIMULATED)
@@ -104,7 +101,7 @@ wsprrypi::HardwareProfile to_controller_profile(
 {
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::HardwareProfile::SI5351;
-    if (backend == TransmitBackendKind::SIMULATED || backend == TransmitBackendKind::WTP)
+    if (backend == TransmitBackendKind::SIMULATED)
         return wsprrypi::HardwareProfile::UNSPECIFIED;
     if (backend == TransmitBackendKind::RP1_GPCLK)
         return wsprrypi::HardwareProfile::RP1_GPCLK;
@@ -150,8 +147,7 @@ void reconcile_test_tone_runtime()
     std::unique_lock lock(lifecycle_mutex, std::try_to_lock);
     if (!lock.owns_lock()) return;
     auto status = current_test_tone_status();
-    // WTP reports execution through polled status rather than a STARTING
-    // callback. Confirm only the currently owned tone's observed runtime.
+    // Confirm the observed runtime of the currently owned tone.
     if (status.owned && status.state == "starting" &&
         transmitter_state() == WsprTransmitState::TRANSMITTING &&
         transmitter_active_execution_is_tone()) {
@@ -237,12 +233,6 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         result.message = "Test Tone output cleanup is unconfirmed. Use End or local recovery before starting another tone.";
         return result;
     }
-    if (config.transmit_backend == TransmitBackendKind::WTP &&
-        (!tone_request.duration || *tone_request.duration <= std::chrono::nanoseconds::zero())) {
-        result.message = "Pico requires a finite tone duration; continuous Test Tone is unavailable.";
-        return result;
-    }
-
     if (web_test_tone.load())
     {
         result.already_active = true;
@@ -350,7 +340,7 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
 
     if (!wtp_pi_begin_test_tone())
     {
-        result.message = "The local output is owned by a remote WTP job or is not confirmed idle.";
+        result.message = "Local output is busy or has not been confirmed idle.";
         return result;
     }
     bool rollback_cleanup_confirmed = false;
@@ -505,17 +495,6 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         apply_test_tone_rp1_development_confirmation_bridge(
             tone_request.rp1_development, config, request);
     }
-    if (config.transmit_backend == TransmitBackendKind::WTP)
-    {
-        // WTP's RF duration starts at the future device slot. The WebSocket
-        // cleanup timer starts only after this function returns. Include the
-        // preparation lead and the nominal five-second status/cleanup allowance
-        // so a finite job can complete before host cleanup requests a stop.
-        const auto allowance = wtp_runtime_preparation_lead() + std::chrono::seconds(5);
-        if (*tone_request.duration > std::chrono::nanoseconds::max() - allowance)
-            throw std::runtime_error("Bounded Pico tone cleanup deadline overflows");
-        result.bounded_cleanup_delay = *tone_request.duration + allowance;
-    }
     commit_execution_request(request);
     result.actual_rf_frequency_hz = static_cast<std::uint64_t>(actual_rf_freq);
     result.selector_gpio_enabled = request.selector_gpio_enabled;
@@ -531,8 +510,7 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
     if (exiting_wspr.load()) throw std::runtime_error("Application is stopping.");
     if (!suppress_scheduler_execution_for_test)
     {
-        if (config.transmit_backend != TransmitBackendKind::WTP)
-            assert_transmit_gpio_outputs("Test Tone start");
+        assert_transmit_gpio_outputs("Test Tone start");
         transmitter_start_async();
     }
 
@@ -829,7 +807,7 @@ TestToneStopResult end_test_tone(std::uint64_t expected_generation, TestToneEndP
     if (result.restoration_failed) {
         result.tone_was_active = owned_before;
         result.stopped = owned_before && !web_test_tone.load();
-        if (!wtp_runtime_selected()) result.output_inactive = transmitter_output_inactive_confirmed();
+        result.output_inactive = transmitter_output_inactive_confirmed();
         publish_status(result.output_inactive ? "failed" : "unknown", web_test_tone.load(), result.message, "failed");
     }
     result.lifecycle = current_test_tone_status();

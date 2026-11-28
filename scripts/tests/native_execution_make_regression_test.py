@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise the parent WTP library build graph with concurrent consumers."""
+"""Exercise the parent native execution library build graph with concurrent consumers."""
 
 import os
 from pathlib import Path
@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "src/Makefile").read_text()
-targets = ("wtp-pi-authority-test", "wtp-server-core-test")
+targets = ("native-output-authority-test", "native-execution-core-test")
 builders = ("wtp-server-host-build",)
 rules = []
 for target in (*targets, *builders):
@@ -150,4 +150,4 @@ build/libwtp_{component}.a:
                     builds = log.read_text().splitlines() if log.exists() else []
                     assert builds == ([] if component in prebuilt else ["build"])
 
-print("WTP Make graph: one build per archive before concurrent consumers: PASS")
+print("native execution Make graph: one build per archive before concurrent consumers: PASS")

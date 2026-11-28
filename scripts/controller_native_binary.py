@@ -11,7 +11,6 @@ from controller_binary import IDENTITY
 
 
 PROFILES = {
-    'macos-26': {'amd64': 0x01000007, 'arm64': 0x0100000C},
     'macos-27': {'arm64': 0x0100000C},
     'windows-26300': {'amd64': 0x8664},
 }

@@ -171,7 +171,7 @@ async function main() {
         await run("ControllerMode.refresh()");
         await waitFor(() => run("!ControllerMode.ready && document.querySelector('.fleet-catalog').inert && document.getElementById('controllerOnlyNotice').textContent.includes('identity or role changed')"), "Replacement host fenced");
         assert.equal(upgrades.length, 0, "Controller browser must not open the local transmitter WebSocket");
-        const localOnly = /^(?:\/config(?:\/|$)|\/control\/stop|\/log_stream\.php|\/fetch_spots\.php|\/api\/(?:wtp|network-safety|rp1-gpclk-route|support-bundles)(?:\/|$)|\/api\/control\/v1\/(?:status|host\/(?:readiness|wtp-endpoint|config|logging|udp-logging)|member\/firmware)(?:\/|$))/;
+        const localOnly = /^(?:\/config(?:\/|$)|\/control\/stop|\/log_stream\.php|\/fetch_spots\.php|\/api\/(?:network-safety|rp1-gpclk-route|support-bundles)(?:\/|$)|\/api\/control\/v1\/(?:status|host\/(?:readiness|local-output|config|logging|udp-logging)|member\/firmware)(?:\/|$))/;
         assert.deepEqual(requests.filter(item => localOnly.test(item.route)), [], "Startup and deep links must not probe local APIs");
         assert.deepEqual(requests.filter(item => !["GET","HEAD"].includes(item.method) && ![
             "/api/control/v1/host/management-session", "/api/recovery/session"
@@ -182,8 +182,8 @@ async function main() {
             ["GET", "/config"], ["PUT", "/config"], ["PATCH", "/config"],
             ["POST", "/config/repair"], ["GET", "/config/si5351-addresses"], ["POST", "/control/stop"],
             ["GET", "/api/network-safety"], ["POST", "/api/network-safety"], ["POST", "/api/rp1-gpclk-route"],
-            ["GET", "/api/wtp"], ["POST", "/api/wtp/recover"], ["GET", "/api/support-bundles"],
-            ["GET", "/api/control/v1/host/wtp-endpoint"], ["POST", "/api/control/v1/host/wtp-endpoint/enable"],
+            ["GET", "/api/support-bundles"],
+            ["GET", "/api/control/v1/host/local-output"], ["POST", "/api/control/v1/host/local-output/enable"],
             ["GET", "/api/control/v1/member/firmware"], ["POST", "/api/control/v1/member/firmware"]
         ];
         for (const [method, route] of refusedRoutes) {

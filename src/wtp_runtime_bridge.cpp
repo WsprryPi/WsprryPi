@@ -12,7 +12,6 @@ std::mutex operation_mutex;
 struct ManagedGate {std::string token;std::thread::id thread;};
 std::optional<ManagedGate> managed_gate;
 bool stop_reserved{};
-constexpr auto retired = "Migration required: WTP transmitter backend is retired";
 }
 // No outgoing execution owner exists. Preserve the short reservation gate
 // shared with native settings/STOP so their atomic observation remains valid.
@@ -44,21 +43,11 @@ std::optional<wsprrypi::WtpManagedOutput> wsprrypi::wtp_runtime_managed_output()
   }
   return result;
 }
-std::string wtp_runtime_selection_error(const std::optional<WtpSettings> &settings){
-  if(settings)return retired;
+std::string management_configuration_error(){
   std::lock_guard lock(operation_mutex);
   return managed_gate&&managed_gate->thread!=std::this_thread::get_id()?"management_busy":"";
 }
-void select_wtp_runtime(const std::optional<WtpSettings> &settings){if(settings)throw std::runtime_error(retired);}
-bool wtp_runtime_selected() noexcept{return false;}
-bool wtp_runtime_ready() noexcept{return false;}
 bool wtp_runtime_firmware_busy() noexcept{return wsprrypi::pico_usb_any_update_blocked();}
-bool wtp_runtime_invalidate_for_reload(){std::lock_guard lock(operation_mutex);return managed_gate.has_value();}
-bool wtp_runtime_defers_reload() noexcept{return false;}
-std::chrono::nanoseconds wtp_runtime_preparation_lead(){throw std::runtime_error(retired);}
-void wtp_runtime_poll_usb_time(){} // The independent management owner supplies UTC.
-void wtp_runtime_poll_idle(){}
-wsprrypi::CleanupResult wtp_runtime_recover(){return {false,retired};}
 std::string wtp_runtime_json(){return nlohmann::json{{"selected",false},{"firmware_maintenance",wtp_runtime_firmware_busy()}}.dump();}
 wsprrypi::PicoHttpResponse wtp_runtime_management(const std::string &,const std::string &,const std::string &,const std::string &,const std::string &){
   return {409,R"({"error":{"code":"member_not_selected"}})",{}};
@@ -66,6 +55,5 @@ wsprrypi::PicoHttpResponse wtp_runtime_management(const std::string &,const std:
 wsprrypi::PicoHttpResponse wtp_runtime_firmware(const std::string &,const std::string &){
   return {409,R"({"error":{"message":"Select a Pico connected to this Pi by USB first."}})",{}};
 }
-wsprrypi::CleanupResult wtp_runtime_cancel_job(const std::string &){return {false,retired};}
 nlohmann::json wtp_runtime_safe_probe(const std::function<nlohmann::json()> &probe){std::lock_guard lock(operation_mutex);return probe();}
-bool wtp_runtime_switch_allowed() noexcept{std::lock_guard lock(operation_mutex);return !managed_gate;}
+bool management_reservation_clear() noexcept{std::lock_guard lock(operation_mutex);return !managed_gate;}

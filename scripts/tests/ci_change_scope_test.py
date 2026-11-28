@@ -97,8 +97,7 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(jobs)
         guard = ("if: ${{ !cancelled() && (needs.change_scope.result != 'success' || "
                  "needs.change_scope.outputs.run_full_ci != 'false') }}")
-        runtime_jobs = {"macos-simulated-profile", "macos-controller-recovery", "macos-pico-carriers",
-                        "ci-build-regressions"}
+        runtime_jobs = {"macos-simulated-profile", "macos-controller-recovery", "ci-build-regressions"}
         for name, body in jobs.items():
             with self.subTest(job=name):
                 self.assertIn("    needs: change_scope\n", body)
@@ -113,10 +112,8 @@ class PolicyTests(unittest.TestCase):
         group = next(line for line in text.splitlines() if line.startswith("  group:"))
         self.assertIn("${{ github.sha }}", group)
         self.assertIn("${{ inputs.macos_runtime_only }}", group)
-        self.assertIn("${{ inputs.macos_runtime_profiles }}", group)
         self.assertIn("${{ inputs.macos_controller_only }}", group)
-        self.assertNotEqual(group.replace("${{ inputs.macos_runtime_profiles }}", "macos-26"),
-                            group.replace("${{ inputs.macos_runtime_profiles }}", "xcode-27"))
+        self.assertNotIn("macos_runtime_profiles", group)
         self.assertNotEqual(group.replace("${{ github.sha }}", "1"*40),
                             group.replace("${{ github.sha }}", "2"*40))
 

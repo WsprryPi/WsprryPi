@@ -156,24 +156,18 @@ PicoCdcSelection resolve_target_role(const PicoCdcSelection &selected, PicoCdcRo
   auto source = selected;
   if (identity.control_interface == static_cast<unsigned>(PicoCdcRole::Management))
     source.role = PicoCdcRole::Management;
-  else if (identity.control_interface == static_cast<unsigned>(PicoCdcRole::Wtp))
-    source.role = PicoCdcRole::Wtp;
+  else if (identity.control_interface == static_cast<unsigned>(PicoCdcRole::Reserved))
+    source.role = PicoCdcRole::Reserved;
   else
-    throw std::runtime_error("Select a Pico management interface or an existing WTP locator");
+    throw std::runtime_error("Select a Pico management interface or locate its physical USB parent");
   // Resolve even a direct selection through the inventory, retaining duplicate
   // role rejection and the exact physical-parent/serial/VID/PID checks.
-  // An existing direct WTP locator need not enumerate a management sibling.
-  if (role == PicoCdcRole::Wtp && source.role == role) return source;
   return paired_linux_cdc(source, role, root, dev_root);
 }
 } // namespace
 PicoCdcSelection management_linux_cdc(const PicoCdcSelection &selected,
     const std::filesystem::path &root, const std::filesystem::path &dev_root) {
   return resolve_target_role(selected, PicoCdcRole::Management, root, dev_root);
-}
-PicoCdcSelection wtp_linux_cdc(const PicoCdcSelection &selected,
-    const std::filesystem::path &root, const std::filesystem::path &dev_root) {
-  return resolve_target_role(selected, PicoCdcRole::Wtp, root, dev_root);
 }
 PicoCdcSelection logging_linux_cdc(const PicoCdcSelection &selected,
     const std::filesystem::path &root, const std::filesystem::path &dev_root) {

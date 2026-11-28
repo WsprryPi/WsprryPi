@@ -16,10 +16,24 @@ async function main(){
         await client.send("Page.addScriptToEvaluateOnNewDocument",{source:`(()=>{
             const originalFetch=window.fetch.bind(window);
             window.__writes=[];window.__confirms=[];window.__refuse=false;
+            window.__outputUnknown=true;window.__holdOutputRead=false;
+            window.__outputReads=[];window.__outputRecoveries=0;
             window.__catalog={scope:'wsprrypi-wtp-catalog/1',profiles:[],active_id:'',active_unmatched:false};
             window.confirm=message=>{window.__confirms.push(message);return true;};
             window.fetch=async(url,options={})=>{
                 const resource=String(url),write=options.method&&options.method!=='GET';
+                if(resource.endsWith('/host/local-output')&&!write) {
+                    const snapshot=()=>({ok:true,status:200,json:async()=>({output_unknown:window.__outputUnknown})});
+                    if(window.__holdOutputRead) return new Promise(resolve=>window.__outputReads.push({
+                        signal:options.signal, finish:()=>resolve({ok:true,status:200,json:async()=>({output_unknown:true})})
+                    }));
+                    return snapshot();
+                }
+                if(resource.endsWith('/host/local-output/recover')&&write) {
+                    if(!JSON.parse(options.body).confirmed) throw new Error('Required local confirmation was missing');
+                    ++window.__outputRecoveries;window.__outputUnknown=false;
+                    return {ok:true,status:200,json:async()=>({output_unknown:false})};
+                }
                 const catalog=resource.endsWith('/host/devices');
                 if(!catalog&&!resource.endsWith('/host/discovery')){
                     if(write)throw new Error('Unexpected fixture mutation: '+resource);
@@ -76,6 +90,26 @@ async function main(){
         await client.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
         assert.notEqual(await evaluate('document.activeElement.id'),'fleet-key');
         assert(await evaluate("document.getElementById('fleet-editor-feedback').getAttribute('aria-live')==='polite'"));
+        await waitFor(()=>evaluate("!document.getElementById('local-output-recover').hidden"),"local output hold is visible");
+        await evaluate(`(()=>{
+            window.__holdOutputRead=true;
+            window.dispatchEvent(new Event('wsprry-host-status'));
+            window.dispatchEvent(new Event('wsprry-host-status'));
+        })()`);
+        assert.equal(await evaluate("window.__outputReads.length"),1,"Only one status read may be outstanding");
+        await evaluate("document.getElementById('local-output-recover').click()");
+        await waitFor(()=>evaluate("document.getElementById('local-output-control').hidden"),"confirmed recovery clears the hold");
+        assert.equal(await evaluate("window.__outputRecoveries"),1);
+        assert.equal(await evaluate("window.__outputReads[0].signal.aborted"),true);
+        await evaluate("window.__outputReads[0].finish()");
+        assert.equal(await evaluate("document.getElementById('local-output-control').hidden"),true,
+            "A retired status response cannot restore the old hold");
+        await evaluate(`(()=>{
+            window.__holdOutputRead=false;window.__outputUnknown=true;
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+        })()`);
+        await waitFor(()=>evaluate("!document.getElementById('local-output-recover').hidden"),"status resumes after back-forward cache restore");
         console.log('PASS native path forms: exact USB save, UTF-8 TLS draft, server refusal, invalid alias without writes, keyboard, desktop/mobile, and both themes');
         console.log(output);
     }catch(error){failure=error;throw error;}finally{await finishFixture({failure,client,browser,php,profile});}

@@ -30,7 +30,6 @@ struct PiManagedStartup::State {
     std::string ini,self;
     std::shared_ptr<SqliteStateStore> database;
     std::filesystem::path input_parent;
-    std::optional<WtpSettings> bootstrap_active;
     WtpCatalog catalog;
     PiManagedStore store;
     ConfigurationGate gate;
@@ -53,20 +52,14 @@ struct PiManagedStartup::State {
         require(database&&database->role()==StateRole::Pi&&application_database()==database);
     }
     PiManagementAnchor anchor(){
-        return {[this]{return catalog.pi_management_anchor(self,store.initialized()?std::nullopt:bootstrap_active).read();},
-            [this](const auto &history,const auto &commit){catalog.pi_management_anchor(self,store.initialized()?std::nullopt:bootstrap_active).coordinate(history,commit);}};
+        return {[this]{return catalog.pi_management_anchor(self,std::nullopt).read();},
+            [this](const auto &history,const auto &commit){catalog.pi_management_anchor(self,std::nullopt).coordinate(history,commit);}};
     }
     void source(const nlohmann::json &internal){
         require(internal.is_object()&&internal.contains("Meta")&&internal["Meta"].is_object()&&
             internal["Meta"].contains("Use INI")&&internal["Meta"]["Use INI"].is_boolean()&&internal["Meta"]["Use INI"]==true&&
             internal["Meta"].contains("INI Filename")&&internal["Meta"]["INI Filename"].is_string()&&internal["Meta"]["INI Filename"]==ini);
         require(phase==Phase::Bootstrapping||phase==Phase::Ready);
-        if(!store.initialized()){
-            const auto configuration=config_handler_serialization::saved_configuration_from_internal_json(internal);
-            bootstrap_active.reset();
-            if(configuration.at("Operation").at("Transmit Backend")=="wtp")
-                bootstrap_active=parse_wtp_settings(configuration.at("WTP"),true);
-        }
     }
     void guarded(const std::function<void()> &action){
         if(phase==Phase::Bootstrapping){action();return;}
@@ -78,8 +71,7 @@ struct PiManagedStartup::State {
     bool ready() noexcept {
         try{
             // The store serializes its own bounded complete transaction. A
-            // concurrent settings read/edit is not evidence of invalid state
-            // and must not reject an already accepted outgoing WTP job's ARM.
+            // concurrent settings read/edit does not invalidate saved state.
             // Atomic lifecycle flags still close teardown/startup immediately;
             // store verification continues to reject external/corrupt history.
             if(phase!=Phase::Ready||!validated)return false;

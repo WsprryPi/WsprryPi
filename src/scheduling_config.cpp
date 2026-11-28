@@ -102,7 +102,7 @@ bool set_config(bool force)
             ppm_reload_pending.load(std::memory_order_acquire);
 
         if ((managed_candidate_requested || ppm_update_requested) &&
-            (wtp_runtime_selected() ? wtp_runtime_invalidate_for_reload() : transmitter_reload_should_defer()))
+            transmitter_reload_should_defer())
         {
             if (managed_candidate_requested)
             {

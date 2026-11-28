@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
         if(resource=="configuration")return pico_configuration_request(exchange,device,boot,method,body,revision,"engineering_mtls");
         if(resource=="progress"||resource=="progress/update"||resource=="progress/apply")return pico_progress_request(exchange,device,boot,resource,method,body,revision,"engineering_mtls");
         return pico_resource_request(exchange,device,boot,resource,method,body,revision,"engineering_mtls");
-      },[](auto){return PicoHttpResponse{404,R"({"error":{"code":"unsupported_resource"}})",{}};});
+      });
     std::string line;
     while (std::getline(std::cin,line)) {
       const auto command=strict_browser_json(line); exchanges=nlohmann::json::array();

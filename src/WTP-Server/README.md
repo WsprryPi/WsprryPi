@@ -12,6 +12,6 @@ explain frequency placement, timing, cleanup, and ownership. Disconnecting a
 management client does not revoke native execution authority.
 
 Run `make -C src/WTP-Server test` to build the independent archive and exercise
-the typed service with an inhibited engine and injected clock. No parent
+startup and repeated local abort with an inhibited engine and injected clock. No parent
 application or hardware dependency is required. See [provenance](PROVENANCE.json)
 and the retained [MIT license](LICENSE.md).

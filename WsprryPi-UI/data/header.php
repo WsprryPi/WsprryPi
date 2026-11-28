@@ -20,7 +20,6 @@ $pathConfig = [
     'supportBundlesPath' => $basePath . '/api/support-bundles',
     'supportIntakePath' => $basePath . '/api/support-intake',
     'networkSafetyPath' => $basePath . '/api/network-safety',
-    'wtpPath' => $basePath . '/api/wtp',
     'rp1RoutePath' => $basePath . '/api/rp1-gpclk-route',
     'socketPath' => $basePath . '/socket',
     'logStreamPath' => $basePath . '/log_stream.php',

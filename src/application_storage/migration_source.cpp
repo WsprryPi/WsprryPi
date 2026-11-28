@@ -48,7 +48,8 @@ struct StateMigrationSource::Impl {
             !input.empty()&&input.find('\0')==std::string::npos);
         const auto path=disk_path(input);
         source=path_text(std::filesystem::canonical(path.has_parent_path()?path.parent_path():std::filesystem::path("."))/path.filename());
-        (void)PiManagementJournal::read_ini_input(source);
+        const auto input_bytes=PiManagementJournal::read_ini_input(source).bytes;
+        (void)saved_ini_private_configuration(input_bytes,role==StateRole::Pi);
         const auto retirement_root=private_device_state_directory(PrivateDeviceDomain::ControllerRetirements,self);
         if(present(source+".wtp-devices.json"))catalog=std::make_unique<WtpCatalog>(source+".wtp-devices.json");
         else{

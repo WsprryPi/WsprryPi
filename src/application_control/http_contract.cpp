@@ -20,8 +20,6 @@ std::optional<BrowserHttpOperation> browser_http_operation(std::string_view meth
     if(path=="/control/stop"&&method=="POST")return BrowserHttpOperation{"control.stop",8192};
     if(path=="/api/network-safety"&&(read||method=="POST"))return BrowserHttpOperation{read?"network.read":"network.write",read?32768u:8192u};
     if(path=="/api/rp1-gpclk-route"&&(read||method=="POST"))return BrowserHttpOperation{read?"route.read":"route.write",read?32768u:8192u};
-    if(path=="/api/wtp"&&read)return BrowserHttpOperation{"device.read",32768};
-    if(path=="/api/wtp/recover"&&method=="POST")return BrowserHttpOperation{"device.recover",8192};
     if(path.starts_with("/api/control/v1/")&&(read||method=="POST"||method=="PUT"||method=="DELETE"))
         return BrowserHttpOperation{"management.request",32768u};
     if((path=="/api/pair/v1/window"&&read)||

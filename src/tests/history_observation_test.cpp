@@ -4,6 +4,7 @@
 #include "config_handler.hpp"
 #include "gpio_output.hpp"
 #include "history_observation_context.hpp"
+#include "native_recurrence.hpp"
 #include "recurrence_admission.hpp"
 #include "runtime_config_bridge.hpp"
 #include "scheduling_internal.hpp"
@@ -106,12 +107,20 @@ void verify_store()
            page.records[2].terminal.outcome == Outcome::Complete);
 
     store.terminal(generation, complete, false);
-    store.terminal(generation, {SourceOutcome::Failed, Cleanup::Unavailable}, true);
+    store.terminal(generation, {SourceOutcome::Complete, Cleanup::Failed}, false);
     wait_head(store, 4);
+    assert(terminals(store).size() == 1);
+    const auto replacement = store.admit({});
+    assert(replacement);
+    store.terminal(generation, {SourceOutcome::Failed, Cleanup::Unavailable}, false);
+    wait_head(store, 6);
     auto results = terminals(store);
     assert(results.size() == 2 && results.back().context.run == generation &&
            results.back().terminal.outcome == Outcome::Conflict &&
            results.back().terminal.source == SourceOutcome::Failed);
+    assert(store.snapshot().active->run == replacement);
+    store.retire(replacement);
+    wait_head(store, 7);
 
     const auto stale = store.admit({});
     assert(stale);
@@ -120,12 +129,12 @@ void verify_store()
     assert(next);
     store.terminal(stale, complete, false);
     store.terminal(next, {SourceOutcome::Complete, Cleanup::Failed}, true);
-    wait_head(store, 9);
+    wait_head(store, 12);
     results = terminals(store);
-    assert(results.size() == 4 && results[2].context.run == stale &&
-           results[2].terminal.outcome == Outcome::Unknown);
-    assert(results[3].context.run == next && results[3].terminal.outcome == Outcome::Failed &&
-           results[3].terminal.reason == Reason::SchedulerCleanupFailed);
+    assert(results.size() == 5 && results[3].context.run == stale &&
+           results[3].terminal.outcome == Outcome::Unknown);
+    assert(results[4].context.run == next && results[4].terminal.outcome == Outcome::Failed &&
+           results[4].terminal.reason == Reason::SchedulerCleanupFailed);
     assert(store.snapshot().window.loss_epoch && !store.snapshot().window.unknown_loss_range);
 
     auto current = store.snapshot().window.head;
@@ -285,6 +294,38 @@ void verify_unbound_evidence()
     store.terminal(lost_start, complete, true);
     wait_head(store, 12);
     assert(terminals(store).back().terminal.outcome == Outcome::Unknown);
+}
+
+void verify_fenced_native_terminal()
+{
+    Store store(executor);
+    const auto generation = store.admit({});
+    assert(generation);
+    store.terminal(generation, complete, true);
+    wait_head(store, 2);
+    const auto replacement = store.admit({});
+    assert(replacement);
+
+    transmitter_set_history_store(&store);
+    bool called_scheduler = false;
+    transmitter_set_callbacks([&](auto, auto, const auto &, auto) { called_scheduler = true; });
+    const auto plan = std::make_shared<NativeOccurrence>();
+    plan->accepted = true;
+    plan->resolved = true;
+    auto callback = native_execution_callback(plan);
+    assert(bind_native_history_generation(callback, generation));
+    callback(WsprTransmissionCallbackEvent::COMPLETE, WsprTransmitLogLevel::INFO, "", 0);
+    callback(WsprTransmissionCallbackEvent::FAILED, WsprTransmitLogLevel::ERROR, "", 0);
+    transmitter_set_callbacks({});
+    transmitter_set_history_store(nullptr);
+
+    wait_head(store, 4);
+    const auto page = retained(store);
+    assert(page.size() == 4 && page.back().terminal.outcome == Outcome::Conflict &&
+           page.back().terminal.source == SourceOutcome::Failed &&
+           page.back().context.run == generation);
+    const auto snapshot = store.snapshot();
+    assert(!called_scheduler && snapshot.active->run == replacement && snapshot.window.loss_epoch == 0);
 }
 
 #if WSPRRYPI_BACKEND_SIMULATED
@@ -558,6 +599,7 @@ int main()
     verify_replay_bounds();
     verify_snapshot_consistency();
     verify_unbound_evidence();
+    verify_fenced_native_terminal();
     wsprrypi::TransmissionRequest tone;
     tone.mode = wsprrypi::TransmissionMode::TONE;
     tone.output.backend = BackendKind::SIMULATED;

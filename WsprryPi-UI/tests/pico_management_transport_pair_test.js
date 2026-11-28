@@ -28,7 +28,6 @@ function lines(child) {
             if(request.method&&request.method!=='GET'&&!request.operation_id)request.operation_id=crypto.randomBytes(16).toString('hex');
             client.stdin.write(JSON.stringify(request)+'\n');
             const result=JSON.parse(await clientLine());
-            assert.equal(result.execution_ready,false,'Management must never construct/select an execution runtime');
             assert.equal(result.binding.device_id,'a'.repeat(32));
             return result;
         };

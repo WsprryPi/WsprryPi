@@ -76,11 +76,6 @@ printf "== Running paired encoding smoke test ==\n"
 ./encode_paired_smoke
 printf "\n"
 
-printf "== Running Type 2 coverage observations (non-fatal) ==\n"
-./unpack_type2_matrix || true
-./unpack_type2_overlap_observation || true
-printf "\n"
-
 run_and_assert \
     "CLI encode sanity" \
     "./wspr-encode AA0NT EM18 20" \

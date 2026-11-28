@@ -6,7 +6,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 ?>
 
             <div class="card-header pb-0">
-                <div id="setup-local-output" data-transmitter-only><?php require __DIR__ . '/local-wtp-control.php'; ?></div>
+                <div id="setup-local-output" data-transmitter-only><?php require __DIR__ . '/local-output-control.php'; ?></div>
                 <div class="config-header-bar mb-2">
                     <div class="config-header-context">
                         <div class="config-header-copy">

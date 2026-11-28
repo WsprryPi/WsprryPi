@@ -77,12 +77,7 @@
             label.textContent = remote || noLocalOutput ? "Controller " + original : original;
         }
         if (target) return;
-        if (!remote) {
-            const backend = typeof selectedRuntimeTransmitBackend === "function" ? selectedRuntimeTransmitBackend() : "";
-            const hint = el("operationLocalRoute");
-            if (hint) {hint.hidden = backend !== "wtp";hint.textContent = "This Pi controls output via its configured WTP endpoint. Endpoint identity and job evidence are reported by that route.";}
-            return;
-        }
+        if (!remote) return;
         const output = data?.outputs[selected.id]?.assignment_generation === selected.generation && data?.controller_incarnation === selected.incarnation ? data.outputs[selected.id] : null;
         const row = output ? data?.assignments.find(r => r.device_id === selected.id) : null, age = root.FleetClient.age(output);
         const presentation = model(output, row, age, state.valid);

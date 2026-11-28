@@ -180,7 +180,7 @@ def main():
             code, devices = request('GET', '/api/control/v1/host/devices')
             assert code == 200 and devices['profiles'] == [], 'Empty enrollment must be ready'
             for method, path in [('GET', '/config'), ('POST', '/control/stop'),
-                                 ('POST', '/api/control/v1/host/wtp-endpoint/enable'),
+                                 ('POST', '/api/control/v1/host/local-output/enable'),
                                  ('POST', '/api/rp1-gpclk-route')]:
                 code, response = request(method, path, '{}')
                 assert code == 409 and response['error']['code'] == 'controller_only', (path, code, response)

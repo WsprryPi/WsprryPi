@@ -257,10 +257,16 @@ Json loss(std::uint64_t sequence, std::string_view reason)
     return {{"seq", decimal(sequence)}, {"kind", "loss"}, {"loss", {{"reason", reason}}}};
 }
 
+std::string_view loss_reason(Loss reason)
+{
+    static constexpr std::array reasons{"observation_invalid", "attribution_lost", "observation_oversized"};
+    return name(reason, reasons);
+}
+
 Json record(const Record &value)
 {
     if (value.kind == RecordKind::Loss)
-        return loss(value.sequence, value.loss == Loss::InvalidObservation ? "observation_invalid" : "attribution_lost");
+        return loss(value.sequence, loss_reason(value.loss));
     if (value.kind != RecordKind::Terminal)
         return {{"seq", decimal(value.sequence)}, {"kind", "context"},
                 {"phase", value.kind == RecordKind::Started ? "started" : "admitted"}, {"context", context(value.context)}};
@@ -343,18 +349,21 @@ std::string read(Store &store, Position after)
     for (const auto &item : page.records)
     {
         std::string encoded;
-        const char *rejection = nullptr;
+        std::optional<Loss> rejection;
         try { encoded = record(item).dump(); }
-        catch (const std::exception &) { rejection = "observation_invalid"; }
+        catch (const std::logic_error &) { rejection = Loss::InvalidObservation; }
+        catch (const Json::exception &) { rejection = Loss::InvalidObservation; }
         if (encoded.size() > record_json_bytes)
-            rejection = "observation_oversized";
+            rejection = Loss::OversizedObservation;
         if (rejection)
-            encoded = loss(item.sequence, rejection).dump();
+            encoded = loss(item.sequence, loss_reason(*rejection)).dump();
         if (overhead + entries.size() + encoded.size() + (entries.empty() ? 0 : 1) > max_body)
             break;
         if (rejection)
         {
-            window.loss_epoch = std::max<std::uint64_t>(window.loss_epoch, 1);
+            const auto coverage = store.reject_record(item.sequence, *rejection);
+            window.loss_epoch = coverage.loss_epoch;
+            window.unknown_loss_range = coverage.unknown_loss_range;
         }
         if (!entries.empty())
             entries += ',';

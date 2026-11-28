@@ -16,7 +16,6 @@ unset($cardFleetSelector);
                     </div>
                 </section>
                 <div id="operationLocalView" data-transmitter-only>
-                <p id="operationLocalRoute" class="form-text" hidden></p>
                 <section class="operation-hero" aria-labelledby="operationPageTitle">
                     <div class="operation-hero__status">
                         <div
@@ -44,7 +43,7 @@ unset($cardFleetSelector);
                                 <input class="form-check-input" type="checkbox" role="switch" id="transmit" aria-describedby="transmitAvailabilityHint operationStateDetail">
                                 <label class="form-check-label" for="transmit">Transmit enabled</label>
                             </div>
-                            <?php require __DIR__ . '/local-wtp-control.php'; ?>
+                            <?php require __DIR__ . '/local-output-control.php'; ?>
                             <div id="transmitAvailabilityHint" class="form-text mt-2" aria-live="polite" aria-atomic="true" hidden></div>
                         </div>
 
