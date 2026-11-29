@@ -508,6 +508,13 @@ namespace
         config.wspr.planner_preference = config.wspr_planner_preference;
     }
 
+    void accept_scheduler_fixture_config(const std::string &context = "scheduler fixture")
+    {
+        std::string error;
+        const bool accepted = validate_config_candidate(config, &error, /*require_live_backend=*/false);
+        require(accepted, context + " must accept the station configuration: " + error);
+    }
+
     void require_patch_accepts_and_runtime_plans(
         const nlohmann::json &patch,
         const std::string &expected_plan_type,
@@ -3587,11 +3594,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime skip-window regression must accept explicit 0 and per-entry selector GPIO syntax");
+        accept_scheduler_fixture_config("runtime skip-window regression");
         require(
             set_config(true),
             "runtime skip-window regression must commit an initial WSPR request");
@@ -3630,6 +3633,9 @@ int main(int argc, char *argv[])
                 nearly_equal(next_request.actual_rf_frequency_hz, 14097100.0),
             "normal runtime scheduling must advance from a skip window to the next valid WSPR period");
         require(
+            next_request.payload.callsign == "AA0NT" && next_request.payload.locator == "EM18",
+            "the frame after a skip must use the accepted station identity");
+        require(
             next_request.hasSelectorGPIO() &&
                 next_request.selector_band == HamBand::BAND_20M &&
                 next_request.selector_gpio_config.gpio == 17 &&
@@ -3662,11 +3668,7 @@ int main(int argc, char *argv[])
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
         config.gpio_manual_ppm = 12.5;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime repeated skip regression must accept a 30m slot followed by three explicit 0 Hz slots");
+        accept_scheduler_fixture_config("runtime repeated skip regression");
         require(
             set_config(true),
             "runtime repeated skip regression must commit the initial 30m request");
@@ -3809,11 +3811,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime repeated valid-slot regression must accept repeated valid WSPR entries");
+        accept_scheduler_fixture_config("runtime repeated valid-slot regression");
         require(
             set_config(true),
             "runtime repeated valid-slot regression must commit the first 30m slot");
@@ -3902,11 +3900,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime valid-valid-skip regression must accept repeated valid entries followed by a skip");
+        accept_scheduler_fixture_config("runtime valid-valid-skip regression");
         require(
             set_config(true),
             "runtime valid-valid-skip regression must commit the first 20m slot");
@@ -3996,11 +3990,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime multi-slot skip regression must accept a trailing 0 Hz WSPR entry");
+        accept_scheduler_fixture_config("runtime multi-slot skip regression");
         require(
             set_config(true),
             "runtime multi-slot skip regression must commit the first WSPR request");
@@ -4097,8 +4087,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m@17H";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         auto managed_ini = make_managed_ini_data("AA0NT", "EM18", "0,20m@17H", true);
         iniFile.setData(managed_ini);
@@ -4174,8 +4163,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m@17H";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         auto valid_managed_ini = make_managed_ini_data("AA0NT", "EM18", "20m@17H", true);
         iniFile.setData(valid_managed_ini);
@@ -4279,8 +4267,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("W1AW", "FN31", "80m", false));
@@ -4317,8 +4304,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("<AA0NT>", "EM18", "20m", true));
@@ -4352,8 +4338,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("W1AW", "FN31", "80m", false));
@@ -4401,8 +4386,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
 
@@ -4475,8 +4459,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "80m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         require(
             set_config(true),
@@ -4539,8 +4522,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
 
@@ -4597,8 +4579,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
         iniFile.setData(
@@ -4644,8 +4625,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "80m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("AA0NT", "BAD", "80m", true));
@@ -4679,8 +4659,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
         set_scheduler_execution_suppressed_for_test(true);
@@ -4743,8 +4722,7 @@ int main(int argc, char *argv[])
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
         config.gpio_manual_ppm = 12.5;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         ppm_reload_pending.store(true, std::memory_order_relaxed);
         const double expected_ppm = 12.5;
@@ -4955,8 +4933,8 @@ int main(int argc, char *argv[])
                 "<AA0NT>>",
                 "EM18IG",
                 WsprPlannerPreference::RequirePaired),
-            "PairedTransmissionUnavailable",
-            "RequirePaired cannot be satisfied for explicit Type 3 callsigns.",
+            "InvalidCallsign",
+            "Callsign has an unsupported character or message shape.",
             "explicit Type 3 config patch with nested close marker under RequirePaired");
     }
 
@@ -6271,8 +6249,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         require(
             set_config(true),
@@ -6855,8 +6832,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
 
@@ -6992,6 +6968,7 @@ int main(int argc, char *argv[])
         config.si5351_tx_output = 0;
         config.si5351_power_level = 1;
         resolve_backend_specific_config(config);
+        sync_wspr_fields_for_test();
         config_to_json();
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
 
@@ -7043,6 +7020,7 @@ int main(int argc, char *argv[])
         config.gpio_use_system_clock_frequency_estimate = false;
         config.transmit_backend = TransmitBackendKind::GPIO;
         resolve_backend_specific_config(config);
+        sync_wspr_fields_for_test();
         config_to_json();
 
         patch_all_from_web(nlohmann::json{
@@ -7230,6 +7208,7 @@ int main(int argc, char *argv[])
         config.gpio_use_system_clock_frequency_estimate = false;
         config.transmit_backend = TransmitBackendKind::GPIO;
         resolve_backend_specific_config(config);
+        sync_wspr_fields_for_test();
         config_to_json();
 
         patch_all_from_web({{"Calibration", {{"PPM", -275.5}}}});
@@ -7783,6 +7762,7 @@ int main(int argc, char *argv[])
         config.gpio_tx_pin = 4;
         resolve_backend_specific_config(config);
         config.wspr_planner_preference = WsprPlannerPreference::Auto;
+        sync_wspr_fields_for_test();
         config_to_json();
 
         patch_all_from_web(make_identity_patch(
