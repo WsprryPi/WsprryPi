@@ -100,7 +100,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
     case WsprTransmissionCallbackEvent::STARTING:
     {
         const double frequency = value;
-        transmitter_history_start();
+        const auto observed = transmitter_history_start_time();
 
         if (config.mode == ModeType::WSPR &&
             (!active_wspr_plan_in_progress || active_wspr_frame_index == 0U))
@@ -108,7 +108,8 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             consume_tx_iteration_if_needed();
         }
 
-        assert_transmit_gpio_outputs("transmission start");
+        const auto selector = assert_transmit_gpio_outputs("transmission start");
+        transmitter_history_start(observed, selector);
 
         // Notify clients of start.
         send_ws_message("transmit", "starting");

@@ -308,6 +308,9 @@ public:
      */
     void setTransmissionCallbacks(TransmissionCallback cb = {});
 
+    /// UTC launch target captured with the currently dispatched start event, or zero.
+    static std::int64_t callbackScheduledStartNs() noexcept;
+
     /**
      * @brief Format a frequency in MHz using the transmitter's display rules.
      *
@@ -582,6 +585,7 @@ private:
         std::string msg;
         double value;
         TransmissionCallback callback;
+        std::int64_t scheduled_start_ns;
     };
 
     void startFaultMonitoring();
@@ -837,7 +841,8 @@ private:
     void fire_transmit_cb(TransmissionCallbackEvent event,
                           LogLevel level,
                           const std::string &msg,
-                          double value);
+                          double value,
+                          std::int64_t scheduled_start_ns = 0);
     void callback_worker_loop();
     void stop_callback_worker();
 

@@ -91,7 +91,7 @@ bool runtime_should_hold_selector_gpios_initialized(
 bool has_configured_selector_gpios(const ArgParserConfig &) noexcept;
 bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *, bool, const char *) noexcept;
-void assert_transmit_gpio_outputs(const char *) noexcept;
+wsprrypi::history::Selector assert_transmit_gpio_outputs(const char *) noexcept;
 bool set_tx_led_state(bool, const char *) noexcept;
 bool reconcile_tx_led_after_transmitter_stop(const char *) noexcept;
 void shutdown_all_configured_selector_gpios(

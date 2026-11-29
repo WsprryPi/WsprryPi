@@ -22,6 +22,12 @@ struct PlanCase
 int main()
 {
     const std::vector<PlanCase> cases = {
+        {"AA0NT", "ZZ18", 20, wspr::TransmissionPlanPreference::Auto,
+         wspr::TransmissionPlanType::Invalid, wspr::TransmissionPlanStatus::InvalidLocator, false},
+        {"<AA0NT>", "EM18ZX", 20, wspr::TransmissionPlanPreference::Auto,
+         wspr::TransmissionPlanType::Invalid, wspr::TransmissionPlanStatus::InvalidLocator, false},
+        {"AA0NT/AB", "EM18", 20, wspr::TransmissionPlanPreference::Auto,
+         wspr::TransmissionPlanType::Invalid, wspr::TransmissionPlanStatus::InvalidCallsign, false},
         {"AA0NT",
          "EM18",
          20,

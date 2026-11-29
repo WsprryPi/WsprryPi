@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "udp_logging/io.hpp"
+#include "history_udp/ingress.hpp"
+#include "history_udp/wire.hpp"
 #include "udp_logging/network_policy.hpp"
 #include "udp_logging/resource_limits.hpp"
 #include "udp_logging/udp_event_policy.hpp"
@@ -7,6 +9,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <map>
@@ -153,7 +156,7 @@ struct Pending {
 };
 struct Peer {
   std::string slot, ip;
-  Bucket bucket;
+  Bucket bucket, history_bucket;
   std::deque<Pending> queue;
   struct Seen {
     std::string key, packet;
@@ -170,6 +173,9 @@ class Worker {
   sd_journal *journal_ = nullptr;
   int receiver_ = -1, sender_ = -1, activation_ = -1;
   std::optional<in_addr> sender_address_;
+  in_addr receiver_address_{};
+  std::uint16_t receiver_port_ = 0;
+  wsprrypi::history_udp::IngressClient history_;
   std::string sender_interface_, network_generation_;
   std::deque<Pending> outgoing_;
   std::vector<Peer> peers_;
@@ -177,12 +183,37 @@ class Worker {
   std::uint64_t reload_at_ = 0, status_at_ = 0;
   std::size_t next_peer_ = 0;
   void close_sockets() {
+    history_.reset();
     if (receiver_ >= 0)
       ::close(receiver_);
     if (sender_ >= 0)
       ::close(sender_);
     receiver_ = sender_ = -1;
     sender_address_.reset();
+  }
+  void close_sender_journal() {
+    sd_journal_close(journal_);
+    journal_ = nullptr;
+  }
+  void configure_sender_journal(bool enabled) {
+    if (!enabled) {
+      close_sender_journal();
+      return;
+    }
+    if (!journal_) {
+      if (sd_journal_open(&journal_, SD_JOURNAL_LOCAL_ONLY) < 0)
+        return;
+      // Arm notification watches so process() discovers journal rotation.
+      if (sd_journal_add_match(journal_, "_SYSTEMD_UNIT=wsprrypi.service", 0) < 0 ||
+          sd_journal_get_fd(journal_) < 0) {
+        close_sender_journal();
+        return;
+      }
+      sd_journal_set_data_threshold(journal_, 4096);
+    }
+    // Each enabled revision starts at the live tail, including re-enablement.
+    if (sd_journal_seek_tail(journal_) < 0 || sd_journal_previous(journal_) < 0)
+      close_sender_journal();
   }
   void reset_active() {
     active_ = {{"applied_revision", nullptr},
@@ -227,12 +258,7 @@ class Worker {
       peers_.clear();
       policy_ = p;
       revision_ = p["revision"].get<std::string>();
-      // A settings revision starts at the current tail. Disabled-period
-      // events and old filter/destination selections are never caught up.
-      if (journal_) {
-        sd_journal_seek_tail(journal_);
-        sd_journal_previous(journal_);
-      }
+      configure_sender_journal(p["sender"]["enabled"].get<bool>());
       reset_active();
       active_["sender"]["counters"] = std::move(previous_sender);
       active_["collector"]["counters"] = previous_collector;
@@ -245,12 +271,9 @@ class Worker {
       }
       send_bucket_ = {};
       journal_bucket_ = {};
-      if (journal_) {
-        sd_journal_seek_tail(journal_);
-        sd_journal_previous(journal_);
-      }
     } catch (...) {
       policy_valid_ = false;
+      close_sender_journal();
       close_sockets();
       outgoing_.clear();
       peers_.clear();
@@ -286,6 +309,7 @@ class Worker {
       if (receiver_ >= 0)
         ::close(receiver_);
       receiver_ = -1;
+      history_.reset();
       for (auto &peer : peers_)
         peer.queue.clear();
       a["bind_ipv4"] = nullptr;
@@ -357,10 +381,42 @@ class Worker {
       return;
     }
     a["state"] = "ready";
+    receiver_address_ = wanted;
+    receiver_port_ = static_cast<std::uint16_t>(port);
     a["bind_ipv4"] = c["bind_ipv4"];
     a["port"] = port;
   }
+  void history_reply(std::uint64_t now) {
+    const auto reply = history_.reply(now);
+    if (!reply || receiver_ < 0 ||
+        reply->route.ifindex != if_nametoindex(policy_["collector"]["interface"].get<std::string>().c_str()) ||
+        reply->route.destination_port != receiver_port_ ||
+        std::memcmp(reply->route.destination.data(), &receiver_address_, 4))
+      return;
+    sockaddr_in peer{};
+    peer.sin_family = AF_INET;
+    peer.sin_port = htons(reply->route.source_port);
+    std::memcpy(&peer.sin_addr, reply->route.source.data(), 4);
+    alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(in_pktinfo))> control{};
+    iovec vector{const_cast<char*>(reply->bytes.data()), reply->bytes.size()};
+    msghdr message{};
+    message.msg_name = &peer;
+    message.msg_namelen = sizeof(peer);
+    message.msg_iov = &vector;
+    message.msg_iovlen = 1;
+    message.msg_control = control.data();
+    message.msg_controllen = control.size();
+    auto* header = CMSG_FIRSTHDR(&message);
+    header->cmsg_level = IPPROTO_IP;
+    header->cmsg_type = IP_PKTINFO;
+    header->cmsg_len = CMSG_LEN(sizeof(in_pktinfo));
+    auto* info = reinterpret_cast<in_pktinfo*>(CMSG_DATA(header));
+    info->ipi_ifindex = static_cast<int>(reply->route.ifindex);
+    info->ipi_spec_dst = receiver_address_;
+    (void)sendmsg(receiver_, &message, MSG_DONTWAIT | MSG_NOSIGNAL);
+  }
   void receive(std::uint64_t now) {
+    history_reply(now);
     if (receiver_ < 0)
       return;
     auto &c = active_["collector"]["counters"];
@@ -385,6 +441,7 @@ class Worker {
       }
       count(c, "received");
       bool correct_interface = false;
+      in_addr received_destination{};
       const auto expected_index = if_nametoindex(
           policy_["collector"]["interface"].get<std::string>().c_str());
       for (auto *header = CMSG_FIRSTHDR(&msg); header;
@@ -392,10 +449,11 @@ class Worker {
         if (header->cmsg_level == IPPROTO_IP &&
             header->cmsg_type == IP_PKTINFO &&
             header->cmsg_len >= CMSG_LEN(sizeof(in_pktinfo)))
-          correct_interface =
-              static_cast<unsigned>(
-                  reinterpret_cast<in_pktinfo *>(CMSG_DATA(header))
-                      ->ipi_ifindex) == expected_index;
+          {
+            const auto& info = *reinterpret_cast<in_pktinfo*>(CMSG_DATA(header));
+            correct_interface = expected_index && static_cast<unsigned>(info.ipi_ifindex) == expected_index;
+            received_destination = info.ipi_addr;
+          }
       if (!correct_interface || (msg.msg_flags & MSG_CTRUNC)) {
         count(c, "disallowed");
         continue;
@@ -414,6 +472,16 @@ class Worker {
       }
       if (n == 0) {
         count(c, "malformed");
+        continue;
+      }
+      const std::string_view payload(bytes.data(), static_cast<std::size_t>(n));
+      if (payload.starts_with(wsprrypi::history_udp::prefix)) {
+        if (received_destination.s_addr == receiver_address_.s_addr && peer->history_bucket.take(now, 2, 2)) {
+          wsprrypi::history_udp::PacketRoute route{expected_index, {}, {}, ntohs(address.sin_port), receiver_port_};
+          std::memcpy(route.source.data(), &address.sin_addr, 4);
+          std::memcpy(route.destination.data(), &received_destination, 4);
+          history_.submit(route, payload, now);
+        }
         continue;
       }
       if (!peer->bucket.take(now, 8, 16)) {
@@ -525,6 +593,10 @@ class Worker {
       count(c, "expired");
     }
     a["queued"] = outgoing_.size();
+    if (!s["enabled"].get<bool>()) {
+      a["state"] = "disabled";
+      return;
+    }
     if (journal_) {
       const auto change = sd_journal_process(journal_);
       if (change == SD_JOURNAL_INVALIDATE) {
@@ -532,14 +604,6 @@ class Worker {
         sd_journal_seek_tail(journal_);
         sd_journal_previous(journal_);
       }
-    }
-    if (!s["enabled"].get<bool>()) {
-      if (journal_) {
-        sd_journal_seek_tail(journal_);
-        sd_journal_previous(journal_);
-      }
-      a["state"] = "disabled";
-      return;
     }
     if (!journal_ || access("/run/systemd/journal/socket", W_OK) != 0) {
       a["state"] = "unavailable";
@@ -687,28 +751,12 @@ public:
       activation_ = SD_LISTEN_FDS_START;
     else
       require(descriptors == 0, "udp_socket_inventory");
-    if (sd_journal_open(&journal_, SD_JOURNAL_LOCAL_ONLY) >= 0) {
-      // Arm the journal notification watches before bounded polling. Without
-      // get_fd(), process() cannot discover replacement files after rotation.
-      if (sd_journal_add_match(journal_, "_SYSTEMD_UNIT=wsprrypi.service", 0) <
-              0 ||
-          sd_journal_get_fd(journal_) < 0) {
-        sd_journal_close(journal_);
-        journal_ = nullptr;
-        return;
-      }
-      sd_journal_set_data_threshold(journal_, 4096);
-      sd_journal_seek_tail(journal_);
-      sd_journal_previous(journal_);
-    } else
-      journal_ = nullptr;
   }
   ~Worker() {
     close_sockets();
     if (activation_ >= 0)
       ::close(activation_);
-    if (journal_)
-      sd_journal_close(journal_);
+    close_sender_journal();
   }
   void run() {
     while (!stopping) {

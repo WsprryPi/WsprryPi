@@ -112,11 +112,11 @@ namespace wspr::internal
         {
             metadata.frame_callsigns = {plan.normalized_callsign};
             metadata.frame_locators = {plan.normalized_locator};
-            encoder.wspr_encode(
+            metadata.frame_payloads.push_back(encoder.encode_with_payload(
                 plan.normalized_callsign.c_str(),
                 plan.normalized_locator.c_str(),
                 static_cast<int8_t>(plan.power_dbm),
-                symbols);
+                symbols));
 
             result.type = to_string(plan.plan);
             break;
@@ -136,11 +136,11 @@ namespace wspr::internal
                 plan.type2_locator,
                 plan.type3_locator};
 
-            paired_encoder.wspr_encode(
+            metadata.frame_payloads.push_back(paired_encoder.encode_with_payload(
                 plan.type2_callsign.c_str(),
                 plan.type2_locator.c_str(),
                 static_cast<int8_t>(plan.power_dbm),
-                type2_symbols);
+                type2_symbols));
 
             if (!validate_symbol_stream(type2_symbols, WSPR_SYMBOL_COUNT))
             {
@@ -148,11 +148,11 @@ namespace wspr::internal
                 return prepared;
             }
 
-            paired_encoder.wspr_encode(
+            metadata.frame_payloads.push_back(paired_encoder.encode_with_payload(
                 plan.type3_callsign.c_str(),
                 plan.type3_locator.c_str(),
                 static_cast<int8_t>(plan.power_dbm),
-                type3_symbols);
+                type3_symbols));
 
             if (!validate_symbol_stream(type3_symbols, WSPR_SYMBOL_COUNT))
             {

@@ -157,13 +157,14 @@ Json envelope(std::string_view kind, const Window &window)
             {"coverage", std::move(coverage)}};
 }
 
-Json sources()
+Json sources(const Json &pico)
 {
     return Json::array({
         {{"source", "native_pi"}, {"state", "available"}, {"eligibility", "owner_confirmed_finite_frame"}},
         {{"source", "managed_pi"}, {"state", "unavailable"}, {"eligibility", "no_bound_remote_terminal"}},
         {{"source", "usb_pico"}, {"state", "unavailable"}, {"eligibility", "journal_only"}},
-        {{"source", "network_pico"}, {"state", "unavailable"}, {"eligibility", "no_exportable_execution_binding"}}
+        {{"source", "network_pico"}, {"state", pico.at("state")},
+                          {"eligibility", "device_confirmed_finite_completion"}}
     });
 }
 
@@ -206,6 +207,12 @@ Json wspr(const WsprContext &value, std::size_t count)
     static constexpr std::array plans{"type1_single", "type2_single", "type3_single", "type2_type3_paired"};
     return {{"plan", name(value.plan, plans)}, {"frame_count", count}, {"callsign", field(value.callsign, text<17>)},
         {"locator", field(value.locator, text<6>)}, {"frame_callsign", field(value.frame_callsign, text<17>)},
+        {"payload50", field(value.payload50, [](std::uint64_t bits) {
+            std::string encoded;
+            hex(encoded, bits, 13);
+            return encoded;
+        })},
+        {"alternate_call", field(value.alternate_call, text<17>)}, {"call_hash", field(value.call_hash, numeric<std::uint16_t>)},
         {"frame_locator", field(value.frame_locator, text<6>)}, {"advertised_dbm", field(value.advertised_dbm, numeric<int>)},
         {"nominal_dial_nhz", field(value.dial_nhz, decimal)}, {"placement_offset_nhz", field(value.placement_nhz, numeric<std::int64_t>)}};
 }
@@ -276,15 +283,23 @@ Json record(const Record &value)
         "execution_or_cleanup_failed", "launch_refused", "stopped_before_start", "attribution_unavailable", "contradictory_terminal"};
     static constexpr std::array cleanups{"confirmed", "failed", "unavailable", "not_required"};
     const auto &terminal = value.terminal;
+    Json selector = {{"state", terminal.selector.state == Selector::None ? "none" : "unknown"}};
+    if (terminal.selector.state == Selector::Selected)
+        selector = {{"state", "selected"}, {"gpio", terminal.selector.gpio}, {"high", terminal.selector.high}};
     return {{"seq", decimal(value.sequence)}, {"kind", "terminal"},
             {"terminal", {{"context", context(value.context)}, {"outcome", name(terminal.outcome, outcomes)},
                 {"source_outcome", name(terminal.source, sources)}, {"reason", name(terminal.reason, reasons)},
-                {"cleanup", name(terminal.cleanup, cleanups)},
+                {"cleanup", name(terminal.cleanup, cleanups)}, {"selector", std::move(selector)},
                 {"start_observed", time(terminal.start_observed.value_or(Time{}), terminal.start_observed.has_value())},
                 {"terminal_observed", time(terminal.terminal_observed)}}}};
 }
 
-std::string describe(Store &store)
+Json pico_status(const PicoReader &pico, std::optional<std::string_view> position = std::nullopt)
+{
+    return pico ? Json::parse(pico(position)) : Json{{"state", "unavailable"}};
+}
+
+std::string describe(Store &store, const PicoReader &pico)
 {
     auto response = envelope("descriptor", store.snapshot().window);
     response["executor_id"] = store.executor_id();
@@ -295,15 +310,17 @@ std::string describe(Store &store)
         {"outstanding_requests", 1}, {"retained_records", Store::replay_capacity},
         {"retained_json_bytes", 4 * 1024 * 1024}, {"snapshot_contexts", 1}, {"handoff_entries", Store::handoff_capacity}};
     response["units"] = {{"time", "ns"}, {"frequency", "nHz"}, {"correction", "ppm"}, {"advertised_power", "dBm"}};
-    response["sources"] = sources();
+    response["pico"] = pico_status(pico);
+    response["sources"] = sources(response["pico"]);
     return response.dump();
 }
 
-std::string snapshot(Store &store)
+std::string snapshot(Store &store, const PicoReader &pico)
 {
     const auto view = store.snapshot();
     auto response = envelope("snapshot", view.window);
-    response["sources"] = sources();
+    response["pico"] = pico_status(pico);
+    response["sources"] = sources(response["pico"]);
     if (view.status == SnapshotStatus::Ready)
     {
         response["state"] = "ready";
@@ -387,7 +404,7 @@ std::string error(std::string_view reason)
     return Json{{"contract", contract}, {"major", 1}, {"kind", "error"}, {"reason", reason}}.dump();
 }
 
-std::string dispatch(Store &store, std::string_view request)
+std::string dispatch(Store &store, std::string_view request, const PicoReader &pico)
 {
     if (request.empty() || request.size() > request_wire_bytes - header_bytes)
         return error("malformed_frame");
@@ -401,7 +418,7 @@ std::string dispatch(Store &store, std::string_view request)
         (scan.seen & base_fields) != base_fields || (scan.strings & base_strings) != base_strings)
         return error("invalid_request");
     const auto &op = scan.values[2];
-    const bool reading = op == "read";
+    const bool reading = op == "read" || op == "read_pico";
     if (scan.seen != (reading ? 0b1111U : base_fields) ||
         scan.strings != (reading ? 0b1101U : base_strings))
         return error("invalid_request");
@@ -410,9 +427,20 @@ std::string dispatch(Store &store, std::string_view request)
     try
     {
         if (op == "describe")
-            return describe(store);
+            return describe(store, pico);
         if (op == "snapshot")
-            return snapshot(store);
+            return snapshot(store, pico);
+        if (op == "read_pico")
+        {
+            const auto &position = scan.values[3];
+            if (position.size() < 37 || position.size() > 55 || !position.starts_with("01.") ||
+                position[35] != '.' || position.substr(3, 32).find_first_not_of("0123456789abcdef") != position.npos ||
+                position.substr(36).find_first_not_of("0123456789") != position.npos ||
+                (position.size() > 37 && position[36] == '0'))
+                return error("invalid_position");
+            return Json{{"contract", contract}, {"major", 1}, {"kind", "pico_page"},
+                        {"pico", pico_status(pico, position)}}.dump();
+        }
         if (reading)
         {
             const auto cursor = parse_position(scan.values[3]);

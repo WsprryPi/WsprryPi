@@ -329,7 +329,7 @@ static void commit_execution_request(
     const TransmissionRequest &legacy_request,std::function<bool()> launch_guard = {},TransmitterRuntimeCallback callback = {});
 void clear_committed_execution_request() noexcept;
 static bool refresh_committed_band_gpio_selection() noexcept;
-void assert_transmit_gpio_outputs(const char *context) noexcept;
+wsprrypi::history::Selector assert_transmit_gpio_outputs(const char *context) noexcept;
 bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
@@ -1144,25 +1144,34 @@ static bool set_amp_gpio_state(bool state, const char *context) noexcept
     return true;
 }
 
-void assert_transmit_gpio_outputs(const char *context) noexcept
+wsprrypi::history::Selector assert_transmit_gpio_outputs(const char *context) noexcept
 {
     std::lock_guard<std::mutex> lk(transmit_gpio_lifecycle_mtx);
 
-    if (!refresh_committed_band_gpio_selection())
+    const bool prepared = refresh_committed_band_gpio_selection();
+    if (!prepared)
     {
         llog.logS(DEBUG,
                   "Band GPIO refresh from committed request did not complete.");
     }
 
-    if (current_transmission_request.hasSelectorGPIO() &&
-        !bandGPIOSelector.setBandState(true))
+    wsprrypi::history::Selector selector;
+    if (!current_transmission_request.hasSelectorGPIO())
+        selector.state = wsprrypi::history::Selector::None;
+    else if (!bandGPIOSelector.setBandState(true))
     {
         llog.logS(DEBUG,
                   "Band GPIO assert request was issued but did not complete.");
     }
 
+    else if (prepared && selector_gpio_control_enabled && selector_gpio_drive_enabled && bandGPIOSelector.isBandStateActive())
+    {
+        if (const auto *pin = bandGPIOSelector.currentConfig())
+            selector = {wsprrypi::history::Selector::Selected, pin->gpio, pin->active_high};
+    }
     set_amp_gpio_state(true, context);
     set_tx_led_state(true, context);
+    return selector;
 }
 
 bool deassert_transmit_gpio_outputs(

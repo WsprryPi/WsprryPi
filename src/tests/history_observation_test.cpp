@@ -4,6 +4,7 @@
 #include "config_handler.hpp"
 #include "gpio_output.hpp"
 #include "history_observation_context.hpp"
+#include "history_observation_protocol.hpp"
 #include "native_recurrence.hpp"
 #include "recurrence_admission.hpp"
 #include "runtime_config_bridge.hpp"
@@ -149,6 +150,27 @@ void verify_store()
     assert(store.read(wrong).status == ReadStatus::PolicyChanged);
     Store restarted(executor);
     assert(restarted.read(current).status == ReadStatus::BootChanged && !restarted.read(current).next);
+}
+
+void verify_frame_selectors()
+{
+    Store store(executor);
+    Context context;
+    for (unsigned index = 1; index <= 2; ++index) {
+        context.frame = {index, 2};
+        auto generation = store.admit(context, 9);
+        store.started(generation, 0, {Selector::Selected, index == 1 ? 17 : 21, index == 2});
+        store.terminal(generation, complete, true);
+    }
+    const auto next = store.admit({});
+    store.started(next);
+    store.terminal(next, complete, true);
+    wait_head(store, 9);
+    const auto rows = terminals(store);
+    assert(rows.size() == 3 && rows[0].context.run == rows[1].context.run);
+    assert(rows[0].terminal.selector.state == Selector::Selected && rows[0].terminal.selector.gpio == 17 && !rows[0].terminal.selector.high);
+    assert(rows[1].terminal.selector.state == Selector::Selected && rows[1].terminal.selector.gpio == 21 && rows[1].terminal.selector.high);
+    assert(rows[2].terminal.selector.state == Selector::Unknown);
 }
 
 void verify_replay_bounds()
@@ -497,10 +519,18 @@ void verify_cancelled_before_launch()
            !outcomes[0].terminal.start_observed);
 }
 
-void verify_scheduler_pair()
+void verify_scheduler_pair(std::string call, std::string alternate, std::string second_payload, unsigned hash)
 {
     Fixture fixture(ModeType::WSPR);
     fixture.stop_after = 2;
+    GPIOOutput::setTestMode(true);
+    const bool selected = GPIOOutput::testModeEnabled() && call == "AA0NT/Q";
+    if (selected) {
+        config.frequencies = config.wspr.frequencies = "20m@17L";
+        assert(set_frequencies(config));
+    }
+    config.callsign = config.wspr.callsign = call;
+    config.power_dbm = config.wspr.power_dbm = 37;
     fixture.select();
     assert(set_config(true));
     fixture.wait(2);
@@ -510,6 +540,43 @@ void verify_scheduler_pair()
     assert(outcomes[0].context.run == outcomes[1].context.run &&
            outcomes[0].context.frame.index == 1 && outcomes[1].context.frame.index == 2);
     assert(outcomes[0].terminal.outcome == Outcome::Complete && outcomes[1].terminal.outcome == Outcome::Complete);
+    const auto first = outcomes[0].context.planned_start_utc_ns.value;
+    const auto second = outcomes[1].context.planned_start_utc_ns.value;
+    assert(first && second && *second > *first);
+
+    nlohmann::json query{{"contract", "wsprrypi.history-observation"}, {"major", 1}, {"op", "describe"}};
+    const auto descriptor = nlohmann::json::parse(wire::dispatch(fixture.store, query.dump()));
+    query["op"] = "read";
+    query["position"] = descriptor.at("window").at("oldest_start");
+    const auto page = nlohmann::json::parse(wire::dispatch(fixture.store, query.dump()));
+    const auto &frames = page.at("records");
+    assert(frames.size() == 6);
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        const auto &terminal = frames.at(3 * i + 2).at("terminal");
+        const nlohmann::json expected_selector = selected
+            ? nlohmann::json{{"state", "selected"}, {"gpio", 17}, {"high", false}}
+            : nlohmann::json{{"state", "none"}};
+        assert(terminal.at("selector") == expected_selector);
+        const auto &ctx = terminal.at("context");
+        const auto &wspr = ctx.at("wspr").at("value");
+        assert(ctx.at("planned_start_utc_ns").at("value") == std::to_string(i ? *second : *first));
+        assert(wspr.at("payload50").at("value") == (i ? second_payload : "115d9ff353d67"));
+        if (i == 0)
+        {
+            assert(wspr.at("alternate_call").at("value") == alternate);
+            assert(wspr.at("call_hash").at("reason") == "not_applicable");
+        }
+        else
+        {
+            assert(wspr.at("alternate_call").at("reason") == "not_applicable");
+            assert(wspr.at("call_hash").at("value") == hash);
+        }
+    }
+    transmitter_stop_and_join();
+    assert(stop_active_transmission_selectors());
+    release_idle_selector_gpio_reservations();
+    GPIOOutput::setTestMode(false);
 }
 
 void verify_scheduler_single_frame()
@@ -596,6 +663,7 @@ void verify_simulator_failure(WsprTransmitter::SimulatedRuntimeConfig injected, 
 int main()
 {
     verify_store();
+    verify_frame_selectors();
     verify_replay_bounds();
     verify_snapshot_consistency();
     verify_unbound_evidence();
@@ -610,7 +678,8 @@ int main()
     verify_launch_refusal();
     verify_cancelled_before_launch();
     verify_scheduler_single_frame();
-    verify_scheduler_pair();
+    verify_scheduler_pair("AA0NT/Q", "AA0NT/00", "2540b8d23001a", 17920);
+    verify_scheduler_pair("AA0NT/00", "AA0NT/Q", "2540b8d1b3b9a", 13943);
     verify_partial_pair();
     WsprTransmitter::SimulatedRuntimeConfig cancelled;
     cancelled.cancel_event = 0;

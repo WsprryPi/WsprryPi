@@ -1,4 +1,5 @@
 #include "wspr_ref_plan.hpp"
+#include "wspr_ref_call_shape.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -88,9 +89,9 @@ namespace
         if (!is_valid_locator_length(locator))
             return false;
 
-        const auto is_upper_alpha = [](char c)
+        const auto is_field = [](char c)
         {
-            return c >= 'A' && c <= 'Z';
+            return c >= 'A' && c <= 'R';
         };
 
         const auto is_digit = [](char c)
@@ -98,8 +99,8 @@ namespace
             return c >= '0' && c <= '9';
         };
 
-        if (!is_upper_alpha(locator[0]) ||
-            !is_upper_alpha(locator[1]) ||
+        if (!is_field(locator[0]) ||
+            !is_field(locator[1]) ||
             !is_digit(locator[2]) ||
             !is_digit(locator[3]))
         {
@@ -108,13 +109,13 @@ namespace
 
         if (locator.size() == 6)
         {
-            const auto is_lower_alpha = [](char c)
+            const auto is_subsquare = [](char c)
             {
-                return c >= 'A' && c <= 'Z';
+                return c >= 'A' && c <= 'X';
             };
 
-            if (!is_lower_alpha(locator[4]) ||
-                !is_lower_alpha(locator[5]))
+            if (!is_subsquare(locator[4]) ||
+                !is_subsquare(locator[5]))
             {
                 return false;
             }
@@ -125,28 +126,7 @@ namespace
 
     bool is_likely_type1_callsign(const std::string &callsign)
     {
-        if (callsign.empty())
-            return false;
-
-        if (callsign.size() > 6)
-            return false;
-
-        if (callsign.find('/') != std::string::npos)
-            return false;
-
-        if (callsign.find('<') != std::string::npos ||
-            callsign.find('>') != std::string::npos)
-        {
-            return false;
-        }
-
-        return std::all_of(
-            callsign.begin(),
-            callsign.end(),
-            [](unsigned char c)
-            {
-                return std::isalnum(c) != 0;
-            });
+        return wspr::internal::packable_call(callsign);
     }
 
     wspr::TransmissionPlanResult make_error_result(
@@ -222,11 +202,13 @@ namespace wspr
                 preference);
         }
 
-        if (!contains_only_supported_callsign_chars(normalized_callsign))
+        if (!contains_only_supported_callsign_chars(normalized_callsign) ||
+            (normalized_callsign.find_first_of("/<>") != std::string::npos &&
+             !internal::packable_call(normalized_callsign)))
         {
             return make_error_result(
                 TransmissionPlanStatus::InvalidCallsign,
-                "Callsign contains unsupported characters.",
+                "Callsign has an unsupported character or message shape.",
                 "Only letters, digits, '/', '<', and '>' are supported.",
                 normalized_callsign,
                 normalized_locator,

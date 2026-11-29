@@ -6,6 +6,8 @@
 #include "wspr_reference_adapter.hpp"
 
 #include "wspr_ref_encode_internal.hpp"
+#include "wspr_ref_unpack.hpp"
+#include "wspr_constants.hpp"
 
 #include <sstream>
 #include <stdexcept>
@@ -74,6 +76,30 @@ PreparedWsprTransmission build_prepared_wspr_transmission(
 
     if (plan.frames.empty())
         throw std::runtime_error("WSPR encoding returned no frames.");
+
+    for (std::size_t i = 0; i < metadata.frame_payloads.size(); ++i)
+    {
+        auto &frame = plan.frames.at(i);
+        const auto payload = metadata.frame_payloads[i];
+        frame.payload50 = payload;
+        if (i != 0 || (result.type != "Type2Single" && result.type != "Type2Type3Paired"))
+            continue;
+
+        constexpr std::size_t message_bits = 50;
+        std::array<std::uint8_t, wspr::WSPR_PAYLOAD_BIT_COUNT> bits{};
+        for (std::size_t bit = 0; bit < message_bits; ++bit)
+            bits[bit] = (payload >> (message_bits - 1 - bit)) & 1U;
+        wspr::WsprDecodedMessage decoded;
+        if (wspr::WsprRefUnpacker{}.unpack_type2(bits.data(), bits.size(), decoded) && decoded.has_ambiguity)
+        {
+            const auto &call = metadata.frame_callsigns.at(i);
+            const auto slash = call.find('/');
+            if (slash != std::string::npos && call.substr(slash) == decoded.extra)
+                frame.alternate_call = call.substr(0, slash) + decoded.alternate_extra;
+            else if (slash != std::string::npos && call.substr(slash) == decoded.alternate_extra)
+                frame.alternate_call = call.substr(0, slash) + decoded.extra;
+        }
+    }
 
     plan.total_frame_count =
         metadata.total_frame_count != 0U ? metadata.total_frame_count : plan.frames.size();

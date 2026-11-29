@@ -913,6 +913,23 @@ void test_direct_cli_tone_selector()
 
 void test_idle_startup_overrides()
 {
+    {
+        const auto saved = config;
+        init_default_config();
+        config.use_ini = true;
+        config.transmit_backend = TransmitBackendKind::SIMULATED;
+        config.callsign = "AA0NT";
+        config.grid_square = "EM18IG";
+        config.transmit = false;
+        std::string error;
+        require(validate_config_data_for_test(&error),
+                "disabled managed WSPR draft must allow idle backend startup");
+        config.transmit = true;
+        require(!validate_config_data_for_test(&error),
+                "the same unsupported identity must still refuse enabled WSPR");
+        config = saved;
+    }
+
     for (const char *flag : {"WSPRRYPI_ROUTE_RESTORE_IDLE", "WSPRRYPI_RP1_REBOOT_IDLE"})
     {
         setenv(flag, "offline-restoration", 1);

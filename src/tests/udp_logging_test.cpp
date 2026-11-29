@@ -53,6 +53,9 @@ int main() {
   for (const auto text : {"UTC available", "UTC unavailable", "UTC synchronized", "UTC holdover"})
     assert(wsprry::logging::export_safe_pico("CLOCK_STATE", text));
   assert(!wsprry::logging::export_safe_pico("CLOCK_STATE", "UTC holdover secret"));
+  assert(!wsprry::logging::export_safe_pico("JOB_STATE", "armed"));
+  assert(!wsprry::logging::export_safe_pico("JOB_STATE", "Armed"));
+  assert(wsprry::logging::export_safe_pico("JOB_STATE", "complete"));
   for (const auto text : {"USB control connection changed", "USB WTP port opened",
                           "USB WTP port closed", "USB Management port opened",
                           "USB Management port closed"})

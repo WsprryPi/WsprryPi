@@ -21,6 +21,7 @@ public:
     /// \param dbm Transmit power in dBm.
     /// \param symbols Receives \ref WSPR_SYMBOL_COUNT symbols in the range 0-3.
     void wspr_encode(const char *call, const char *loc, int8_t dbm, uint8_t *symbols);
+    uint64_t encode_with_payload(const char *call, const char *loc, int8_t dbm, uint8_t *symbols);
 
     /// \brief Encode only the recovered payload bits used before convolution and interleaving.
     /// \param call Callsign text.

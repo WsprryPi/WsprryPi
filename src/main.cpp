@@ -64,6 +64,9 @@
 #include "backend_capabilities.hpp"
 #if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
 #include "history_observation_transport.hpp"
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+#include "history_udp/server.hpp"
+#endif
 #include "transmitter_runtime_bridge.hpp"
 #endif
 
@@ -277,6 +280,9 @@ void callback_signal_handler(int signum, bool is_critical)
 static int application_main(int argc, char *argv[])
 {
     if(const auto result=controller_profile_entry(argc,argv))return *result;
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    if (const auto result = wsprrypi::history_udp::command(argc, argv)) return *result;
+#endif
     if(const auto result=wsprrypi::recovery_helper_image_main(argc,argv))return *result;
     if(const auto result=wsprrypi::maintenance_service_main(argc,argv))return *result;
     if(const auto result=wsprrypi::web_service_main(argc,argv))return *result;
@@ -447,11 +453,14 @@ static int application_main(int argc, char *argv[])
     std::unique_ptr<wsprrypi::LocalControlServer> http_server;
     std::unique_ptr<wsprrypi::LocalControlServer> web_presence_server;
 #if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    std::unique_ptr<wsprrypi::history_udp::Server> history_ingress;
     std::unique_ptr<wsprrypi::history::Store> history_store;
     std::unique_ptr<wsprrypi::history::ObservationServer> history_server;
 #endif
     wsprrypi::BackendRequestDrain request_drain([&]{
 #if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+        if (history_ingress)
+            history_ingress->stop();
         if (history_server)
             history_server->stop();
 #endif
@@ -596,7 +605,18 @@ static int application_main(int argc, char *argv[])
                 try
                 {
                     auto store = std::make_unique<wsprrypi::history::Store>(wsprrypi::wtp_pi_device_id());
-                    history_server = std::make_unique<wsprrypi::history::ObservationServer>(*store);
+                    try {
+                        history_ingress = std::make_unique<wsprrypi::history_udp::Server>(
+                            wsprrypi::wtp_pi_device_id());
+                    } catch (...) {
+                        llog.logS(WARN, "Pico History intake unavailable.");
+                    }
+                    history_server = std::make_unique<wsprrypi::history::ObservationServer>(
+                        *store, wsprrypi::history::ObservationPaths{},
+                        [&](std::optional<std::string_view> cursor) {
+                            return history_ingress ? history_ingress->observe(cursor)
+                                                   : std::string(R"({"state":"unavailable"})");
+                        });
                     history_store = std::move(store);
                     transmitter_set_history_store(history_store.get());
                 }

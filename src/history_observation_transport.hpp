@@ -2,7 +2,7 @@
 #pragma once
 
 #ifdef __linux__
-#include "history_observation.hpp"
+#include "history_observation_protocol.hpp"
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -25,7 +25,7 @@ struct ObservationPaths {
 
 class ObservationServer {
 public:
-    explicit ObservationServer(Store &, const ObservationPaths & = {});
+    explicit ObservationServer(Store &, const ObservationPaths & = {}, wire::PicoReader = {});
     ~ObservationServer();
     ObservationServer(const ObservationServer &) = delete;
     ObservationServer &operator=(const ObservationServer &) = delete;

@@ -59,7 +59,7 @@ Store::Store(std::string_view executor)
     static_assert(sizeof(Input) <= 1024);
     static_assert(sizeof(Entry) * replay_capacity <= 4 * 1024 * 1024);
     // The closed major-1 schema's compact record ceiling also fits every slot.
-    static_assert(2464 * replay_capacity <= 4 * 1024 * 1024);
+    static_assert(2800 * replay_capacity <= 4 * 1024 * 1024);
     if (executor.size() != executor_.size() ||
         executor.find_first_not_of("0123456789abcdef") != std::string_view::npos)
         throw std::invalid_argument("Invalid history executor identity");
@@ -155,9 +155,12 @@ Generation Store::admit(Context context, std::uint64_t pair_binding) noexcept
     return offer(input) ? input.generation : 0;
 }
 
-void Store::started(Generation generation) noexcept
+void Store::started(Generation generation, std::int64_t scheduled_start_ns, Selector selector, std::optional<Time> observed) noexcept
 {
-    offer({.action = Action::Start, .generation = generation, .context = {}, .time = now()});
+    Input input{.action = Action::Start, .selector = selector, .generation = generation, .context = {}, .time = observed ? *observed : now()};
+    if (scheduled_start_ns > 0)
+        input.context.planned_start_utc_ns.value = static_cast<std::uint64_t>(scheduled_start_ns);
+    offer(input);
 }
 
 void Store::terminal(Generation generation, TerminalEvidence evidence, bool current) noexcept
@@ -318,6 +321,11 @@ void Store::apply(const Input &input) noexcept
         else
         {
             active_->start = input.time;
+            active_->selector = input.selector;
+            if (active_->context.wspr.value && !active_->context.planned_start_utc_ns.value &&
+                active_->context.planned_start_utc_ns.reason == Unavailable::NotCaptured &&
+                input.context.planned_start_utc_ns.value)
+                active_->context.planned_start_utc_ns = input.context.planned_start_utc_ns;
             Record record;
             record.kind = RecordKind::Started;
             record.context = active_->context;
@@ -379,6 +387,8 @@ void Store::apply(const Input &input) noexcept
     Record record;
     record.kind = RecordKind::Terminal;
     record.context = active_->context;
+    if (terminal.outcome == Outcome::Complete)
+        terminal.selector = active_->selector;
     record.terminal = terminal;
     append({.record = record, .generation = input.generation, .evidence = evidence});
     active_.reset();

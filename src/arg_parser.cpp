@@ -1991,7 +1991,9 @@ bool validate_config_data_for_test(
         return false;
     }
 
-    if (config.mode == ModeType::WSPR)
+    // Managed settings can retain a draft identity while local transmission is off.
+    // Apply the on-air planner gate when enabling output and for direct CLI jobs.
+    if (config.mode == ModeType::WSPR && (!config.use_ini || config.transmit))
     {
         const std::string trimmed_callsign = trim_copy_string(config.callsign);
         const std::string trimmed_locator = trim_copy_string(config.grid_square);

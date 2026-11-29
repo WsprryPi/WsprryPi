@@ -2,6 +2,7 @@
 #include "arg_parser.hpp"
 #include "config_handler.hpp"
 #include "native_recurrence.hpp"
+#include "history_observation_protocol.hpp"
 #include "recurrence_admission.hpp"
 #include "runtime_config_bridge.hpp"
 #include "scheduling.hpp"
@@ -156,6 +157,73 @@ void pair_and_disable(){
     for(unsigned i=0;i<50;++i)assert(set_config(false));
     assert(f.snapshot.progress->snapshot()==bytes&&f.snapshot.progress->publication_count()==count+1);
 }
+// Advance only the simulated worker to each UTC slot selected by native recurrence.
+class ReservedSlotClock final : public WsprTransmitter::SimulatedLaunchClock {
+public:
+    bool wait_for_slot(Clock::time_point slot, const std::function<bool()> &interrupted) override
+    {
+        slot_ = slot;
+        return !interrupted();
+    }
+    Clock::time_point now() const noexcept override { return slot_; }
+    void admission_complete() noexcept override {}
+private:
+    Clock::time_point slot_{};
+};
+
+void completed_pair_history()
+{
+    Fixture f;
+    history::Store store(f.self);
+    testing::select_native_history_store(&store);
+    constexpr std::uint64_t period = 120'000'000'000ULL;
+    const std::uint64_t first = (utc() / period + 1) * period + 1'000'000'000ULL;
+    testing::set_native_wspr_start([first] { return first; });
+    auto simulation = recurrence_simulation(f.root + "/pair.json");
+    simulation.launch_clock = std::make_shared<ReservedSlotClock>();
+    wsprTransmitter.selectBackend(BackendKind::SIMULATED, {}, simulation);
+    wsprTransmitter.setTransmitNow(true);
+    set_scheduler_execution_suppressed_for_test(false);
+    std::atomic<unsigned> finished{};
+    transmitter_set_callbacks([&](auto event, auto level, const auto &message, double value) {
+        if (event == WsprTransmissionCallbackEvent::COMPLETE)
+        {
+            // Drain the reserved pair, then leave the scheduler idle.
+            std::lock_guard lock(config_update_mutex());
+            f.snapshot.policy.schedule_enabled = false;
+        }
+        transmitter_cb(event, level, message, value);
+        if (event == WsprTransmissionCallbackEvent::COMPLETE)
+            ++finished;
+    });
+    assert(set_config(true));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while ((finished.load() < 2 || store.snapshot().window.head.sequence < 6) &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    assert(finished.load() == 2);
+    transmitter_stop_and_join();
+    transmitter_set_callbacks({});
+    wsprTransmitter.setTransmitNow(false);
+    testing::select_native_history_store(nullptr);
+    nlohmann::json query{{"contract", "wsprrypi.history-observation"}, {"major", 1}, {"op", "describe"}};
+    const auto descriptor = nlohmann::json::parse(history::wire::dispatch(store, query.dump()));
+    query["op"] = "read";
+    query["position"] = descriptor.at("window").at("oldest_start");
+    const auto page = nlohmann::json::parse(history::wire::dispatch(store, query.dump()));
+    const auto &records = page.at("records");
+    assert(records.size() == 6);
+    const auto &one = records.at(2).at("terminal");
+    const auto &two = records.at(5).at("terminal");
+    assert(one.at("outcome") == "complete" && two.at("outcome") == "complete");
+    const auto &a = one.at("context");
+    const auto &b = two.at("context");
+    assert(a.at("key").at("run") == b.at("key").at("run"));
+    assert(a.at("key").at("frame") == 1 && b.at("key").at("frame") == 2);
+    assert(a.at("planned_start_utc_ns").at("value") == std::to_string(first));
+    assert(b.at("planned_start_utc_ns").at("value") == std::to_string(first + period));
+}
+
 void holds_and_generations(){
     Fixture f;f.snapshot.policy.solar_enabled=true;f.snapshot.policy.locator="JJ00";
     f.snapshot.policy.day.allow=f.snapshot.policy.night.allow=false;
@@ -456,4 +524,4 @@ void complete_pair_refusal_before_effects(){
     assert(native_recurrence_observation(f.self)["waiting_reason"]=="solar");
 }
 }
-int main(){pair_and_disable();holds_and_generations();refused_committed_launch_and_file_fence();disabled_poll_has_no_preparation();state_matrix();real_message_launch(true);real_message_launch(false);assert(!real_message(true,true));assert(!real_message(true,false,true));for(auto mode:{ModeType::QRSS,ModeType::FSKCW,ModeType::DFCW})scheduled_override(mode);real_wspr_launch();assert(!real_wspr(true));rotations_skip_and_fault();explicit_skip();queued_callback_binding();complete_pair_refusal_before_effects();std::cout<<"PASS: native production planner, pair freeze/drain/refusal before effects, state matrix, reservation races, bounded writes, rotations/skips/faults, callback binding, and virtual/real-time simulated launch\n";}
+int main(){pair_and_disable();completed_pair_history();holds_and_generations();refused_committed_launch_and_file_fence();disabled_poll_has_no_preparation();state_matrix();real_message_launch(true);real_message_launch(false);assert(!real_message(true,true));assert(!real_message(true,false,true));for(auto mode:{ModeType::QRSS,ModeType::FSKCW,ModeType::DFCW})scheduled_override(mode);real_wspr_launch();assert(!real_wspr(true));rotations_skip_and_fault();explicit_skip();queued_callback_binding();complete_pair_refusal_before_effects();std::cout<<"PASS: native production planner, pair freeze/drain/refusal before effects, state matrix, reservation races, bounded writes, rotations/skips/faults, callback binding, and virtual/real-time simulated launch\n";}

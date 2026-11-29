@@ -87,10 +87,35 @@ Field<WsprContext> wspr_context(const ::TransmissionRequest &request, FramePlan 
                                  (result.plan == WsprPlan::Paired && frame.index == 1);
     result.frame_locator = compound_type2
         ? unavailable<Text<6>>(Unavailable::NotEncoded) : locator(payload.frame_locator);
+    const bool type3 = result.plan == WsprPlan::Type3 ||
+                       (result.plan == WsprPlan::Paired && frame.index == 2);
+    if (!compound_type2) result.alternate_call.reason = Unavailable::NotApplicable;
+    if (!type3) result.call_hash.reason = Unavailable::NotApplicable;
+    // The scheduler commits a single prepared frame for each accepted slot.
+    if (payload.frames.size() == 1 && payload.frames.front().payload50)
+    {
+        const auto &encoded = payload.frames.front();
+        result.payload50 = known(*encoded.payload50);
+        if (compound_type2)
+            result.alternate_call = encoded.alternate_call.empty()
+                ? unavailable<Text<17>>(Unavailable::NotApplicable) : callsign(encoded.alternate_call);
+        if (type3)
+            result.call_hash = known(static_cast<std::uint16_t>((*encoded.payload50 >> 7) & 0x7fff));
+    }
     constexpr std::array powers{0, 3, 7, 10, 13, 17, 20, 23, 27, 30,
                                 33, 37, 40, 43, 47, 50, 53, 57, 60};
-    result.advertised_dbm = std::ranges::find(powers, payload.power_dbm) != powers.end()
-        ? known(payload.power_dbm) : unavailable<int>(Unavailable::OutOfRange);
+    int advertised = payload.power_dbm;
+    if (result.payload50.value) {
+        const int field = *result.payload50.value & 127;
+        if (type3)
+            advertised = 63 - field;
+        else if (compound_type2)
+            advertised = std::ranges::find(powers, field - 65) != powers.end() ? field - 65 : field - 66;
+        else
+            advertised = field - 64;
+    }
+    result.advertised_dbm = std::ranges::find(powers, advertised) != powers.end()
+        ? known(advertised) : unavailable<int>(Unavailable::OutOfRange);
     result.dial_nhz = frequency(request.dial_frequency_hz);
     if (std::isfinite(request.applied_offset_hz) && std::abs(request.applied_offset_hz) <= 80.0)
         result.placement_nhz = known(static_cast<std::int64_t>(

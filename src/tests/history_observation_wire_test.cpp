@@ -115,7 +115,7 @@ void protocol()
     auto version = request("describe");
     version["major"] = 1.0;
     refusal(version.dump(), "invalid_request");
-    version["major"] = 2;
+    version["major"] = 99;
     refusal(version.dump(), "unsupported_version");
     refusal(request("execute").dump(), "unsupported_operation");
     read["position"] = std::string(wire::position_bytes + 1, '0');

@@ -64,7 +64,8 @@ inline void select_native_history_store(history::Store *store) noexcept
     transmitter_set_history_store(store);
 }
 }
-void transmitter_history_start() noexcept;
+wsprrypi::history::Time transmitter_history_start_time() noexcept;
+void transmitter_history_start(wsprrypi::history::Time, wsprrypi::history::Selector) noexcept;
 void transmitter_history_callback_fenced(
     wsprrypi::history::Generation, WsprTransmissionCallbackEvent) noexcept;
 void transmitter_history_output_replaced() noexcept;

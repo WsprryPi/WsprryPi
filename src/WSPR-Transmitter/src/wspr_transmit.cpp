@@ -1404,11 +1404,21 @@ void WsprTransmitter::dumpParameters()
 
 /* Private Methods */
 
+namespace {
+thread_local std::int64_t dispatched_start_ns{};
+}
+
+std::int64_t WsprTransmitter::callbackScheduledStartNs() noexcept
+{
+    return dispatched_start_ns;
+}
+
 inline void WsprTransmitter::fire_transmit_cb(
     TransmissionCallbackEvent event,
     LogLevel level,
     const std::string &msg,
-    double value)
+    double value,
+    std::int64_t scheduled_start_ns)
 {
     {
         std::lock_guard<std::mutex> lk(callback_mtx_);
@@ -1421,7 +1431,7 @@ inline void WsprTransmitter::fire_transmit_cb(
             event,
             level,
             msg,
-            value,on_transmit_cb_});
+            value, on_transmit_cb_, scheduled_start_ns});
     }
 
     callback_cv_.notify_one();
@@ -1454,7 +1464,9 @@ void WsprTransmitter::callback_worker_loop()
 
         if (cb)
         {
+            dispatched_start_ns = pending.scheduled_start_ns;
             cb(pending.event, pending.level, pending.msg, pending.value);
+            dispatched_start_ns = 0;
         }
     }
 }
@@ -1956,7 +1968,8 @@ void WsprTransmitter::transmit()
             return;
         }
         state_.store(State::TRANSMITTING, std::memory_order_release);
-        fire_transmit_cb(TransmissionCallbackEvent::STARTING, LogLevel::INFO, "", current_request_.actual_rf_frequency_hz);
+        fire_transmit_cb(TransmissionCallbackEvent::STARTING, LogLevel::INFO, "",
+                         current_request_.actual_rf_frequency_hz, start_rt_ns);
 
         const int symbol_count =
             static_cast<int>(current_execution_plan_.events.size());

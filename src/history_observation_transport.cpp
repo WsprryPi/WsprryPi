@@ -336,7 +336,7 @@ using Deadline = Clock::time_point;
 
 class ObservationServer::Impl {
 public:
-    explicit Impl(Store &store) : store_(store) {}
+    explicit Impl(Store &store, wire::PicoReader pico) : store_(store), pico_(std::move(pico)) {}
     ~Impl() { stop(); }
 
     void start(const ObservationPaths &paths)
@@ -580,7 +580,7 @@ private:
                 reply(fd, wire::error("malformed_frame"), deadline);
             return;
         }
-        reply(fd, wire::dispatch(store_, {body.data(), size}), deadline);
+        reply(fd, wire::dispatch(store_, {body.data(), size}, pico_), deadline);
     }
 
     void serve() noexcept
@@ -614,6 +614,7 @@ private:
     }
 
     Store &store_;
+    wire::PicoReader pico_;
     Principal principal_{};
     Fd run_, directory_, listener_, cancel_;
     std::string path_;
@@ -622,8 +623,8 @@ private:
     bool running_{}, published_{};
 };
 
-ObservationServer::ObservationServer(Store &store, const ObservationPaths &paths)
-    : impl_(std::make_unique<Impl>(store))
+ObservationServer::ObservationServer(Store &store, const ObservationPaths &paths, wire::PicoReader pico)
+    : impl_(std::make_unique<Impl>(store, std::move(pico)))
 {
     impl_->start(paths);
 }

@@ -356,6 +356,11 @@ LOCAL_CPP_SOURCES := $(filter-out $(ANCILLARY_GPIO_REAL_CPP_SOURCES) $(ANCILLARY
 LOCAL_CPP_SOURCES += $(if $(filter 1,$(ANCILLARY_GPIO)),$(ANCILLARY_GPIO_REAL_CPP_SOURCES),$(ANCILLARY_GPIO_STUB_CPP_SOURCES))
 LOCAL_CPP_SOURCES += $(if $(filter Linux,$(HOST_OS)),./machine_power_control_linux.cpp,./machine_power_control_unavailable.cpp)
 LOCAL_CPP_SOURCES += ./udp_logging/host.cpp
+ifeq ($(HOST_OS),Linux)
+ifneq ($(BUILD_PROFILE),controller)
+LOCAL_CPP_SOURCES += ./history_udp/wire.cpp ./history_udp/receipts.cpp ./history_udp/server.cpp
+endif
+endif
 ALL_SI5351_TRANSPORT_SOURCES := ./WSPR-Transmitter/src/si5351_transport_linux.cpp ./WSPR-Transmitter/src/si5351_transport_macos.cpp
 COMPONENT_CPP_SOURCES := $(shell find $(COMPONENT_SRCDIRS) -type f -name '*.cpp' ! -name '._*' ! -name 'main.cpp' 2>/dev/null)
 COMPONENT_CPP_SOURCES := $(filter-out $(ALL_SI5351_TRANSPORT_SOURCES) \
@@ -2136,6 +2141,10 @@ $(BIN_DIR)/pi_pair_browser_fixture: tests/pi_pair_browser_fixture.cpp $(SEMANTIC
 $(BIN_DIR)/pico_management_pair_client: tests/pico_management_pair_client.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
+$(BIN_DIR)/history_udp_pair_host: tests/history_udp_pair_host.cpp $(SEMANTICS_TEST_DEPS)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -UNDEBUG $^ -o $@ $(LDFLAGS)
+
 $(BIN_DIR)/pico_management_usb_pair_client: tests/pico_management_usb_pair_client.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
@@ -2752,11 +2761,11 @@ usb-logging-test:
 # precompiled installation, then extracted as a separate unprivileged image.
 UDP_WORKER_BIN := build/udp-logging/wsprrypi-log
 UDP_WORKER_HEADER := $(BUILD_METADATA_DIR)/udp_worker_image.inc
-UDP_WORKER_INPUTS := udp_logging/main.cpp udp_logging/network_policy.hpp udp_logging/resource_limits.hpp udp_logging/contract.hpp udp_logging/io.hpp udp_logging/udp_wire.hpp udp_logging/udp_event_policy.hpp json.hpp
+UDP_WORKER_INPUTS := history_udp/ingress.cpp history_udp/ingress.hpp history_udp/wire.hpp udp_logging/main.cpp udp_logging/network_policy.hpp udp_logging/resource_limits.hpp udp_logging/contract.hpp udp_logging/io.hpp udp_logging/udp_wire.hpp udp_logging/udp_event_policy.hpp json.hpp
 .PHONY: udp-logging-worker udp-logging-test
 $(UDP_WORKER_BIN): $(UDP_WORKER_INPUTS)
 	$(Q)mkdir -p build/udp-logging
-	$(Q)$(CXX) -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -pthread -I. udp_logging/main.cpp -lsystemd -lcrypto -o $@
+	$(Q)$(CXX) -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -pthread -I. udp_logging/main.cpp history_udp/ingress.cpp -lsystemd -lcrypto -o $@
 udp-logging-worker: $(UDP_WORKER_BIN)
 ifeq ($(HAVE_JOURNALD),1)
 $(UDP_WORKER_HEADER): $(UDP_WORKER_BIN) ../scripts/embed_udp_worker.py
@@ -3125,3 +3134,11 @@ $(BIN_DIR)/gpio_qualification_owner_fixture: $(GPIO_QUALIFICATION_SOURCES) $(GPI
 
 gpio-qualification-owner-test: $(BIN_DIR)/gpio_qualification_owner_fixture
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/gpio_qualification_owner_test.py "$<"
+
+.PHONY: history-udp-test
+history-udp-test: $(BIN_DIR)/history_udp_test
+	$(Q)$(BIN_DIR)/history_udp_test
+
+$(BIN_DIR)/history_udp_test: WSPR-Reference/src/wspr/wspr_ref_encoder.cpp tests/history_udp_test.cpp history_udp/wire.cpp history_udp/wire.hpp history_udp/receipts.cpp history_udp/receipts.hpp
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I. $(OPENSSL_CFLAGS) $(SQLITE_CFLAGS) $(filter %.cpp,$^) -o $@ $(OPENSSL_LIBS) $(SQLITE_LIBS)

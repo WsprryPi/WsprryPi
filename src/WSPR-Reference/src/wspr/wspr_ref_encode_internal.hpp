@@ -4,6 +4,7 @@
 #include "wspr_ref_api.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@ struct WsprEncodeRuntimeMetadata
     std::string locator_normalized;
     std::vector<std::string> frame_callsigns;
     std::vector<std::string> frame_locators;
+    std::vector<std::uint64_t> frame_payloads;
     std::size_t total_frame_count = 0;
 };
 

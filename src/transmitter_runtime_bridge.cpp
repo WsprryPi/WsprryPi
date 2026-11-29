@@ -304,11 +304,19 @@ void transmitter_with_history_generation(
     callback(event, level, message, value);
 }
 
-void transmitter_history_start() noexcept
+history::Time transmitter_history_start_time() noexcept
 {
     if (callback_observation)
         if (auto *store = history_store.load(std::memory_order_acquire))
-            store->started(callback_observation);
+            return store->now();
+    return {};
+}
+
+void transmitter_history_start(history::Time observed, history::Selector selector) noexcept
+{
+    if (callback_observation)
+        if (auto *store = history_store.load(std::memory_order_acquire))
+            store->started(callback_observation, WsprTransmitter::callbackScheduledStartNs(), selector, observed);
 }
 
 void transmitter_history_callback_fenced(

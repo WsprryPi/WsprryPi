@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wsprrypi:history-udp:1:gap",
+  "title": "Pico History Gap",
+  "description": "Draft Slice 4 wire shape. The source proof specifies canonical byte, numeric, authentication and state checks.",
+  "type": "array",
+  "minItems": 11,
+  "maxItems": 11,
+  "prefixItems": [
+    {
+      "title": "Independently versioned History UDP protocol",
+      "const": "wsprry-history-udp/1"
+    },
+    {
+      "title": "Message type",
+      "const": "gap"
+    },
+    {
+      "title": "Pico device identity",
+      "$ref": "#/$defs/id"
+    },
+    {
+      "title": "Destination Pi or acknowledging Pi identity",
+      "$ref": "#/$defs/id"
+    },
+    {
+      "title": "Enrollment assignment identity",
+      "$ref": "#/$defs/id"
+    },
+    {
+      "title": "Pico boot identity",
+      "$ref": "#/$defs/id"
+    },
+    {
+      "title": "Persisted monotonic Pico boot generation",
+      "$ref": "#/$defs/bootGeneration"
+    },
+    {
+      "title": "Enrollment key epoch",
+      "$ref": "#/$defs/keyEpoch"
+    },
+    {
+      "title": "Boot-scoped message sequence",
+      "$ref": "#/$defs/positiveU64"
+    },
+    {
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+            {
+              "title": "Reason for discarding completions without an ACK",
+              "enum": [
+                "overflow",
+                "capture_loss",
+                "evidence_unavailable"
+              ]
+            },
+            {
+              "title": "First affected completion sequence",
+              "$ref": "#/$defs/positiveU64"
+            },
+            {
+              "title": "Last affected completion sequence",
+              "$ref": "#/$defs/positiveU64"
+            }
+          ],
+          "items": false
+        },
+        {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+            {
+              "title": "Reason for uncertain coverage",
+              "enum": [
+                "overflow",
+                "capture_loss",
+                "evidence_unavailable",
+                "multiple_losses",
+                "sequence_exhausted"
+              ]
+            },
+            {
+              "title": "First affected sequence unavailable",
+              "type": "null"
+            },
+            {
+              "title": "Last affected sequence unavailable",
+              "type": "null"
+            }
+          ],
+          "items": false
+        }
+      ],
+      "title": "Message body"
+    },
+    {
+      "title": "Full HMAC-SHA-256 tag",
+      "$ref": "#/$defs/sha256hex"
+    }
+  ],
+  "items": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "minLength": 32,
+      "maxLength": 32,
+      "not": {
+        "const": "00000000000000000000000000000000"
+      }
+    },
+    "positiveU64": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$",
+      "maxLength": 20,
+      "x-maximumDecimal": "18446744073709551615"
+    },
+    "keyEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,9}$",
+      "maxLength": 10,
+      "x-maximumDecimal": "4294967295"
+    },
+    "sha256hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "bootGeneration": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "minLength": 16,
+      "maxLength": 16,
+      "not": {
+        "const": "0000000000000000"
+      }
+    }
+  }
+}

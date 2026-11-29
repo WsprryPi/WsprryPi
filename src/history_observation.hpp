@@ -67,6 +67,9 @@ struct WsprContext {
     Field<Text<6>> locator;
     Field<Text<17>> frame_callsign;
     Field<Text<6>> frame_locator;
+    Field<std::uint64_t> payload50;
+    Field<Text<17>> alternate_call;
+    Field<std::uint16_t> call_hash;
     Field<int> advertised_dbm;
     Field<std::uint64_t> dial_nhz;
     Field<std::int64_t> placement_nhz;
@@ -124,6 +127,11 @@ struct TerminalEvidence {
     bool operator==(const TerminalEvidence &) const = default;
 };
 
+struct Selector {
+    enum State { Unknown, None, Selected } state = Unknown;
+    int gpio{};
+    bool high{};
+};
 struct Terminal {
     Outcome outcome{};
     SourceOutcome source{};
@@ -131,6 +139,7 @@ struct Terminal {
     Cleanup cleanup{};
     std::optional<Time> start_observed;
     Time terminal_observed;
+    Selector selector{};
 };
 
 enum class RecordKind { Admitted, Started, Terminal, Loss };
@@ -187,7 +196,8 @@ public:
     Store &operator=(const Store &) = delete;
 
     Generation admit(Context, std::uint64_t pair_binding = 0) noexcept;
-    void started(Generation) noexcept;
+    Time now() const noexcept;
+    void started(Generation, std::int64_t scheduled_start_ns = 0, Selector = {}, std::optional<Time> observed = {}) noexcept;
     void terminal(Generation, TerminalEvidence, bool current) noexcept;
     void retire(Generation, bool launch_refused = false) noexcept;
     void note_loss() noexcept;
@@ -201,6 +211,7 @@ private:
     enum class Action { Admit, Start, Terminal, Retire, Refuse };
     struct Input {
         Action action;
+        Selector selector{};
         Generation generation{};
         Context context;
         Time time;
@@ -225,6 +236,7 @@ private:
         std::uint64_t loss_epoch;
         std::uint64_t loss_revision;
         bool repeated_start{};
+        Selector selector{};
     };
     struct Pair {
         std::uint64_t run;
@@ -232,7 +244,6 @@ private:
     };
 
     bool offer(const Input &) noexcept;
-    Time now() const noexcept;
     void run() noexcept;
     void apply(const Input &) noexcept;
     void append(Entry) noexcept;

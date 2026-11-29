@@ -1,0 +1,506 @@
+{
+  "purpose": "Public fixture-only key, never a provisioning credential. Acceptance assumes the listed enrolled identity, original pending records, and latest committed boot generation 0000000000000002 before these vectors.",
+  "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "cases": [
+    {
+      "name": "valid native WSPR completion",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"c94e29549612b180908e3777292f43ed86d036d98902856a8b6e6377b87500c8\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "valid keyed-message completion with unavailable actual start and frame binding",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"18\",[\"dddddddddddddddd18ec8f7d98217a00\",\"22\",\"dfcw\",\"1795968121000000000\",null,\"235592000000\",\"30000000000\",null],\"87d827ae60c9ddc46d69134e8519295df93e9ca11c630381ece863000ddb5ed2\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "valid contiguous discarded range",
+      "datagram": "[\"wsprry-history-udp/1\",\"gap\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"3\",[\"overflow\",\"14\",\"16\"],\"7012b18fd4c0a4b1cc1d64f4bdc3891a0342eb257f670eaaa4bc262945afb6ff\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "valid unknown gap",
+      "datagram": "[\"wsprry-history-udp/1\",\"gap\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"4\",[\"capture_loss\",null,null],\"af938de1b7f234bf4b51e0fefb8cddbda13eb4b88c2f57b4b3f89d2366b9dc31\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "valid durable completion receipt",
+      "datagram": "[\"wsprry-history-udp/1\",\"ack\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"completion\",\"31203e7164a2d165d6205646adcff52c3436b5a65f8163d56452de77594b20a7\"],\"353a5933c6e00c020e1329c79a72ea0034de2a3c77db8fa39cbf1efdd1d3b9f0\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "valid durable gap receipt",
+      "datagram": "[\"wsprry-history-udp/1\",\"ack\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"3\",[\"gap\",\"60d2d5d08e80b243b74c874664eaf6325afe613b6494c75a7c248cda2c83edf6\"],\"e34e0e1febfb05f44726935225a5c02f0bdfa1fa15227fa0c4dc11e737eee20d\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "extra field",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"b02387c347bcd46fcb6cc719436506f8b7d9b710c42c46318e0f4c0becbb9f16\",null]",
+      "expected": "shape"
+    },
+    {
+      "name": "truncated field list",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2]]",
+      "expected": "shape"
+    },
+    {
+      "name": "unknown version",
+      "datagram": "[\"wsprry-history-udp/99\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"dc2d84a725f2f0483e845f65863bdfd515604426a2ee05b997e3eb1ff382d295\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "zero sequence",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"0\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"fc9cd1db22edfa48eff200ecd33c4a236ec9c10f737bfb131784a75d6a92ca37\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "noncanonical decimal",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"017\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"76e515b7dc0aceeddab0df8a3128b2069e65fb4e794e1352c0f6a2ddf0c3aebd\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "unsupported mode",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"tone\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"714ef6333ba39a1318474523a1b8b1a58342c72863c98b1b84cfdc4fcd5927cf\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "partial gap range",
+      "datagram": "[\"wsprry-history-udp/1\",\"gap\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"3\",[\"overflow\",\"14\",null],\"0527cbb28e91e68493b38f1df0667079cf22f69f07b358577b9c4275355f4ad7\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "ACK referencing an ACK",
+      "datagram": "[\"wsprry-history-udp/1\",\"ack\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"ack\",\"0000000000000000000000000000000000000000000000000000000000000000\"],\"d029999f60f36066ed58b74c721e53b986d6022f7b64ff3b58239db6d332cb53\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "uint64 overflow",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"18446744073709551616\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"b13401a4ec17098c2a495464886aad41d4e13f3e5fc9de013620c38bf4bc025c\"]",
+      "expected": "numeric"
+    },
+    {
+      "name": "duration beyond native limit",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"18\",[\"dddddddddddddddd18ec8f7d98217a00\",\"22\",\"dfcw\",\"1795968121000000000\",null,\"235592000000\",\"3600000000001\",null],\"48c67f47e3a566bbf80e1542ebe5306a06c5261059f0208d1347fc28cd90458e\"]",
+      "expected": "numeric"
+    },
+    {
+      "name": "reversed range",
+      "datagram": "[\"wsprry-history-udp/1\",\"gap\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"3\",[\"overflow\",\"16\",\"14\"],\"6ab41db9048b3b56f9b2b129b549b591324721ce7af1888519ca93661519e1c2\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "wrong enrollment assignment",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"55555555555555555555555555555555\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"e870008eb5a67eb4b1030f0b6da5d7dd15ad938a7346f92eebe01467594a62dc\"]",
+      "expected": "authority"
+    },
+    {
+      "name": "wrong tag",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"0000000000000000000000000000000000000000000000000000000000000000\"]",
+      "expected": "authentication"
+    },
+    {
+      "name": "validly signed ACK with wrong original digest",
+      "datagram": "[\"wsprry-history-udp/1\",\"ack\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"completion\",\"0000000000000000000000000000000000000000000000000000000000000000\"],\"cdfe3e342acdccbdc440bd45d52db91a0cbed5321e78419425e0578e53e48c3f\"]",
+      "expected": "receipt_binding"
+    },
+    {
+      "name": "wrong recipient Pi",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"66666666666666666666666666666666\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"c890139232e0d52028aa9ba528b5c863c69eaa599001081e78cfac181e047e0d\"]",
+      "expected": "authority"
+    },
+    {
+      "name": "different Pico boot ID under the current generation",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"77777777777777777777777777777777\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"a265072d2a4c7d977258eabdfa9a1b75fa3eba5c84eab5faa27f1bfeabe360db\"]",
+      "expected": "boot_conflict"
+    },
+    {
+      "name": "wrong enrollment key epoch",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"2\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"c23ed76d254a9af131cd22f34695db305e0f4be624b66d4666b87999376303a5\"]",
+      "expected": "authority"
+    },
+    {
+      "name": "ACK authenticated in the wrong direction",
+      "datagram": "[\"wsprry-history-udp/1\",\"ack\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"completion\",\"31203e7164a2d165d6205646adcff52c3436b5a65f8163d56452de77594b20a7\"],\"e6c2a8bd5061957217882bc04f94a858a0072dc2da94f853a854d90b77e85f98\"]",
+      "expected": "authentication"
+    },
+    {
+      "name": "payload disagrees with frame",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"0000000000000\",144488000,null,2],\"1948c11d64bd79ce2d464a49949e3ac9267f428be96f2c528ed58c07a0a95e90\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "observed launch later than terminal",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"0000001ae9d1f201\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"766832cb47ee335598d973f8c8e1b98b55e03d7fac790861bc9113494a37ee32\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "frame index disagrees with payload type",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,2,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,5],\"75e2f81e492b5a9024c84987358e62f96d203d56779df93c28ff072949106160\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "valid exact second WSPR frame",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"19\",[\"wspr\",\"0000000000000017\",\"18ec8f7d98217a00\",\"0000001d1a94a200\",\"00000036da60a200\",3,2,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,null,5],\"4fd757a385b7e9d02839d136b2126c02a27362b25d9348830f990654d9d4d934\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "valid gap with combined losses and unknown bounds",
+      "datagram": "[\"wsprry-history-udp/1\",\"gap\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"5\",[\"multiple_losses\",null,null],\"cadf2a233b31c0180080863e0d6cb2e3a62c2655c200f52e7d6c83f4308877ce\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "missing boot generation",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"2bc08e67fd529dfea37b70d2256e7162ff6641a05d945dd5b1a0d01aee59a8e9\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "zero boot generation",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000000\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"67eaacb02c3061fb0f1687d138530c72bfe5f2f02b030cec0f1aa1ed3f3ed8e1\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "uppercase boot generation",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ABCDEF0123456789\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"8bff062a838a9a19ddb8623864971271bd4e3a9fe9fc16b5f1274700e01288a2\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "stale boot generation completion",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000001\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"d1b861cafa6735a1d865cd9df4353366942d6510151fd2b7dd250881a3efaa93\"]",
+      "expected": "stale_generation"
+    },
+    {
+      "name": "stale boot generation acknowledgment",
+      "datagram": "[\"wsprry-history-udp/1\",\"ack\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000001\",\"1\",\"17\",[\"completion\",\"7bcf0ae5d0b9a03750dbf0ba2581192d237057c8ec9c698679d1e0dd39b4e833\"],\"d198ff3549bcfea979eea6d8e8fc520093a4923effba848e62fa22dde0d6794f\"]",
+      "expected": "stale_generation"
+    },
+    {
+      "name": "higher generation with fresh Pico boot ID",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"88888888888888888888888888888888\",\"0000000000000003\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"8015a0343fcf90b53e5c025e5d37877bf2ccc0fdde36df6bdcaa793fdd4d59de\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99 frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99\",60,\"116a5290059fc\",144488000,null,2],\"9792dfe4d3fffd019d027d885c30a6f733c1ab95894d810597e1111d9a316d5e\"]"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99 frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99\",60,\"116a5290059fc\",144488000,\"ffffffffffffffff\",2],\"c3b5ed90f3d6db0b7fd884e322a341ff87b894f30112ccf0cd29802bbe5c90f8\"]"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99 frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99\",60,\"116a5290059fc\",144488000,\"0000000000000000\",2],\"0a47fe3f9a6d5cae90e2161c9b0052488a3556309e7d73fd0075572d2d7da187\"]"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99 frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99\",60,\"116a5290059fc\",144488000,\"0000000000000001\",2],\"e3cc1a9459f58d5fa14b482dc75a7332634c033d8adafc76849690c9e15c5568\"]"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99XX frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99XX\",60,\"116a5290059fc\",144488000,null,2],\"c4697ff286637e7378a900342c63dd7767521216a60b227b8dfc0d981e6cc03b\"]"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99XX frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99XX\",60,\"116a5290059fc\",144488000,\"ffffffffffffffff\",2],\"bdb6a6aaf28c674a6ed34cf78f964e2f86e09d9fc3d7c44a0e0ad37e7e7a192d\"]"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99XX frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99XX\",60,\"116a5290059fc\",144488000,\"0000000000000000\",2],\"d158496934fa035a90ee19acd3461b5e718fa3d6d2afbfb51e00a072fbc810b6\"]"
+    },
+    {
+      "name": "Type 1 AB1CDE RR99XX frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",1,1,1,\"AB1CDE\",\"RR99XX\",60,\"116a5290059fc\",144488000,\"0000000000000001\",2],\"8f8087eb02add1e60b7b8bd85a50014c602e60e4440a4b4c8fb329c9bc01feb0\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99 frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"ABC/AB1CDE\",\"RR99\",60,\"116a5291b8efd\",144488000,null,2],\"f7a6ac564b3653260189749213e9eb3a52d98c86b7b5ba151d5f4162f530c029\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99 frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"ABC/AB1CDE\",\"RR99\",60,\"116a5291b8efd\",144488000,\"ffffffffffffffff\",2],\"ba3a9357526f26a046035d0cd0f028862dfd9d22c90d2d3d07fe7bbbb4b700d0\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99 frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"ABC/AB1CDE\",\"RR99\",60,\"116a5291b8efd\",144488000,\"0000000000000000\",2],\"cabdb612f9bcd29edfcf771f328709cffd6dd08394585f81c475ad08dc762f48\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99 frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"ABC/AB1CDE\",\"RR99\",60,\"116a5291b8efd\",144488000,\"0000000000000001\",2],\"062c4f66832599baf00aa895e7da7a27ee0d739c0f236fd3fc4743889932e25e\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99XX frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"799a3708425a1a03eadd5a74e53423f62b33cb4ce4f0860cd221e27aeeed6fe9\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99XX frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,\"ffffffffffffffff\",2],\"4826eb5c6efb5493a15144be32b9ed848519276723e482d7b8dc16d634c72fa1\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99XX frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,\"0000000000000000\",2],\"32fbc1479acbac2678c609da40dfa0db49365c3ea6824d8e475ff2dee0de90df\"]"
+    },
+    {
+      "name": "Type 2 ABC/AB1CDE RR99XX frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,\"0000000000000001\",2],\"2bb5dc7431c1faf8a6b019bea362bda650b28e0569e174e607b94c5b916e1a95\"]"
+    },
+    {
+      "name": "Type 3 ABC/AB1CDE RR99XX frame 2 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,null,5],\"c41fd571e25655b7cb28767d5606cf240817b0a3fe07f38e5edae6a8861cf389\"]"
+    },
+    {
+      "name": "Type 3 ABC/AB1CDE RR99XX frame 2 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,\"ffffffffffffffff\",5],\"d381e50ea8f8a8d44c309efa36781c3baf732901687c263198d8b63f7d5c8d41\"]"
+    },
+    {
+      "name": "Type 3 ABC/AB1CDE RR99XX frame 2 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,\"0000000000000000\",5],\"df283b1367e0626ac3e8fd8855a5c882c359569a43bd8d0c29a543b63fb27984\"]"
+    },
+    {
+      "name": "Type 3 ABC/AB1CDE RR99XX frame 2 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,\"0000000000000001\",5],\"2727b197e7bf5edaf09b4dad831ac658df3dc4cb8d4c5c1ecbcbe207e748f0bc\"]"
+    },
+    {
+      "name": "Type 3 <ABC/AB1CDE> RR99XX frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,1,1,\"<ABC/AB1CDE>\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,null,2],\"6815deb5986425fa9798faaa4e540e03ad8bf03f7ff0b68f1f65ce8f70bd3d61\"]"
+    },
+    {
+      "name": "Type 3 <ABC/AB1CDE> RR99XX frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,1,1,\"<ABC/AB1CDE>\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,\"ffffffffffffffff\",2],\"24cd73e31857a1f6835857f2eaacc0972d8dfbd21507b0d8cd7fe6ff8ea0416e\"]"
+    },
+    {
+      "name": "Type 3 <ABC/AB1CDE> RR99XX frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,1,1,\"<ABC/AB1CDE>\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,\"0000000000000000\",2],\"af32bd7c861f5957bd1fd4e0a4ee9bfa12ad29d24777a8d78af25084dd95872a\"]"
+    },
+    {
+      "name": "Type 3 <ABC/AB1CDE> RR99XX frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,1,1,\"<ABC/AB1CDE>\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,\"0000000000000001\",2],\"ac1f39b8e184c2f89a4b5b1371563b0d0dc7d10d25c4246f62fba8cfd4db95e0\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99 frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/Q\",\"RR99\",60,\"116a529353d7e\",144488000,null,2],\"001bb7127eeef849d676437c1a30590f80a67ec3e7ca48b6e0b2b685618ce72b\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99 frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/Q\",\"RR99\",60,\"116a529353d7e\",144488000,\"ffffffffffffffff\",2],\"9dcf859bbd094530ed32e5f63f78875453115261e21d632e9250230f954b3e8b\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99 frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/Q\",\"RR99\",60,\"116a529353d7e\",144488000,\"0000000000000000\",2],\"0eca8febe8ce1b636d2a94d58462d5f6c11e144d2f3ff0396bf499e5368bc07d\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99 frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/Q\",\"RR99\",60,\"116a529353d7e\",144488000,\"0000000000000001\",2],\"fb3642d4545ebc6c520d20e9f01a0d3b5bcb907df9fa2be1cabf46bbdc1dceb5\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99XX frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/Q\",\"RR99XX\",60,\"116a529353d7e\",144488000,null,2],\"ba4cbd33e67513c463b466eea3853b54cf1e5e7605551ed34e54e8d7356b6d2f\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99XX frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/Q\",\"RR99XX\",60,\"116a529353d7e\",144488000,\"ffffffffffffffff\",2],\"dd2768a1a2d17d30bc7905704aa4ff31cd8905d42a6b41dd322b5b4064e463da\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99XX frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/Q\",\"RR99XX\",60,\"116a529353d7e\",144488000,\"0000000000000000\",2],\"f0ff4c84cfab69639f4daf71591fd85ff30609181be6f957f8bbb8137d35a59c\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/Q RR99XX frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/Q\",\"RR99XX\",60,\"116a529353d7e\",144488000,\"0000000000000001\",2],\"4d8ef08f6a1d11234c97b8ce5b138044df38fda4465c72889acd3de4594aef9b\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/Q RR99XX frame 2 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/Q\",\"RR99XX\",60,\"2e152ab879e83\",144488000,null,5],\"9ebe71ee144a0c02b743cdf5b10cec5ba71bf69f96b1243fe06cc9ccbaec0676\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/Q RR99XX frame 2 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/Q\",\"RR99XX\",60,\"2e152ab879e83\",144488000,\"ffffffffffffffff\",5],\"270591bb2433f33919fd13689c0306689399e07bed4edb87b61c51a0ad50a1fe\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/Q RR99XX frame 2 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/Q\",\"RR99XX\",60,\"2e152ab879e83\",144488000,\"0000000000000000\",5],\"5223214dd13b2d5e047d4513ad57f6644dc047428337a81f9ea926c5fcb5dbbe\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/Q RR99XX frame 2 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/Q\",\"RR99XX\",60,\"2e152ab879e83\",144488000,\"0000000000000001\",5],\"c28c7ebec98651c122924fe0546f3f2ad9e2b5b53f1134039a0a63ca1de7ccf7\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99 frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/00\",\"RR99\",60,\"116a529353d7e\",144488000,null,2],\"86061198c0934d00b848a2ede6c0cdb22d3706e102fbba71f027f26579e3c5ed\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99 frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/00\",\"RR99\",60,\"116a529353d7e\",144488000,\"ffffffffffffffff\",2],\"4b9111be9cb9254e8ac56a78992e023a3c3f102ceb81b2b9147fd61b0c989a0b\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99 frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/00\",\"RR99\",60,\"116a529353d7e\",144488000,\"0000000000000000\",2],\"75348d516f4dc7849f57df9979103ada04d92dfafe34b44ad75f2a89f77b3c4e\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99 frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,1,\"AB1CDE/00\",\"RR99\",60,\"116a529353d7e\",144488000,\"0000000000000001\",2],\"2cf9a3c93a44f998cdde41b29f0eee5d1704348fb2d2c84ce4d2c9ea4e0b7d7c\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99XX frame 1 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/00\",\"RR99XX\",60,\"116a529353d7e\",144488000,null,2],\"08941be6d47258322047a999f0dc0fa355256a4a7765754c1716fb774ae5827b\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99XX frame 1 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/00\",\"RR99XX\",60,\"116a529353d7e\",144488000,\"ffffffffffffffff\",2],\"5094bea93cfc9f378533846b65fb129b2b7e9e6ae2e693a4a7418cbcb13ea880\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99XX frame 1 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/00\",\"RR99XX\",60,\"116a529353d7e\",144488000,\"0000000000000000\",2],\"9c40106dffd54d2a88b663576633f08f468869b4d59433f2a06b99554dc987c9\"]"
+    },
+    {
+      "name": "Type 2 AB1CDE/00 RR99XX frame 1 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae27693b40000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",2,1,2,\"AB1CDE/00\",\"RR99XX\",60,\"116a529353d7e\",144488000,\"0000000000000001\",2],\"c1bf7b3158a3c30356ec4c0508fea409268a28a73946dd85a87b537f85571d58\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/00 RR99XX frame 2 placement None",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/00\",\"RR99XX\",60,\"2e152ab985d03\",144488000,null,5],\"b259673aad7790a221efe010fd8bd1598a13f949c5af49ca9ab1c8351f0fd27f\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/00 RR99XX frame 2 placement ffffffffffffffff",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/00\",\"RR99XX\",60,\"2e152ab985d03\",144488000,\"ffffffffffffffff\",5],\"63ad84b5b53e304b101a4621f8cb279afd2b3be71fb02d0e356cd5876d1c7a6f\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/00 RR99XX frame 2 placement 0000000000000000",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/00\",\"RR99XX\",60,\"2e152ab985d03\",144488000,\"0000000000000000\",5],\"79a9cb035df66a405bbd40ffea94c5d4400c1df3838d387ab87a32c07721332b\"]"
+    },
+    {
+      "name": "Type 3 AB1CDE/00 RR99XX frame 2 placement 0000000000000001",
+      "expected": "accept",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"ffffffffffffffff\",\"4294967295\",\"18446744073709551615\",[\"wspr\",\"ffffffffffffffff\",\"18fae2928442b000\",\"ffffffe64033ffff\",\"ffffffffffffffff\",3,2,2,\"AB1CDE/00\",\"RR99XX\",60,\"2e152ab985d03\",144488000,\"0000000000000001\",5],\"804210ebd9fe6c306b53c10eca9fd1d211091756a232e77021a1bc5a57c0d315\"]"
+    },
+    {
+      "name": "frame hash mismatch",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"3ffffffffffff\",144488000,null,2],\"b8399fffdc522b8912b79f62a1bb2bf0db125771a47559f5414f42fb841c1842\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "payload above 50 bits",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"4000000000000\",144488000,null,2],\"59e443c12ba7f00bd60012cc8c41c17a87c0bb7ad6a124285e89c177e629c088\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "unbounded station token",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABCDEFGHIJ123\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"4fb7703a76946a36d6279fe1027696baf0cb0de899f5629f541b230c3afd1ce3\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "invalid locator subsquare",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"EM18ZZ\",60,\"116a5291b8efd\",144488000,null,2],\"d13f3684537e66dba7bcd156633665e2ab07452fbb4c0241fee1f373b9b340b6\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "non-code power",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",9,\"116a5291b8efd\",144488000,null,2],\"cbc8fe8e658c7541701626b9fb6234b8326a296cce5e725792a4fcdc4d2032f5\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "invalid dial",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",6502,null,2],\"272bc18ffb6ee8477ca587ef1eeeeecfe5a2bd442da181dba6321b063be89640\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "noncanonical placement",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,\"-1\",2],\"30b8a6b00b2678eb6a6aba479562ec3c885496a2c0172dae692c3c14f86de907\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "grid omitted from station snapshot",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",null,60,\"116a5291b8efd\",144488000,null,2],\"0750bd75e589606960ccf93759bc21029f362bd2970323362ec50a76bc5e49f7\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "paired slot anchor underflow",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"0000000000000001\",\"000000012a05f200\",\"0000001ae9d1f200\",3,2,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"2e152ab8ec103\",144488000,null,5],\"192f6572f9626ef551d27c40061f9c68166eb10befca0fbde3a0ba13564d45d2\"]",
+      "expected": "semantic"
+    },
+    {
+      "name": "unobserved start",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",null,\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,2],\"1d63ec5cb6703f28d61ec074b828fb5241762988b41b9cf75801db7f93ed8993\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "selector 0",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,0],\"135170c1df5ba933fb3fb70971edf9b639ece8e0fde0c012e155e49ceb025067\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "selector 6",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,6],\"2e231dda719ab4b73e605ed984ee1bc23f637c8dab24a7e43d62ac753e9b2260\"]",
+      "expected": "accept"
+    },
+    {
+      "name": "selector 7",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,7],\"5bb15b947a6e882042dee4de741d5bd75026fd963ec799a3297ffe38d851aa2a\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "selector -1",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,-1],\"d2b41c36c1444cbcc49b9a4c3e954a2bfe56a3f131a9841be7239cc07737b92c\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "selector '2'",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,\"2\"],\"72c3bda39cf132954f79c505139767a95c747fea6d9c58160a20ed1d9cc3da63\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "selector None",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"wspr\",\"0000000000000015\",\"18ec8f61a792ca00\",\"000000012a05f200\",\"0000001ae9d1f200\",2,1,2,\"ABC/AB1CDE\",\"RR99XX\",60,\"116a5291b8efd\",144488000,null,null],\"aa3f24d263c2954f9e8e2ec5d661c3d883de555f88e150a4eb22c887b5251ce9\"]",
+      "expected": "shape"
+    },
+    {
+      "name": "timing-only WSPR has no live admission",
+      "datagram": "[\"wsprry-history-udp/1\",\"completion\",\"11111111111111111111111111111111\",\"22222222222222222222222222222222\",\"33333333333333333333333333333333\",\"44444444444444444444444444444444\",\"0000000000000002\",\"1\",\"17\",[\"eeeeeeeeeeeeeeee18ec8f61a792ca00\",\"21\",\"wspr\",\"1795968001000000000\",\"5000000000\",\"115592000000\",\"110592000000\",[1,2,\"1795968001000000000\"]],\"b02387c347bcd46fcb6cc719436506f8b7d9b710c42c46318e0f4c0becbb9f16\"]",
+      "expected": "semantic"
+    }
+  ]
+}

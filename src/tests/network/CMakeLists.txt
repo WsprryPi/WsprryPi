@@ -112,6 +112,7 @@ set(core
     provisioning/local_access.cpp
     provisioning/reset.cpp
     provisioning/reset_storage.cpp
+    history/boot_journal.cpp
     provisioning/softap_http.cpp
     provisioning/activation.cpp
     provisioning/storage.cpp
