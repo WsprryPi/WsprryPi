@@ -25,7 +25,7 @@ Remaining feature items:
 
 9. ⏳ Implement WsprryPi supply-side observations and Wsprry History collection for reception charts and confirmed-completion transmission history. Track [WsprryPi issue #477](https://github.com/WsprryPi/WsprryPi/issues/477). Each implementation slice requires its own authorization.
 
-   - ⏳ WsprryPi producer. Follow the [implementation prompt](docs/development/history-observation-producer-implementation-prompt.md).
+   - ✅ WsprryPi producer. Follow the [implementation prompt](docs/development/history-observation-producer-implementation-prompt.md).
      - ✅ Slice 1. Contract and feasibility.
      - ✅ Slice 2. Native execution evidence and volatile store for transmissions each Pi executes locally.
      - ✅ Slice 3. Dedicated Linux transport and opt-in lifecycle.
