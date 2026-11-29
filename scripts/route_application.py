@@ -38,7 +38,7 @@ def trusted(path):
 
 
 def validate_service_arguments(arguments):
-    """Accept only the fixed installed launch and its transient confirmation."""
+    """Validate the installed launch, its optional switches, and its RP1 confirmation."""
     prefix = '/usr/local/bin/wsprrypi -J --state-directory ' + str(STATE)
     if len(arguments) > 8192 or not arguments.startswith(prefix):
         raise ValueError('unsupported installed command')
@@ -61,7 +61,7 @@ def validate_service_arguments(arguments):
         if option in seen:
             raise ValueError('duplicate installed option')
         seen.add(option)
-        if option == '--no-web':
+        if option in ('--no-web', '--history-observation'):
             remaining = tail
             continue
         if option != '--rp1-development-confirmation-json' or not tail:

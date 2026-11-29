@@ -64,7 +64,8 @@ class Tests(unittest.TestCase):
             self.assertEqual(run.call_count,1)
 
     def test_installed_service_layouts_and_old_binary_rejection(self):
-        for suffix in ('', ' --no-web'):
+        for suffix in ('', ' --no-web', ' --history-observation',
+                       ' --no-web --history-observation', ' --history-observation --no-web'):
             text = '{ path=/usr/local/bin/wsprrypi ; argv[]=/usr/local/bin/wsprrypi -J --state-directory /var/lib/wsprrypi/application-state'+suffix+' ; ignore_errors=no ; }\n'
             with patch.object(app.subprocess, 'check_output', return_value=text), patch.object(app, 'trusted', return_value=(b'WSPRRYPI_ROUTE_RESTORE_IDLE', None)):
                 app.inspect_service()
@@ -81,12 +82,16 @@ class Tests(unittest.TestCase):
             experimental_status_acknowledged=True)
         flag = ' --rp1-development-confirmation-json '
         for encoding in (json.dumps(confirmation), json.dumps(confirmation, separators=(',', ':'))):
-            for before, after in (('', ''), (' --no-web', ''), ('', ' --no-web')):
+            for before, after in (('', ''), (' --no-web', ''), ('', ' --no-web'),
+                                  (' --history-observation', ' --no-web'), (' --no-web', ' --history-observation')):
                 command = base + before + flag + encoding + after
                 text = '{ path=/usr/local/bin/wsprrypi ; argv[]=' + command + ' ; ignore_errors=no ; }\n'
                 with patch.object(app.subprocess, 'check_output', return_value=text), patch.object(app, 'trusted', return_value=(b'WSPRRYPI_ROUTE_RESTORE_IDLE', None)):
                     app.inspect_service()
         invalid = [base+' --no-web --no-web', base+'.other', base+' --backend simulated',
+                   base+' --history-observation --history-observation', base+' --history-observation=true',
+                   base+' --history-observation true', base+' --history-observ',
+                   base+' --history-observation --backend simulated',
                    base+flag+'null', base+flag+'{}', base+flag+json.dumps(confirmation)+' --transmit-gpio 4',
                    base+flag+json.dumps(confirmation)+flag+json.dumps(confirmation),
                    base+flag+json.dumps(confirmation)+'--no-web',
