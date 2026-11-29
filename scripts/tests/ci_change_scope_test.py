@@ -97,7 +97,8 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(jobs)
         guard = ("if: ${{ !cancelled() && (needs.change_scope.result != 'success' || "
                  "needs.change_scope.outputs.run_full_ci != 'false') }}")
-        runtime_jobs = {"macos-simulated-profile", "macos-controller-recovery", "ci-build-regressions"}
+        runtime_jobs = {"macos-simulated-profile", "macos-native-management", "macos-isolated-controller",
+                        "macos-controller-recovery", "ci-build-regressions"}
         for name, body in jobs.items():
             with self.subTest(job=name):
                 self.assertIn("    needs: change_scope\n", body)

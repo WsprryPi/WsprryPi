@@ -19,7 +19,7 @@ Both platform recipes and setup steps come from [Debian Non-Hardware CI](../../.
 
 ## Required paired validation
 
-Run the complete checked-in `pico-network-management-pair` and `pico-usb-management-pair` recipes with `WSPRRYPI_DISABLE_HARDWARE_ACCESS=1`. These commands anchor the minimum carrier coverage inside those recipes.
+Run the complete checked-in `pico-network-management-pair`, `linux-pi-network-contracts`, and `pico-usb-management-pair` recipes with `WSPRRYPI_DISABLE_HARDWARE_ACCESS=1`. These commands anchor the minimum carrier and standalone Pi network coverage.
 
 **Network**
 
@@ -32,7 +32,7 @@ make -C src pico-https-management-interop-test SUDO= PICO_SOURCE=build/network-r
 make -C src pico-control-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
 ```
 
-Keep the retained Fleet and production browser tests, TLS observer/catalog checks, actual Pico browser/HTTP drivers, and shared Setup/Fleet validation in the workflow. Use its disposable network namespace prerequisites for fixture networking.
+The Pi-only job owns the network tools build, native runtime regression, retained Fleet records, production browser load, and TLS observer and catalog checks. Run the production INI/browser fixture in a disposable private network namespace. The paired jobs own the actual Pico browser/HTTP drivers and paired shared Setup and Fleet validation. Run browser tests that consume production readbacks in the interop checkout that generated them.
 
 **USB**
 

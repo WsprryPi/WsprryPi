@@ -194,10 +194,6 @@ jobs:
           node --version
           pkg-config --modversion openssl sqlite3
 
-      - name: Check bounded USB logging parser and policy
-        working-directory: src
-        run: make usb-logging-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-
       - name: Run portable semantics profile
         if: ${{ !(inputs.macos_runtime_only && inputs.macos_controller_only) }}
         working-directory: src
@@ -210,6 +206,23 @@ jobs:
           make native-clock-test native-controller-owners-test controller-identity-store-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
           make companion-files-test sqlite-state-store-test persistent-configuration-test controller-settings-test state-migration-test sqlite-catalog-test sqlite-state-entry-test application-companion-capture-test recovery-capture-backend-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
           make local-control-transport-test local-event-feed-test browser-http-resource-test web-bootstrap-test database-controller-runtime-test controller-retirement-storage-binding-test diagnostic-export-test recovery-context-busy-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+
+  macos-native-management:
+    name: macos-native-management (xcode-27)
+    needs: change_scope
+    if: ${{ !cancelled() && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
+    runs-on: *macos-runner
+    timeout-minutes: 90
+    env: *macos-simulated-env
+    steps:
+      - *checkout-macos-runtime
+      - *setup-macos-python
+      - *setup-macos-runtime-tools
+      - *verify-macos-runtime
+
+      - name: Check bounded USB logging parser and policy
+        working-directory: src
+        run: make usb-logging-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
 
       - name: Run controller and target management contracts
         working-directory: src
@@ -230,8 +243,8 @@ jobs:
         if: ${{ inputs.macos_runtime_only == true }}
         run: node WsprryPi-UI/tests/pico_target_summary_ui_test.js
 
-  macos-controller-recovery:
-    name: macos-controller-recovery (xcode-27)
+  macos-isolated-controller:
+    name: macos-isolated-controller (xcode-27)
     needs: change_scope
     if: ${{ !cancelled() && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
     runs-on: *macos-runner
@@ -249,6 +262,19 @@ jobs:
           python3 scripts/tests/controller_profile_entry_test.py
           env -u SI5351_TRANSPORT make -C src -j2 debug controller-transmitter-boundary-test application-monitor-boundary-test native-controller-identity-runtime-test BUILD_PROFILE=controller SUDO=
           python3 scripts/tests/controller_binary_audit.py src/build/bin/profiles/controller/wsprrypi_debug
+
+  macos-controller-recovery:
+    name: macos-controller-recovery (xcode-27)
+    needs: change_scope
+    if: ${{ !cancelled() && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
+    runs-on: *macos-runner
+    timeout-minutes: 90
+    env: *macos-simulated-env
+    steps:
+      - *checkout-macos-runtime
+      - *setup-macos-python
+      - *setup-macos-runtime-tools
+      - *verify-macos-runtime
 
       - name: Build the recovery fixtures in parallel
         working-directory: src
@@ -295,6 +321,20 @@ jobs:
           python3 scripts/tests/early_cli_exit_test.py src/build/bin/wsprrypi mcp2221a-hid
           cmp docs/licenses/botan/BSD-2-Clause.txt src/build/bin/BOTAN-LICENSE.txt
           cmp scripts/pairing_provider.json src/build/bin/PAIRING-PROVIDER.json
+
+  macos-si5351-contracts:
+    name: macos-si5351-contracts (xcode-27)
+    needs: change_scope
+    if: ${{ !cancelled() && inputs.macos_runtime_only != true && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
+    runs-on: *macos-runner
+    timeout-minutes: 45
+    env: *macos-simulated-env
+    steps:
+      - *checkout-macos-runtime
+      - *setup-macos-python
+      - *setup-macos-runtime-tools
+      - *verify-macos-runtime
+
       - name: Check native cached inventory and unsupported machine-power admission
         run: make -C src si5351-inventory-isolation-test websocket-lifecycle-test BACKENDS=si5351 ANCILLARY_GPIO=0 SUDO=
       - name: Refuse local transmitter arguments in controller mode with Si5351 compiled in
@@ -316,7 +356,8 @@ jobs:
       WSPRRYPI_DISABLE_HARDWARE_ACCESS: "1"
     steps:
       - uses: actions/checkout@v7
-      - name: Install host-only TLS and UI test dependencies
+      - &install-ubuntu-network-dependencies
+        name: Install host-only TLS and UI test dependencies
         run: |
           sudo sed -i -e 's|mirror+file:/etc/apt/apt-mirrors.txt|https://azure.archive.ubuntu.com/ubuntu|g' -e 's|http://archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu|g' -e 's|http://security.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
@@ -364,21 +405,13 @@ jobs:
           persist-credentials: false
       - name: Select bounded build budget
         run: make -C src ci-build-budget BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-      - name: Validate retained Fleet records without execution
+      - name: Build the production Pi Fleet driver
         if: matrix.suite == 'interop'
-        run: |
-          make -C src debug fleet-operations-test wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+        run: make -C src wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
       - name: Parent TLS, shared API and actual Pico interoperability
         if: matrix.suite == 'interop'
         working-directory: src
         run: |
-          make udp-logging-worker udp-logging-test SUDO=
-          python3 -B ../scripts/tests/udp_log_control_test.py
-          make production-browser-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= TEST_NETNS_RUNNER="sudo unshare --net"
-          make tls-observer-test SUDO=
-          make pico-management-catalog-test SUDO=
-          make -j2 wtp-network-tools-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-          make pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
           make pico-https-management-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
           make pico-control-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
           node ../WsprryPi-UI/tests/fleet_operations_pair_test.js build/bin/wtp_fleet_operations_driver network "$PWD/build/wtp-network/pico_tls_server" "$PWD/build/wtp-network/credentials-v3"
@@ -455,6 +488,35 @@ jobs:
             src/build/wtp-network/ui-usb-progress
           if-no-files-found: ignore
           retention-days: 7
+
+  linux-pi-network-contracts:
+    needs: change_scope
+    if: ${{ !cancelled() && inputs.macos_runtime_only != true && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      WSPRRYPI_DISABLE_HARDWARE_ACCESS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - *install-ubuntu-network-dependencies
+      - name: Select bounded build budget
+        run: make -C src ci-build-budget BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+      - name: Validate retained Fleet records without execution
+        run: make -C src fleet-operations-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+      - name: Run Pi logging, browser load, and native network contracts
+        working-directory: src
+        run: |
+          make udp-logging-worker udp-logging-test SUDO=
+          python3 -B ../scripts/tests/udp_log_control_test.py
+          make production-browser-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= TEST_NETNS_RUNNER="sudo unshare --net"
+          make tls-observer-test SUDO=
+          make pico-management-catalog-test SUDO=
+          make -j2 wtp-network-tools-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+          make pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+      - name: Verify the Pi source after the standalone network recipe
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code "$GITHUB_SHA"
 
   pico-usb-management-pair:
     needs: change_scope
@@ -869,7 +931,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [ui, production]
+        suite: [ui, production, isolated-controller]
     container: debian:trixie-slim
     env: *linux-validation-env
     defaults: *linux-validation-defaults
@@ -905,6 +967,11 @@ jobs:
         run: |
           make -C ../src -j1 recovery-maintenance-browser-test recovery-maintenance-controller-browser-test SUDO=
           make -C ../src controller-only-test pico-management-target-test SUDO=
+
+      - name: Run the isolated controller browser integration
+        if: matrix.suite == 'isolated-controller'
+        working-directory: WsprryPi-UI
+        run: |
           make -C ../src -j2 build/bin/profiles/controller/controller_only_production_fixture BUILD_PROFILE=controller SUDO=
           WSPRRYPI_CONTROLLER_FIXTURE="$PWD/../src/build/bin/profiles/controller/controller_only_production_fixture" node tests/controller_mode_browser_test.js
 
@@ -938,13 +1005,32 @@ jobs:
             pi-config-persistence-coordinator-test pi-managed-store-test pi-management-service-test \
             pi-managed-startup-test pi-managed-host-test pi-managed-host-runtime-test \
             pi-private-network-persistence-test pi-managed-main-test management-output-reservation-test SUDO=
-          # Exercise the actual-main catalog fixture without compiled GPIO capabilities.
-          make pi-managed-catalog-main-test unsupported-backend-config-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= \
-            OBJ_DIR_DEBUG=build/managed-catalog-main-objects BIN_DIR=build/managed-catalog-main-bin
 
+      # Keep the default capability header and objects warm through these checks.
       - name: Frequency and Test Tone contracts
         working-directory: src
         run: |
           make test-tone-request-test test-tone-frequency-plan-test test-tone-selector-plan-test test-tone-response-test SUDO=
           make band-lookup-correlation-test wspr-band-catalog-test wspr-preset-catalog-response-test SUDO=
           make wspr-tone-regression-test qrss-execution-regression-test SUDO=
+
+  linux-simulated-management:
+    needs: change_scope
+    if: ${{ !cancelled() && inputs.macos_runtime_only != true && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container: debian:trixie-slim
+    env: *linux-validation-env
+    defaults: *linux-validation-defaults
+    steps:
+      - *install-linux-validation-dependencies
+      - *checkout-linux-source
+      - *select-linux-checkout-owner
+      - *trust-linux-checkout-owner
+      - *select-linux-build-budget
+
+      - name: Exercise the actual-main catalog without compiled GPIO capabilities
+        working-directory: src
+        run: |
+          make pi-managed-catalog-main-test unsupported-backend-config-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= \
+            OBJ_DIR_DEBUG=build/managed-catalog-main-objects BIN_DIR=build/managed-catalog-main-bin

@@ -20,7 +20,9 @@ from fixture_commands import run_shell
 ROOT = Path(__file__).resolve().parents[2]
 SELECT = ROOT / 'scripts/ci/selected_source.py'
 WORKFLOW = ROOT / '.github/workflows/debian-non-hardware.yml'
-MACOS_RUNTIME_JOBS = ('macos-simulated-profile', 'macos-controller-recovery')
+MACOS_RUNTIME_JOBS = ('macos-simulated-profile', 'macos-native-management',
+                      'macos-isolated-controller', 'macos-controller-recovery')
+MACOS_SI5351_JOBS = ('macos-si5351-profile', 'macos-si5351-contracts')
 SPEC = importlib.util.spec_from_file_location('selected_source', SELECT)
 SOURCE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SOURCE)
@@ -278,8 +280,10 @@ class SourceIdentityTests(unittest.TestCase):
                        'recovery-capture-backend-test',
                        'local-control-transport-test', 'database-controller-runtime-test'):
             self.assertEqual(goals[target], 1, target)
-        self.assertNotIn('if', steps['Run controller and target management contracts'])
-        browser_unit = steps['Run the Pico target summary unit test when Linux UI checks are excluded']
+        management = jobs['macos-native-management']
+        management_steps = {step.get('name'): step for step in management['steps']}
+        self.assertNotIn('if', management_steps['Run controller and target management contracts'])
+        browser_unit = management_steps['Run the Pico target summary unit test when Linux UI checks are excluded']
         self.assertEqual(browser_unit['if'], '${{ inputs.macos_runtime_only == true }}')
         self.assertEqual(shlex.split(browser_unit['run']), ['node', 'WsprryPi-UI/tests/pico_target_summary_ui_test.js'])
         linux_ui = next(step for step in jobs['debian-browser-validation']['steps']
@@ -295,7 +299,13 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(container['run'].splitlines(), ['python3 -B scripts/tests/container_build_test.py',
                                                           'python3 -B scripts/tests/container_avahi_contract_test.py'])
         recovery = {step.get('name'): step for step in workflow['jobs']['macos-controller-recovery']['steps']}
-        self.assertNotIn('if', recovery['Build and audit the isolated controller profile'])
+        isolated = next(step for step in jobs['macos-isolated-controller']['steps']
+                        if step.get('name') == 'Build and audit the isolated controller profile')
+        self.assertNotIn('if', isolated)
+        self.assertIn('env -u SI5351_TRANSPORT make ', isolated['run'])
+        self.assertIn('BUILD_PROFILE=controller', isolated['run'])
+        self.assertIn('controller_binary_audit.py src/build/bin/profiles/controller/wsprrypi_debug', isolated['run'])
+        self.assertNotIn(isolated['name'], recovery)
         after_portable = recovery['Run bounded recovery role, relocation, and restart matrix']
         full = recovery['Run the complete recovery matrix for controller-only dispatches']
         self.assertEqual(after_portable['if'], '${{ !(' + scope + ') }}')
@@ -305,22 +315,25 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(recovery['Qualify pairing and controller roles without hardware']['if'], '${{ inputs.macos_runtime_only != true }}')
         # Portable semantics already runs both local-transmitter recurrence tests.
         # Do not rerun their precision-dependent launches in a later step.
-        core_goals = make_goals(job)
-        self.assertNotIn('native-recurrence-test', core_goals)
-        self.assertEqual(core_goals['management-output-reservation-test'], 1)
+        self.assertNotIn('native-recurrence-test', make_goals(job) + make_goals(management))
+        self.assertNotIn('controller-only-test', make_goals(job))
+        self.assertEqual(make_goals(management)['management-output-reservation-test'], 1)
+        self.assertEqual(make_goals(management)['usb-logging-test'], 1)
         source = (ROOT / 'src/Makefile').read_text()
         self.assertIn('-j1 native-recurrence-test native-recurrence-main-test', source)
         self.assertRegex(source, r'(?m)^semantics-test-full semantics-test-portable-profile: .*\brecovery-worker-process-test\b')
 
     def test_workflow_uses_one_immutable_owner_and_verifies_both_consumers(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
-        self.assertEqual(set(jobs), {*MACOS_RUNTIME_JOBS, 'change_scope', 'macos-si5351-profile',
+        self.assertEqual(set(jobs), {*MACOS_RUNTIME_JOBS, *MACOS_SI5351_JOBS, 'change_scope',
             'pico-network-management-pair', 'pico-usb-management-pair', 'strict-i2c-profile',
             'ubuntu-gcc13-release', 'non-hardware-validation', 'native-controller-components',
             'linux-native-contracts', 'debian-browser-validation', 'debian-installer-support',
-            'ci-build-regressions'})
-        self.assertEqual(jobs['macos-si5351-profile']['runs-on'], 'xcode-27')
-        self.assertNotIn('strategy', jobs['macos-si5351-profile'])
+            'ci-build-regressions', 'linux-pi-network-contracts', 'linux-simulated-management'})
+        for name in MACOS_SI5351_JOBS:
+            self.assertEqual(jobs[name]['needs'], 'change_scope')
+            self.assertEqual(jobs[name]['runs-on'], 'xcode-27')
+            self.assertNotIn('strategy', jobs[name])
         self.assertEqual(jobs['native-controller-components']['strategy']['matrix']['runner'], ['ubuntu-24.04', 'xcode-27', 'windows-2025'])
         native_steps = {step['name']: step for step in jobs['native-controller-components']['steps'] if 'name' in step}
         for name, condition, script in (
@@ -330,7 +343,7 @@ class SourceIdentityTests(unittest.TestCase):
             self.assertEqual(step['if'], condition)
             self.assertEqual(shlex.split(step['run']), ['python', '-B', f'scripts/tests/{script}'])
             self.assertFalse(step.get('continue-on-error', False))
-        for profile in (*MACOS_RUNTIME_JOBS, 'macos-si5351-profile'):
+        for profile in (*MACOS_RUNTIME_JOBS, *MACOS_SI5351_JOBS):
             self.assertEqual(jobs[profile]['env']['MACOSX_DEPLOYMENT_TARGET'], '27.0')
             self.assertEqual(jobs[profile]['env']['WSPRRYPI_DISABLE_HARDWARE_ACCESS'], '1')
             steps = jobs[profile]['steps']
@@ -385,25 +398,30 @@ class SourceIdentityTests(unittest.TestCase):
                         self.assertNotIn('if', step)
                         self.assertFalse(step.get('continue-on-error', False))
             self.assertFalse(steps[checkout].get('continue-on-error', False))
-        for name in ('pico-network-management-pair','pico-usb-management-pair','strict-i2c-profile',
+        for name in ('pico-network-management-pair','linux-pi-network-contracts','pico-usb-management-pair','strict-i2c-profile',
                      'ubuntu-gcc13-release','non-hardware-validation','linux-native-contracts',
-                     'debian-browser-validation','debian-installer-support'):
+                     'linux-simulated-management','debian-browser-validation','debian-installer-support'):
             self.assertEqual(make_goals(jobs[name])['ci-build-budget'],1,name)
-        for name in (*MACOS_RUNTIME_JOBS, 'macos-si5351-profile'):
+        for name in (*MACOS_RUNTIME_JOBS, *MACOS_SI5351_JOBS):
             self.assertIn(shlex.split(jobs[name]['env']['MAKEFLAGS']),
                 [['-j2'],['-j','2'],['--jobs=2'],['--jobs','2']])
         semantics = jobs['non-hardware-validation']
         native = jobs['linux-native-contracts']
-        for job in (semantics, native):
+        simulated_management = jobs['linux-simulated-management']
+        for job in (semantics, native, simulated_management):
             self.assertEqual(job['needs'], 'change_scope')
             self.assertEqual(job['timeout-minutes'], 40)
             self.assertEqual(job['env']['WSPRRYPI_DISABLE_HARDWARE_ACCESS'], '1')
-        self.assertEqual(native['if'], semantics['if'])
+            self.assertEqual(job['if'], semantics['if'])
         semantics_goals, native_goals = make_goals(semantics), make_goals(native)
         for required in ('management-output-reservation-test', 'fleet-operations-test',
-                         'host-configuration-http-test', 'unsupported-backend-config-test',
-                         'native-execution-core-test', 'native-output-authority-test'):
+                         'host-configuration-http-test', 'native-execution-core-test',
+                         'native-output-authority-test', 'test-tone-request-test'):
             self.assertEqual(native_goals[required], 1, required)
+            self.assertEqual(semantics_goals[required], 0, required)
+        for required in ('pi-managed-catalog-main-test', 'unsupported-backend-config-test'):
+            self.assertEqual({name: count for name, job in jobs.items() if name.startswith('linux-')
+                              and (count := make_goals(job)[required])}, {'linux-simulated-management': 1})
             self.assertEqual(semantics_goals[required], 0, required)
         for required in ('semantics-test', 'startup-quiesce-parent-test', 'ci-focused-state-test',
                          'ci-network-policy-test', 'ci-support-lifecycle-test'):
@@ -425,12 +443,13 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(macos_goals['semantics-test-portable'], 1)
         self.assertEqual(macos_goals['native-recurrence-test'], 0)
         self.assertEqual(make_goals(jobs['pico-network-management-pair'])['pico-management-tls-test'], 0)
-        self.assertEqual(make_goals(jobs['pico-network-management-pair'])['pi-network-runtime-regression-test'], 1)
-        self.assertEqual(macos_goals['pi-device-identity-test'], 1)
-        self.assertEqual(macos_goals['usb-cdc-windows-metadata-test'], 0)
+        management_goals = make_goals(jobs['macos-native-management'])
+        self.assertEqual(management_goals['pi-device-identity-test'], 1)
+        self.assertEqual((macos_goals + management_goals)['usb-cdc-windows-metadata-test'], 0)
         self.assertEqual(macos_goals['semantics-make-regression-test'], 0)
         self.assertEqual(semantics_goals['semantics-make-regression-test'], 1)
-        self.assertEqual(make_goals(jobs['macos-si5351-profile'])['pi-device-identity-test'], 0)
+        for name in MACOS_SI5351_JOBS:
+            self.assertEqual(make_goals(jobs[name])['pi-device-identity-test'], 0)
 
     def test_linux_owns_shared_unit_checks_and_mac_keeps_native_wire(self):
         makefile = (ROOT / 'src/Makefile').read_text()
@@ -460,7 +479,7 @@ class SourceIdentityTests(unittest.TestCase):
         network_name = 'pico-network-management-pair'
         usb_name = 'pico-usb-management-pair'
         for target, owner in (
-                ('pi-network-runtime-regression-test', network_name),
+                ('pi-network-runtime-regression-test', 'linux-pi-network-contracts'),
                 ('pico-https-management-interop-test', network_name),
                 ('pico-control-interop-test', network_name),
                 ('pico-usb-management-contract-test', usb_name)):
@@ -471,6 +490,28 @@ class SourceIdentityTests(unittest.TestCase):
         tls = next(step for step in network if step.get('with', {}).get('repository') == 'Mbed-TLS/mbedtls')
         self.assertEqual(tls['with']['ref'], '0bebf8b8c7f07abe3571ded48a11aa907a1ffb20')
         self.assertEqual(tls['with']['submodules'], 'recursive')
+        pi_network = jobs['linux-pi-network-contracts']
+        self.assertEqual(pi_network['needs'], 'change_scope')
+        self.assertEqual(pi_network['if'], jobs[network_name]['if'])
+        self.assertEqual(pi_network['runs-on'], 'ubuntu-24.04')
+        self.assertEqual(pi_network['env']['WSPRRYPI_DISABLE_HARDWARE_ACCESS'], '1')
+        self.assertFalse(any(step.get('with', {}).get('repository') for step in pi_network['steps']))
+        production = next(step for step in pi_network['steps']
+                          if 'production-browser-regression-test ' in step.get('run', ''))
+        self.assertEqual(production['working-directory'], 'src')
+        self.assertNotIn('if', production)
+        self.assertIn('TEST_NETNS_RUNNER="sudo unshare --net"', production['run'])
+        verify_pi = next(step for step in pi_network['steps']
+                         if step.get('name') == 'Verify the Pi source after the standalone network recipe')
+        self.assertLess(pi_network['steps'].index(production), pi_network['steps'].index(verify_pi))
+        self.assertNotIn('if', verify_pi)
+        self.assertFalse(verify_pi.get('continue-on-error', False))
+        self.assertEqual(verify_pi['run'].splitlines(), ['test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
+                                                         'git diff --exit-code "$GITHUB_SHA"'])
+        for target in ('udp-logging-test', 'production-browser-regression-test', 'tls-observer-test',
+                       'pico-management-catalog-test'):
+            self.assertEqual(make_goals(pi_network)[target], 1, target)
+            self.assertEqual(make_goals(jobs[network_name])[target], 0, target)
         usb_steps = {step.get('name'): step for step in jobs[usb_name]['steps']}
         driver = usb_steps['Build actual production Pico USB endpoint without SDK or network']
         self.assertIn('--target usb_management_driver', driver['run'])
@@ -486,7 +527,7 @@ class SourceIdentityTests(unittest.TestCase):
             self.assertNotIn('if', step)
             self.assertFalse(step.get('continue-on-error', False))
 
-        native = jobs['macos-simulated-profile']
+        native = jobs['macos-native-management']
         adapters = next(step for step in native['steps']
                         if step.get('name') == 'Exercise native sockets, TLS, and CDC without hardware')
         self.assertNotIn('if', adapters)
@@ -503,9 +544,10 @@ class SourceIdentityTests(unittest.TestCase):
 
     def test_macos_si5351_refusal_preserves_the_compiled_backend_boundary(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
-        self.assertEqual(make_goals(jobs['macos-simulated-profile'])['controller-only-test'], 1)
-        si5351 = jobs['macos-si5351-profile']
+        self.assertEqual(make_goals(jobs['macos-native-management'])['controller-only-test'], 1)
+        si5351 = jobs['macos-si5351-contracts']
         self.assertEqual(make_goals(si5351)['controller-only-test'], 0)
+        self.assertEqual(make_goals(jobs['macos-si5351-profile'])['controller-only-si5351-refusal-test'], 0)
         self.assertEqual(make_goals(si5351)['controller-only-si5351-refusal-test'], 1)
         step = next(step for step in si5351['steps'] if 'controller-only-si5351-refusal-test' in step.get('run', ''))
         self.assertNotIn('if', step)
@@ -526,7 +568,7 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(runtime['with']['node-version'], '24.8.0')
         self.assertLess(pair['steps'].index(runtime), pair['steps'].index(recipes['Install UI development dependencies']))
         for suite, names in (
-                ('interop', ('Validate retained Fleet records without execution',
+                ('interop', ('Build the production Pi Fleet driver',
                              'Parent TLS, shared API and actual Pico interoperability',
                              'Current shared Setup through the actual Pi and Pico handlers',
                              'Render network and recovery controls with production readbacks')),
@@ -538,6 +580,10 @@ class SourceIdentityTests(unittest.TestCase):
                 self.assertFalse(recipes[name].get('continue-on-error', False))
         producer = recipes['Parent TLS, shared API and actual Pico interoperability']
         self.assertIn('make pico-control-interop-test ', producer['run'])
+        fleet_driver = recipes['Build the production Pi Fleet driver']
+        self.assertIn('wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0', fleet_driver['run'])
+        self.assertLess(pair['steps'].index(fleet_driver), pair['steps'].index(producer))
+        self.assertIn('fleet_operations_pair_test.js build/bin/wtp_fleet_operations_driver network ', producer['run'])
         readbacks = recipes['Render network and recovery controls with production readbacks']
         self.assertLess(pair['steps'].index(producer), pair['steps'].index(readbacks))
         for script in ('pico_network_ui_integration_test.js', 'pico_management_recovery_ui_integration_test.js'):
@@ -558,7 +604,7 @@ class SourceIdentityTests(unittest.TestCase):
         browser = jobs['debian-browser-validation']
         for field in ('needs', 'if', 'container', 'env', 'defaults'):
             self.assertEqual(browser[field], semantics[field], field)
-        self.assertEqual(browser['strategy']['matrix']['suite'], ['ui', 'production'])
+        self.assertEqual(browser['strategy']['matrix']['suite'], ['ui', 'production', 'isolated-controller'])
         self.assertFalse(browser['strategy']['fail-fast'])
         steps = {step.get('name'): step for step in browser['steps']}
         ui = steps['Run UI component and browser regressions']
@@ -566,7 +612,17 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(ui['run'].splitlines(), ['npm test', 'npm run test:browser'])
         integration = steps['Run production browser integration regressions']
         self.assertEqual(integration['if'], "matrix.suite == 'production'")
-        self.assertIn('node tests/controller_mode_browser_test.js', integration['run'])
+        isolated = steps['Run the isolated controller browser integration']
+        self.assertEqual(isolated['if'], "matrix.suite == 'isolated-controller'")
+        self.assertIn('BUILD_PROFILE=controller', isolated['run'].splitlines()[0])
+        self.assertIn('WSPRRYPI_CONTROLLER_FIXTURE="$PWD/../src/build/bin/profiles/controller/controller_only_production_fixture"',
+                      isolated['run'].splitlines()[1])
+        self.assertIn('node tests/controller_mode_browser_test.js', isolated['run'].splitlines()[1])
+        self.assertNotIn('controller_mode_browser_test.js', integration['run'])
+        fixture = steps['Build the recovery browser fixture in parallel']
+        self.assertEqual(fixture['if'], integration['if'])
+        self.assertLess(browser['steps'].index(fixture), browser['steps'].index(integration))
+        self.assertNotIn('BUILD_PROFILE=controller', integration['run'])
         browser_suite = json.loads((ROOT / 'WsprryPi-UI/package.json').read_text())['scripts']['test:browser']
         pair_steps = jobs['pico-network-management-pair']['steps']
         for test in ('pico_target_editor_state_browser_test.js', 'recurrence_migration_browser_test.js'):
@@ -607,7 +663,7 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(prepare['run'], 'mkdir -p src/build')
         self.assertLess(steps.index(prepare), steps.index(reference))
         for name in ('non-hardware-validation', 'debian-installer-support', 'debian-browser-validation',
-                     'linux-native-contracts'):
+                     'linux-native-contracts', 'linux-simulated-management'):
             job = jobs[name]
             setup = next(step for step in job['steps'] if step.get('name') == 'Install build and audit dependencies')
             self.assertEqual(job['container'], 'debian:trixie-slim')
