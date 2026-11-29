@@ -26,13 +26,18 @@ Run the complete checked-in `pico-network-management-pair`, `linux-pi-network-co
 ```sh
 python3 -B scripts/ci/selected_source.py verify "$PICO_SHA" src/build/network-reference/pico
 python3 -B scripts/generate_control_contract.py --source src/build/network-reference/pico --check
-make -C src -j2 wtp-network-tools-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-make -C src pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+make -C src -j2 wtp-network-unit-build wtp-tls-probe-build SUDO=
 make -C src pico-https-management-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
 make -C src pico-control-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
 ```
 
-The Pi-only job owns the network tools build, native runtime regression, retained Fleet records, production browser load, and TLS observer and catalog checks. Run the production INI/browser fixture in a disposable private network namespace. The paired jobs own the actual Pico browser/HTTP drivers and paired shared Setup and Fleet validation. Run browser tests that consume production readbacks in the interop checkout that generated them.
+The separate Pi-only network recipe builds its own native runtime fixtures.
+
+```sh
+make -C src pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+```
+
+The Pi-only job also runs retained Fleet records, production browser load, and TLS observer and catalog checks. Run the production INI/browser fixture in a disposable private network namespace. The paired jobs own the paired fixture prebuild, actual Pico browser/HTTP drivers, and paired Shared Setup and Fleet validation. Run browser tests that consume production readbacks in the interop checkout that generated them.
 
 **USB**
 

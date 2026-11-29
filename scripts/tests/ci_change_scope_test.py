@@ -99,9 +99,11 @@ class PolicyTests(unittest.TestCase):
                  "needs.change_scope.outputs.run_full_ci != 'false') }}")
         runtime_jobs = {"macos-simulated-profile", "macos-native-management", "macos-isolated-controller",
                         "macos-controller-recovery", "ci-build-regressions"}
+        deferred_jobs = {"ubuntu-gcc13-release", "native-controller-components"}
         for name, body in jobs.items():
             with self.subTest(job=name):
-                self.assertIn("    needs: change_scope\n", body)
+                needs = "[change_scope, ci-build-regressions]" if name in deferred_jobs else "change_scope"
+                self.assertIn(f"    needs: {needs}\n", body)
                 # Explicit manual partial qualification skips unselected jobs;
                 # every selected job retains the fail-closed source guard.
                 expected = guard if name in runtime_jobs else guard.replace(

@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+from math import prod
 import os
 from pathlib import Path
 import re
@@ -501,6 +502,8 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(production['working-directory'], 'src')
         self.assertNotIn('if', production)
         self.assertIn('TEST_NETNS_RUNNER="sudo unshare --net"', production['run'])
+        for target in ('wtp-network-tools-build', 'wtp-network-unit-build'):
+            self.assertTrue(all(target not in step.get('run', '') for step in pi_network['steps']), target)
         verify_pi = next(step for step in pi_network['steps']
                          if step.get('name') == 'Verify the Pi source after the standalone network recipe')
         self.assertLess(pi_network['steps'].index(production), pi_network['steps'].index(verify_pi))
@@ -569,6 +572,7 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertLess(pair['steps'].index(runtime), pair['steps'].index(recipes['Install UI development dependencies']))
         for suite, names in (
                 ('interop', ('Build the production Pi Fleet driver',
+                             'Prebuild paired network test fixtures',
                              'Parent TLS, shared API and actual Pico interoperability',
                              'Current shared Setup through the actual Pi and Pico handlers',
                              'Render network and recovery controls with production readbacks')),
@@ -583,12 +587,46 @@ class SourceIdentityTests(unittest.TestCase):
         fleet_driver = recipes['Build the production Pi Fleet driver']
         self.assertIn('wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0', fleet_driver['run'])
         self.assertLess(pair['steps'].index(fleet_driver), pair['steps'].index(producer))
+        prebuild = recipes['Prebuild paired network test fixtures']
+        self.assertEqual(prebuild['working-directory'], producer['working-directory'])
+        self.assertEqual(shlex.split(prebuild['run']),
+                         ['make', 'wtp-network-unit-build', 'wtp-tls-probe-build', 'SUDO='])
+        for prerequisite in ('Record frozen pair source manifests',
+                             'Read-only pinned Pico TLS dependency',
+                             'Select bounded build budget'):
+            self.assertLess(pair['steps'].index(recipes[prerequisite]), pair['steps'].index(prebuild))
+        self.assertLess(pair['steps'].index(prebuild), pair['steps'].index(producer))
         self.assertIn('fleet_operations_pair_test.js build/bin/wtp_fleet_operations_driver network ', producer['run'])
         readbacks = recipes['Render network and recovery controls with production readbacks']
         self.assertLess(pair['steps'].index(producer), pair['steps'].index(readbacks))
         for script in ('pico_network_ui_integration_test.js', 'pico_management_recovery_ui_integration_test.js'):
             self.assertIn(script, readbacks['run'])
             self.assertNotIn(script, recipes['Render logging, USB, and Fleet controls with mocked responses']['run'])
+
+    def test_release_and_component_matrices_wait_for_build_regressions_without_requiring_a_pass(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
+        self.assertFalse(jobs['ci-build-regressions'].get('continue-on-error', False))
+        deferred = {'ubuntu-gcc13-release', 'native-controller-components'}
+        guard = ("${{ !cancelled() && inputs.macos_runtime_only != true && "
+                 "(needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}")
+        first_wave = 0
+        full_run = 1  # The scope job finishes before either wave.
+        for name, job in jobs.items():
+            if name == 'change_scope':
+                self.assertNotIn('needs', job)
+                continue
+            matrix = job.get('strategy', {}).get('matrix', {})
+            count = len(matrix['include']) if 'include' in matrix else prod(map(len, matrix.values()))
+            full_run += count
+            with self.subTest(job=name):
+                if name in deferred:
+                    self.assertCountEqual(job['needs'], ['change_scope', 'ci-build-regressions'])
+                    self.assertEqual(job['if'], guard)
+                    self.assertFalse(job.get('continue-on-error', False))
+                else:
+                    self.assertEqual(job['needs'], 'change_scope')
+                    first_wave += count
+        self.assertEqual((first_wave, full_run), (19, 29))
 
     def test_parallel_jobs_keep_browser_and_release_coverage(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']

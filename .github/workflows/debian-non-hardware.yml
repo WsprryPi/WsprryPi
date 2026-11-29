@@ -101,7 +101,7 @@ jobs:
 
   native-controller-components:
     name: Native controller components (${{ matrix.runner }})
-    needs: change_scope
+    needs: [change_scope, ci-build-regressions]
     if: ${{ !cancelled() && inputs.macos_runtime_only != true && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
     strategy:
       fail-fast: false
@@ -408,6 +408,10 @@ jobs:
       - name: Build the production Pi Fleet driver
         if: matrix.suite == 'interop'
         run: make -C src wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+      - name: Prebuild paired network test fixtures
+        if: matrix.suite == 'interop'
+        working-directory: src
+        run: make wtp-network-unit-build wtp-tls-probe-build SUDO=
       - name: Parent TLS, shared API and actual Pico interoperability
         if: matrix.suite == 'interop'
         working-directory: src
@@ -511,7 +515,6 @@ jobs:
           make production-browser-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= TEST_NETNS_RUNNER="sudo unshare --net"
           make tls-observer-test SUDO=
           make pico-management-catalog-test SUDO=
-          make -j2 wtp-network-tools-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
           make pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
       - name: Verify the Pi source after the standalone network recipe
         run: |
@@ -649,7 +652,7 @@ jobs:
           python3 scripts/tests/controller_binary_audit.py src/build/bin/profiles/controller/wsprrypi_debug
 
   ubuntu-gcc13-release:
-    needs: change_scope
+    needs: [change_scope, ci-build-regressions]
     if: ${{ !cancelled() && inputs.macos_runtime_only != true && (needs.change_scope.result != 'success' || needs.change_scope.outputs.run_full_ci != 'false') }}
     runs-on: ubuntu-24.04
     name: ubuntu-gcc13-release (${{ matrix.profile }})
