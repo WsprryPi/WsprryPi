@@ -3046,6 +3046,7 @@ int main(int argc, char *argv[])
     }
 
     {
+        unsigned skipped_callbacks = 0;
         WsprTransmitter transmitter;
         transmitter.selectBackend(wsprrypi::BackendKind::SIMULATED);
 
@@ -3107,7 +3108,6 @@ int main(int argc, char *argv[])
         committed_request.dial_frequency_hz = 0.0;
         committed_request.actual_rf_frequency_hz = 0.0;
 
-        bool saw_skipped_callback = false;
         transmitter.setTransmissionCallbacks(
             [&](WsprTransmitter::TransmissionCallbackEvent event,
                 WsprTransmitter::LogLevel,
@@ -3116,23 +3116,12 @@ int main(int argc, char *argv[])
             {
                 if (event == WsprTransmitter::TransmissionCallbackEvent::SKIPPED)
                 {
-                    saw_skipped_callback = true;
+                    ++skipped_callbacks;
                 }
             });
         transmitter.configureExecution(committed_request);
         transmitter.transmit();
 
-        const auto skip_wait_deadline =
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-        while (!saw_skipped_callback &&
-               std::chrono::steady_clock::now() < skip_wait_deadline)
-        {
-            usleep(1000);
-        }
-
-        require(
-            saw_skipped_callback,
-            "explicit skip-window requests must emit the SKIPPED callback even without WSPR frames");
         require(
             transmitter.getState() == WsprTransmitter::State::COMPLETE,
             "skip-window execution must complete cleanly without backend RF setup");
@@ -3152,6 +3141,11 @@ int main(int argc, char *argv[])
         require(
             rejected_empty_wspr,
             "ordinary WSPR requests with no frames must still be rejected");
+
+        // Drain and join the callback worker before reading its count.
+        transmitter.shutdownForProcessExit();
+        require(skipped_callbacks == 1,
+                "one skip-window execution must dispatch exactly one SKIPPED callback");
     }
 
     {
