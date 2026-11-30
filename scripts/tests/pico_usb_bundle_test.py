@@ -30,6 +30,31 @@ class DistributionTests(unittest.TestCase):
     def tearDown(self):self.temp.cleanup()
     def select(self):return self.store.refresh(self.net,force=True)['identity']
     def invoke(self,*args):return entry.run(list(args),bundle,self.store,self.cache,self.state)
+
+    def test_development_plan_uses_version_from_packaged_manifest(self):
+        policy = json.loads((SCRIPTS.parent/'config/pico-usb-installer.json').read_bytes())
+        self.store = bundle.Store(self.store.root, policy, owner=False)
+        self.select()
+        version = self.store.development_version
+        self.assertIsNotNone(version)
+        self.assertEqual(policy['development_manifest'],
+                         f'https://github.com/{bundle.REPOSITORY}/releases/download/v{version}/release-manifest.json')
+        cases = [([], ['--version', version]), (['--branch=devel'], ['--version', version]),
+                 (['--version=0.1.0-ci.100.1'], []), (['--stable'], []), (['--branch', 'main'], []),
+                 (['--local-build', '/checkout'], []), (['--local-bundle', '/local'], []),
+                 (['--bundle', '/verified'], [])]
+        for options, expected in cases:
+            arguments = ['plan', '--output', str(self.cache/('1'*32)), *options]
+            with self.subTest(options=options), patch.object(entry, 'invoke', return_value=(0, {})) as core:
+                self.invoke(*arguments)
+                self.assertEqual(core.call_args.args[2], arguments + expected)
+
+    def test_development_manifest_rejects_floating_or_foreign_urls(self):
+        for url in ('https://github.com/WsprryPi/WsprryPico/releases/download/ci-devel/release-manifest.json',
+                    'https://example.com/releases/download/v0.1.0-ci.100.1/release-manifest.json', None):
+            with self.subTest(url=url), self.assertRaisesRegex(bundle.Unavailable, 'versioned'):
+                bundle.Store(self.store.root, {**POLICY, 'development_manifest': url}, owner=False)
+
     def test_contract_two_uses_its_exact_schema_and_preserves_old_installer(self):
         original=self.select();policy=copy.deepcopy(POLICY)
         manifest,payload=fixture(102,'0.3.0',contract=2)

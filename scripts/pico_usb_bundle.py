@@ -346,8 +346,19 @@ def verified_source(client, channel, workflow, selected, head):
 
 class Store:
     def __init__(self, root, policy, owner=True):
-        require(type(policy.get('contract')) is int and policy == {'schema':'wsprrypi-pico-usb-policy/1','contract':1,'channel':policy.get('channel')} and
+        fields = {'schema', 'contract', 'channel'}
+        require(isinstance(policy, dict) and set(policy) in (fields, fields | {'development_manifest'}) and
+                policy['schema'] == 'wsprrypi-pico-usb-policy/1' and
+                type(policy['contract']) is int and policy['contract'] == 1 and
                 policy['channel'] in ('main','devel'), 'Unsupported installer update policy')
+        self.development_version = None
+        if 'development_manifest' in policy:
+            url = policy['development_manifest']
+            prefix = f'https://github.com/{REPOSITORY}/releases/download/v'
+            match = isinstance(url, str) and re.fullmatch(
+                re.escape(prefix) + r'([0-9]+\.[0-9]+\.[0-9]+-ci\.[1-9][0-9]*\.[1-9][0-9]*)/release-manifest\.json', url)
+            require(match, 'Expected a versioned Pico development release manifest')
+            self.development_version = match[1]
         self.root, self.channel, self.owner = root, policy['channel'], owner
 
     def read(self, path, limit=MAX_FILE):

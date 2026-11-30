@@ -4,6 +4,18 @@ The independent WsprryPico USB installer remains available. The former selected-
 
 Use the companion [standalone installation guide](https://wsprrypico.readthedocs.io/en/devel/install.html) and its [WsprryPi host service handoff](https://wsprrypico.readthedocs.io/en/devel/wsprrypi.html#standalone-installer-on-a-wsprrypi-host). Only one process may own the selected USB connection. Firmware programming, service operation, BOOTSEL, erasure, and physical recovery require explicit operator authorization and the applicable procedure.
 
+## Pinned development firmware
+
+WsprryPi selects **`0.1.0-ci.46487614918.1`** for new development firmware plans in its USB adapter. An explicit version, stable release, other branch, local build, or saved bundle keeps its own selection. Existing plans and recovery transactions keep their original bundles. [Versioned release manifest](https://github.com/WsprryPi/WsprryPico/releases/download/v0.1.0-ci.46487614918.1/release-manifest.json)
+
+With the standalone launcher from the installation guide above, run this command to download and verify the same image in a new directory.
+
+```sh
+bash install_usb.sh plan --branch devel --version 0.1.0-ci.46487614918.1 --output ./pico-0.1.0-ci.46487614918.1
+```
+
+The plan should report source `61dad03f53f8e1e07a131aa8c790f3aa8c07efc6` and UF2 SHA-256 `67bd9f0499f8ceb589e662c2bd205ccee4accbb04c5b48f183f6de53b606f3cd`. Use `--bundle ./pico-0.1.0-ci.46487614918.1` when following the standalone install or upgrade procedure to select those verified bytes.
+
 ## Retained installer contract
 
 The shared core owns release selection, image and manifest verification, device identity, UF2 bounds, backup, programming, preservation, and recovery. The Pi retains its verified deployment and permission helpers, process/result validators, durable maintenance markers, and private transaction records. They do not create a replacement browser update workflow.
