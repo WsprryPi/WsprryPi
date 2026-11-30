@@ -15,6 +15,25 @@ BASE = "/usr/local/bin/wsprrypi -J --state-directory /var/lib/custom --no-web"
 
 
 class HistoryCommand(unittest.TestCase):
+    def test_producer_support_requires_supported_arm64_os_and_backend_capability(self):
+        for arch, codename, supported in (("arm64", "bookworm", True), ("arm64", "trixie", True),
+                                          ("armhf", "trixie", False), ("amd64", "bookworm", False),
+                                          ("arm64", "bullseye", False), ("arm64", "trixie-preview", False)):
+            with self.subTest(arch=arch, codename=codename), patch.object(history, "output", return_value=arch), \
+                    patch.object(Path, "read_text", return_value=f"VERSION_CODENAME={codename}\n"), \
+                    patch.object(history.subprocess, "run") as run:
+                if supported:
+                    run.return_value.stdout = "  --history-observation  Publish observations\n"
+                    run.return_value.stderr = ""
+                    history.check_producer_support("/usr/local/bin/wsprrypi")
+                    run.return_value.stdout = ""
+                    with self.assertRaisesRegex(ValueError, "lacks the required observation capability"):
+                        history.check_producer_support("/usr/local/bin/wsprrypi")
+                else:
+                    with self.assertRaisesRegex(ValueError, "arm64 Bookworm or Trixie"):
+                        history.check_producer_support("/usr/local/bin/wsprrypi")
+                    run.assert_not_called()
+
     def test_no_choice_rerun_preserves_station_and_custom_command(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
