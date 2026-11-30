@@ -91,6 +91,8 @@ The USB pair lane uses the named Ubuntu 24.04 runner's installed CMake, Python, 
 
 ## SQLite, local control, and recovery
 
+The [SQLite data model](sqlite-data-model.md) diagrams both application state and Pico History receipts. Regenerate it when either store’s schema changes.
+
 The [storage and process contract](sqlite-storage-contract.md) describes authoritative settings, one-time migration, private owners, separated services, and platform boundaries. The [local control guide](../../src/application_control/README.md) documents advanced settings and diagnostics. The [recovery guide](../../src/application_recovery/README.md) documents the shared CLI/Maintenance engine, encrypted archives, explicit confirmation, computer moves, and destination-review holds. `make recovery-integration-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=` runs the bounded actual-process role, relocation, round-trip, listener-override, and crash matrix. Browser checks use the separate `recovery-maintenance-browser-test` and `recovery-maintenance-controller-browser-test` targets with the existing local browser harness.
 
 ## Work and cleanup

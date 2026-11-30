@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROSE_SUFFIXES = {".md", ".rst"}
 ILLUSTRATION_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"}
 # These documentation paths are regression inputs, fixtures or distributed notices.
-CHECKED_DOCUMENTS = {"docs/support-bundle-private-intake.md"}
+CHECKED_DOCUMENTS = {"docs/support-bundle-private-intake.md", "docs/development/sqlite-data-model.md"}
 INPUT_DIRECTORIES = (
     "docs/licenses/",
     "docs/development/wtp-reply-routing-results/",

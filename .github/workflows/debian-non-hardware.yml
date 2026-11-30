@@ -43,6 +43,8 @@ jobs:
           persist-credentials: false
       - name: Check shared control lifecycle and generated metadata
         run: python3 scripts/generate_control_contract.py --check
+      - name: Check SQLite data model against both store schemas
+        run: python3 scripts/generate_sqlite_data_model.py --check
       - name: Check change-classification regressions
         run: make -C src ci-change-scope-test SUDO= CXX=true GPIOD_CPP_HEADER_AVAILABLE=0
       - name: Check selected-source contract parity regressions

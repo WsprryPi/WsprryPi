@@ -306,6 +306,8 @@ When reporting validation:
 
 ## Documentation Requirements
 
+When either SQLite store changes its schema or the relationships enforced by its owner, update the [SQLite data model](docs/development/sqlite-data-model.md) in the same change. Regenerate the diagrams with `python3 scripts/generate_sqlite_data_model.py`, review the relationship lines and explanations, and run the generator with `--check`.
+
 Keep each prose paragraph on a single physical source line; do not hard-wrap prose to a fixed column width. Keep each list item's prose on one line where possible. Preserve code blocks, tables, directives, and intentional Markdown line breaks. Use direct, impersonal operator prose, exact labels and configuration keys, and Oxford commas.
 
 Every WsprryPi release body must begin with install/update instructions and a copyable idempotent installer command using `curl -fsSL <installer-url> | sudo env REPO_BRANCH=<branch> bash`. Every dev, beta, and RC release must pin its own exact published executable with `bash -s -- --binary-source release --release-tag <exact-release-tag>`; a command that follows the newest channel release does not satisfy this requirement. Use the matching installer URL and branch for the release channel (`devel` for current prereleases, `main` for stable releases). Explain that rerunning the pinned command reinstalls the same executable version while the installer and supporting files follow the selected branch. Include this section before release highlights and verify the exact tag and command in the published release body.
