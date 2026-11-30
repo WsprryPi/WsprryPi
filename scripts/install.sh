@@ -6157,6 +6157,8 @@ ARGUMENTS_LIST=(
 OPTIONS_LIST=(
     "-h|--help 0 usage Show these instructions 1"
     "-v|--version 0 print_version Display $WSPR_SERVICE version 1"
+    "--forward-station-history 0 enable_station_history Enable station history forwarding 0"
+    "--no-forward-station-history 0 disable_station_history Disable forwarding and retain station data 0"
     "--no-web 0 set_no_web Disable web UI installation and Apache integration (service will run with --no-web) 0"
     "--binary-source 1 set_binary_source Choose auto (default), build, local, or release executable 0"
     "--binary-path 1 set_binary_path Use a local executable (default: invoking user's ~/wsprrypi) 0"
@@ -8366,6 +8368,42 @@ install_systemd_service_unit() {
 
 # shellcheck disable=SC2317
 # shellcheck disable=SC2329
+enable_station_history() { FORWARD_STATION_HISTORY=on; }
+disable_station_history() { FORWARD_STATION_HISTORY=off; }
+
+configure_station_history() {
+    local choice="${FORWARD_STATION_HISTORY:-}" prior=off reply=""
+    local base=/etc/wsprry-history
+    [[ ! -f "$base/forwarding.enabled" ]] || prior=on
+    if [[ ! -f "$base/station-install.json" && -f /etc/systemd/system/wsprrypi.service.d/60-history-observation.conf ]]; then
+        prior=on
+    fi
+    if [[ -z "$choice" && "${TERSE:-true}" != true && -t 0 && "$(dpkg --print-architecture)" == arm64 ]] &&
+        grep -qx 'VERSION_CODENAME=bookworm' /etc/os-release; then
+        read -rp "Forward station history? [on/off, $prior]: " reply </dev/tty || return 1
+        choice="$reply"
+    fi
+    choice="${choice:-$prior}"
+    case "$choice" in
+        on|off) ;;
+        *) logE "Forward station history must be on or off."; return 1 ;;
+    esac
+    HISTORY_CHECK_BACKEND=false
+    if [[ "$choice" == off && "$prior" == off && ! -f "$base/station-install.json" ]]; then
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        logI "Dry run: Forward station history $choice."
+        return 0
+    fi
+    if [[ -z "${HISTORY_INSTALL_LOCK_FD:-}" ]]; then
+        exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
+        flock -x "$HISTORY_INSTALL_LOCK_FD" || return 1
+    fi
+    python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" "$choice" "$1" || return 1
+    HISTORY_CHECK_BACKEND=true
+}
+
 manage_service() {
     local debug
     debug=$(debug_start "$@")
@@ -8415,6 +8453,7 @@ manage_service() {
             debug_end "$debug"
             return 1
         fi
+        configure_station_history "$exec_start" || return 1
         repair_systemd_service_mask \
             "$daemon_systemd_name" "$service_path" "$runtime_service_path" "/dev/null" "$debug" || {
             debug_end "$debug"
@@ -8452,6 +8491,9 @@ manage_service() {
             debug_end "$debug"
             return 1
         }
+        if [[ "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
+            python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" loaded || return 1
+        fi
         exec_command "Enable systemd service" \
             systemctl enable "$daemon_systemd_name" "$debug" || {
             debug_end "$debug"
@@ -8462,6 +8504,9 @@ manage_service() {
             debug_end "$debug"
             return 1
         }
+        if [[ "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
+            python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" running || return 1
+        fi
 
     elif [[ "$ACTION" == "uninstall" ]]; then
         if [[ -e "$service_path" || -L "$service_path" ]]; then
