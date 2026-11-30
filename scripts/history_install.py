@@ -140,8 +140,9 @@ def install_archive(choice, installed):
 
 
 def check_producer_support(executable):
-    if output("dpkg", "--print-architecture") != "arm64" or 'VERSION_CODENAME=bookworm' not in Path("/etc/os-release").read_text().splitlines():
-        raise ValueError("station candidate requires 64-bit Bookworm")
+    supported = {"VERSION_CODENAME=bookworm", "VERSION_CODENAME=trixie"}
+    if output("dpkg", "--print-architecture") != "arm64" or supported.isdisjoint(Path("/etc/os-release").read_text().splitlines()):
+        raise ValueError("station candidate requires arm64 Bookworm or Trixie")
     help_text = subprocess.run([executable, "--help"], capture_output=True, text=True, check=True)
     if not re.search(r"(?m)^\s*--history-observation\s", help_text.stdout + help_text.stderr):
         raise ValueError("installed backend lacks the required observation capability")
