@@ -8371,6 +8371,11 @@ install_systemd_service_unit() {
 enable_station_history() { FORWARD_STATION_HISTORY=on; }
 disable_station_history() { FORWARD_STATION_HISTORY=off; }
 
+lock_installation() {
+    exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
+    flock -x "$HISTORY_INSTALL_LOCK_FD"
+}
+
 configure_station_history() {
     local choice="${FORWARD_STATION_HISTORY:-}" prior=off reply=""
     local base=/etc/wsprry-history
@@ -10280,6 +10285,13 @@ manage_wsprry_pi() {
         service_command+=" --no-web"
     fi
 
+    if [[ "$ACTION" == install && "$DRY_RUN" == true && "$IS_REPO" != true && "$INSTALL_SOURCE_READY" != true ]]; then
+        prepare_install_executable "$WSPR_EXE" "$debug" || return 1
+        logD "Dry run: would stage the selected source, provision application helpers, and install the backend service."
+        configure_station_history "$service_command"
+        return $?
+    fi
+
     # Define the group of functions to install/uninstall
     local install_group=(
         "capture_install_sem_ver"
@@ -10476,12 +10488,7 @@ display_action_notes() {
 # @note Debug mode (`"$debug"`) is propagated throughout all function calls.
 # -----------------------------------------------------------------------------
 # shellcheck disable=SC2317
-_lock_installation() {
-    exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
-    flock -x "$HISTORY_INSTALL_LOCK_FD"
-}
-
-main() {
+_main() {
     local debug
     local arg
     debug=$(debug_start "$@")
