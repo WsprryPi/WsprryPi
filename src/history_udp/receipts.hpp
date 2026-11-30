@@ -2,7 +2,9 @@
 #pragma once
 
 #include "history_udp/wire.hpp"
+#include "history_publication.hpp"
 #include <memory>
+#include <functional>
 #include <mutex>
 
 struct sqlite3;
@@ -26,9 +28,32 @@ struct Candidate {
 
 // One backend owns the store. The USB owner is responsible for verifying
 // the physical commissioning proof before calling activate().
-class Receipts {
+class Receipts final : public history::NativeJournal {
 public:
     enum class Open { Initialize, Existing };
+
+    struct ClockSample {
+        std::string boot;
+        std::int64_t realtime, elapsed;
+        bool synchronized;
+    };
+    enum class Write { Migration, Publication, Expiry, AckFence, CleanStop };
+    enum class Phase { BeforeCommit, AfterCommit };
+    struct Retention {
+        std::function<ClockSample()> clock;
+        bool enabled = false;
+        std::int64_t ordinary_pages = 30720;
+        std::function<void(Write, Phase)> observe_commit{};
+    };
+    Receipts(const std::string& directory, std::string pi, std::string incarnation, Open mode, Retention);
+    bool maintain() override;
+    std::string_view incarnation() const noexcept override { return incarnation_; }
+    history::NativeBounds open_session(std::string_view process) override;
+    void close_session(std::string_view process) override;
+    void publish(std::string_view process, std::uint64_t previous,
+                 std::span<const history::NativePublication>, std::uint64_t loss, bool uncertain) override;
+    history::NativeReplay replay(std::optional<std::uint64_t> after) override;
+    std::optional<history::NativePublication> terminal_for(std::string_view process, std::uint64_t generation) override;
 
     Receipts(const std::string& directory, std::string pi, std::string incarnation, Open mode);
     ~Receipts();
@@ -45,13 +70,18 @@ public:
     std::string observation(std::optional<std::string_view> position);
 
 private:
+    struct Unlock { void operator()(int*) const noexcept; };
+    std::unique_ptr<int,Unlock> directory_fd_;
     struct Close { void operator()(sqlite3*) const; };
     std::unique_ptr<sqlite3, Close> db_;
     std::mutex mutex_;
     std::string pi_, incarnation_, path_;
     bool held_ = false;
 
-    bool checkpoint();
+    Retention retention_;
+    bool checkpoint(bool reserved = false);
+    bool maintain_locked();
+    bool ordinary_room();
 };
 
 } // namespace wsprrypi::history_udp

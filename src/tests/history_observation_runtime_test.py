@@ -68,8 +68,8 @@ def linux_unprovisioned(binary, work):
         log = completed(result)
         assert "History observation" not in log and not RUNTIME.parent.exists()
     log = completed(native_run(binary, work, OPTION))
-    assert "History observation unavailable (missing_identity)" in log and not RUNTIME.parent.exists()
-    print("Actual Linux main completed simulated execution with observation disabled and with missing identities")
+    assert "History observation awaiting store initialization." in log and not RUNTIME.parent.exists()
+    print("Actual Linux main completed simulated execution with observation disabled and before store initialization")
 
 def linux_provisioned(binary, work):
     # The caller supplies disposable fixture accounts. Connecting uses the
@@ -85,6 +85,13 @@ def linux_provisioned(binary, work):
             env={**os.environ, "WSPRRYPI_DISABLE_HARDWARE_ACCESS": "1"},
             stdout=log, stderr=subprocess.STDOUT) as process:
         try:
+            # The production root-only initialization command also serves a native-only Pi.
+            admin = Path("/run/wsprrypi-history-ingress")
+            deadline = time.monotonic()+8
+            while not (admin/"enrollment.sock").exists():
+                assert process.poll() is None and time.monotonic() < deadline, log_path.read_text()
+                time.sleep(0.02)
+            subprocess.run([binary,"history-enrollment","initialize"],check=True,timeout=8)
             deadline = time.monotonic() + 12
             while time.monotonic() < deadline:
                 assert process.poll() is None, log_path.read_text()

@@ -144,7 +144,7 @@ struct RequestScan : nlohmann::json_sax<Json> {
     bool parse_error(std::size_t, const std::string &, const nlohmann::detail::exception &) override { return false; }
 };
 
-Json envelope(std::string_view kind, const Window &window)
+Json envelope(std::string_view kind, const Window &window, const Store& store)
 {
     const auto &head = window.head;
     Json coverage{{"state", window.loss_epoch ? "known_loss" : "continuous"},
@@ -152,7 +152,7 @@ Json envelope(std::string_view kind, const Window &window)
     if (window.loss_epoch)
         coverage["range"] = window.unknown_loss_range ? "unknown" : "sequenced";
     return {{"contract", contract}, {"major", 1}, {"kind", kind},
-            {"stream", {{"producer_boot", hex(head.boot)}, {"stream_epoch", hex(head.epoch)}, {"policy", head.policy}}},
+            {"stream", {{"incarnation", hex(head.boot)}, {"executor_id",store.executor_id()}, {"stream_epoch", hex(head.epoch)}, {"policy", head.policy}}},
             {"window", {{"oldest_start", position(window.oldest_start)}, {"head", position(head)}}},
             {"coverage", std::move(coverage)}};
 }
@@ -301,14 +301,14 @@ Json pico_status(const PicoReader &pico, std::optional<std::string_view> positio
 
 std::string describe(Store &store, const PicoReader &pico)
 {
-    auto response = envelope("descriptor", store.snapshot().window);
+    auto response = envelope("descriptor", store.snapshot().window, store);
     response["executor_id"] = store.executor_id();
     response["framing"] = "u32be_utf8_json_half_close";
     response["limits"] = {{"request_wire_bytes", request_wire_bytes}, {"record_json_bytes", record_json_bytes},
         {"response_wire_bytes", response_wire_bytes}, {"page_items", Store::page_capacity},
         {"position_bytes", position_bytes}, {"json_depth", json_depth}, {"request_deadline_ms", deadline_ms},
-        {"outstanding_requests", 1}, {"retained_records", Store::replay_capacity},
-        {"retained_json_bytes", 4 * 1024 * 1024}, {"snapshot_contexts", 1}, {"handoff_entries", Store::handoff_capacity}};
+        {"outstanding_requests", 1}, {"retention_seconds", 604800},
+        {"history_store_bytes", 268435456}, {"snapshot_contexts", 1}, {"handoff_entries", Store::handoff_capacity}};
     response["units"] = {{"time", "ns"}, {"frequency", "nHz"}, {"correction", "ppm"}, {"advertised_power", "dBm"}};
     response["pico"] = pico_status(pico);
     response["sources"] = sources(response["pico"]);
@@ -318,7 +318,8 @@ std::string describe(Store &store, const PicoReader &pico)
 std::string snapshot(Store &store, const PicoReader &pico)
 {
     const auto view = store.snapshot();
-    auto response = envelope("snapshot", view.window);
+    auto response = envelope("snapshot", view.window, store);
+    response["process_boot"] = store.process_boot();
     response["pico"] = pico_status(pico);
     response["sources"] = sources(response["pico"]);
     if (view.status == SnapshotStatus::Ready)
@@ -346,8 +347,9 @@ std::string read(Store &store, Position after)
     {
         static constexpr std::array reasons{"", "boot_changed", "policy_changed", "stream_changed",
                                             "position_expired", "position_future"};
-        auto response = envelope("resync", page.window);
+        auto response = envelope("resync", page.window, store);
         response["reason"] = name(page.status, reasons);
+        response["after"] = position(after);
         return response.dump();
     }
 
@@ -355,7 +357,7 @@ std::string read(Store &store, Position after)
     auto window = page.window;
     window.loss_epoch = UINT64_MAX;
     window.unknown_loss_range = true;
-    auto response = envelope("page", window);
+    auto response = envelope("page", window, store);
     response["next"] = position(after);
     response["more"] = false;
     constexpr auto records_open = ",\"records\":["sv;
@@ -365,29 +367,23 @@ std::string read(Store &store, Position after)
     window = page.window;
     for (const auto &item : page.records)
     {
-        std::string encoded;
-        std::optional<Loss> rejection;
-        try { encoded = record(item).dump(); }
-        catch (const std::logic_error &) { rejection = Loss::InvalidObservation; }
-        catch (const Json::exception &) { rejection = Loss::InvalidObservation; }
-        if (encoded.size() > record_json_bytes)
-            rejection = Loss::OversizedObservation;
-        if (rejection)
-            encoded = loss(item.sequence, loss_reason(*rejection)).dump();
+        const auto encoded = encode(item,store.process_boot()).payload;
         if (overhead + entries.size() + encoded.size() + (entries.empty() ? 0 : 1) > max_body)
             break;
-        if (rejection)
-        {
-            const auto coverage = store.reject_record(item.sequence, *rejection);
-            window.loss_epoch = coverage.loss_epoch;
-            window.unknown_loss_range = coverage.unknown_loss_range;
-        }
         if (!entries.empty())
             entries += ',';
         entries += encoded;
         after.sequence = item.sequence;
     }
-    response = envelope("page", window);
+    for (const auto& encoded : page.encoded) {
+        if (overhead + entries.size() + encoded.size() + (entries.empty() ? 0 : 1) > max_body)
+            break;
+        if (!entries.empty())
+            entries += ',';
+        entries += encoded;
+        ++after.sequence;
+    }
+    response = envelope("page", window, store);
     response["next"] = position(after);
     response["more"] = after.sequence < page.window.head.sequence;
     auto prefix = response.dump();
@@ -398,6 +394,38 @@ std::string read(Store &store, Position after)
     return entries;
 }
 } // namespace
+
+Encoded encode(const Record& value, std::string_view process) {
+    std::optional<Loss> replacement;
+    try {
+        auto doc = record(value);
+        doc["process_boot"] = process;
+        auto payload = doc.dump();
+        if (payload.size() <= record_json_bytes)
+            return {std::move(payload),{}};
+        replacement = Loss::OversizedObservation;
+    } catch (const std::logic_error&) {
+        replacement = Loss::InvalidObservation;
+    } catch (const Json::exception&) {
+        replacement = Loss::InvalidObservation;
+    }
+    auto doc = loss(value.sequence,loss_reason(*replacement));
+    doc["process_boot"] = process;
+    return {doc.dump(),replacement};
+}
+
+std::string conflict(std::string_view prior, std::uint64_t sequence, SourceOutcome outcome, const Time& observed) {
+    auto doc = Json::parse(prior);
+    auto& terminal = doc.at("terminal");
+    if (terminal.at("outcome") == "conflict")
+        return {};
+    static constexpr std::array sources{"complete","skipped","cancelled","failed","unavailable"};
+    doc["seq"] = decimal(sequence);
+    terminal.update(Json{{"outcome","conflict"},{"source_outcome",name(outcome,sources)},
+                         {"reason","contradictory_terminal"},{"cleanup","unavailable"},
+                         {"terminal_observed",time(observed)},{"selector",{{"state","unknown"}}}});
+    return doc.dump();
+}
 
 std::string error(std::string_view reason)
 {

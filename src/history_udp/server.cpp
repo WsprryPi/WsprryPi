@@ -288,13 +288,14 @@ int listen_at(const char* pathname, mode_t mode, gid_t group) {
 
 class Server::Impl {
 public:
-    explicit Impl(std::string pi) : pi_(std::move(pi)) {
+    Impl(std::string pi, std::optional<Receipts::Retention> retention)
+        : pi_(std::move(pi)), retention_(std::move(retention)) {
         try {
             require(geteuid() == 0 && id(pi_));
             const auto* worker = getpwnam("wsprrylog");
-            require(worker && worker->pw_uid != 0);
-            worker_uid_ = worker->pw_uid;
-            const auto worker_group = worker->pw_gid;
+            const bool ingress = worker && worker->pw_uid != 0;
+            worker_uid_ = ingress ? worker->pw_uid : 0;
+            const auto worker_group = ingress ? worker->pw_gid : 0;
             const bool created = mkdir(ingress_directory, 0700) == 0;
             require(created || errno == EEXIST);
             directory_ = open(ingress_directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -304,12 +305,23 @@ public:
             if (created)
                 require(!fchown(directory_, 0, worker_group) && !fchmod(directory_, 0750));
             else
-                require(file.st_gid == worker_group && (file.st_mode & 07777) == 0750);
+                require((!ingress || file.st_gid == worker_group) && (file.st_mode & 07777) == 0750);
             if (const auto incarnation = read_incarnation())
-                store_ = std::make_unique<Receipts>(data_directory, pi_, *incarnation, Receipts::Open::Existing);
-            data_ = listen_at(ingress_socket, 0660, worker_group);
+                store_ = open_store(*incarnation,Receipts::Open::Existing);
+            else {
+                struct stat prior{};
+                require(lstat(data_directory,&prior) < 0 && errno == ENOENT);
+            }
             admin_ = listen_at(admin_socket, 0600, 0);
-            worker_ = std::jthread([this](std::stop_token stop) { serve(stop, data_, worker_uid_, false); });
+            if (ingress) {
+                try {
+                    data_ = listen_at(ingress_socket,0660,worker_group);
+                    worker_ = std::jthread([this](std::stop_token stop) { serve(stop,data_,worker_uid_,false); });
+                } catch (...) {
+                    // Native History and root-only initialization remain independently available.
+                    if (data_ >= 0) { close(data_); unlink(ingress_socket); data_ = -1; }
+                }
+            }
             control_ = std::jthread([this](std::stop_token stop) { serve(stop, admin_, 0, true); });
         } catch (...) {
             close_endpoints();
@@ -323,6 +335,13 @@ public:
         if (worker_.joinable()) worker_.join();
         if (control_.joinable()) control_.join();
     }
+    bool when_initialized(std::function<void(std::shared_ptr<Receipts>)> listener) {
+        const std::lock_guard lock(store_mutex_);
+        initialized_ = std::move(listener);
+        if (store_)
+            initialized_(store_);
+        return bool(store_);
+    }
     std::string observe(std::optional<std::string_view> position) {
         Receipts* store;
         {
@@ -332,6 +351,12 @@ public:
         return store ? store->observation(position) : R"({"state":"unavailable"})";
     }
 private:
+    std::shared_ptr<Receipts> open_store(const std::string& incarnation, Receipts::Open mode) {
+        if (retention_)
+            return std::make_shared<Receipts>(data_directory,pi_,incarnation,mode,*retention_);
+        return std::make_shared<Receipts>(data_directory,pi_,incarnation,mode);
+    }
+
     void close_endpoints() {
         stop();
         if (data_ >= 0) { close(data_); unlink(ingress_socket); }
@@ -344,7 +369,7 @@ private:
         require(!store_ && !read_incarnation());
         require(mkdir(data_directory, 0700) == 0);
         const auto incarnation = random_id();
-        auto created = std::make_unique<Receipts>(data_directory, pi_, incarnation, Receipts::Open::Initialize);
+        auto created = open_store(incarnation,Receipts::Open::Initialize);
         const Fd file(open(manifest_path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600));
         require(file.get() >= 0 && write(file.get(), incarnation.data(), incarnation.size()) ==
                 static_cast<ssize_t>(incarnation.size()) && fsync(file.get()) == 0);
@@ -352,6 +377,8 @@ private:
         const Fd parent(open("/var/lib", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         require(dir.get() >= 0 && parent.get() >= 0 && fsync(dir.get()) == 0 && fsync(parent.get()) == 0);
         store_ = std::move(created);
+        if (initialized_)
+            initialized_(store_);
         return true;
     }
 
@@ -477,16 +504,23 @@ private:
     }
 
     std::string pi_;
+    std::optional<Receipts::Retention> retention_;
     uid_t worker_uid_ = 0;
     int directory_ = -1, data_ = -1, admin_ = -1;
-    std::unique_ptr<Receipts> store_;
+    std::shared_ptr<Receipts> store_;
+    std::function<void(std::shared_ptr<Receipts>)> initialized_;
     std::mutex store_mutex_;
     std::jthread worker_, control_;
 };
 
-Server::Server(std::string pi) : impl_(std::make_unique<Impl>(std::move(pi))) {}
+Server::Server(std::string pi) : impl_(std::make_unique<Impl>(std::move(pi),std::nullopt)) {}
+Server::Server(std::string pi, Receipts::Retention retention)
+    : impl_(std::make_unique<Impl>(std::move(pi),std::move(retention))) {}
 Server::~Server() = default;
 void Server::stop() { impl_->stop(); }
+bool Server::when_initialized(std::function<void(std::shared_ptr<Receipts>)> listener) {
+    return impl_->when_initialized(std::move(listener));
+}
 std::string Server::observe(std::optional<std::string_view> position) {
     return impl_->observe(position);
 }

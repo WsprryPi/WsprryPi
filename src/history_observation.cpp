@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "history_observation.hpp"
+#include "history_observation_protocol.hpp"
+#include <charconv>
 
 #include "native_random.hpp"
 
@@ -54,7 +56,7 @@ std::optional<ClockReading> sample(clockid_t clock, std::uint64_t grain) noexcep
 #endif
 } // namespace
 
-Store::Store(std::string_view executor)
+Store::Store(std::string_view executor, std::shared_ptr<NativeJournal> journal) : journal_(std::move(journal))
 {
     static_assert(sizeof(Input) <= 1024);
     static_assert(sizeof(Entry) * replay_capacity <= 4 * 1024 * 1024);
@@ -69,6 +71,31 @@ Store::Store(std::string_view executor)
     std::copy(executor.begin(), executor.end(), executor_.begin());
     native_random(identity_.boot);
     native_random(identity_.epoch);
+    for (auto byte : identity_.boot) {
+        process_ += "0123456789abcdef"[byte >> 4];
+        process_ += "0123456789abcdef"[byte & 15];
+    }
+    identity_.policy = 2;
+    if (journal_) {
+        const auto bind = [](std::string_view digits, auto& bytes) {
+            if (digits.size() != bytes.size()*2)
+                throw std::invalid_argument("Invalid History store identity");
+            for (auto& byte : bytes) {
+                const auto end = digits.data()+2;
+                const auto parsed = std::from_chars(digits.data(),end,byte,16);
+                if (parsed.ec != std::errc{} || parsed.ptr != end)
+                    throw std::invalid_argument("Invalid History store identity");
+                digits.remove_prefix(2);
+            }
+        };
+        bind(journal_->incarnation(),identity_.boot);
+        bind(executor.substr(0,16),identity_.epoch);
+        staged_.reserve(2);
+        const auto state = journal_->open_session(process_);
+        head_ = state.head;
+        loss_epoch_ = state.loss;
+        unknown_range_ = state.uncertain;
+    }
 #ifndef _WIN32
     realtime_resolution_ = resolution(CLOCK_REALTIME);
     monotonic_resolution_ = resolution(CLOCK_MONOTONIC);
@@ -178,33 +205,57 @@ void Store::retire(Generation generation, bool launch_refused) noexcept
 
 void Store::run() noexcept
 {
+    auto maintenance = std::chrono::steady_clock::now();
     for (;;)
     {
+        if (journal_ && std::chrono::steady_clock::now() >= maintenance) {
+            try { journal_->maintain(); } catch (...) {}
+            maintenance = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        }
         const auto ticket = consumed_.load(std::memory_order_relaxed);
         auto &slot = inbox_[ticket % handoff_capacity];
         const bool ready = slot.ready.load(std::memory_order_acquire);
         if (ready || pending_loss_.load(std::memory_order_acquire))
         {
             std::lock_guard lock(replay_mutex_);
-            if (pending_loss_.exchange(false, std::memory_order_acq_rel))
-            {
+            const auto previous = head_;
+            try {
+                if (pending_loss_.exchange(false, std::memory_order_acq_rel)) {
+                    loss_epoch_ = next_loss(loss_epoch_);
+                    unknown_range_ = true;
+                    baseline_uncertain_ = true;
+                }
+                if (!storage_failed_) {
+                    staged_.clear();
+                    if (ready)
+                        apply(slot.input);
+                    if (journal_)
+                        journal_->publish(process_,previous,staged_,loss_epoch_,unknown_range_);
+                }
+            } catch (...) {
+                // A failed or ambiguous write ends this session's admission.
+                // Replay samples the durable prefix, and restart recovers the unclean tail.
+                storage_failed_ = true;
+                unknown_range_ = baseline_uncertain_ = true;
                 loss_epoch_ = next_loss(loss_epoch_);
-                unknown_range_ = true;
-                baseline_uncertain_ = true;
+                head_ = previous;
+                active_.reset();
             }
-            if (ready)
-            {
-                apply(slot.input);
-                slot.ready.store(false, std::memory_order_relaxed);
-                consumed_.store(ticket + 1, std::memory_order_release);
+            if (ready) {
+                slot.ready.store(false,std::memory_order_relaxed);
+                consumed_.store(ticket+1,std::memory_order_release);
             }
             continue;
         }
         // The owner detaches only after callbacks can no longer submit. Poll
         // as a backstop since producers never take the waiter's mutex.
         if (stopping_.load(std::memory_order_acquire) &&
-            ticket == reserved_.load(std::memory_order_acquire))
+            ticket == reserved_.load(std::memory_order_acquire)) {
+            if (journal_ && !storage_failed_) {
+                try { journal_->close_session(process_); } catch (...) {}
+            }
             return;
+        }
         std::unique_lock lock(wake_mutex_);
         wake_.wait_for(lock, std::chrono::milliseconds(10), [&] {
             return slot.ready.load(std::memory_order_acquire) ||
@@ -214,7 +265,7 @@ void Store::run() noexcept
     }
 }
 
-void Store::append(Entry entry) noexcept
+void Store::append(Entry entry)
 {
     if (head_ == exhausted)
     {
@@ -222,6 +273,20 @@ void Store::append(Entry entry) noexcept
         return;
     }
     entry.record.sequence = ++head_;
+    auto encoded = wire::encode(entry.record,process_);
+    if (encoded.replacement) {
+        if (active_ && active_->generation == entry.generation)
+            baseline_uncertain_ = true;
+        entry.record = {};
+        entry.record.kind = RecordKind::Loss;
+        entry.record.loss = *encoded.replacement;
+        entry.record.sequence = head_;
+        loss_epoch_ = next_loss(loss_epoch_);
+    }
+    if (journal_)
+        staged_.push_back({entry.generation,entry.record.kind == RecordKind::Terminal,
+                           static_cast<int>(entry.evidence.source),static_cast<int>(entry.evidence.scheduler_cleanup),
+                           std::move(encoded.payload)});
     if (replay_size_ == replay_capacity)
     {
         replay_[replay_first_] = entry;
@@ -232,7 +297,7 @@ void Store::append(Entry entry) noexcept
     ++replay_size_;
 }
 
-void Store::publish_loss(Loss reason, bool uncertain) noexcept
+void Store::publish_loss(Loss reason, bool uncertain)
 {
     loss_epoch_ = next_loss(loss_epoch_);
     baseline_uncertain_ |= uncertain;
@@ -242,7 +307,7 @@ void Store::publish_loss(Loss reason, bool uncertain) noexcept
     append({.record = record});
 }
 
-void Store::apply(const Input &input) noexcept
+void Store::apply(const Input &input)
 {
     if (input.action == Action::Admit)
     {
@@ -281,6 +346,27 @@ void Store::apply(const Input &input) noexcept
             return; // A published terminal already ended this generation.
         if (input.action == Action::Terminal)
         {
+            if (journal_) {
+                const auto prior = journal_->terminal_for(process_,input.generation);
+                if (prior) {
+                    const auto source = static_cast<SourceOutcome>(prior->source);
+                    if (source == input.evidence.source &&
+                        (!input.current || prior->cleanup == static_cast<int>(input.evidence.scheduler_cleanup)))
+                        return;
+                    if (source != SourceOutcome::Unavailable && input.evidence.source != SourceOutcome::Unavailable &&
+                        head_ < INT64_MAX) {
+                        auto payload = wire::conflict(prior->payload,head_+1,input.evidence.source,input.time);
+                        if (!payload.empty()) {
+                            ++head_;
+                            staged_.push_back({input.generation,true,static_cast<int>(input.evidence.source),
+                                               static_cast<int>(input.evidence.scheduler_cleanup),std::move(payload)});
+                        }
+                        return;
+                    }
+                }
+                publish_loss(Loss::AttributionLost,true);
+                return;
+            }
             for (std::size_t i = replay_size_; i > 0; --i)
             {
                 auto &prior = replay_[(replay_first_ + i - 1) % replay_capacity];
@@ -394,12 +480,18 @@ void Store::apply(const Input &input) noexcept
     active_.reset();
 }
 
-Window Store::window() const noexcept
+Window Store::window() const
 {
     auto head = identity_;
     head.sequence = head_;
     auto oldest = head;
-    oldest.sequence -= replay_size_;
+    if (journal_) {
+        const auto state = journal_->replay({}).window;
+        oldest.sequence = state.floor;
+        head.sequence = state.head;
+    } else {
+        oldest.sequence -= replay_size_;
+    }
     const bool pending_loss = pending_loss_.load(std::memory_order_acquire);
     return {oldest, head, pending_loss ? next_loss(loss_epoch_) : loss_epoch_,
             unknown_range_ || pending_loss};
@@ -433,7 +525,7 @@ Snapshot Store::snapshot_locked() const
 bool Store::publication_exhausted() const noexcept
 {
     const auto reserved = reserved_.load(std::memory_order_acquire);
-    return head_ == exhausted || (reserved == consumed_.load(std::memory_order_relaxed) &&
+    return head_ == exhausted || (journal_ && head_ == INT64_MAX) || (reserved == consumed_.load(std::memory_order_relaxed) &&
         (reserved == exhausted || generation_source.load(std::memory_order_relaxed) == exhausted));
 }
 
@@ -451,13 +543,27 @@ Page Store::read(const Position &position) const
         page.status = ReadStatus::StreamChanged;
     else if (position.sequence < page.window.oldest_start.sequence)
         page.status = ReadStatus::Expired;
-    else if (position.sequence > head_)
+    else if (position.sequence > page.window.head.sequence)
         page.status = ReadStatus::Future;
     else if (position.sequence == head_ && publication_exhausted())
         page.status = ReadStatus::Exhausted;
     if (page.status != ReadStatus::Ready)
         return page;
 
+    if (journal_) {
+        auto durable = journal_->replay(position.sequence);
+        page.window.oldest_start.sequence = durable.window.floor;
+        page.window.head.sequence = durable.window.head;
+        if (position.sequence < durable.window.floor) {
+            page.status = ReadStatus::Expired;
+            return page;
+        }
+        page.encoded = std::move(durable.records);
+        page.next = position;
+        page.next->sequence += page.encoded.size();
+        page.more = page.next->sequence < durable.window.head;
+        return page;
+    }
     const auto offset = static_cast<std::size_t>(position.sequence - page.window.oldest_start.sequence);
     const auto count = std::min(page_capacity, replay_size_ - offset);
     for (std::size_t i = 0; i < count; ++i)
@@ -468,34 +574,4 @@ Page Store::read(const Position &position) const
     return page;
 }
 
-Window Store::reject_record(std::uint64_t sequence, Loss reason)
-{
-    std::lock_guard lock(replay_mutex_);
-    const auto oldest_start = head_ - replay_size_;
-    if (sequence > oldest_start && sequence <= head_)
-    {
-        const auto offset = static_cast<std::size_t>(sequence - oldest_start - 1);
-        auto &entry = replay_[(replay_first_ + offset) % replay_capacity];
-        if (entry.record.kind != RecordKind::Loss)
-        {
-            if (active_ && entry.generation == active_->generation)
-                baseline_uncertain_ = true;
-            Record loss;
-            loss.kind = RecordKind::Loss;
-            loss.sequence = sequence;
-            loss.loss = reason;
-            entry = {.record = loss};
-            loss_epoch_ = next_loss(loss_epoch_);
-            last_wire_rejection_ = std::max(last_wire_rejection_, sequence);
-        }
-    }
-    else if (sequence <= oldest_start && sequence > last_wire_rejection_)
-    {
-        // The publisher may evict a record while its copied page is encoded.
-        // The page still carries the rejected sequence.
-        loss_epoch_ = next_loss(loss_epoch_);
-        last_wire_rejection_ = sequence;
-    }
-    return window();
-}
 } // namespace wsprrypi::history

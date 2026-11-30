@@ -2,6 +2,8 @@
 #pragma once
 
 #include "transmission_request.hpp"
+#include "history_publication.hpp"
+#include <memory>
 
 #include <array>
 #include <atomic>
@@ -173,6 +175,7 @@ struct Page {
     std::optional<Position> next;
     bool more{};
     std::vector<Record> records;
+    std::vector<std::string> encoded;
 };
 
 enum class SnapshotStatus { Ready, Pending, Uncertain };
@@ -190,7 +193,8 @@ public:
     static constexpr std::size_t page_capacity = 32;
     static constexpr std::size_t publisher_stack_bytes = 256 * 1024;
 
-    explicit Store(std::string_view executor);
+    explicit Store(std::string_view executor, std::shared_ptr<NativeJournal> journal = {});
+    std::string_view process_boot() const noexcept { return process_; }
     ~Store();
     Store(const Store &) = delete;
     Store &operator=(const Store &) = delete;
@@ -203,7 +207,6 @@ public:
     void note_loss() noexcept;
 
     Page read(const Position &) const;
-    Window reject_record(std::uint64_t sequence, Loss reason);
     Snapshot snapshot() const;
     std::string_view executor_id() const noexcept { return {executor_.data(), executor_.size()}; }
 
@@ -245,16 +248,20 @@ private:
 
     bool offer(const Input &) noexcept;
     void run() noexcept;
-    void apply(const Input &) noexcept;
-    void append(Entry) noexcept;
-    void publish_loss(Loss, bool uncertain = false) noexcept;
-    Window window() const noexcept;
+    void apply(const Input &);
+    void append(Entry);
+    void publish_loss(Loss, bool uncertain = false);
+    Window window() const;
     Snapshot snapshot_locked() const;
     bool publication_exhausted() const noexcept;
     friend struct StoreTestAccess;
 
     ExecutorId executor_{};
     Position identity_;
+    std::string process_;
+    std::shared_ptr<NativeJournal> journal_;
+    std::vector<NativePublication> staged_;
+    bool storage_failed_{};
     std::uint64_t realtime_resolution_{};
     std::uint64_t monotonic_resolution_{};
 
@@ -273,7 +280,6 @@ private:
     std::size_t replay_size_{};
     std::uint64_t head_{};
     std::uint64_t loss_epoch_{};
-    std::uint64_t last_wire_rejection_{};
     bool unknown_range_{};
     bool baseline_uncertain_{};
     std::optional<Active> active_;

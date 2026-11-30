@@ -66,6 +66,7 @@
 #include "history_observation_transport.hpp"
 #if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
 #include "history_udp/server.hpp"
+#include "history_udp/receipts.hpp"
 #endif
 #include "transmitter_runtime_bridge.hpp"
 #endif
@@ -604,21 +605,21 @@ static int application_main(int argc, char *argv[])
             {
                 try
                 {
-                    auto store = std::make_unique<wsprrypi::history::Store>(wsprrypi::wtp_pi_device_id());
-                    try {
-                        history_ingress = std::make_unique<wsprrypi::history_udp::Server>(
-                            wsprrypi::wtp_pi_device_id());
-                    } catch (...) {
-                        llog.logS(WARN, "Pico History intake unavailable.");
-                    }
-                    history_server = std::make_unique<wsprrypi::history::ObservationServer>(
-                        *store, wsprrypi::history::ObservationPaths{},
-                        [&](std::optional<std::string_view> cursor) {
-                            return history_ingress ? history_ingress->observe(cursor)
-                                                   : std::string(R"({"state":"unavailable"})");
-                        });
-                    history_store = std::move(store);
-                    transmitter_set_history_store(history_store.get());
+                    const auto executor = wsprrypi::wtp_pi_device_id();
+                    history_ingress = std::make_unique<wsprrypi::history_udp::Server>(executor);
+                    const bool initialized = history_ingress->when_initialized([&, executor](auto receipts) {
+                        auto store = std::make_unique<wsprrypi::history::Store>(executor,receipts);
+                        auto server = std::make_unique<wsprrypi::history::ObservationServer>(
+                            *store, wsprrypi::history::ObservationPaths{},
+                            [receipts](std::optional<std::string_view> cursor) {
+                                return receipts->observation(cursor);
+                            });
+                        history_store = std::move(store);
+                        history_server = std::move(server);
+                        transmitter_set_history_store(history_store.get());
+                    });
+                    if (!initialized)
+                        llog.logS(WARN,"History observation awaiting store initialization.");
                 }
                 catch (const wsprrypi::history::StartupError &error)
                 {
@@ -651,6 +652,8 @@ static int application_main(int argc, char *argv[])
     }
 
 #if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    if (history_ingress)
+        history_ingress->stop();
     if (history_server)
     {
         history_server->stop();

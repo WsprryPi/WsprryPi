@@ -20,15 +20,16 @@
       "minLength": 78,
       "maxLength": 78
     },
-    "issuedPosition": {"allOf": [{"$ref": "#/$defs/position"}, {"pattern": "^01\\.00000001\\."}]},
+    "issuedPosition": {"allOf": [{"$ref": "#/$defs/position"}, {"pattern": "^01\\.00000002\\."}]},
     "stream": {
       "type": "object",
-      "required": ["producer_boot", "stream_epoch", "policy"],
+      "required": ["incarnation", "executor_id", "stream_epoch", "policy"],
       "additionalProperties": false,
       "properties": {
-        "producer_boot": {"$ref": "#/$defs/id"},
+        "incarnation": {"$ref": "#/$defs/id"},
+        "executor_id": {"$ref": "#/$defs/id"},
         "stream_epoch": {"$ref": "#/$defs/epoch"},
-        "policy": {"const": 1}
+        "policy": {"const": 2}
       }
     },
     "window": {
@@ -1198,9 +1199,10 @@
       "oneOf": [
         {
           "type": "object",
-          "required": ["seq", "kind", "phase", "context"],
+          "required": ["seq", "process_boot", "kind", "phase", "context"],
           "additionalProperties": false,
           "properties": {
+            "process_boot": {"$ref": "#/$defs/id"},
             "seq": {"$ref": "#/$defs/positiveU64"},
             "kind": {"const": "context"},
             "phase": {"enum": ["admitted", "started"]},
@@ -1215,9 +1217,10 @@
         },
         {
           "type": "object",
-          "required": ["seq", "kind", "terminal"],
+          "required": ["seq", "process_boot", "kind", "terminal"],
           "additionalProperties": false,
           "properties": {
+            "process_boot": {"$ref": "#/$defs/id"},
             "seq": {"$ref": "#/$defs/positiveU64"},
             "kind": {"const": "terminal"},
             "terminal": {"$ref": "#/$defs/terminal"}
@@ -1225,9 +1228,10 @@
         },
         {
           "type": "object",
-          "required": ["seq", "kind", "loss"],
+          "required": ["seq", "process_boot", "kind", "loss"],
           "additionalProperties": false,
           "properties": {
+            "process_boot": {"$ref": "#/$defs/id"},
             "seq": {"$ref": "#/$defs/positiveU64"},
             "kind": {"const": "loss"},
             "loss": {"$ref": "#/$defs/loss"}
@@ -1292,8 +1296,8 @@
         "json_depth",
         "request_deadline_ms",
         "outstanding_requests",
-        "retained_records",
-        "retained_json_bytes",
+        "retention_seconds",
+        "history_store_bytes",
         "snapshot_contexts",
         "handoff_entries"
       ],
@@ -1307,8 +1311,8 @@
         "json_depth": {"const": 16},
         "request_deadline_ms": {"const": 5000},
         "outstanding_requests": {"const": 1},
-        "retained_records": {"const": 256},
-        "retained_json_bytes": {"const": 4194304},
+        "retention_seconds": {"const": 604800},
+        "history_store_bytes": {"const": 268435456},
         "snapshot_contexts": {"const": 1},
         "handoff_entries": {"const": 64}
       }
@@ -1407,13 +1411,14 @@
       "oneOf": [
         {
           "type": "object",
-          "required": ["contract", "major", "stream", "kind", "state", "window", "coverage", "sources", "active",
+          "required": ["contract", "major", "stream", "process_boot", "kind", "state", "window", "coverage", "sources", "active",
             "pico"
           ],
           "additionalProperties": false,
           "properties": {
             "contract": {"const": "wsprrypi.history-observation"},
             "major": {"const": 1},
+            "process_boot": {"$ref": "#/$defs/id"},
             "stream": {"$ref": "#/$defs/stream"},
             "kind": {"const": "snapshot"},
             "state": {"const": "ready"},
@@ -1426,13 +1431,14 @@
         },
         {
           "type": "object",
-          "required": ["contract", "major", "stream", "kind", "state", "window", "coverage", "sources", "reason",
+          "required": ["contract", "major", "stream", "process_boot", "kind", "state", "window", "coverage", "sources", "reason",
             "pico"
           ],
           "additionalProperties": false,
           "properties": {
             "contract": {"const": "wsprrypi.history-observation"},
             "major": {"const": 1},
+            "process_boot": {"$ref": "#/$defs/id"},
             "stream": {"$ref": "#/$defs/stream"},
             "kind": {"const": "snapshot"},
             "state": {"const": "retry"},
@@ -1463,7 +1469,7 @@
     },
     "resync": {
       "type": "object",
-      "required": ["contract", "major", "stream", "kind", "window", "coverage", "reason"],
+      "required": ["contract", "major", "stream", "kind", "window", "coverage", "reason", "after"],
       "additionalProperties": false,
       "properties": {
         "contract": {"const": "wsprrypi.history-observation"},
@@ -1472,6 +1478,7 @@
         "kind": {"const": "resync"},
         "window": {"$ref": "#/$defs/window"},
         "coverage": {"$ref": "#/$defs/coverage"},
+        "after": {"$ref": "#/$defs/position"},
         "reason": {
           "enum": ["boot_changed", "policy_changed", "stream_changed", "position_expired", "position_future"]
         }
@@ -1515,17 +1522,27 @@
       "maxLength": 55,
       "pattern": "^01\\.[0-9a-f]{32}\\.(?:0|[1-9][0-9]{0,18})$(?![\\s\\S])"
     },
+    "picoWindow": {
+      "type": "object",
+      "required": ["pi", "origin", "floor_ordinal", "head", "head_ordinal"],
+      "properties": {
+        "pi": {"$ref": "#/$defs/id"},
+        "origin": {"$ref": "#/$defs/remotePosition"},
+        "floor_ordinal": {"$ref": "#/$defs/u64"},
+        "head": {"$ref": "#/$defs/remotePosition"},
+        "head_ordinal": {"$ref": "#/$defs/u64"}
+      }
+    },
     "picoAvailability": {
       "oneOf": [
         {
           "type": "object",
-          "required": ["state", "incarnation", "origin", "head", "coverage"],
-          "additionalProperties": false,
+          "allOf": [{"$ref": "#/$defs/picoWindow"}],
+          "required": ["state", "incarnation", "coverage"],
+          "unevaluatedProperties": false,
           "properties": {
             "state": {"const": "available"},
             "incarnation": {"$ref": "#/$defs/id"},
-            "origin": {"$ref": "#/$defs/remotePosition"},
-            "head": {"$ref": "#/$defs/remotePosition"},
             "coverage": {"const": "unknown"}
           }
         },
@@ -1683,22 +1700,36 @@
             },
             {
               "type": "object",
-              "required": ["state", "origin", "head"],
-              "additionalProperties": false,
+              "allOf": [{"$ref": "#/$defs/picoWindow"}],
+              "required": ["state", "reason"],
+              "unevaluatedProperties": false,
               "properties": {
                 "state": {"const": "resync"},
-                "origin": {"$ref": "#/$defs/remotePosition"},
-                "head": {"$ref": "#/$defs/remotePosition"}
+                "reason": {"enum": ["stream_changed", "invalid_position", "position_future"]}
               }
             },
             {
               "type": "object",
-              "required": ["state", "head", "next", "records"],
-              "additionalProperties": false,
+              "allOf": [{"$ref": "#/$defs/picoWindow"}],
+              "required": ["state", "after", "after_ordinal"],
+              "unevaluatedProperties": false,
+              "properties": {
+                "state": {"const": "expired"},
+                "after": {"$ref": "#/$defs/remotePosition"},
+                "after_ordinal": {"$ref": "#/$defs/u64"}
+              }
+            },
+            {
+              "type": "object",
+              "allOf": [{"$ref": "#/$defs/picoWindow"}],
+              "required": ["state", "after", "after_ordinal", "next", "next_ordinal", "records"],
+              "unevaluatedProperties": false,
               "properties": {
                 "state": {"const": "ready"},
-                "head": {"$ref": "#/$defs/remotePosition"},
+                "after": {"$ref": "#/$defs/remotePosition"},
+                "after_ordinal": {"$ref": "#/$defs/u64"},
                 "next": {"$ref": "#/$defs/remotePosition"},
+                "next_ordinal": {"$ref": "#/$defs/u64"},
                 "records": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/remoteRecord"}}
               }
             }

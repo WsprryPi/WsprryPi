@@ -28,7 +28,10 @@ def history_schema():
     match = re.search(r'constexpr auto schema = R"SQL\((.*?)\)SQL";', source, re.S)
     if not match:
         raise ValueError("Review the History store schema declaration")
-    return match[1].strip()
+    current = re.search(r'constexpr auto retention_schema = R"SQL\((.*?)\)SQL";', source, re.S)
+    if not current:
+        raise ValueError("Review the History retention schema declaration")
+    return match[1].strip() + "\n" + current[1].strip()
 
 
 def diagram(schema, relationship):
@@ -63,7 +66,17 @@ def main():
     updated = original
     for store, schema, relationship in (
         ("state.sqlite3", state_schema(), 'records ||--|| record_versions : "versioned by kind"'),
-        ("history-receipts.sqlite3", history_schema(), 'authority ||..o{ publication : "shares Pico identity"'),
+        ("history-receipts.sqlite3", history_schema(), ('authority ||..o{ publication : "shares Pico identity"\n'
+         '    lane ||--o{ timeline : "orders committed publications"\n'
+         '    lane ||..o{ issued : "maps sparse trial Pico cursors"\n'
+         '    publication ||--o| gap_projection : "freezes missing sequences"\n'
+         '    timeline ||..o| native_record : "indexes native positions"\n'
+         '    timeline ||..o| publication : "indexes Pico positions"\n'
+         '    age_clock ||..o{ timeline : "dates committed rows"\n'
+         '    authority ||..o{ assigned : "remembers assignment IDs"\n'
+         '    authority ||..o{ retry : "retains eligible exact retries"\n'
+         '    authority ||..o{ occurrence_run : "binds boot occurrences"\n'
+         '    authority ||..o{ disposition_guard : "preserves lifecycle and conflicts"')),
     ):
         start, end = f"<!-- BEGIN {store} -->", f"<!-- END {store} -->"
         if updated.count(start) != 1 or updated.count(end) != 1:

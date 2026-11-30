@@ -44,11 +44,35 @@ CREATE TABLE record_versions (kind TEXT PRIMARY KEY NOT NULL, revision TEXT NOT 
 
 `meta` holds one row for the Pi identity, store incarnation, and transaction fence bit. Each `authority` row describes the current enrollment for one Pico. The backend checks that authority when accepting a receipt. Each `publication` row preserves the Pico, assignment, epoch, and boot that applied when it was written. A Pico can accumulate many publications across key rotations and re-enrollments, so its current assignment and epoch can differ from those on an older row. [Enrollment and receipt contract](history-observation/pico-udp/enrollment-and-receipt.md#pi-ingress-and-durable-receipts) · [Receipt store implementation](../../src/history_udp/receipts.cpp)
 
+The History writer owns both publication lanes and their independent heads, floors, and ordinal counts. Each retained position has one timeline entry and one lane-specific record. Native session state tracks the current process and the possibility of an uncommitted tail. Retained native evidence keeps the process that produced it across session changes. The age clock advances only over trusted elapsed intervals. The sparse issued-position map survives public expiry. Retry, assignment, occurrence, and disposition evidence support admission after the corresponding public rows expire. A Gap projection is attached to its public receipt and expires with it.
+
 <!-- BEGIN history-receipts.sqlite3 -->
 
 ```mermaid
 erDiagram
     authority ||..o{ publication : "shares Pico identity"
+    lane ||--o{ timeline : "orders committed publications"
+    lane ||..o{ issued : "maps sparse trial Pico cursors"
+    publication ||--o| gap_projection : "freezes missing sequences"
+    timeline ||..o| native_record : "indexes native positions"
+    timeline ||..o| publication : "indexes Pico positions"
+    age_clock ||..o{ timeline : "dates committed rows"
+    authority ||..o{ assigned : "remembers assignment IDs"
+    authority ||..o{ retry : "retains eligible exact retries"
+    authority ||..o{ occurrence_run : "binds boot occurrences"
+    authority ||..o{ disposition_guard : "preserves lifecycle and conflicts"
+    age_clock {
+        INTEGER singleton PK
+        INTEGER age
+        TEXT boot
+        INTEGER wall
+        INTEGER elapsed
+        INTEGER trusted
+    }
+    assigned {
+        TEXT assignment PK
+        TEXT pico
+    }
     authority {
         TEXT pico PK
         TEXT assignment UK
@@ -64,10 +88,61 @@ erDiagram
         BLOB completion
         BLOB gap
     }
+    disposition_guard {
+        TEXT pico PK
+        TEXT assignment PK
+        BLOB epoch PK
+        TEXT boot PK
+        BLOB sequence PK
+        TEXT kind PK
+    }
+    gap_projection {
+        INTEGER position PK
+        TEXT missing
+    }
+    issued {
+        INTEGER position PK
+        INTEGER ordinal UK
+    }
+    lane {
+        TEXT name PK
+        INTEGER head
+        INTEGER ordinal
+        INTEGER floor
+        INTEGER floor_ordinal
+        INTEGER migrated_head
+        INTEGER migrated_count
+    }
     meta {
         TEXT pi
         TEXT incarnation
         INTEGER fence
+    }
+    native_record {
+        INTEGER position PK
+        TEXT process
+        BLOB generation
+        INTEGER terminal
+        INTEGER source
+        INTEGER cleanup
+        TEXT payload
+    }
+    native_session {
+        INTEGER singleton PK
+        TEXT process
+        INTEGER clean
+        BLOB loss
+        INTEGER uncertain
+    }
+    occurrence_run {
+        TEXT pico PK
+        TEXT boot PK
+        BLOB first PK
+        BLOB last
+        TEXT assignment
+        BLOB epoch
+        BLOB first_sequence
+        BLOB last_sequence
     }
     publication {
         INTEGER position PK
@@ -80,6 +155,23 @@ erDiagram
         TEXT occurrence
         TEXT digest
         TEXT payload
+    }
+    retry {
+        TEXT pico PK
+        TEXT assignment PK
+        BLOB epoch PK
+        TEXT boot PK
+        BLOB sequence PK
+        TEXT kind PK
+        TEXT payload
+        TEXT digest
+    }
+    timeline {
+        INTEGER commit_order PK
+        TEXT lane
+        INTEGER position
+        INTEGER ordinal
+        INTEGER committed
     }
 ```
 
@@ -104,6 +196,46 @@ CREATE TABLE publication (
     UNIQUE(pico,assignment,epoch,boot,sequence,kind));
 CREATE UNIQUE INDEX occurrence ON publication(pico,boot,occurrence) WHERE occurrence IS NOT NULL;
 CREATE INDEX coverage ON publication(pico,assignment,kind);
+CREATE TABLE lane (
+    name TEXT PRIMARY KEY CHECK(name IN ('native','pico')),
+    head INTEGER NOT NULL CHECK(head>=0), ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND head),
+    floor INTEGER NOT NULL CHECK(floor BETWEEN 0 AND head),
+    floor_ordinal INTEGER NOT NULL CHECK(floor_ordinal BETWEEN 0 AND ordinal),
+    migrated_head INTEGER NOT NULL, migrated_count INTEGER NOT NULL);
+CREATE TABLE issued (
+    position INTEGER PRIMARY KEY CHECK(position>0), ordinal INTEGER NOT NULL UNIQUE CHECK(ordinal>0));
+CREATE TABLE timeline (
+    commit_order INTEGER PRIMARY KEY, lane TEXT NOT NULL REFERENCES lane(name),
+    position INTEGER NOT NULL CHECK(position>0), ordinal INTEGER NOT NULL CHECK(ordinal>0),
+    committed INTEGER NOT NULL, UNIQUE(lane,position), UNIQUE(lane,ordinal));
+CREATE TABLE age_clock (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), age INTEGER NOT NULL CHECK(age>=0),
+    boot TEXT NOT NULL, wall INTEGER NOT NULL, elapsed INTEGER NOT NULL, trusted INTEGER NOT NULL);
+CREATE TABLE native_session (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), process TEXT NOT NULL,
+    clean INTEGER NOT NULL, loss BLOB NOT NULL, uncertain INTEGER NOT NULL);
+CREATE TABLE native_record (
+    position INTEGER PRIMARY KEY, process TEXT NOT NULL, generation BLOB NOT NULL,
+    terminal INTEGER NOT NULL, source INTEGER NOT NULL, cleanup INTEGER NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX native_terminal ON native_record(process,generation,position) WHERE terminal=1;
+CREATE TABLE assigned (assignment TEXT PRIMARY KEY, pico TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX assignments_by_pico ON assigned(pico);
+CREATE TABLE disposition_guard (
+    pico TEXT NOT NULL, assignment TEXT NOT NULL, epoch BLOB NOT NULL, boot TEXT NOT NULL,
+    sequence BLOB NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(pico,assignment,epoch,boot,sequence,kind)) WITHOUT ROWID;
+CREATE INDEX guarded_assignment ON disposition_guard(assignment);
+CREATE TABLE retry (
+    pico TEXT NOT NULL, assignment TEXT NOT NULL, epoch BLOB NOT NULL, boot TEXT NOT NULL,
+    sequence BLOB NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL,
+    PRIMARY KEY(pico,assignment,epoch,boot,kind,sequence)) WITHOUT ROWID;
+CREATE TABLE occurrence_run (
+    pico TEXT NOT NULL, boot TEXT NOT NULL, first BLOB NOT NULL, last BLOB NOT NULL,
+    assignment TEXT NOT NULL, epoch BLOB NOT NULL, first_sequence BLOB NOT NULL, last_sequence BLOB NOT NULL,
+    PRIMARY KEY(pico,boot,first)) WITHOUT ROWID;
+CREATE INDEX admitted_sequences ON occurrence_run(pico,assignment,epoch,boot,first_sequence);
+CREATE TABLE gap_projection (position INTEGER PRIMARY KEY REFERENCES publication(position) ON DELETE CASCADE,
+                             missing TEXT NOT NULL);
+PRAGMA user_version=2;
 ```
 
 </details>

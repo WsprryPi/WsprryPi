@@ -129,7 +129,7 @@ void protocol()
     refusal(full, "malformed_frame");
 
     auto cursor = oldest.get<std::string>();
-    cursor[10] = '2';
+    cursor[10] = '1';
     read["position"] = cursor;
     assert(call(store, read.dump())["reason"] == "policy_changed");
     cursor = oldest.get<std::string>();

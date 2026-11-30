@@ -117,20 +117,34 @@ def receiver(args):
             assert result["pico"]["state"] == "ready"
             return result["pico"]
 
+        def expire(cursor, expected_head, days):
+            (args.sync / "retention-clock").write_text(str(days*86400))
+            def sample():
+                reply = fixture.exchange(request("read_pico", position=cursor))["pico"]
+                return reply if reply["state"] == "expired" else None
+            result = wait_for(sample)
+            assert result["after"] == cursor and result["origin"] == result["head"] == expected_head
+            assert result["floor_ordinal"] == result["head_ordinal"]
+            assert page(expected_head)["records"] == []
+
         with serve("initialize"):
             origin = fixture.exchange(request("describe"))["pico"]["origin"]
             (args.sync / "ready").touch()
             wait_for(lambda: (args.sync / "first-ack").exists())
-            first, = (r for r in page(origin)["records"] if r["kind"] == "completion")
+            beginning = page(origin)
+            first, = (r for r in beginning["records"] if r["kind"] == "completion")
+            expire(origin, beginning["next"], 8)
         with serve("reopen"):
-            assert first in page(origin)["records"]
+            assert page(beginning["next"])["records"] == []
             (args.sync / "reopened").touch()
             wait_for(lambda: (args.sync / "acknowledged").exists())
-            replay = page(origin)
+            replay = page(beginning["next"])
         with serve("reopen"):
-            assert page(origin) == replay
+            assert page(beginning["next"]) == replay
             assert fixture.exchange(request("read_pico", position=replay["next"]))["pico"]["records"] == []
-        records = [r for r in replay["records"] if r["kind"] == "completion"]
+        ledger = beginning["records"] + replay["records"]
+        records = [r for r in ledger if r["kind"] == "completion"]
+        assert records.count(first) == 1
         # Expected on-air identities for five accepted encoder frames across four boots.
         cases = [
             ("a", 1, 1, 2, 2, "PJ4/AA0NT", "EM18IG", "115d9ff043a67", None),
@@ -169,10 +183,9 @@ def receiver(args):
             }
         (args.sync / "replay.json").write_text(json.dumps(replay, indent=2) + '\n')
 
-        def read_all():
-            position = origin
+        def read_all(position):
             pages = []
-            positions = {origin}
+            positions = {position}
             while True:
                 part = page(position)
                 pages.append(part)
@@ -195,16 +208,18 @@ def receiver(args):
             assert gap["boot"] == "e"*32 and gap["boot_generation"] == "0000000000000005"
             assert gap["sequence"] == "1" and gap["gap"] == {
                 "reason": "overflow", "missing_at_receipt": [["1", "2"]]}
+            expire(replay["next"], before_retry["next"], 16)
         with serve("reopen"):
-            assert page(replay["next"]) == before_retry
+            assert page(before_retry["next"])["records"] == []
             (args.sync / "gap-reopened").touch()
             wait_for(lambda: (args.sync / "overflow-acknowledged").exists(), timeout=180)
-            pages = read_all()
+            pages = read_all(before_retry["next"])
         with serve("reopen"):
-            assert read_all() == pages
-        all_records = [r for part in pages for r in part["records"]]
-        assert all_records[:len(replay["records"])] == replay["records"]
-        new_records = all_records[len(replay["records"]):]
+            assert read_all(before_retry["next"]) == pages
+        new_records = before_retry["records"] + [r for part in pages for r in part["records"]]
+        all_records = ledger + new_records
+        assert len({r["position"] for r in all_records}) == len(all_records)
+        assert int(pages[-1]["head_ordinal"]) == len(all_records)
         assert [r["kind"] for r in new_records] == ["boot_closed", "boot", "gap"] + ["completion"] * 128
         assert new_records[2] == gap
         boundaries = [(r["kind"], r["boot"], r["sequence"], r["coverage"])
