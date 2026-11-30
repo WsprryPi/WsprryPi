@@ -2,6 +2,8 @@
 
 This proposed follow-up to the [bounded producer closeout](validation.md#slice-4-producer-closeout) gives the transmitting Pi one local retention policy for its own observations and the receipts it accepts from enrolled Picos. Today the Pi keeps its latest 256 native observations in RAM and up to 2,048 durable completion or gap receipts per Pico. The proposal keeps both histories in the Pi’s dedicated SQLite History store and serves them across backend restarts through the existing read-only observation socket.
 
+[Wsprry Insights Phase 5](https://github.com/WsprryPi/Wsprry-Insights/blob/main/ROADMAP.md#5-qualify-sustained-pico-collection) uses this plan’s paired verification results to qualify sustained collection on a commissioned Pico, including replay and reassignment to another Pi. Update both documents when the retention policy, coverage behavior, or qualification results change.
+
 ## Recommended defaults
 
 Retain seven days of history with a total disk budget of 256 MiB per Pi. Apply the same age rule to both sources. Under disk pressure, expire the oldest publications first even if they are younger than seven days. Include tables, indexes, protected Pico retry state, the write-ahead log (WAL), and SQLite shared memory in the budget. Local collection continues while Insights is offline. If the reader falls behind the retained window, the Pi reports the boundary and Insights records a coverage gap.
