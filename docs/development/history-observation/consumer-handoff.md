@@ -1,6 +1,6 @@
-# Wsprry History consumer handoff
+# Wsprry Insights consumer handoff
 
-This handoff describes the WsprryPi producer of `wsprrypi.history-observation` major 1. The authoritative inputs are the [closed schema](contract-1.schema.json), [positive, negative, and framing fixtures](fixtures.json), [producer engineering guide](README.md), and [validation manifest](validation.md). The [Wsprry History collection plan at the reviewed revision](https://github.com/WsprryPi/Wsprry-History/blob/c19e63385407445c67f5717ea749a2f0b20abc59/docs/development/transmission-history-grafana-plan.md) owns helper and forwarder design, durable collection, deployment, and analytical policy. Use the validation manifest to distinguish delivered behavior from local follow-up.
+This handoff describes the WsprryPi producer of `wsprrypi.history-observation` major 1. The authoritative inputs are the [closed schema](contract-1.schema.json), [positive, negative, and framing fixtures](fixtures.json), [producer engineering guide](README.md), and [validation manifest](validation.md). Use the validation manifest to distinguish delivered behavior from local follow-up.
 
 ## Connect and discover
 
@@ -29,7 +29,7 @@ A completed-transmission row requires eligible native context with `outcome=comp
 
 Each transmitting Pi contributes its own locally executed frames. Remotely observed Pi state carries management evidence only. USB Pico logs remain on their existing journal path. The descriptor reports availability of the Pi’s durable Pico receipt store. Read completed WSPR frames from that store using `read_pico`. Reception-only charts can use their own spot sources and must keep their count and coverage semantics separate from confirmed transmissions.
 
-Qualify the helper against the documented peer identity and schema negatives, including changed limits, wrong boot/executor, inconsistent page sequencing, restart, eviction, repeated delivery, and a later conflict for a previously accepted frame. Use the schema and fixtures to test both presentation and durable checkpoint side effects. The producer validation covers software fixtures. Installed service behavior, RF, actual USB attachment, and end-to-end Wsprry History ingestion require separate evidence.
+Qualify the helper against the documented peer identity and schema negatives, including changed limits, wrong boot/executor, inconsistent page sequencing, restart, eviction, repeated delivery, and a later conflict for a previously accepted frame. Use the schema and fixtures to test both presentation and durable checkpoint side effects. The producer validation covers software fixtures. Installed service behavior, RF, actual USB attachment, and end-to-end Wsprry Insights ingestion require separate evidence.
 
 ## Pico cursor and coverage
 
