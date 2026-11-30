@@ -50,6 +50,7 @@ print_version() { record version-info; installer_print_version "$@"; }
 display_compilation_resource_notes() { record parallelism-info; }
 detect_apache_web_mode() { record apache-mode; }
 rp1_gpclk_dkms_installation_selected() { [[ "$RP1_SELECTED" == true ]]; }
+lock_installation() { :; }  # The bootstrap fixture has no host-service writers.
 prepare_rp1_gpclk_runtime_update() { record neutral-runtime; }
 ensure_picotool() {
     exec_command "Install and validate USB-capable picotool" fixture_picotool

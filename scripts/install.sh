@@ -10477,7 +10477,12 @@ display_action_notes() {
 # @note Debug mode (`"$debug"`) is propagated throughout all function calls.
 # -----------------------------------------------------------------------------
 # shellcheck disable=SC2317
-_main() {
+_lock_installation() {
+    exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
+    flock -x "$HISTORY_INSTALL_LOCK_FD"
+}
+
+main() {
     local debug
     local arg
     debug=$(debug_start "$@")
@@ -10510,8 +10515,7 @@ _main() {
     validate_binary_options || return 1
     enforce_sudo "$debug"             # Ensure proper privileges for script execution
     if [[ "$DRY_RUN" != true ]]; then
-        exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
-        flock -x "$HISTORY_INSTALL_LOCK_FD" || return 1
+        lock_installation || return 1
     fi
     setup_log "$debug"                # Setup logging environment
 
