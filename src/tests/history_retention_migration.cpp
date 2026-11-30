@@ -28,8 +28,17 @@ int main(int argc,char** argv) {
     try {
         const auto mode = (operation == "trial" || operation == "trial-saturated") ? Receipts::Open::Initialize : Receipts::Open::Existing;
 #ifndef HISTORY_TRIAL_OWNER
+        if (operation == "production-next") {
+            Receipts production(directory,grant.pi,incarnation,Receipts::Open::Existing);
+            packet[8] = "2049";
+            packet[9][1] = "0000000000000801";
+            const auto bytes = fixture::signed_data(packet,key);
+            assert(production.receive(bytes,route) == acknowledgment(*decode(bytes),key));
+            std::cout << production.observation(std::nullopt) << std::endl;
+            return 0;
+        }
         std::int64_t seconds = argc > 3 ? std::stoll(argv[3]) : 0;
-        Receipts::Retention retention{[&] { return Receipts::ClockSample{"fixture",1700000000+seconds,seconds,true}; },true,30720};
+        Receipts::Retention retention{[&] { return Receipts::ClockSample{"fixture",1700000000+seconds,seconds,true}; },30720};
         if (operation == "clock") {
             assert(argc == 7);
             retention.clock = [&] {

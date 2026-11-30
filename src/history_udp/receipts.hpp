@@ -41,7 +41,6 @@ public:
     enum class Phase { BeforeCommit, AfterCommit };
     struct Retention {
         std::function<ClockSample()> clock;
-        bool enabled = false;
         std::int64_t ordinary_pages = 30720;
         std::function<void(Write, Phase)> observe_commit{};
         std::function<void()> observe_checkpoint{};

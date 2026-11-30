@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
             assert(input >> elapsed);
         return Receipts::ClockSample{"pair",1'700'000'000+elapsed,elapsed,true};
     };
-    const Receipts::Retention retention{clock,true,30720};
+    const Receipts::Retention retention{clock,30720};
     if (std::string_view(argv[1]) == "initialize") {
         const std::string directory = "/var/lib/wsprrypi-history";
         assert(mkdir(directory.c_str(), 0700) == 0);

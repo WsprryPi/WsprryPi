@@ -175,7 +175,7 @@ CREATE TABLE gap_projection (position INTEGER PRIMARY KEY REFERENCES publication
 PRAGMA user_version=2;
 )SQL";
 
-constexpr std::int64_t receipt_capacity = 2048, reserve_capacity = 256;
+constexpr std::int64_t reserve_capacity = 256;
 constexpr auto wal_threshold = 8 * 1024 * 1024;
 
 std::array<unsigned char, 14> route_bytes(const Route& route) {
@@ -197,11 +197,8 @@ bool private_file(const std::string& path, bool missing = false) {
            metadata.st_uid == geteuid() && metadata.st_nlink == 1;
 }
 
-std::int64_t count(sqlite3* db, std::string_view pico, bool receipts) {
-    const auto* select = receipts
-        ? "SELECT count(*) FROM publication WHERE pico=? AND kind IN ('completion','gap')"
-        : "SELECT count(*) FROM disposition_guard WHERE pico=?";
-    Statement statement(db, select);
+std::int64_t guard_count(sqlite3* db, std::string_view pico) {
+    Statement statement(db, "SELECT count(*) FROM disposition_guard WHERE pico=?");
     statement.put(1, pico);
     require(statement.row());
     return statement.integer(0);
@@ -518,7 +515,7 @@ Receipts::~Receipts() = default;
 void Receipts::Close::operator()(sqlite3* db) const { sqlite3_close(db); }
 
 Receipts::Receipts(const std::string& directory, std::string pi, std::string incarnation, Open mode)
-    : Receipts(directory,std::move(pi),std::move(incarnation),mode,Retention{station_clock,false,30720}) {}
+    : Receipts(directory,std::move(pi),std::move(incarnation),mode,Retention{station_clock,30720}) {}
 
 Receipts::Receipts(const std::string& directory, std::string pi, std::string incarnation, Open mode,
                    Retention retention)
@@ -855,8 +852,6 @@ bool Receipts::checkpoint(bool reserved) {
 }
 
 bool Receipts::ordinary_room() {
-    if (!retention_.enabled)
-        return true;
     const auto room = [&] {
         Statement usage(db_.get(),"SELECT page_count-freelist_count FROM pragma_page_count,pragma_freelist_count");
         require(usage.row());
@@ -880,10 +875,6 @@ bool Receipts::maintain_locked() {
     auto* db = db_.get();
     Transaction tx(db);
     sample_age(db,retention_.clock());
-    if (!retention_.enabled) {
-        tx.commit();
-        return true;
-    }
     Statement allocation(db,"SELECT page_count-freelist_count FROM pragma_page_count,pragma_freelist_count");
     require(allocation.row());
     const bool pressure = allocation.integer(0) >= retention_.ordinary_pages;
@@ -968,7 +959,7 @@ bool Receipts::prepare(const Candidate& candidate) {
         if (rotation) {
             if (candidate.assignment != prior->assignment || prior->epoch == UINT32_MAX ||
                 candidate.epoch != prior->epoch + 1 || candidate.key == prior->key ||
-                candidate.operation == prior->operation || count(db, candidate.pico, false) >= reserve_capacity)
+                candidate.operation == prior->operation || guard_count(db, candidate.pico) >= reserve_capacity)
                 return false;
             disposition(db, candidate.pico, prior->assignment, prior->epoch, prior->boot, 0, "epoch_closed");
         } else {
@@ -1041,7 +1032,7 @@ bool Receipts::activate(const Candidate& candidate, std::string_view boot, std::
             (generation == pending->generation && boot != pending->boot) ||
             (generation > pending->generation && (boot == pending->boot ||
                  previously_accepted(db, candidate.pico, candidate.assignment, boot))) ||
-            count(db, candidate.pico, false) >= reserve_capacity)
+            guard_count(db, candidate.pico) >= reserve_capacity)
             return false;
         if (generation > pending->generation)
             disposition(db, candidate.pico, candidate.assignment, candidate.epoch, boot, generation, "boot");
@@ -1087,7 +1078,7 @@ bool Receipts::retire(std::string_view pico, std::string_view assignment, std::u
         update.put(1, pico);
         update.done();
         trim_retry(db,pico);
-        if (prior->state != "retired" && count(db, pico, false) < reserve_capacity)
+        if (prior->state != "retired" && guard_count(db, pico) < reserve_capacity)
             disposition(db, pico, assignment, epoch, prior->boot, 0, "retired");
         execute(db, "UPDATE meta SET fence=1-fence");
         tx.commit(retention_,Write::Retirement);
@@ -1146,7 +1137,7 @@ std::optional<std::string> Receipts::receive(std::string_view bytes, const Route
             }
         }
         if (!duplicate) {
-            const auto guards = count(db,r->pico,false);
+            const auto guards = guard_count(db, r->pico);
             // Once a terminal hold has been recorded, the last published
             // invalidations are the last provable coverage for this Pico.
             if (guards > reserve_capacity)
@@ -1168,7 +1159,7 @@ std::optional<std::string> Receipts::receive(std::string_view bytes, const Route
             if (conflict || targeted) {
                 // A single datagram may invalidate two distinct originals. Keep
                 // three emergency slots for both targets and this terminal marker.
-                if (count(db,r->pico,false) > reserve_capacity)
+                if (guard_count(db, r->pico) > reserve_capacity)
                     disposition(db,r->pico,r->assignment,r->epoch,r->boot,0,"coverage_hold");
                 tx.commit();
                 return {};
@@ -1179,8 +1170,8 @@ std::optional<std::string> Receipts::receive(std::string_view bytes, const Route
             tx.commit(retention_, Write::AckFence);
             return acknowledgment(*r, source->key);
         }
-        const auto reserved = count(db, r->pico, false);
-        if ((!retention_.enabled && count(db, r->pico, true) >= receipt_capacity) || reserved >= reserve_capacity ||
+        const auto reserved = guard_count(db, r->pico);
+        if (reserved >= reserve_capacity ||
             (newer && reserved + 2 > reserve_capacity))
             return {};
         if (!ordinary)

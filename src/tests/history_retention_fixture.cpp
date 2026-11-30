@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
         while (previous < total && !peak.compare_exchange_weak(previous,total)) {}
         assert(total <= 268435456);
     };
-    Receipts::Retention retention{sample,true,pages};
+    Receipts::Retention retention{sample,pages};
     std::promise<void> entered, release;
     auto permit = release.get_future();
     std::atomic<bool> stall{stalled};

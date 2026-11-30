@@ -150,6 +150,8 @@ def check(old, new, root):
             assert con.execute("SELECT * FROM authority ORDER BY pico").fetchall() == authority
             assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         run(old,"read",folder,refuse=True)
+        if label == "full":
+            assert int(run(new,"production-next",folder)["head_ordinal"]) == len(before)+1
         if label == "sparse":
             scope = migrated["head"].rsplit(".",1)[0]
             assert run(new,"read",folder,0,scope+".2")["reason"] == "invalid_position"

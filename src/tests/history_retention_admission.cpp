@@ -33,7 +33,7 @@ int main() {
     std::int64_t elapsed = 0;
     Receipts store(folder,current.pi,std::string(32,'f'),Receipts::Open::Initialize,
                    Receipts::Retention{[&] { return Receipts::ClockSample{"fixture",1700000000+elapsed,elapsed,true}; },
-                                       true,30720});
+                                       30720});
     assert(store.prepare(current) && store.activate(current,sample->boot,sample->generation));
     const auto head = [&] { return Json::parse(store.observation({})).at("head").get<std::string>(); };
     std::map<unsigned,unsigned> occurrence_to_sequence;

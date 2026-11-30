@@ -1,16 +1,16 @@
 # Rolling SQLite retention for native Pi and Pico History
 
-This proposed follow-up to the [bounded producer closeout](validation.md#slice-4-producer-closeout) gives the transmitting Pi one local retention policy for its own observations and the receipts it accepts from enrolled Picos. Today the Pi keeps its latest 256 native observations in RAM and up to 2,048 durable completion or gap receipts per Pico. The proposal keeps both histories in the Pi’s dedicated SQLite History store and serves them across backend restarts through the existing read-only observation socket.
+The transmitting Pi retains native observations and signed receipts from enrolled Picos in one protected SQLite database. Both lanes replay through the existing read-only observation socket across backend restarts. The predecessor retained the latest 256 native observations in RAM and up to 2,048 durable completion or Gap receipts per Pico. [Bounded producer closeout](validation.md#slice-4-producer-closeout)
 
 [Wsprry Insights Phase 5](https://github.com/WsprryPi/Wsprry-Insights/blob/main/ROADMAP.md#5-qualify-sustained-pico-collection) uses this plan’s paired verification results to qualify sustained collection on a commissioned Pico, including replay and reassignment to another Pi. Update both documents when the retention policy, coverage behavior, or qualification results change.
 
 The [candidate qualification record](validation.md#item-2-candidate-qualification) records the exercised workloads, failure recovery, and the approved commissioning behavior for a migrated trial store with a saturated lifecycle reserve.
 
-## Recommended defaults
+## Retention policy
 
 Retain seven days of history with a total disk budget of 256 MiB per Pi. Apply the same age rule to both sources. Under disk pressure, expire the oldest publications first even if they are younger than seven days. Include tables, indexes, protected Pico retry state, the write-ahead log (WAL), and SQLite shared memory in the budget. Local collection continues while Insights is offline. If the reader falls behind the retained window, the Pi reports the boundary and Insights records a coverage gap.
 
-Seven days covers a weekend outage and leaves several days to catch up. One WSPR frame every two minutes produces 5,040 frames per transmitter in seven days. In a three-day fixture with one native Pi and two Picos, the Insights station queue occupied 15,458,304 bytes. The queue uses a different schema, and one native frame can generate several producer observations. Validate both proposed defaults against the producer database before publishing a workload-specific retention claim. [Measured Insights workload](https://github.com/WsprryPi/Wsprry-Insights/blob/136719abb51349463be9c9dd732be7d7c67f205f/engineering/development/slice-c-transmission.md#measured-storage-and-loss-boundaries)
+Seven days covers a weekend outage and leaves several days to catch up. One WSPR frame every two minutes produces 5,040 frames per transmitter in seven days. In a three-day fixture with one native Pi and two Picos, the Insights station queue occupied 15,458,304 bytes. The queue uses a different schema, and one native frame can generate several producer observations. The producer workload measured the actual retention window and peak SQLite bytes with two and eight Picos. [Producer qualification](validation.md#item-2-candidate-qualification) [Measured Insights workload](https://github.com/WsprryPi/Wsprry-Insights/blob/136719abb51349463be9c9dd732be7d7c67f205f/engineering/development/slice-c-transmission.md#measured-storage-and-loss-boundaries)
 
 ## Implementation sequence
 
