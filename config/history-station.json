@@ -1,9 +1,9 @@
 {
   "filename": "wsprry-history-station-0.1.0.pyz",
   "version": "0.1.0",
-  "insights_revision": "b684ba2e716ae9d7ed08b7f4c9748c4e9a09a7b6",
+  "insights_revision": "816663c74b191a41235404d36fc4ae7a24e24f53",
   "source": "https://github.com/WsprryPi/Wsprry-Insights",
-  "build": "python3 packaging/build.py --revision b684ba2e716ae9d7ed08b7f4c9748c4e9a09a7b6 --output /tmp/insights-packages",
-  "sha256": "e4c2495d3697c2ba1d117cc2ff4e24f3e219d6404e6520731b0ee36b40c55a41",
+  "build": "python3 packaging/build.py --revision 816663c74b191a41235404d36fc4ae7a24e24f53 --output /tmp/insights-packages",
+  "sha256": "9373653331d9c9e52f68f3ed97f573b290647c32d5beb0621015e55d41befc0b",
   "producer_revision": "195c138e57d239e1fab612511197f973b94d6be2"
 }
