@@ -403,3 +403,44 @@ The activated producer repeated the fourteen-day ledger runs on disposable Linux
 With a stalled SQLite writer and concurrent signed Pico intake, the activated producer's callback CPU was 0.750 μs p99 and 0.875 μs maximum. Wall time was 1.333 μs p99 and 1.875 μs maximum. A pinned reader reached 8,733,496 bytes under the reduced test allocation. New admissions stopped, and exact retry and retirement still committed. The separate reader recovered both prior checkpoints after a producer process restart. These measurements describe the disposable host. Target-media latency, power interruption, and physical RF qualification remain separate.
 
 The Insights assessment checked sparse cursor and publication ordinal pairs against prior descriptors, returned records, and the head saved in the station spool. A contradictory count at a previously observed position was refused without changing the queued evidence or checkpoint. Both native consumers enforce the durable store's signed 64-bit head limit. The 95-test PostgreSQL suite, the 59 encoder cases, and the interrupted predecessor-queue drain all passed after these checks were added.
+
+### Integrated sources and final checks
+
+| Repository | Integrated source | CI |
+| --- | --- | --- |
+| WsprryPi `devel` | `8a07af7525d79ade58e3ad4f8bdeaba5c941708f` | [Feature](https://github.com/WsprryPi/WsprryPi/actions/runs/46508265451) · [Integration push](https://github.com/WsprryPi/WsprryPi/actions/runs/46518670522) · [Integration with selected Pico](https://github.com/WsprryPi/WsprryPi/actions/runs/46518755030) |
+| WsprryPico `devel` | `9b228c1a3511f4c2fa17389d47094adc212bc8dc` | Selected production sender and management peer in the paired Pi runs |
+| Wsprry Insights `main` | `4a7a648fc84e6b465ab0a686935291b719155b88` | [Feature](https://github.com/WsprryPi/Wsprry-Insights/actions/runs/46508284782) · [Integrated collector and station](https://github.com/WsprryPi/Wsprry-Insights/actions/runs/46518614500) · [Integrated handbook](https://github.com/WsprryPi/Wsprry-Insights/actions/runs/46518614664) |
+| WsprryPi-Docs `devel` | `f9b03f2e21db774e1f937b6a737de40fe300403e` | [Feature](https://github.com/WsprryPi/WsprryPi-Docs/actions/runs/46502053591) · [Integrated handbook](https://github.com/WsprryPi/WsprryPi-Docs/actions/runs/46518697819) |
+
+The Pi feature and integration checks used the committed sources. The local network interop, network browser, and USB runs independently hashed the actual files before and after each run. All three reported Pi SHA-256 `d8a5eb5fdf0153a751806f7bc186edfdb877fcc793dcc827baec228a9b19d523` and Pico SHA-256 `91cc20c68e01103c9b29f94529f2db06869e49114ddb7e1e4ea0a9288f13af4e`. The network suite selected Mbed TLS `0bebf8b8c7f07abe3571ded48a11aa907a1ffb20` and framework `dff9da04438d712f7647fd995bc90fadd0c0e2ce`. The [paired validation recipes](#required-paired-validation) exercised the production clients, Pico handlers, crypto, USB framing and acknowledgments, and journals. The separate Pi network fixture passed all 35 TLS cases. The additional History UDP fixture used the production standalone Pico sender, Pi receiver, and logging worker in an isolated Docker Compose network.
+
+The integrated Insights source includes concurrent Phase 2 documentation. Packages rebuilt with `python3 packaging/build.py --revision 4a7a648fc84e6b465ab0a686935291b719155b88 --output /tmp/insights-packages` contained the same 44 station entries and 49 collector entries as the qualified feature packages. The only byte difference was the commit identifier in each archive's manifest. The station archive selected by Pi pins `cf56537761297ee85cfe3f013b620323730342cf`.
+
+Linux runtime and database checks used disposable hardware-free fixtures. The reference encoder, installer policy, diagram, and operator handbook checks also ran on the development host. The migration fixture mounted the original trial sources at `/trial` and a dedicated empty 24 MiB tmpfs at `/pressure`. The Insights suite used a disposable PostgreSQL 17 instance. All 95 tests executed, the two reference encoders passed all 59 matching cases, and the interrupted upgrade retained 20 original deliveries and seven central frame records.
+
+```sh
+# WsprryPi, from src
+make -j4 history-observation-test history-observation-wire-test history-observation-socket-test history-observation-packaging-test history-udp-test history-retention-admission-test history-retention-migration-test HISTORY_TRIAL_SOURCE=/trial SUDO=
+python3 -B tests/history_retention_migration.py build/bin/history_trial_migration_fixture build/bin/history_retention_migration --empty-tmpfs /pressure
+make history-retention-load-test SUDO=
+make -j4 build/bin/history_udp_pair_host udp-logging-worker SUDO=
+make -j4 debug BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+python3 -B tests/history_observation_runtime_test.py build/bin/wsprrypi_debug --linux-fixture unprovisioned
+python3 -B tests/history_observation_runtime_test.py build/bin/wsprrypi_debug --linux-fixture provisioned
+
+# WsprryPi, from the repository root
+python3 -B scripts/tests/history_install_test.py
+python3 scripts/generate_sqlite_data_model.py --check
+
+# Wsprry Insights, from the repository root
+HISTORY_PI_SOURCE=/pi HISTORY_TEST_ADMIN_DSN=dbname=postgres python -B -m unittest discover -s tests -p 'test_*.py' -v
+python -B tests/station_cutover.py /legacy
+python3 -B tests/spot_matching/verify.py --pi "$PI_SOURCE" --pico "$PICO_SOURCE"
+
+# Operator handbook, using the repository virtual environment
+python -m unittest discover -s tests -p 'test_*.py' -v
+python -m sphinx -E -a -b html -n -W --keep-going docs docs/_build/html
+```
+
+The final review covered migration rollback, sparse cursor identity, conflicts after expiry, retirement under pressure, process-boot frame identity, atomic gap and checkpoint persistence, offline upgrade drain, and the packaged reader. All required software checks passed. The operator installation, forwarding controls, and troubleshooting sections were rendered and reviewed at 390 and 1,280 pixels. Target-media latency, physical power loss, and commissioned-device reassignment remain separate qualification work.
