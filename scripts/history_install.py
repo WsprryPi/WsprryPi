@@ -58,7 +58,7 @@ def arguments(command):
     return argv
 
 
-def select_command(base, paths, managed):
+def select_command(base, paths, managed, enabling=True):
     command = base
     manual = False
     for path in sorted(set(paths), key=lambda p: p.name):
@@ -74,7 +74,7 @@ def select_command(base, paths, managed):
                 command = line.split("=", 1)[1].strip()
                 manual = path.name >= DROP.name
     argv = arguments(command)
-    if manual and FLAG not in argv:
+    if enabling and manual and FLAG not in argv:
         raise ValueError("administrator ExecStart conflicts with observation drop-in")
     return command, argv
 
@@ -128,7 +128,7 @@ def install(choice, base):
     paths = [Path(p) for p in output("systemctl", "show", "--value", "-p", "DropInPaths", SERVICE).split()]
     if DROP.exists():
         paths.append(DROP)
-    command, argv = select_command(base, paths, managed)
+    command, argv = select_command(base, paths, managed, enabling=choice == "on")
     if choice == "on":
         if output("dpkg", "--print-architecture") != "arm64" or 'VERSION_CODENAME=bookworm' not in Path("/etc/os-release").read_text().splitlines():
             raise ValueError("station candidate requires 64-bit Bookworm")

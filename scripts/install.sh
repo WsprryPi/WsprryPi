@@ -8397,8 +8397,7 @@ configure_station_history() {
         return 0
     fi
     if [[ -z "${HISTORY_INSTALL_LOCK_FD:-}" ]]; then
-        exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
-        flock -x "$HISTORY_INSTALL_LOCK_FD" || return 1
+        lock_installation || return 1
     fi
     python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" "$choice" "$1" || return 1
     HISTORY_CHECK_BACKEND=true

@@ -22,6 +22,7 @@ class HistoryCommand(unittest.TestCase):
             drop.write_text("[Service]\nPrivateTmp=yes\n")
             self.assertEqual(history.select_command(BASE, [drop], False)[0], BASE)
             drop.write_text("[Service]\nExecStart=" + BASE + "\n")
+            self.assertEqual(history.select_command(BASE, [drop], False, enabling=False)[0], BASE)
             with self.assertRaises(ValueError):
                 history.select_command(BASE, [drop], False)
         for suffix in (" --history-observation=false"," --history-observation --history-observation"):
