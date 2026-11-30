@@ -132,7 +132,20 @@ def main():
                 if status == 200:
                     break
                 error = json.loads(reply)
-                assert status == 409 and error.get('schema') == 'target-error' and error.get('error', {}).get('code') == 'capacity', (status, reply)
+                assert error.get('contract') == 'Wsprry-Control/1' and error.get('schema') == 'target-error', (status, reply)
+                refusal = (status, error['error']['code'])
+                if refusal == (503, 'authority_pending') and path.startswith('/api/control/v1/targets/'):
+                    # The target can withhold its snapshot before admitting a write.
+                    # Verify the original preconditions before resubmitting the same operation.
+                    current = read(base + 'settings')
+                    assert current['binding'] == body['binding'] and current['revision'] == body['expected_revision'], current
+                    assert current['capability_revision'] == body['capability_revision'], current
+                    if body['schema'] == 'target-enable':
+                        assert current['candidate_digest'] == body['candidate_digest'] and current['saved']['scheduling']['enabled'] is False, current
+                    if body['schema'] == 'target-stop':
+                        assert current['observed_output'] == body['observed_output'], current
+                else:
+                    assert refusal == (409, 'capacity'), (status, reply)
                 assert time.monotonic() < deadline, (status, reply)
                 time.sleep(.025)
             return json.loads(reply)
