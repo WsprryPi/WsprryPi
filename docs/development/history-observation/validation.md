@@ -105,7 +105,7 @@ The isolated ARM64 Debian 13 container (`wsprrypi-479-recovery-trixie:local`) pa
 
 The macOS portable semantics suite, standalone controller debug build and transmitter-boundary test, packaged opt-in override fixture, and actual CLI help and argument-refusal checks passed. A current production-main fixture on macOS reported `unsupported_platform` for the enabled flag and completed the explicit simulated transmission. The macOS builds selected the local pinned pairing provider with `PAIRING_PROVIDER_ROOT`. The selected Pico revision and generated shared-control contract parity checks passed.
 
-The initial runs used the simulated-only profile. Slice 4 results below add full Linux semantics, both production carrier suites, resource measurements, and the [consumer handoff](consumer-handoff.md). Physical RF, installed services, and Wsprry Insights ingestion require separate qualification. Pico completion coverage remains separate work within TODO item 9.
+The initial runs used the simulated-only profile. Slice 4 results below add full Linux semantics, both production carrier suites, resource measurements, and the [consumer handoff](consumer-handoff.md). Physical RF, installed services, and Wsprry Insights ingestion require separate qualification. The [producer closeout](#slice-4-producer-closeout) records the subsequent bench and software checks for Pico completion delivery.
 
 ## Slice 4 integrated evidence
 
@@ -169,7 +169,7 @@ The follow-up candidate is based on WsprryPi `4d30fb342bf85dcb9167a50c35f3b4ca23
 | A replay encoding rejection could appear on one page while discovery reported continuous coverage. | The producer records the rejection at its original sequence and keeps the loss episode visible in discovery, snapshots, and later pages. A repeated read of the same rejection preserves its sequence and coverage. The new wire assertion reproduces the original discovery discrepancy. |
 | A late transmitter result could leave a contradicted completion in place. | Direct and native recurrence callback paths preserve a different transmitter outcome for a retained generation. A stale native callback bypasses scheduler cleanup and cannot invalidate a later execution. Tests cover duplicate evidence, late cleanup differences, a bound contradictory result, and a newer active generation. |
 
-The engineering guide, Wsprry Insights handoff, and operator service setup instructions record the verified account and replay behavior. Pico completion coverage remains in TODO #9 for a later slice.
+The engineering guide, Wsprry Insights handoff, and operator service setup instructions record the verified account and replay behavior. Subsequent [Pico replay checks](#slice-4-producer-closeout) verified that acknowledged completions and the overflow gap survived a receipt-owner restart.
 
 The schema and semantic checks matched 27 valid and 25 invalid documents, plus 14 framed requests. Six responses from the final Linux dispatcher validated against the closed major-1 schema. The seven separate-UID Linux socket tests and simulated actual-main tests passed, including missing prerequisites, literal option-shaped messages, authorized replay, progress during a stalled request, and owned-socket removal at shutdown.
 

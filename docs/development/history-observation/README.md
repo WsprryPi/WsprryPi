@@ -1,6 +1,6 @@
 # History observation producer engineering guide
 
-The initial scope for [TODO item 9](../../../TODO.md) covers transmissions each Pi executes itself. The Linux transmitter backend supports optional native capture and bounded volatile replay through a restricted, read-only Unix-domain socket. Pico completion coverage remains on TODO item 9.
+The Linux transmitter backend supports optional native capture and bounded volatile replay through a restricted, read-only Unix-domain socket. The same socket exposes durable receipts for enrolled Pico completions and coverage gaps through `read_pico`. The [producer closeout](validation.md#slice-4-producer-closeout) records the delivery and replay evidence.
 
 [Contract schema](contract-1.schema.json) defines the closed major-1 request, response, descriptor, context, terminal, snapshot, loss, and position shapes. [Wire and semantic examples](fixtures.json) are input/output witnesses. This guide defines checks that need framing, token, state, or source information beyond JSON Schema. The [Wsprry Insights consumer handoff](consumer-handoff.md) describes collection and checkpoint responsibilities, and the [validation manifest](validation.md) records evidence and outstanding gates.
 
