@@ -657,7 +657,9 @@ class SourceIdentityTests(unittest.TestCase):
                       isolated['run'].splitlines()[1])
         self.assertIn('node tests/controller_mode_browser_test.js', isolated['run'].splitlines()[1])
         self.assertNotIn('controller_mode_browser_test.js', integration['run'])
-        fixture = steps['Build the recovery browser fixture in parallel']
+        fixture = steps['Build the recovery and paired station browser fixtures']
+        for binary in ('recovery_maintenance_fixture', 'pi_pair_browser_fixture'):
+            self.assertIn(f'build/bin/{binary}', fixture['run'].split())
         self.assertEqual(fixture['if'], integration['if'])
         self.assertLess(browser['steps'].index(fixture), browser['steps'].index(integration))
         self.assertNotIn('BUILD_PROFILE=controller', integration['run'])
@@ -666,7 +668,7 @@ class SourceIdentityTests(unittest.TestCase):
         for test in ('pico_target_editor_state_browser_test.js', 'recurrence_migration_browser_test.js'):
             self.assertIn(f'node tests/{test}', browser_suite)
             self.assertTrue(all(test not in step.get('run', '') for step in pair_steps))
-        for target in ('recovery-maintenance-browser-test', 'recovery-maintenance-controller-browser-test',
+        for target in ('paired-insights-browser-test', 'recovery-maintenance-browser-test', 'recovery-maintenance-controller-browser-test',
                        'controller-only-test', 'pico-management-target-test'):
             self.assertEqual(make_goals(browser)[target], 1, target)
             self.assertEqual(make_goals(semantics)[target], 0, target)

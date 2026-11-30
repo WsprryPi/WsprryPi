@@ -39,3 +39,19 @@ printf '%s  %s\n' 0b4591842c3c4e29e8c308302a330d0d160ba063cb4f732db91cdf3005a573
 4. Query by Pi and original delivery ID. Require exactly one durable replacement row per tracked ID with its original payload digest, zero matching former-collector rows, and removal of every tracked ID from the station queue. Capture the dropped-reply evidence. Refresh the same Pi in Setup and verify that its displayed acceptance time advanced from baseline and its acknowledgment origin matches the replacement. This also covers a fixture with a historical receipt for that same address.
 
 Report the WsprryPi revision and diff tested, archive digest, exact test commands, pre-fix and post-fix HTTP outcomes, and database and queue counts. Include the final Setup readback and distinguish any failed or unexecuted step. Keep implementation in WsprryPi and exercise the existing station package and collector protocol on disposable fixtures. Fresh pairing, live stations, and RF operation are outside this repair.
+
+## Verification on the repaired controller
+
+The shipped Setup page reproduced HTTP 403 on the baseline. On WsprryPi `e5460afe78d9b586ea3e58a556b257d7aad85dfa`, an actual browser reached the production HTTP guard and authenticated paired channel. The target was a disposable Bookworm arm64 station using the archive and digest above. The newly added paired browser regression runs in the production Debian browser job. It checks protected status, valid and refused mutations, and a station response delayed beyond eight seconds. The original 24-second exchange limit still applies.
+
+The independent delivery exercise began with forwarding off, six tracked native and assigned-Pico records, both source checkpoints, and zero matching rows in either collector database. Setup read the original destination with HTTP 200. The confirmed reassignment returned HTTP 200 after 11.0 seconds. Readback showed the replacement pending, forwarding off, and uploads held. The original IDs, payload digests, and both checkpoints matched before protected enrollment. The next Setup read showed enrollment ready and forwarding still off. Explicit enable returned HTTP 200 after 15.2 seconds.
+
+The replacement discarded the first acknowledgment after committing the batch. After retry, its database contained one row per original ID and all six original payload digests matched. The former collector remained offline, its database contained zero matching rows, and the Pi queue contained zero of the six tracked IDs. Setup reported forwarding on, workers running, uploads permitted, and delivery accepted. Its acknowledgment from `https://collector.fixture:8444` advanced from 16:32:46 to 17:56:33 UTC on November 30, 2026. The existing historical receipt named the same address, so the time advance was checked independently. The transmitter startup option was on and Setup correctly showed the running process awaiting restart.
+
+The hardware-free regression commands from the WsprryPi root are:
+
+```sh
+make -C src privileged-network-policy-test paired-insights-browser-test pi-pair-machine-service-test pi-pair-tls-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+(cd WsprryPi-UI && npm test && node tests/insights_setup_browser_test.js)
+python3 -B scripts/tests/ci_execution_graph_test.py
+```
