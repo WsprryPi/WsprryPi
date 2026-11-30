@@ -20,11 +20,13 @@ def reader(endpoint, peers):
     def read(op, **fields):
         with connection(endpoint) as peer:
             return exchange(peer, request(op, **fields))
-    desc = read("describe")
-    cursors.update(native=desc["window"]["oldest_start"], pico=desc["pico"]["origin"])
     last_native = 0
+    runs = {}
     for line in sys.stdin:
         slots = int(line)
+        if not cursors:
+            desc = read("describe")
+            cursors.update(native=desc["window"]["oldest_start"], pico=desc["pico"]["origin"])
         for lane in cursors:
             while True:
                 doc = read("read" if lane == "native" else "read_pico", position=cursors[lane])
@@ -53,7 +55,9 @@ def reader(endpoint, peers):
                             terminal = row["terminal"]
                             assert terminal["outcome"] == "complete" and terminal["cleanup"] == "confirmed"
                             assert terminal["context"]["trust"] == "software_fixture"
-                            assert int(terminal["context"]["key"]["run"]) == last_native//3
+                            boot = row["process_boot"]
+                            runs[boot] = runs.get(boot, 0)+1
+                            assert int(terminal["context"]["key"]["run"]) == runs[boot]
                             counted[lane] += 1
                     elif row["kind"] != "boot":
                         assert row["kind"] == "completion" and row["pico"] in progress
@@ -65,7 +69,43 @@ def reader(endpoint, peers):
                 if cursors[lane] == head:
                     break
         assert counted == {"native":slots,"pico":slots*peers}
-        print(json.dumps({"frames":counted,"first_pressure_slot":first_pressure,"oldest_retained_age_s":retained_seconds}), flush=True)
+        print(json.dumps({"frames":counted,"native_boots":len(runs),"first_pressure_slot":first_pressure,"oldest_retained_age_s":retained_seconds}), flush=True)
+
+
+def restart_check(binary):
+    fixture = TestSocket()
+    fixture.setUp()
+    try:
+        with tempfile.TemporaryDirectory() as db, subprocess.Popen(
+            [sys.executable, __file__, "--reader", str(fixture.endpoint), "2"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, user=READER, group=READER,
+            extra_groups=(GROUP,),
+        ) as helper:
+            args = [binary, db, fixture.run_dir, fixture.etc, "2", "30720"]
+            def advance(process, value):
+                process.stdin.write(f"{value}\n")
+                process.stdin.flush()
+                return process.stdout.readline().strip()
+            for offset in (0, 32):
+                with subprocess.Popen(args + (["--resume", str(offset)] if offset else []),
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, umask=0o077) as host:
+                    assert fixture.await_line(host) == "ready"
+                    assert int(advance(host,32)) == offset+32
+                    if not offset:
+                        # The reader will drain through 32 before the owner exits.
+                        evidence = json.loads(advance(helper,32))
+                        assert evidence["native_boots"] == 1
+                    else:
+                        evidence = json.loads(advance(helper,64))
+                        assert evidence["native_boots"] == 2 and evidence["frames"] == {"native":64,"pico":128}
+                    host.stdin.close()
+                    assert json.loads(host.stdout.readline())["slots"] == offset+32
+                    assert host.wait(timeout=8) == 0
+            helper.stdin.close()
+            assert helper.wait(timeout=8) == 0
+            print("Separate reader resumed both checkpoints across a producer process restart.", flush=True)
+    finally:
+        fixture.doCleanups()
 
 
 def workload(binary, n, slots, pages):
@@ -112,12 +152,15 @@ if __name__ == "__main__":
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("binary",type=Path)
+        parser.add_argument("--restart", action="store_true")
         parser.add_argument("--stall", action="store_true")
         parser.add_argument("--slots",default=10080,type=int)
         parser.add_argument("--picos",default=2,type=int)
         parser.add_argument("--pages",default=30720,type=int)
         args = parser.parse_args()
-        if args.stall:
+        if args.restart:
+            restart_check(args.binary.resolve())
+        elif args.stall:
             with tempfile.TemporaryDirectory() as db:
                 subprocess.run([args.binary.resolve(), db, "-", "-", "1", "30720", "--stall"], check=True, timeout=20)
         else:

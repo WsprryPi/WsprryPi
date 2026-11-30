@@ -29,6 +29,43 @@ def rows(binary, path, origin):
         origin = part["next"]
 
 
+def protected_footprint(old, new, root):
+    # Measure the real table and index pages at all eight lifetime quotas. This
+    # synthetic sizing database is separate from the admission/replay fixtures.
+    folder = root/"footprint"
+    folder.mkdir(mode=0o700)
+    run(old,"trial",folder)
+    run(new,"read",folder)
+    def u64(value):
+        return value.to_bytes(8,"big")
+    with sqlite3.connect(folder/"history-receipts.sqlite3") as db:
+        for peer in range(8):
+            pico, boot = f"{peer:032x}", f"{peer+8:032x}"
+            assignment = f"{peer*256:032x}"
+            db.executemany("INSERT INTO assigned VALUES(?,?)",
+                           ((f"{peer*256+i:032x}",pico) for i in range(256)))
+            db.executemany("INSERT INTO retry VALUES(?,?,?,?,?,?,?,?)",
+                           ((pico,assignment,u64(1),boot,u64(i+1),"completion" if i<256 else "gap",
+                             "x"*480,"f"*64) for i in range(257)))
+            db.executemany("INSERT INTO disposition_guard VALUES(?,?,?,?,?,?)",
+                           ((pico,assignment,u64(1),boot,u64(i),"completion_conflict") for i in range(259)))
+            db.executemany("INSERT INTO occurrence_run VALUES(?,?,?,?,?,?,?,?)",
+                           ((pico,boot,u64(2*i+1),u64(2*i+1),assignment,u64(1),u64(i+1),u64(i+1))
+                            for i in range(4096)))
+        db.executemany("INSERT INTO issued VALUES(?,?)", ((i*2,i) for i in range(1,8*(2048+128)+1)))
+        pages = dict(db.execute("SELECT name,sum(pgsize) FROM dbstat GROUP BY name"))
+        groups = {
+            "assigned": ["assigned","assignments_by_pico"],
+            "retry": ["retry"],
+            "dispositions": ["disposition_guard","guarded_assignment"],
+            "occurrences": ["occurrence_run","admitted_sequences"],
+            "sparse_prefix": ["issued","sqlite_autoindex_issued_1"],
+        }
+        measured = {label:sum(pages[name] for name in names) for label,names in groups.items()}
+        assert sum(measured.values()) < 120*1024**2
+        print("Protected table and index bytes at eight-Pico quotas:",json.dumps(measured,sort_keys=True))
+
+
 def check(old, new, root):
     # A saturated trial owner could retire a pending authority without writing a
     # disposition. A later pending authority overwrote the last copy of its ID.
@@ -91,7 +128,7 @@ def check(old, new, root):
                             assert connection.execute("SELECT fence FROM meta").fetchone() == (fence ^ after,)
                         elif kind == "retire":
                             assert connection.execute("SELECT state FROM authority").fetchone() == ("retired" if after else "active",)
-                            assert (case/"retirement.pending").exists()
+                            assert list(case.glob("retirement.pending.*"))
                         elif kind == "clean":
                             assert connection.execute("SELECT clean FROM native_session").fetchone() == (after,)
                         else:
@@ -101,7 +138,7 @@ def check(old, new, root):
                     if kind == "retire":
                         assert run(new,"read",case) == {"state":"unavailable"}
                         run(new,"retire",case)
-                        assert not (case/"retirement.pending").exists()
+                        assert not list(case.glob("retirement.pending.*"))
                         assert subprocess.run([new,"probe-fence",case,"0"]).returncode == 3
                     if kind == "fence":
                         run(new,"retry",case,691201)
@@ -157,6 +194,7 @@ def check(old, new, root):
                 with sqlite3.connect(db) as clock:
                     assert clock.execute("SELECT age FROM age_clock").fetchone() == (expected,)
                     assert clock.execute("SELECT floor FROM lane WHERE name='pico'").fetchone() == (0,)
+    protected_footprint(old,new,root)
     print("Verified full, empty, sparse, corrupted, pending, and retired trial store cases.")
 
 

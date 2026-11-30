@@ -531,16 +531,18 @@ Receipts::Receipts(const std::string& directory, std::string pi, std::string inc
             (entry.st_mode & 07777) == 0700 && entry.st_uid == geteuid());
     directory_.fd = open(directory.c_str(),O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     require(directory_.fd >= 0 && flock(directory_.fd,LOCK_EX|LOCK_NB) == 0);
-    const auto intent_path = directory + "/retirement.pending";
-    require(private_file(intent_path,true));
-    if (lstat(intent_path.c_str(),&entry) == 0) {
-        require(mode == Open::Existing && entry.st_size > 0 && entry.st_size <= 160);
-        std::ifstream record(intent_path,std::ios::binary);
-        retirement_intent_.resize(static_cast<std::size_t>(entry.st_size));
-        require(bool(record.read(retirement_intent_.data(),entry.st_size)));
+    // Creation publishes the entire intent in one directory operation. A crash
+    // cannot leave a partially written identity that prevents recovery.
+    constexpr std::string_view marker = "retirement.pending.";
+    for (const auto& file : std::filesystem::directory_iterator(directory)) {
+        const auto name = file.path().filename().string();
+        if (!name.starts_with(marker))
+            continue;
+        require(mode == Open::Existing && retirement_intent_.empty() && private_file(file.path().string()) &&
+                file.file_size() == 0 && name.size() <= marker.size()+160);
+        retirement_intent_ = name.substr(marker.size());
+        require(retirement_intent_.starts_with(pi_+"."+incarnation+"."));
         held_ = true;
-    } else {
-        require(errno == ENOENT);
     }
     if (mode == Open::Initialize) {
         const auto fd = open(path_.c_str(), O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY | O_CLOEXEC, 0600);
@@ -1067,18 +1069,17 @@ bool Receipts::retire(std::string_view pico, std::string_view assignment, std::u
         if (!prior || prior->assignment != assignment || prior->epoch != epoch)
             return false;
         const auto intent = pi_+"."+incarnation_+"."+std::string(pico)+"."+std::string(assignment)+"."+std::to_string(epoch);
-        if (retirement_intent_.empty()) {
-            const int fd = openat(directory_.fd,"retirement.pending",O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
-            require(fd >= 0);
-            const bool synced = write(fd,intent.data(),intent.size()) == static_cast<ssize_t>(intent.size()) &&
-                                fsync(fd) == 0;
-            close(fd);
-            require(synced && fsync(directory_.fd) == 0);
-            retirement_intent_ = intent;
-        }
-        if (retirement_intent_ != intent)
+        const auto marker = "retirement.pending."+intent;
+        if (!retirement_intent_.empty() && retirement_intent_ != intent)
             return false;
         held_ = true;
+        if (retirement_intent_.empty()) {
+            const int fd = openat(directory_.fd,marker.c_str(),O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
+            require(fd >= 0);
+            close(fd);
+            retirement_intent_ = intent;
+        }
+        require(fsync(directory_.fd) == 0);
         require(checkpoint(true));
         Transaction tx(db);
         sample_age(db,retention_.clock());
@@ -1090,7 +1091,7 @@ bool Receipts::retire(std::string_view pico, std::string_view assignment, std::u
             disposition(db, pico, assignment, epoch, prior->boot, 0, "retired");
         execute(db, "UPDATE meta SET fence=1-fence");
         tx.commit(retention_,Write::Retirement);
-        require(unlinkat(directory_.fd,"retirement.pending",0) == 0 && fsync(directory_.fd) == 0);
+        require((unlinkat(directory_.fd,marker.c_str(),0) == 0 || errno == ENOENT) && fsync(directory_.fd) == 0);
         retirement_intent_.clear();
         held_ = false;
         return true;

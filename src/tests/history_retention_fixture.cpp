@@ -51,7 +51,10 @@ struct Samples {
 // Requests and acknowledgments use stdin/stdout to let an independently
 // credentialed reader drain each burst through the actual observation socket.
 int main(int argc, char** argv) {
-    assert(argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--stall"));
+    const bool stalled = argc == 7 && std::string_view(argv[6]) == "--stall";
+    const bool resume = argc == 8 && std::string_view(argv[6]) == "--resume";
+    assert(argc == 6 || stalled || resume);
+    std::uint64_t slots = resume ? std::stoull(argv[7]) : 0;
     const fs::path database_dir = argv[1];
     const auto picos = std::stoi(argv[4]);
     assert(picos >= 1 && picos <= 8);
@@ -62,7 +65,7 @@ int main(int argc, char** argv) {
     Key key{};
     key.fill(0x55);
     const std::string pi = packet[3];
-    std::atomic<std::int64_t> elapsed{};
+    std::atomic<std::int64_t> elapsed{slots ? static_cast<std::int64_t>((slots-1)*120) : 0};
     const auto sample = [&] {
         const auto n = elapsed.load();
         return Receipts::ClockSample{"fixture-boot",1'700'000'000+n,n,true};
@@ -82,7 +85,7 @@ int main(int argc, char** argv) {
     Receipts::Retention retention{sample,true,pages};
     std::promise<void> entered, release;
     auto permit = release.get_future();
-    std::atomic<bool> stall{argc == 7};
+    std::atomic<bool> stall{stalled};
     retention.observe_commit = [&](Receipts::Write write, Receipts::Phase phase) {
         measure();
         if (write == Receipts::Write::Publication && phase == Receipts::Phase::BeforeCommit && stall.exchange(false)) {
@@ -91,17 +94,23 @@ int main(int argc, char** argv) {
         }
     };
     retention.observe_checkpoint = measure;
-    auto owner = std::make_shared<Receipts>(database_dir.string(),pi,std::string(32,'f'),Receipts::Open::Initialize,
+    auto owner = std::make_shared<Receipts>(database_dir.string(),pi,std::string(32,'f'),
+                                           resume ? Receipts::Open::Existing : Receipts::Open::Initialize,
                                            retention);
     const auto original = decode(vectors.at("cases")[0].at("datagram").get<std::string>());
     std::vector<Candidate> grants;
     for (int i = 1; i <= picos; ++i) {
         Route route{1,{192,0,2,static_cast<unsigned char>(i)},{192,0,2,200},15514};
         grants.push_back({hex(i,32),pi,hex(i+16,32),hex(i+32,32),1,key,route,"field","Fixture"});
-        assert(owner->prepare(grants.back()) && owner->activate(grants.back(),original->boot,original->generation));
+        if (resume) {
+            const auto binding = owner->binding(grants.back().pico);
+            assert(binding && binding->assignment == grants.back().assignment);
+        } else {
+            assert(owner->prepare(grants.back()) && owner->activate(grants.back(),original->boot,original->generation));
+        }
     }
     history::Store native(pi,owner);
-    if (argc == 7) {
+    if (stalled) {
         const auto generation = native.admit({});
         assert(generation && entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
         const auto& grant = grants.front();
@@ -131,7 +140,6 @@ int main(int argc, char** argv) {
     }
     history::ObservationServer endpoint(native,{argv[2],argv[3]},[&](auto cursor) { return owner->observation(cursor); });
     std::cout << "ready" << std::endl;
-    std::uint64_t slots = 0;
     Samples callbacks, commits;
     for (unsigned count; std::cin >> count;) {
         if (!count)

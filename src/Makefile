@@ -3153,6 +3153,7 @@ $(BIN_DIR)/history_retention_fixture: tests/history_retention_fixture.cpp tests/
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -O2 -pthread -I. -IWSPR-Transmitter/src -IChipset-Offsets/src $(OPENSSL_CFLAGS) $(SQLITE_CFLAGS) $(filter %.cpp,$^) -o $@ $(OPENSSL_LIBS) $(SQLITE_LIBS)
 history-retention-load-test: $(BIN_DIR)/history_retention_fixture
 	$(Q)python3 -B tests/history_retention_load.py $< --stall
+	$(Q)python3 -B tests/history_retention_load.py $< --restart
 	$(Q)python3 -B tests/history_retention_load.py $< --picos 2
 	$(Q)python3 -B tests/history_retention_load.py $< --picos 8
 	$(Q)python3 -B tests/history_retention_load.py $< --picos 8 --pages 2048 --slots 1440

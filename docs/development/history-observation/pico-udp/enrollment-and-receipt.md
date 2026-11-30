@@ -86,6 +86,20 @@ The initial policy holds every ACKed receipt and its publication evidence. There
 
 The candidate migrates the trial store in one transaction after verifying the source and available space. Retry slots retain the exact signed bytes for the 256-sequence completion window and independently sequenced latest Gap. Occurrence ranges retain boot-local delivery bindings across key rotation and same-boot re-enrollment. Prior assignment and lifecycle evidence survive public expiry. Seven trusted days and 256 MiB are the rolling policy under qualification. [Qualification results and legacy commissioning policy](../validation.md#item-2-candidate-qualification)
 
+### Protected storage budget
+
+The [qualification fixture](../../../../src/tests/history_retention_migration.py) fills the protected structures at their eight-Pico quotas with maximum-length canonical retry payloads. SQLite's `dbstat` counts leaf and interior pages for each table and its indexes. These measured footprints depend on page packing. The shared page cap and reserved-write checks enforce the byte limit independently of that packing.
+
+| Protected state | Maximum rows per store | Measured table and index bytes |
+| --- | ---: | ---: |
+| Assignment refusal set | 2,048 | 327,680 |
+| Exact completion and latest Gap retries | 2,056 | 1,454,080 |
+| Lifecycle, original conflict targets, and terminal holds | 2,072 | 688,128 |
+| Occurrence ranges, including single-occurrence exceptions | 32,768 | 10,420,224 |
+| Issued positions in a sparse trial prefix | 17,408 | 393,216 |
+
+The main database holds up to 32,768 4 KiB pages, including free pages. Ordinary admission starts reclaiming the oldest public rows at 30,720 occupied pages. The remaining 8 MiB of main-file capacity serves protected writes. A pinned reader can block ordinary admission at the 8 MiB WAL threshold. A reserved write can proceed below the 16 MiB WAL threshold and must still commit under FULL synchronization. Each maintenance transaction removes at most 32 rows and checks a five-millisecond elapsed-time limit between deletions. SQLite lock waits are limited to 25 milliseconds. Filesystem synchronization can take longer. A pending retirement records the exact Pi, incarnation, Pico, assignment, and epoch in one private directory entry before changing authority. A restart with that entry holds Pico ingress until retirement of the recorded assignment succeeds.
+
 ## Operator commissioning
 
 On the opted-in Linux Pi, use the root-only `wsprrypi history-enrollment initialize` command once. A native-only station can initialize and replay its own observations without installing the UDP worker. Pico ingress additionally requires its worker and commissioned route. Select the exact physical management tty and verify the Pico's device ID and USB serial before provisioning. The source IPv4 must be in the Pi's active UDP collector allowlist. Supply USB VID and PID as decimal integers. Profile is `field` or `factory`, and SSID is the corresponding Station name.
