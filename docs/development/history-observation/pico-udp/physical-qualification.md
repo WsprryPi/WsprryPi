@@ -16,6 +16,8 @@ Record each observed outcome and the matching History entries in the [validation
 
 ## Extended qualification bench
 
+For the opt-in, bounded History producer, [WsprryPi issue #477](https://github.com/WsprryPi/WsprryPi/issues/477) and the next WsprryPi release can proceed without waiting for the physical cases and resource measurements below. These remain open for future qualification.
+
 The [producer closeout](../validation.md#slice-4-producer-closeout) records the completed bench and software evidence. The remaining cases below are deferred follow-on qualification: same-layout reinstall and rollback refusal, interrupted enrollment and key rotation, physical paired and keyed runs, portal isolation and outage variants, full-buffer RF runs with selective packet loss, Pico restart with pending records, and additional Pi process and storage faults. The [resource measurements](#measurement-record-and-acceptance) also remain deferred, including multi-peer load, flash endurance, runtime headroom, and RF and control latency.
 
 | Need | Required setup |
