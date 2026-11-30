@@ -3,6 +3,7 @@
 // output execution, USB, LAN discovery, installation or service operations.
 // Native configuration uses explicit simulated-only policy and inhibited jobs.
 #include "arg_parser.hpp"
+#include "pi_pair_seeded_history.hpp"
 #include "config_handler.hpp"
 #include "scheduling.hpp"
 #include "scheduling_internal.hpp"
@@ -44,7 +45,12 @@ struct Device {
     std::unique_ptr<WtpCatalog> catalog;std::string self;
     PiPairGuardedHttpServer http;std::thread web;unsigned port{};
     const SupportRequestGuardSnapshot guard{true,"fixture.local",{},{{"127.0.0.1","255.0.0.0"}}};
-    Device(const std::string &directory,char identity):discovery(id(identity)),history(provision(directory,identity)),http(admission){
+    Device(const std::string &directory,char identity,bool paired=false):discovery(id(identity)),http(admission){
+        if(paired){
+            web_server_routes::register_request_guard(http,[this]{return guard;});
+            std::filesystem::create_directory(directory);
+            history=test::seeded_pair_history(directory+"/pairing",identity=='b');
+        }else history=provision(directory,identity);
         self=id(identity);catalog=std::make_unique<WtpCatalog>(directory+"/catalog.json");
         const auto selected=http.bind_to_any_port("127.0.0.1");require(selected>0);port=selected;
     }
@@ -75,7 +81,9 @@ struct Device {
     ~Device(){try{stop();}catch(...){}}
 };
 }
-int main(){try{
+int main(int argc,char **argv){try{
+    const bool paired=argc==2&&std::string_view(argv[1])=="--insights";
+    require(argc==1||paired);
     initialize_privileged_network_runtime("enforced");char pattern[]="/tmp/pi-pair-browser-XXXXXX";const auto directory=mkdtemp(pattern);require(directory);
     struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{directory};
     const auto ini=std::string(directory)+"/fixture.ini";
@@ -91,11 +99,27 @@ int main(){try{
     iniFile.set_file_writer([&](const auto &path,const auto &image){require(path==ini);native_store.write_committed_ini(image);});
     struct Clear{~Clear(){iniFile.set_file_writer({});set_config_persistence_owner({},{},{});}} clear;
     Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;wsprrypico::wtp::JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);
+    std::atomic_uint destination_writes{0};
+    Json station{{"package","installed"},{"enrollment","ready"},{"requested",false},{"workers","stopped"},
+        {"producer",false},{"startup",false},{"collector","https://old.example"},{"pending",nullptr},
+        {"revision",std::string(64,'1')},{"upload",false},{"remote",nullptr},{"ack",nullptr},{"ack_origin",nullptr},{"reassignment",true}};
     PiLocalManagementService native(native_store,id('a'),"Fixture target Pi",[&]()->std::optional<PiManagementObservation>{
         const auto state=authority.management_snapshot(id('a'));
         return PiManagementObservation{id('a'),state.first,state.second,[&]{return authority.begin_configuration();},[&]{authority.end_configuration();},{},{},{}};
+    },[&](const insights::StationRequest &request){
+        require(request.device==id('a'));
+        if(request.action=="reassign"){
+            require(request.collector=="https://replacement.example"&&request.revision==station.at("revision").get<std::string>()&&request.ticket.size()==32);
+            // A station may take longer than the initial eight-second TLS I/O window.
+            std::this_thread::sleep_for(std::chrono::milliseconds(8250));
+            ++destination_writes;
+            station["pending"]=request.collector;
+            station["enrollment"]="pending";
+            station["revision"]=std::string(64,'2');
+        }else require(request.action=="status");
+        return station;
     });
-    Device target(std::string(directory)+"/target",'a');
+    Device target(std::string(directory)+"/target",'a',paired);
     target.service=std::make_shared<PiPairLocalService>(target.history,target.sessions,target.admission,target.discovery,id('a'),id('c'));
     PiPairMachineService machine(*target.history,target.sessions,id('a'),
         [&](const auto &,const auto &){return PicoHttpResponse{200,Json{{"contract","Wsprry-Control/1"},{"schema","targets"},{"targets",Json::array({native.target()})}}.dump(),{}};},
@@ -115,11 +139,12 @@ int main(){try{
             std::string(directory)+"/remote-"+identity,PiPairRemoteController::LoopbackTest{{"127.0.0.1",tls.port()}});
         device.service=std::make_shared<PiPairLocalService>(device.history,device.sessions,device.admission,device.discovery,id(identity),id('d'),endpoints,remote);device.start();
     };
-    Device controller(std::string(directory)+"/controller",'b');start_controller(controller,'b');
+    Device controller(std::string(directory)+"/controller",'b',paired);start_controller(controller,'b');
     Device replacement(std::string(directory)+"/replacement",'e');start_controller(replacement,'e');
     std::cout<<Json{{"target_port",target.port},{"controller_port",controller.port},{"replacement_port",replacement.port}}.dump()<<std::endl;
     std::string command;while(std::getline(std::cin,command)){
         if(command=="STOP_OLD"){controller.stop();std::cout<<"ACK"<<std::endl;}
+        else if(command=="INSIGHTS_WRITES")std::cout<<destination_writes.load()<<std::endl;
         else if(command=="ADVANCE_NATIVE"){native.advance_migration();std::cout<<"ACK"<<std::endl;}
         else if(command=="QUIT")break;
         else throw std::runtime_error("pairing_browser_fixture_command");

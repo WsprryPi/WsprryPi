@@ -56,6 +56,9 @@ public:
     ~PiPairTlsChannel() override;
     PiPairTlsChannel(const PiPairTlsChannel &)=delete;
     Handshake handshake();
+    // After the complete request, a bounded operation may use the remainder of this exchange.
+    // Connection setup and initial request I/O retain their original shorter deadlines.
+    void allow_response_until_exchange_deadline() noexcept;
     // Handshake diagnostics only; subsequent I/O reports its own IoResult.
     Failure failure() const noexcept{return failure_;}
     // Numeric library reason only; never expose the raw OpenSSL error stack,

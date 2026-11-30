@@ -92,7 +92,10 @@ struct PiPairServer::State:std::enable_shared_from_this<State> {
             }
             if(cancelled()||decoder.state()!=PiPairHttpDecoder::State::Ready)return;
             auto request=decoder.request();request.remote_addr=peer;
-            const auto response=route(*channel.principal(),request)?handler(*channel.principal(),request,connection,cancelled):refused(*channel.principal(),request);
+            const bool allowed=route(*channel.principal(),request);
+            if(allowed&&pi_pair_insights_request(request.method,request.path,channel.principal()->self_id()))
+                channel.allow_response_until_exchange_deadline();
+            const auto response=allowed?handler(*channel.principal(),request,connection,cancelled):refused(*channel.principal(),request);
             if(cancelled())return;
             const auto wire=pi_pair_http_response(response);std::size_t sent=0;
             while(!cancelled()&&sent<wire.size()){

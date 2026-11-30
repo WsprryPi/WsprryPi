@@ -9,9 +9,10 @@ const {waitForExit}=require('./browser_fixture_process.js');
  const binary=process.argv[2];assert(binary&&path.isAbsolute(binary),'Explicit compiled private-state pairing fixture required');
  const ui=path.resolve(__dirname,'..'),phpPort=await freePort(),id=c=>c.repeat(32);
  let actor,php,proxy,browser,client,profile,failure,selected,drop=false,dropSave=false,dropMigration=false,dropEnable=false,withhold=false;
- const requests=[];
+ const insights = process.argv[3] === '--insights';
+ const requests=[], insightResponses=[];
  try{
-  actor=spawnFixtureChild(binary,[],{stdio:['pipe','pipe','inherit']});await waitForSpawn(actor);
+  actor=spawnFixtureChild(binary,insights?['--insights']:[],{stdio:['pipe','pipe','inherit']});await waitForSpawn(actor);
   const queued=[],pending=[];readline.createInterface({input:actor.stdout}).on('line',line=>pending.length?pending.shift()(line):queued.push(line));
   const line=()=>queued.length?Promise.resolve(queued.shift()):new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Pairing fixture reply deadline')),15000);pending.push(value=>{clearTimeout(timer);resolve(value);});});
   const ports=JSON.parse(await line());selected=ports.target_port;
@@ -19,6 +20,11 @@ const {waitForExit}=require('./browser_fixture_process.js');
   await waitForPhp(php,`http://127.0.0.1:${phpPort}/index.php?page=maintenance`,'actual pairing PHP templates');
   proxy=http.createServer((request,response)=>{
    const route=new URL(request.url,'http://fixture').pathname;
+   if(insights&&route==='/version'){
+    response.writeHead(200,{'Content-Type':'application/json'});
+    response.end(JSON.stringify({host_status:{role:'controller-only',controller_ready:true,device_id:id('b'),local_output:null,local_transmission_available:false}}));
+    return;
+   }
    if(route==='/api/control/v1/status'){
     response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({contract:'Wsprry-Control/1',host:{selected:false,firmware_maintenance:false,ready:false,phase:'idle',session_phase:'disconnected'}}));return;
    }
@@ -30,6 +36,7 @@ const {waitForExit}=require('./browser_fixture_process.js');
    if(pairing||management)requests.push({port:selected,path:route,method:request.method});
    const port=pairing||management?selected:phpPort;
    const outgoing=http.request({hostname:'127.0.0.1',port,path:request.url,method:request.method,headers:request.headers},incoming=>{
+    if(insights && (management || pairing)) insightResponses.push([request.method,route,incoming.statusCode]);
     if(drop&&route.endsWith('/pairing/connect')&&[200,202].includes(incoming.statusCode)){
      drop=false;incoming.resume();incoming.once('end',()=>response.destroy());return;
     }
@@ -57,6 +64,16 @@ const {waitForExit}=require('./browser_fixture_process.js');
    await waitFor(()=>run("document.getElementById('pairingDevice')?.options.length===2"),'actual discovered target');
    await run(`document.getElementById('pairingDevice').selectedIndex=1;document.getElementById('pairingDevice').dispatchEvent(new Event('change'));document.getElementById('pairingInput').value=${JSON.stringify(code)};document.getElementById('pairingConnect').click()`);
   };
+  if(insights){
+   selected=ports.controller_port;
+   await client.send('Page.navigate',{url:origin+'/index.php?page=config'});
+   await require('./paired_insights_workflow.js')({run,waitFor,device:id('a'),writes:async()=>{
+    actor.stdin.write('INSIGHTS_WRITES\n');
+    return Number(await line());
+   }});
+   assert.deepEqual(insightResponses.filter(([method,route])=>method==='PUT' && route.endsWith('/insights')).map(row=>row[2]),[200,403,403]);
+   return;
+  }
   await navigate(ports.target_port);let code=await open();assert.match(code,/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
   await navigate(ports.controller_port);assert.equal(await run("document.getElementById('pairingCode').textContent"),'','Code is confined to the initiating target page');
   drop=true;withhold=true;await connect(code);code='';
@@ -142,6 +159,7 @@ const {waitForExit}=require('./browser_fixture_process.js');
   console.log('PASS actual Maintenance workflow: protected window, PAKE/TLS, durable lost-reply readback after reload, replacement with old controller offline, removal and code confinement; no hardware or RF');
  }catch(error){
   if(client)try{console.error('Actual pairing UI state:',await client.evaluate("({state:document.getElementById('pairingState')?.textContent,local:document.getElementById('pairingLocalFeedback')?.textContent,connect:document.getElementById('pairingConnectFeedback')?.textContent,disabled:document.getElementById('pairingWindow')?.disabled,migration:document.getElementById('recurrenceMigrationState')?.textContent,migrationFeedback:document.getElementById('recurrenceMigrationFeedback')?.textContent,migrationHidden:document.getElementById('recurrenceMigration')?.hidden,device:document.getElementById('recurrenceMigrationDevice')?.textContent,recovery:window.ConfigurationRecovery?.active,piFeedback:document.getElementById('pi-target-feedback')?.textContent,piPaused:window.PiTargetEditors?.state?.paused,scheduling:window.SchedulingEditor?.state,scheduleFeedback:document.getElementById('schedule-feedback')?.textContent})"));}catch(_){}
+  if(insights)console.error("Management HTTP outcomes",insightResponses);
   failure=error;
  }finally{await finishFixture({failure,client,browser,php,profile,cleanups:[async()=>{if(proxy)await closeServer(proxy);},async()=>{if(actor){if(actor.exitCode===null&&!actor.signalCode){actor.stdin.write('QUIT\n');if(!await waitForExit(actor,5000))await stopChild(actor);}assert.equal(actor.exitCode,0,'Pairing fixture must drain and remove its private histories cleanly');}}]});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

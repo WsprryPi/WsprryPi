@@ -1,3 +1,4 @@
+#include "pi_pair_seeded_history.hpp"
 #include "wtp_integration/pi_pair_contract.hpp"
 #include "wtp_integration/pi_pair_retirement_client.hpp"
 #include "wtp_integration/pi_pair_machine_backend.hpp"
@@ -55,25 +56,9 @@ void check(bool value,const std::source_location at=std::source_location::curren
 std::string id(char c){return std::string(32,c);}
 PiPairSecret key(){std::array<unsigned char,32> value{};value.fill(7);return PiPairSecret(value);}
 std::unique_ptr<PiPairHistory> provision_pair_history(const std::string &directory,bool controller=false){
-    const auto self=id(controller?'b':'a');auto result=std::make_unique<PiPairHistory>(directory,self);ManagementBrowserSessions sessions;
-    httplib::Request request;request.method="POST";request.path="/api/control/v1/host/pairing/window";request.target=request.path;request.remote_addr="192.168.1.20";
-    request.headers={{"Host","device.local"},{"Origin","http://device.local"},{"Content-Type","application/json"},{"X-WsprryPico-Request","1"}};
-    request.body=Json{{"contract","Wsprry-Control/1"},{"schema","pair-window"},{"operation_id",id('e')},{"action","recover"},{"expected_authorization_generation","0"}}.dump();
-    httplib::Response response;check(sessions.establish(request,response));const auto cookie=response.get_header_value("Set-Cookie");
-    request.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));request.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
-    const auto principal=sessions.authorize_local_mutation(request,{true,"device.local",{},{{"192.168.1.10","255.255.255.0"}}});check(principal.has_value());
-    result->recover_access(*wtp_browser_http_request(request),*principal,sessions);const auto before=result->snapshot();auto catalog=parse_pi_pair_catalog(before.catalog.bytes,self),peers=parse_pi_pair_peers(before.peers->bytes,self);
-    Json pair{{"schema","pi-management-pair/1"},{"self_id",self},{"peer_id",id(controller?'a':'b')},{"pair_id",id('c')},
-        {"authorization_generation","1"},{"role","manager"},{"state","active"},{"pending",nullptr},{"previous",nullptr},
-        {"current",{{"epoch","1"},{"tls_psk",key().storage_encoding()},{"service_ms","0"},{"connections","0"}}},{"receipt",nullptr},{"retirement_verifier",key().storage_encoding()}};
-    if(controller)peers["profiles"].push_back({{"profile_id",id('9')},{"profile_generation","1"},{"target_id",id('a')},
-        {"endpoint",{{"host","target.local"},{"port",31418}}},{"pair",pair},{"stage","active"},{"initial_operation_id",id('8')},{"initial_request_digest",std::string(64,'e')}});
-    else {catalog["authorization_generation"]="1";catalog["active"]=pair;}
-    auto operations=parse_pi_pair_operations(before.operations.bytes,self);
-    if(!controller)operations["entries"].push_back({{"scope","paired"},{"principal_id",id('b')},{"target_id",self},{"pair_id",id('c')},
-        {"authorization_generation","1"},{"operation_id",id('c')},{"request_digest",std::string(64,'e')},{"state","committed"},
-        {"result_digest",std::string(64,'f')},{"unresolved",false},{"receipt",nullptr},{"continuation",nullptr}});
-    result->publish(before,catalog,operations,peers);result->begin_service();return result;
+    auto history=test::seeded_pair_history(directory,controller);
+    history->begin_service();
+    return history;
 }
 class FrameContext final: public wsprrypi::IExecutionContext {
 public:

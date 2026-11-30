@@ -96,7 +96,7 @@
         }
         actions();
     }
-    async function read(row) {
+    async function readOnce(row) {
         if (!row.live || blocked()) throw Error('station_unavailable');
         const api = root.ConfigurationRecoveryClient.create({base:root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1'});
         const {data:context} = await api.targetRequest(row.id,'context');
@@ -154,14 +154,16 @@
             prepared.length+' of '+items.length+' selected stations ready for confirmation.';
         actions();
     }
-    async function readAfterChange(row, replied) {
-        // Only status reads can be retried. A busy station may still be finishing the original command.
-        const delays = replied ? [0] : [0,750,2000,5000];
-        for (const delay of delays) {
+    async function read(row) {
+        // Inventory refresh and paired management can contend for the same Pi.
+        // Each retry repeats only the bound context and status reads.
+        for (const delay of [0,750,2000,5000]) {
             if (delay) await new Promise(resolve => root.setTimeout(resolve,delay));
-            try { return await read(row); }
+            if (blocked() || rows.get(row.id) !== row) throw Error('station_unavailable');
+            try { return await readOnce(row); }
             catch (error) {
-                if (!row.live || blocked() || !['capacity','authority_pending','transport_unavailable'].includes(error.code)) throw error;
+                if (blocked() || (row.live && error.message !== 'station_unavailable' &&
+                    !['capacity','authority_pending','transport_unavailable'].includes(error.code))) throw error;
             }
         }
         throw Error('readback_unavailable');
@@ -181,7 +183,7 @@
                 replied = true;
             } catch (_) { /* A lost reply may follow a saved change. Always read back. */ }
             try {
-                const next = await readAfterChange(row,replied);
+                const next = await read(row);
                 const same = next.value.binding.boot_id === value.binding.boot_id &&
                     next.value.binding.connection_generation === value.binding.connection_generation &&
                     next.value.binding.profile_generation === value.binding.profile_generation;

@@ -111,6 +111,8 @@ PrivilegedOperationClass classify_privileged_http_operation(
             if(relative.size()<34||relative[32]!='/'||relative.substr(0,32).find_first_not_of("0123456789abcdef")!=std::string_view::npos)
                 return PrivilegedOperationClass::reject;
             relative.remove_prefix(33);
+            if(relative=="insights"&&(method=="GET"||method=="PUT"))
+                return PrivilegedOperationClass::protected_operation;
             if((method=="GET"&&(relative=="context"||relative=="settings"||relative=="status"||relative=="migration"))||
                 (method=="PUT"&&relative=="settings")||(method=="POST"&&(relative=="stop"||relative=="enable"||relative=="disable"||relative=="migration"||relative=="migration/rollback")))
                 return PrivilegedOperationClass::protected_operation;

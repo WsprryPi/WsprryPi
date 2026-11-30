@@ -46,6 +46,10 @@ private:
     bool header_ready_{};
     State state_{State::More};
 };
+// Only a complete, authenticated station Insights request can wait for local worker changes.
+inline bool pi_pair_insights_request(const std::string &method,const std::string &path,const std::string &target){
+    return (method=="GET"||method=="PUT")&&path=="/api/control/v1/targets/"+target+"/insights";
+}
 std::string pi_pair_http_request(const std::string &method,const std::string &path,
     const std::string &host,const std::string &body={},const httplib::Headers &metadata={});
 std::string pi_pair_http_response(const PiPairHttpReply &);

@@ -2135,9 +2135,13 @@ management-output-reservation-test: $(BIN_DIR)/management_output_reservation_tes
 $(BIN_DIR)/pico_management_target_test: tests/pico_management_target_test.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
-$(BIN_DIR)/pi_pair_browser_fixture: tests/pi_pair_browser_fixture.cpp $(SEMANTICS_TEST_DEPS)
+.PHONY: paired-insights-browser-test
+paired-insights-browser-test: $(BIN_DIR)/pi_pair_browser_fixture
+	$(Q)node ../WsprryPi-UI/tests/pairing_actual_browser_test.js "$(abspath $<)" --insights
+
+$(BIN_DIR)/pi_pair_browser_fixture: tests/pi_pair_browser_fixture.cpp tests/pi_pair_seeded_history.hpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
+	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $(filter-out %.hpp,$^) -o $@ $(LDFLAGS)
 $(BIN_DIR)/pico_management_pair_client: tests/pico_management_pair_client.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
@@ -2457,9 +2461,9 @@ $(BIN_DIR)/pi_pair_usage_test: tests/pi_pair_usage_test.cpp $(SEMANTICS_TEST_DEP
 pi-pair-usage-test: $(BIN_DIR)/pi_pair_usage_test
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_pair_usage_test"
 
-$(BIN_DIR)/pi_pair_machine_service_test: tests/pi_pair_machine_service_test.cpp $(SEMANTICS_TEST_DEPS)
+$(BIN_DIR)/pi_pair_machine_service_test: tests/pi_pair_machine_service_test.cpp tests/pi_pair_seeded_history.hpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
+	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $(filter-out %.hpp,$^) -o $@ $(LDFLAGS)
 .PHONY: pi-pair-machine-service-test
 pi-pair-machine-service-test: $(BIN_DIR)/pi_pair_machine_service_test
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_pair_machine_service_test"

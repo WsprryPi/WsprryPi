@@ -961,15 +961,16 @@ jobs:
           npm test
           npm run test:browser
 
-      - name: Build the recovery browser fixture in parallel
+      - name: Build the recovery and paired station browser fixtures
         if: matrix.suite == 'production'
         working-directory: src
-        run: make build/bin/recovery_maintenance_fixture SUDO=
+        run: make build/bin/recovery_maintenance_fixture build/bin/pi_pair_browser_fixture SUDO=
 
       - name: Run production browser integration regressions
         if: matrix.suite == 'production'
         working-directory: WsprryPi-UI
         run: |
+          make -C ../src paired-insights-browser-test SUDO=
           make -C ../src -j1 recovery-maintenance-browser-test recovery-maintenance-controller-browser-test SUDO=
           make -C ../src controller-only-test pico-management-target-test SUDO=
 

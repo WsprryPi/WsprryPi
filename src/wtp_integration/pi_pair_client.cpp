@@ -57,7 +57,8 @@ PiPairClientResult PiPairClient::exchange(const PiPairEndpoint &endpoint,const s
         const auto io_deadline=std::min(whole,Clock::now()+std::chrono::seconds(8));
         // Starting or stopping station workers may take longer than ordinary management I/O.
         // Keep the existing whole-exchange deadline and the short initial write deadline.
-        const auto response_deadline=path=="/api/control/v1/targets/"+target+"/insights"?whole:io_deadline;
+        const bool station_response=pi_pair_insights_request(method,path,target);
+        const auto response_deadline=station_response?whole:io_deadline;
         std::size_t sent=0;
         while(!cancelled()&&Clock::now()<io_deadline&&sent<wire.size()){
             // WouldBlock transferred no bytes: authority must still be current
@@ -78,6 +79,7 @@ PiPairClientResult PiPairClient::exchange(const PiPairEndpoint &endpoint,const s
             require(wrote.state==wtp::IoState::Progress&&wrote.count&&wrote.count<=wire.size()-sent);sent+=wrote.count;
         }
         require(sent==wire.size()&&!cancelled()&&Clock::now()<io_deadline);
+        if(station_response)channel.allow_response_until_exchange_deadline();
         PiPairHttpResponseDecoder decoder(path);std::array<std::uint8_t,4096> bytes{};
         while(!cancelled()&&Clock::now()<response_deadline&&decoder.state()==PiPairHttpDecoder::State::More){
             const auto read=channel.read(bytes);

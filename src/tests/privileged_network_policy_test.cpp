@@ -53,6 +53,13 @@ int main() {
     for(const auto *method:{"GET","POST"})expect_http(method,"/api/control/v1/host/retirements",Classification::protected_operation);
     for(const auto *method:{"PUT","DELETE","PATCH"})expect_http(method,"/api/control/v1/host/retirements",Classification::reject);
     const std::string target="/api/control/v1/targets/"+std::string(32,'a');
+    for(const auto *method:{"GET","PUT"}){
+        expect_http(method,target+"/insights",Classification::protected_operation);
+        expect_http(method,target+"/insights/extra",Classification::reject);
+        expect_http(method,"/api/control/v1/targets/"+std::string(32,'A')+"/insights",Classification::reject);
+        expect_http(method,"/api/control/v1/targets/"+std::string(31,'a')+"/insights",Classification::reject);
+    }
+    for(const auto *method:{"POST","PATCH","DELETE","HEAD"})expect_http(method,target+"/insights",Classification::reject);
     expect_http("GET",target+"/migration",Classification::protected_operation);
     for(const auto *suffix:{"/migration","/migration/rollback"})expect_http("POST",target+suffix,Classification::protected_operation);
     for(const auto *suffix:{"/enable","/disable"}){

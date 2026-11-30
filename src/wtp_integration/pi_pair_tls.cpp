@@ -90,6 +90,7 @@ struct PiPairTlsChannel::Impl {
     Handshake state{Handshake::Pending};
     const Clock::time_point born{Clock::now()};
     Clock::time_point io_deadline{born+std::chrono::seconds(24)};
+    bool awaiting_response{};
     Impl(ns::Handle socket,Lookup owner,std::optional<PiPairTlsIdentity> outgoing):fd(socket),socket_bio{socket,false},lookup(std::move(owner)),client(std::move(outgoing)){}
     ~Impl(){if(ssl)SSL_free(ssl);if(context)SSL_CTX_free(context);ns::close(fd);}
     static Impl &owner(SSL *ssl){return *static_cast<Impl *>(SSL_get_app_data(ssl));}
@@ -173,9 +174,18 @@ struct PiPairTlsChannel::Impl {
     wtp::IoResult io(std::span<std::uint8_t> output,std::span<const std::uint8_t> input,bool writing){
         if(state!=Handshake::Ready||Clock::now()>=io_deadline){state=Handshake::Failed;return {wtp::IoState::Failed,0};}
         if((writing?input.size():output.size())==0)return {wtp::IoState::WouldBlock,0};
+        // The wait for a station operation ends when the server starts writing or
+        // the client receives its first response bytes. Bound the transfer itself.
+        const auto start_transfer=[&]{
+            if(awaiting_response){
+                io_deadline=std::min(io_deadline,Clock::now()+std::chrono::seconds(8));
+                awaiting_response=false;
+            }
+        };
+        if(writing)start_transfer();
         ERR_clear_error();std::size_t count{};socket_bio.wrote=false;
         const auto result=writing?SSL_write_ex(ssl,input.data(),input.size(),&count):SSL_read_ex(ssl,output.data(),output.size(),&count);
-        if(result==1&&count)return {wtp::IoState::Progress,count};
+        if(result==1&&count){start_transfer();return {wtp::IoState::Progress,count};}
         const auto error=SSL_get_error(ssl,result);
         if(error==SSL_ERROR_WANT_READ||error==SSL_ERROR_WANT_WRITE){
             if(!writing||!socket_bio.wrote)return {wtp::IoState::WouldBlock,0};
@@ -210,6 +220,12 @@ PiPairTlsChannel::Handshake PiPairTlsChannel::handshake(){
         self.io_deadline=std::min(self.born+std::chrono::seconds(24),Clock::now()+std::chrono::seconds(8));
         self.state=Handshake::Ready;return self.state;
     }catch(...){failure_=Failure::Authorization;close();return Handshake::Failed;}
+}
+void PiPairTlsChannel::allow_response_until_exchange_deadline() noexcept{
+    if(principal()&&Clock::now()<impl_->io_deadline){
+        impl_->io_deadline=impl_->born+std::chrono::seconds(24);
+        impl_->awaiting_response=true;
+    }
 }
 const PiPairPrincipal *PiPairTlsChannel::principal() const noexcept{return impl_&&impl_->state==Handshake::Ready&&principal_?&*principal_:nullptr;}
 wtp::IoResult PiPairTlsChannel::read(std::span<std::uint8_t> value){if(!impl_)return {wtp::IoState::Closed,0};return impl_->io(value,{},false);}

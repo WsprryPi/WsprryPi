@@ -23,6 +23,7 @@ const stations = new Map([a,b].map(id => [id, {
     let php, proxy, browser, client, profile, failure;
     let offline = false, loseReply = false, local = false, arrived, release;
     const writes = [];
+    let busyRead = true;
     function context(id) {
         const value = sample(local && id === a ? 'Pi closed target context' : 'paired Pi context');
         value.target.device_id = id;
@@ -59,6 +60,11 @@ const stations = new Map([a,b].map(id => [id, {
             const id = url.split('/').at(-2);
             if (stations.has(id) && url.endsWith('/context')) return reply(context(id));
             if (stations.has(id) && url.endsWith('/insights')) {
+                if (busyRead && req.method === 'GET' && id === a) {
+                    busyRead = false;
+                    res.writeHead(503,{'Content-Type':'application/json'});
+                    return res.end(JSON.stringify({contract:'Wsprry-Control/1',schema:'target-error',error:{code:'authority_pending',retryable:false}}));
+                }
                 if (offline && id === b) {res.writeHead(503);return res.end();}
                 if (req.method === 'PUT') {
                     let raw = '';
@@ -111,6 +117,8 @@ const stations = new Map([a,b].map(id => [id, {
         await js("el('address').value="+JSON.stringify(collector)+";el('address').dispatchEvent(new Event('input'))");
         assert.equal(await js("el('address-error').hidden"),true);
         await click('enable'); await confirm();
+        assert.equal(busyRead,false);
+        assert.equal(writes.length,0,'Retrying a busy preview can only read');
         await click('cancel');
         assert.equal(await js("document.activeElement===el('enable') && el('confirmation').hidden"),true);
         assert.match(await js("el('message').textContent"),/canceled/);
