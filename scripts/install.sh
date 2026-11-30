@@ -7651,6 +7651,9 @@ manage_route_application() {
     if [[ "$ACTION" == "install" ]]; then
         exec_command "Create route-runtime directory" \
             install -d -o root -g root -m 0755 /usr/local/lib/wsprrypi "$@" || return 1
+        exec_command "Install Insights station control adapter" \
+            install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/history_install.py" \
+            /usr/local/lib/wsprrypi/history_install.py "$@" || return 1
         exec_command "Install route application companion" \
             install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/route_application.py" \
             /usr/local/lib/wsprrypi/route_application.py "$@" || return 1
@@ -8372,24 +8375,16 @@ lock_installation() {
 }
 
 configure_station_history() {
-    local choice="${FORWARD_STATION_HISTORY:-}" prior=off reply=""
+    local choice="${FORWARD_STATION_HISTORY:-preserve}"
     local base=/etc/wsprry-history
-    [[ ! -f "$base/forwarding.enabled" ]] || prior=on
-    if [[ ! -f "$base/station-install.json" && -f /etc/systemd/system/wsprrypi.service.d/60-history-observation.conf ]]; then
-        prior=on
-    fi
-    if [[ -z "$choice" && "${TERSE:-true}" != true && -t 0 && "$(dpkg --print-architecture)" == arm64 ]] &&
-        grep -qx 'VERSION_CODENAME=bookworm' /etc/os-release; then
-        read -rp "Forward station history? [on/off, $prior]: " reply </dev/tty || return 1
-        choice="$reply"
-    fi
-    choice="${choice:-$prior}"
     case "$choice" in
-        on|off) ;;
+        on|off|preserve) ;;
         *) logE "Forward station history must be on or off."; return 1 ;;
     esac
     HISTORY_CHECK_BACKEND=false
-    if [[ "$choice" == off && "$prior" == off && ! -f "$base/station-install.json" ]]; then
+    if [[ "$choice" != on && -z "${HISTORY_STATION_ARTIFACT:-}" &&
+          ! -e "$base/station-install.json" && ! -e "$base/forwarding.enabled" &&
+          ! -e /etc/systemd/system/wsprrypi.service.d/60-history-observation.conf ]]; then
         return 0
     fi
     if [[ "$DRY_RUN" == true ]]; then

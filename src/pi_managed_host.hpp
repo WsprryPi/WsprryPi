@@ -28,7 +28,7 @@ public:
     PicoHttpResponse recovery(const BrowserRequest &,bool authorized);
     PicoHttpResponse management(const BrowserRequest &,bool authorized);
     PicoHttpResponse management(const BrowserRequest &,const PiPairPrincipal &,PiPairHistory &,std::string *readback_revision=nullptr);
-    PicoHttpResponse management(const BrowserRequest &,const LocalBrowserPrincipal &,PiPairHistory &);
+    PicoHttpResponse management(const BrowserRequest &,const LocalBrowserPrincipal &,PiPairHistory * = nullptr);
     void advance_migration() noexcept;
     void reclaim_pairing_retirements(PiPairHistory &) noexcept;
     void advance_remote_handover(PiPairRetirementClient &,const std::function<bool()> &) noexcept;

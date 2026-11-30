@@ -26,6 +26,7 @@ class Tests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name).resolve()
         self.source=self.root/'source';(self.source/'scripts').mkdir(parents=True)
+        (self.source/'scripts/history_install.py').write_text('# history control\n')
         (self.source/'scripts/route_application.py').write_text('# new companion\n')
     def write(self,name,data):
         path=owner.physical(self.root,name);path.parent.mkdir(parents=True,exist_ok=True)

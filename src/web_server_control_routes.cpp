@@ -294,7 +294,8 @@ void register_control(
                 else if(const auto host=wsprrypi::pi_managed_host()){
                     const auto principal=request.method!="GET"&&snapshot?sessions.authorize_local_mutation(request,snapshot()):std::optional<wsprrypi::LocalBrowserPrincipal>{};
                     const auto service=pairing?pairing():nullptr;
-                    if(principal&&service)result=service->native(*browser_request,*principal,*host);
+                    if(principal&&request.path.ends_with("/insights"))result=host->management(*browser_request,*principal);
+                    else if(principal&&service)result=service->native(*browser_request,*principal,*host);
                     else result=host->management(*browser_request,true);
                 }
                 else result=failure(503,"storage_unavailable");

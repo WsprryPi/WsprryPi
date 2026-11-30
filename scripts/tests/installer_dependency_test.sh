@@ -308,7 +308,7 @@ fi
         local description="$1"
         shift
         case "$description" in
-            "Create route-runtime directory"|"Install route application companion"|\
+            "Create route-runtime directory"|"Install route application companion"|"Install Insights station control adapter"|\
             "Install runtime reconciliation support"|"Remove runtime reconciliation support") ;;
             "Install RP1 qualification helper and bundled evidence")
                 [[ "$#" == 3 && "$1" == python3 && "$2" == /fixture/scripts/rp1_qualification.py && "$3" == install-runtime ]] || return 1

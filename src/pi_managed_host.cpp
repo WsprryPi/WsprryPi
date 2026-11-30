@@ -122,7 +122,7 @@ PicoHttpResponse PiManagedHost::management(const BrowserRequest &request,const P
         return controller_target_error(503,"authority_pending");
     return management_.handle(request,principal,history,readback_revision);
 }
-PicoHttpResponse PiManagedHost::management(const BrowserRequest &request,const LocalBrowserPrincipal &principal,PiPairHistory &history){
+PicoHttpResponse PiManagedHost::management(const BrowserRequest &request,const LocalBrowserPrincipal &principal,PiPairHistory *history){
     if(state()!=PiHostReadiness::Ready)return controller_target_error(503,"authority_pending");
     return management_.handle(request,principal,history);
 }

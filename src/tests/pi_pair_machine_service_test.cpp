@@ -10,6 +10,7 @@
 #include "config_handler.hpp"
 #include "scheduling.hpp"
 #include "scheduling_internal.hpp"
+#include "WSPR-Transmitter/src/simulated_transmit_backend.hpp"
 #include "privileged_network_runtime.hpp"
 #include "wtp_integration/catalog.hpp"
 #include "wtp_integration/controller_contract.hpp"
@@ -74,6 +75,14 @@ std::unique_ptr<PiPairHistory> provision_pair_history(const std::string &directo
         {"result_digest",std::string(64,'f')},{"unresolved",false},{"receipt",nullptr},{"continuation",nullptr}});
     result->publish(before,catalog,operations,peers);result->begin_service();return result;
 }
+class FrameContext final: public wsprrypi::IExecutionContext {
+public:
+    std::function<void()> during_frame;
+    bool stopRequested() const noexcept override {return false;}
+    bool waitInterruptibleFor(std::chrono::nanoseconds) override {during_frame();return true;}
+    void reportExecutionProgress(std::size_t) noexcept override {}
+    std::chrono::nanoseconds logicalNow() const noexcept override {return {};}
+};
 class Clock final:public wsprrypico::wtp::Clock {public:wsprrypico::wtp::ClockSnapshot snapshot() const override{
     using namespace wsprrypico::wtp;return {ClockState::Synchronized,1000000000000ULL,10000000000ULL,1000,0,LeapState::Normal,std::nullopt};}};
 class Identity final:public wsprrypico::wtp::IdentitySource {public:std::string new_boot_id() override{return id('f');}};
@@ -138,6 +147,9 @@ int main(int argc,char **argv){try{
     auto paired=provision_pair_history(root+"/pairing");std::shared_ptr<PiPairHistory> controller=provision_pair_history(root+"/controller",true);Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;
     wsprrypico::wtp::JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);bool turn_off=false,revoke=false;
     ManagementBrowserSessions removal_sessions;Json removal_receipt;
+    Json station_status{{"package","installed"},{"enrollment","ready"},{"requested",false},{"workers","stopped"},
+        {"producer",false},{"startup",false},{"collector","https://fixture.invalid"},{"pending",nullptr},{"revision",std::string(64,'e')},{"upload",false},{"remote",nullptr},{"ack",nullptr},{"ack_origin",nullptr},{"reassignment",true}};
+    unsigned station_writes=0,station_restarts=0;
     PiLocalManagementService service(store,id('a'),"This Pi",[&]()->std::optional<PiManagementObservation>{
         auto state=authority.management_snapshot(id('a'));
         return PiManagementObservation{id('a'),state.first,state.second,[&]{
@@ -156,6 +168,26 @@ int main(int argc,char **argv){try{
             return authority.begin_configuration();},[&]{authority.end_configuration();},
             [&,boot=state.first.remote.boot_id](const auto &expected){return authority.reserve_observed_stop(id('a'),boot,expected);},
             [&]{authority.release_observed_stop();},[&]{check(authority.local_stop());}};
+    },[&](const insights::StationRequest &request){
+        const auto &action=request.action;
+        check(request.device==id('a'));
+        if(action=="restart"){
+            ++station_restarts;
+            check(request.restart_target==true);
+            check(!authority.snapshot().local_work_active&&!authority.begin_scheduled_work());
+            return Json{{"restart","queued"}};
+        }
+        if(action=="reassign"){
+            check(request.collector=="https://replacement.invalid"&&request.revision==std::string(64,'e')&&request.ticket.size()==32);
+            ++station_writes;
+            station_status["pending"]=request.collector;
+            station_status["enrollment"]="pending";
+            station_status["revision"]=std::string(64,'d');
+        }else if(action!="status"){
+            check(action=="enable"&&request.collector=="https://fixture.invalid"&&request.revision==std::string(64,'e')&&request.ticket.size()==32);
+            ++station_writes;station_status["startup"]=true;station_status["requested"]=true;station_status["workers"]="running";
+        }
+        return station_status;
     });
     PiPairAdmission incoming,outgoing;ManagementBrowserSessions sessions;PiPairTlsIdentity tls_identity{PiPairTlsPurpose::Management,id('c'),"1","1"};
     std::atomic_bool hold_settings{false},settings_entered{false},release_settings{false};
@@ -209,6 +241,47 @@ int main(int argc,char **argv){try{
         check(remote_catalog.remote_management({})==Json{{id('a'),{{"parent_id",id('a')},{"profile_id",id('9')},{"profile_generation","1"},{"pair_id",id('c')},{"authorization_generation","1"},{"product","WsprryPi"}}}});
         check(!remote_catalog.snapshot({}).first.contains("remote_management"));
         check(remote_catalog.management_history_authority({}).read().devices.contains(id('a')));
+        const auto insights_path="/api/control/v1/targets/"+id('a')+"/insights";
+        const auto initial=remote.read({"GET",insights_path,{},{},false},id('9'));
+        check(initial.payload.status==200);
+        const auto preview=Json::parse(initial.payload.body);
+        check(preview["binding"]==Json::parse(observed.payload.body)["binding"]&&preview["station"]==station_status);
+        Json change{{"binding",preview["binding"]},{"ticket",preview["ticket"]},{"action","enable"},{"collector","https://fixture.invalid"}};
+        BrowserRequest switch_station{"PUT",insights_path,change.dump(),{},true};
+        auto stale=change;stale["binding"]["boot_id"]=id('4');
+        auto rejected=switch_station;rejected.body=stale.dump();
+        check(remote.write(rejected,id('9')).payload.status>=400&&station_writes==0);
+        FrameContext frame;
+        frame.during_frame=[&]{
+            check(remote.write(switch_station,id('9')).payload.status==200&&station_writes==1);
+            service.advance_migration();
+            check(station_restarts==0&&authority.snapshot().local_work_active);
+        };
+        // A scheduled frame starts after the browser preview and owns the output until cleanup.
+        check(authority.enable_noninteractive()==WtpPiAuthority::EnableResult::Enabled&&authority.begin_scheduled_work());
+        wsprrypi::SimulatedBackendConfig simulated;simulated.virtual_time=false;
+        wsprrypi::SimulatedTransmitBackend backend(frame,simulated);
+        wsprrypi::ExecutionPlan plan;plan.id.value=1;plan.request_id.value=1;
+        plan.mode=wsprrypi::TransmissionMode::QRSS;plan.backend=wsprrypi::BackendKind::SIMULATED;
+        plan.reference_frequency_hz=14097100;plan.summary.total_duration=std::chrono::milliseconds(10);
+        plan.events.push_back({{},plan.summary.total_duration,wsprrypi::RfEventType::RF_ON,plan.reference_frequency_hz,true});
+        check(backend.configure(plan,{}).ok&&backend.execute(plan).ok&&backend.cleanup().ok);
+        check(backend.traceJson().find("\"kind\":\"complete\"")!=std::string::npos);
+        authority.end_scheduled_work(true);
+        check(remote.write(switch_station,id('9')).payload.status>=400&&station_writes==1);
+        const auto enabled=Json::parse(remote.read({"GET",insights_path,{},{},false},id('9')).payload.body);
+        check(enabled["station"]["requested"]==true);
+        auto move=switch_station;
+        change["action"]="reassign";change["collector"]="https://replacement.invalid";change["ticket"]=enabled["ticket"];
+        move.body=change.dump();
+        const auto moved=remote.write(move,id('9'));
+        check(moved.payload.status==200&&station_writes==2);
+        const auto destination=Json::parse(moved.payload.body)["station"];
+        check(destination["pending"]=="https://replacement.invalid"&&destination["collector"]=="https://fixture.invalid"&&destination["requested"]==true);
+        check(remote.write(move,id('9')).payload.status>=400&&station_writes==2);
+        service.advance_migration();check(station_restarts==1);
+        service.advance_migration();check(station_restarts==1&&!authority.begin_scheduled_work());
+        authority.end_configuration();authority.disable_local(); // Stand in for the old process exiting.
         request.path="/api/control/v1/targets/"+id('a')+"/settings";
         const auto settings=remote.read(request,id('9'));check(settings.payload.status==200);
         hold_settings.store(true);settings_entered.store(false);release_settings.store(false);

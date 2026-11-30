@@ -72,7 +72,7 @@ void PiPairLocalService::stop_and_drain(){
 PicoHttpResponse PiPairLocalService::native(const BrowserRequest &request,const LocalBrowserPrincipal &principal,PiManagedHost &host){
     auto call=lifetime_.enter();
     if(!call||!enforced()||!transport_.load()||!principal.matches(request))return controller_target_error(403,"unauthorized");
-    return host.management(request,principal,*history_);
+    return host.management(request,principal,history_.get());
 }
 std::optional<PiPairHttpReply> PiPairLocalService::remote(const httplib::Request &request,const SupportRequestGuardSnapshot &guard){
     const auto fail=[](unsigned status,const char *code){return PiPairHttpReply{controller_target_error(status,code),{},{}};};

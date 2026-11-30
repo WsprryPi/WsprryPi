@@ -13,7 +13,7 @@
     class RecoveryError extends Error {
         constructor(code, status = 0) { super(code); this.code = code; this.status = status; }
     }
-    async function document(response, family) {
+    async function document(response, family, validate = control.validControllerDocument) {
         let text = '';
         if (response.body?.getReader) {
             const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', {fatal:true});
@@ -54,7 +54,7 @@
                 }
             }
         }
-        if (!control.validControllerDocument(value, response.ok ? family : 'target-error')) throw new RecoveryError('invalid_response');
+        if (!(response.ok ? validate(value, family) : control.validControllerDocument(value, 'target-error'))) throw new RecoveryError('invalid_response');
         if (!response.ok) throw new RecoveryError(value.error.code,response.status);
         return value;
     }
@@ -163,6 +163,20 @@
                 const response=await request(base+'/host/retirements',{method,headers,...(body?{body:JSON.stringify(body)}:{})});
                 try{return {data:await document(response,body?'controller-retirement-operation':'controller-retirements'),etag:response.headers.get('ETag'),status:response.status};}
                 catch(error){if(error.code==='csrf_failed')token='';throw error;}
+            },
+            async insights(device, binding, body = null) {
+                if (!/^[0-9a-f]{32}$/.test(device) || binding?.device_id !== device) throw new RecoveryError('target_mismatch');
+                const headers = {};
+                if (body) {
+                    token = '';
+                    headers['Content-Type'] = 'application/json';
+                    headers['X-WsprryPico-Request'] = '1';
+                    headers['X-WsprryPi-CSRF'] = await session();
+                }
+                const response = await request(base+'/targets/'+device+'/insights', body
+                    ? {method:'PUT', headers, body:JSON.stringify(body)} : {});
+                return document(response, 'insights', value => root.InsightsSetup.validReading(value, binding) &&
+                    (!body || value.ticket === body.ticket));
             },
             // Current native-target resources only. Closed routes and families
             // share the same bounded parser and protected browser session.

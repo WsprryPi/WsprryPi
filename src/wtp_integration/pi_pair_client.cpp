@@ -55,6 +55,9 @@ PiPairClientResult PiPairClient::exchange(const PiPairEndpoint &endpoint,const s
         }
         require(ready&&!cancelled()&&channel.principal()&&channel.principal()->peer_id()==target&&admit(*channel.principal()));
         const auto io_deadline=std::min(whole,Clock::now()+std::chrono::seconds(8));
+        // Starting or stopping station workers may take longer than ordinary management I/O.
+        // Keep the existing whole-exchange deadline and the short initial write deadline.
+        const auto response_deadline=path=="/api/control/v1/targets/"+target+"/insights"?whole:io_deadline;
         std::size_t sent=0;
         while(!cancelled()&&Clock::now()<io_deadline&&sent<wire.size()){
             // WouldBlock transferred no bytes: authority must still be current
@@ -76,12 +79,12 @@ PiPairClientResult PiPairClient::exchange(const PiPairEndpoint &endpoint,const s
         }
         require(sent==wire.size()&&!cancelled()&&Clock::now()<io_deadline);
         PiPairHttpResponseDecoder decoder(path);std::array<std::uint8_t,4096> bytes{};
-        while(!cancelled()&&Clock::now()<io_deadline&&decoder.state()==PiPairHttpDecoder::State::More){
+        while(!cancelled()&&Clock::now()<response_deadline&&decoder.state()==PiPairHttpDecoder::State::More){
             const auto read=channel.read(bytes);
             if(read.state==wtp::IoState::WouldBlock){std::this_thread::sleep_for(std::chrono::milliseconds(2));continue;}
             require(read.state==wtp::IoState::Progress&&read.count&&read.count<=bytes.size());decoder.append(std::span(bytes.data(),read.count));
         }
-        require(!cancelled()&&Clock::now()<io_deadline&&decoder.state()==PiPairHttpDecoder::State::Ready);
+        require(!cancelled()&&Clock::now()<response_deadline&&decoder.state()==PiPairHttpDecoder::State::Ready);
         result.reply=decoder.reply();result.principal=*channel.principal();result.state=PiPairClientResult::State::Replied;
     }catch(...){
         // A partially allocated response is not a completed authenticated

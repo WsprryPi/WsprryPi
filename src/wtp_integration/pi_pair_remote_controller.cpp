@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pi_pair_remote_controller.hpp"
+#include "insights_setup.hpp"
 #include "application_recovery/restore_hold.hpp"
 #include "pi_pair_peers.hpp"
 #include "controller_contract.hpp"
@@ -207,7 +208,7 @@ PiPairHttpReply PiPairRemoteController::read(const BrowserRequest &request,const
         const auto journal_owner=this->journal(device);
         const bool receipt=resource.starts_with("operations/")&&id(std::string_view(resource).substr(11));
         if(resource!="context"&&!receipt&&!(pico?resource.starts_with("pico/")&&controller_pico_route(resource.substr(5),"GET"):
-            resource=="settings"||resource=="status"||resource=="migration"))return failure(404,"unsupported_resource");
+            resource=="settings"||resource=="status"||resource=="migration"||resource=="insights"))return failure(404,"unsupported_resource");
         if(!pico&&browser_context&&!browser_context->empty())return failure(400,"invalid_shape");
         if(pico&&resource!="context"&&!receipt&&browser_context&&
             (!id(*browser_context)||!selected->public_contexts.contains(device)||selected->public_contexts.at(device)!=*browser_context||
@@ -266,6 +267,12 @@ PiPairHttpReply PiPairRemoteController::read(const BrowserRequest &request,const
             if(pico){require(id(result.reply->context));selected->wire_contexts[device]=result.reply->context;selected->public_contexts[device]=context_id();}
         }
         if(pico&&resource!="context"&&result.reply->payload.status==200)require(result.reply->context==selected->wire_contexts.at(device));
+        if(!pico&&resource=="insights"&&result.reply->payload.status==200){
+            const auto context=selected->contexts.find(device);
+            require(context!=selected->contexts.end()&&device==selection.target&&
+                insights::reading(strict_browser_json(result.reply->payload.body),context->second.at("binding")));
+            return *result.reply;
+        }
         if(!pico&&resource!="context"&&result.reply->payload.status==200){
             const auto body=strict_browser_json(result.reply->payload.body);
             const auto family=receipt?"target-operation":resource=="settings"?"target-settings":resource=="status"?"target-status":"target-migration-read";
@@ -311,7 +318,8 @@ PiPairHttpReply PiPairRemoteController::write(const BrowserRequest &request,cons
         if(suffix.size()<34||!id(suffix.substr(0,32))||suffix[32]!='/')return failure(400,"invalid_shape");
         const auto device=std::string(suffix.substr(0,32)),resource=std::string(suffix.substr(33));
         std::string family;
-        if(request.method=="PUT"&&resource=="settings")family="target-save";
+        if(request.method=="PUT"&&resource=="insights")family="insights";
+        else if(request.method=="PUT"&&resource=="settings")family="target-save";
         else if(request.method=="POST"){
             if(resource=="enable")family="target-enable";else if(resource=="disable")family="target-action";
             else if(resource=="stop")family="target-stop";else if(resource=="migration")family="target-migration";
@@ -320,21 +328,44 @@ PiPairHttpReply PiPairRemoteController::write(const BrowserRequest &request,cons
         if(family.empty())return failure(404,"unsupported_resource");
         if(request.body.size()>32768)return failure(413,"payload_too_large");
         Json body;try{body=strict_browser_json(request.body,16);}catch(...){return failure(400,"invalid_json");}
-        if(!valid_controller_document(body,family)||body["binding"]["device_id"]!=device)return failure(400,"invalid_shape");
-        if(request.revision!="\""+body["expected_revision"].get<std::string>()+"\"")return failure(412,"revision_conflict");
+        if(!(resource=="insights"?insights::change(body):valid_controller_document(body,family))||!body["binding"].is_object()||body["binding"].value("device_id","")!=device)return failure(400,"invalid_shape");
+        if(resource!="insights"&&request.revision!="\""+body["expected_revision"].get<std::string>()+"\"")return failure(412,"revision_conflict");
         auto target_admission=PicoManagementJournal::target_admission(directory_,device);if(!target_admission)return failure(409,"capacity");
         const auto history=history_();require(bool(history));const auto selection=select(*history,profile);ContextLease lease(entry(profile),device);const auto selected=lease.selected;
         std::unique_lock operation(selected->operation,std::try_to_lock);if(!operation.owns_lock())return failure(409,"capacity");
         if(device!=selection.target||!(selection==selected->selection)||std::chrono::steady_clock::now()-selected->observed>std::chrono::seconds(30))return failure(409,"profile_changed");
         const auto context=selected->contexts.find(device);
         if(context==selected->contexts.end()||context->second["target"]["product"]!="WsprryPi"||body["binding"]!=context->second["binding"]||
-            body["capability_revision"]!=context->second["capability_revision"])return failure(409,"connection_changed");
+            (resource!="insights"&&body["capability_revision"]!=context->second["capability_revision"]))return failure(409,"connection_changed");
         const Json enrollment{{"parent_id",selection.target},{"profile_id",selection.profile},{"profile_generation",selection.generation},
             {"pair_id",selection.identity.pair_id},{"authorization_generation",selection.identity.authorization_generation},{"product","WsprryPi"}};
         const auto enrolled=[&]{const auto rows=catalog_.remote_management(active_?active_():std::optional<WtpSettings>{});return rows.contains(device)&&rows[device]==enrollment;};
         if(!enrolled())return failure(409,"profile_changed");
         const auto journal_owner=this->journal(device);
         if(!selected->epochs.contains(device)||selected->epochs.at(device)!=target_admission->epoch())return failure(409,"connection_changed");
+        if(resource=="insights"){
+            bool recorded=false,checkpoint=false;
+            const auto result=client_.exchange(test_?test_->endpoint:selection.endpoint,selection.target,
+                [&](const auto &identity){return history->outgoing_credential(profile,identity);},selection.identity,
+                [&](const auto &principal){
+                    if(cancelled()||!(select(*history,profile)==selection)||principal.peer_id()!=device||
+                        principal.self_id()!=self_||principal.identity()!=selection.identity)return false;
+                    if(!recorded)recorded=history->record_outgoing_finished(profile,principal);
+                    return recorded&&bool(history->outgoing_credential(profile,principal.identity()));
+                },request.method,request.path,request.body,{},cancelled,[&](const auto &principal){
+                    auto guard=history->admit_outgoing_mutation(profile,selection.generation,principal,!checkpoint);
+                    checkpoint=guard.has_value();
+                    if(cancelled()||!enrolled())return std::optional<PiPairMutationGuard>{};
+                    return guard;
+                });
+            if(!result.reply||!result.principal||cancelled()||!(select(*history,profile)==selection))
+                return failure(503,"transport_unavailable");
+            if(result.reply->payload.status==200){
+                const auto view=strict_browser_json(result.reply->payload.body);
+                require(insights::reading(view,body.at("binding"))&&view.at("ticket")==body.at("ticket"));
+            }else require(valid_controller_document(strict_browser_json(result.reply->payload.body),"target-error"));
+            return *result.reply;
+        }
         auto &journal=*journal_owner;
         const auto op=body["operation_id"].get<std::string>();
         const auto digest=pi_managed_request_digest(device,selection.identity.pair_id,selection.identity.authorization_generation,request.path,body);

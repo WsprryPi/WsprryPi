@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "pi_management_service.hpp"
+#include "insights_station.hpp"
+#include "management_identity.hpp"
 #include "controller_contract.hpp"
 #include "control_contract.hpp"
 #include "config_handler.hpp"
@@ -96,8 +98,9 @@ PiLocalManagementService::PolicyInstallation PiLocalManagementService::install_l
         throw std::runtime_error("scheduling_policy_installation_unconfirmed");
     return PolicyInstallation::Completed;
 }
-PiLocalManagementService::PiLocalManagementService(PiManagedStore &store,std::string self,std::string name,Observe observe)
-    :store_(store),self_(std::move(self)),name_(std::move(name)),connection_(connection()),observe_(std::move(observe)){
+PiLocalManagementService::PiLocalManagementService(PiManagedStore &store,std::string self,std::string name,Observe observe,InsightsControl station_control)
+    :store_(store),self_(std::move(self)),name_(std::move(name)),connection_(connection()),observe_(std::move(observe)),
+     insights_control_(station_control?std::move(station_control):insights::station){
     if(!identity(self_)||self_!=store_.device_id()||!observe_||!valid_controller_document(Json{{"contract","Wsprry-Control/1"},{"schema","targets"},
         {"targets",Json::array({{{"device_id",self_},{"product","WsprryPi"},{"name",name_},{"profile_generation","1"},{"connection_generation",connection_}}})}},"targets"))
         throw std::invalid_argument("Valid Pi identity, name and native observation owner required");
@@ -159,9 +162,9 @@ PicoHttpResponse PiLocalManagementService::handle(const BrowserRequest &request,
     if(request.method!="GET"&&!request.mutation_context)return controller_target_error(403,"csrf_failed");
     return handle_authorized(request,{self_,"1",nullptr,nullptr,nullptr});
 }
-PicoHttpResponse PiLocalManagementService::handle(const BrowserRequest &request,const LocalBrowserPrincipal &principal,PiPairHistory &history){
-    if(!principal.matches(request))return controller_target_error(403,"unauthorized");
-    return handle_authorized(request,{self_,"1",&history,nullptr,nullptr,&principal});
+PicoHttpResponse PiLocalManagementService::handle(const BrowserRequest &request,const LocalBrowserPrincipal &principal,PiPairHistory *history){
+    if((!history&&request.path!="/api/control/v1/targets/"+self_+"/insights")||!principal.matches(request))return controller_target_error(403,"unauthorized");
+    return handle_authorized(request,{self_,"1",history,nullptr,nullptr,&principal});
 }
 PicoHttpResponse PiLocalManagementService::handle(const BrowserRequest &request,const PiPairPrincipal &principal,PiPairHistory &history,std::string *readback_revision){
     if(readback_revision)readback_revision->clear();
@@ -248,6 +251,46 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
         }
         const auto state=observe();if(!state)return refuse(503,"authority_pending");
         const auto bound=binding(*state),caps=capabilities(*state);
+        if(resource=="insights"){
+            const auto scope=authorization.principal+"/"+authorization.generation;
+            if(request.method=="GET"){
+                configuration.unlock();
+                tone.unlock();
+                auto status=insights_control_({"status",self_});
+                const auto token=wtp_random_identity();
+                insights_preview_=Readback{token,status.dump(),resource,scope,bound,std::chrono::steady_clock::now()};
+                return {200,Json{{"binding",bound},{"ticket",token},{"station",status}}.dump(),{}};
+            }
+            if(request.method!="PUT")return refuse(404,"unsupported_resource");
+            const auto body=strict_browser_json(request.body,8);
+            if(!insights::change(body)||body["binding"]!=bound)return refuse(400,"invalid_shape");
+            if(!authorization.paired&&(!authorization.local||!authorization.local->matches(request)))return refuse(403,"unauthorized");
+            if(!insights_preview_||body["ticket"]!=insights_preview_->token||insights_preview_->binding!=bound||
+                insights_preview_->scope!=scope||std::chrono::steady_clock::now()-insights_preview_->at>std::chrono::seconds(60))
+                return refuse(409,"connection_changed");
+            if(release_insights_restart_)return refuse(409,"authority_pending");
+            const auto preview=Json::parse(insights_preview_->content);
+            insights_preview_.reset();
+            if(preview["package"]!="installed")return refuse(409,"unsupported_resource");
+            const auto action=body["action"].get<std::string>();
+            const auto collector=body["collector"].is_null()?std::string{}:body["collector"].get<std::string>();
+            if(action!="disable"&&!preview["reassignment"].get<bool>())return refuse(409,"unsupported_resource");
+            if(action=="enable"&&(preview["pending"].is_null()?preview["collector"]:preview["pending"])!=collector)return refuse(409,"revision_conflict");
+            // No external operation can stop the transmitter here. Restart admission
+            // belongs to its supervisor, after the running frame and cleanup finish.
+            configuration.unlock();
+            tone.unlock();
+            auto current=insights_control_({"status",self_});
+            for(const auto *field:{"package","enrollment","requested","producer","startup","collector","pending","revision","reassignment"})
+                if(current.at(field)!=preview.at(field))return refuse(409,"revision_conflict");
+            if(authorization.local&&!authorization.local->matches(request))return refuse(403,"unauthorized");
+            auto guard=admit();
+            auto result=insights_control_({action,self_,collector,preview["revision"].is_string()?preview["revision"].get<std::string>():"",body["ticket"].get<std::string>()});
+            if(action!="reassign"&&result["producer"].is_boolean()&&result["startup"].is_boolean())
+                insights_restart_target_=result["startup"]==result["requested"]&&result["startup"]!=result["producer"]
+                    ?std::optional<bool>(result["startup"].get<bool>()):std::nullopt;
+            return {200,Json{{"binding",bound},{"ticket",body["ticket"]},{"station",result}}.dump(),{}};
+        }
         const auto capability_revision=PiManagementJournal::digest(canonical_pi_management_json(caps));
         const auto revision=saved["revision"].get<std::string>();
         const auto readback=[&](PicoHttpResponse response){
@@ -546,7 +589,50 @@ void PiLocalManagementService::advance_remote_handover(PiPairRetirementClient &c
         }
     }catch(...){/* Storage and absent/unverified outcomes retain the target hold. */}
 }
+void PiLocalManagementService::advance_insights_restart() {
+    std::unique_lock operation(mutex_,std::try_to_lock);
+    if(!operation.owns_lock())return;
+    if(!insights_restart_target_){
+        if(release_insights_restart_){release_insights_restart_();release_insights_restart_={};}
+        return;
+    }
+    const auto now=std::chrono::steady_clock::now();
+    if(now<insights_restart_retry_)return;
+    std::unique_lock tone(test_tone_lifecycle_mutex(),std::try_to_lock);
+    if(!tone.owns_lock())return;
+    std::unique_lock configuration(config_update_mutex(),std::try_to_lock);
+    if(!configuration.owns_lock())return;
+    if(!release_insights_restart_){
+        const auto state=observe();
+        if(!state||!migration_idle(*state)||!state->reserve_configuration())return;
+        try {
+            const auto current=observe();
+            if(!current||binding(*current)!=binding(*state)||!migration_idle(*current)){
+                state->release_configuration();
+                return;
+            }
+            release_insights_restart_=state->release_configuration;
+        }catch(...){
+            state->release_configuration();
+            throw;
+        }
+    }
+    // An interrupted reply can follow a queued job. Keep admission reserved
+    // across retries. A cancelled job can be resubmitted while this process lives.
+    insights_restart_retry_=now+std::chrono::seconds(5);
+    const bool previously_dispatched=insights_restart_dispatched_;
+    insights_restart_dispatched_=true; // Includes a lost reply after systemd accepts the job.
+    const auto result=insights_control_({"restart",self_,{},{},{},insights_restart_target_});
+    const auto &outcome=result.at("restart");
+    if(outcome=="current"||(outcome=="deferred"&&!previously_dispatched)){
+        release_insights_restart_();
+        release_insights_restart_={};
+        insights_restart_dispatched_=false;
+        if(outcome=="current")insights_restart_target_.reset();
+    }
+}
 void PiLocalManagementService::advance_migration() noexcept {
+    try{advance_insights_restart();}catch(...){/* Retain restart admission for readback and retry. */}
     try{
         if(!store_.migration_pending())return;
         std::unique_lock operation(mutex_,std::try_to_lock);if(!operation.owns_lock())return;

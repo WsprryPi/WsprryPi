@@ -14,7 +14,8 @@ import tempfile
 
 STATE='/var/lib/wsprrypi/application-files.json'
 CODE='/usr/local/lib/wsprrypi/route_application.py'
-FILES={CODE:'code',
+HISTORY_CONTROL='/usr/local/lib/wsprrypi/history_install.py'
+FILES={CODE:'code', HISTORY_CONTROL:'code',
        '/usr/local/etc/wsprrypi.ini.pre_migration.bak':'backup',
        '/usr/local/etc/wsprrypi.ini.wtp-devices.json':'fleet',
        '/etc/apache2/sites-available/wsprrypi.conf.wsprrypi.bak':'backup',
@@ -109,11 +110,13 @@ def begin(root,source):
     for name,kind in FILES.items():
         raw=read(physical(root,name))
         if name not in files:
+            if name==HISTORY_CONTROL and raw is not None:
+                raise ValueError('unattributed Insights control retained')
             if name==CODE and raw is not None and not bound_companion(root):
                 raise ValueError('unattributed route companion retained')
             files[name]={'preserve':raw is not None and name!=CODE,'sha256':digest(raw),'kind':kind}
         if kind=='code':
-            allowed={files[name]['sha256'],digest((source/'scripts/route_application.py').read_bytes())}
+            allowed={files[name]['sha256'],digest((source/'scripts'/Path(name).name).read_bytes())}
             if digest(raw) not in allowed and raw is not None:raise ValueError('changed application companion retained')
     value={'version':1,'phase':'installing','files':files,
            'directories':old['directories'] if old else {n:physical(root,n).exists() for n in DIRECTORIES},

@@ -226,6 +226,7 @@
             if(closed || root.ControllerMode?.blocked)return;
             local=controller?null:value.targets.find(target=>target.device_id===hostId&&target.product==='WsprryPi')||null;
             managedPis=value.targets.filter(target=>target.product==='WsprryPi'&&target.device_id!==hostId);
+            root.InsightsSetup?.inventory(local,managedPis,hostId);
             // Native-editor rendering can select local Scheduling immediately.
             // Publish its availability first so that selection uses this snapshot.
             root.SchedulingEditor?.targetsChanged?.([...(local?[local]:[]),...managedPis]);
@@ -242,6 +243,7 @@
         } catch (_) {
             // Discovery/absence cannot authorize an alternate owner. Retain
             // drafts, withdraw these paired observations, and await fresh data.
+            root.InsightsSetup?.inventory(null,[],null);
             managedPis=[];root.PiTargetEditors?.targetsChanged?.([]);root.SchedulingEditor?.targetsChanged?.([]);
             managedProfiles=[];root.PicoTargetEditors?.managedTargetsChanged?.([]);
         } finally {
