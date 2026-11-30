@@ -81,7 +81,7 @@ def select_command(base, paths, managed):
 
 def check_active(argv, running):
     obj = json.loads(output("busctl", "--json=short", "call", "org.freedesktop.systemd1",
-                            "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit",
+                            "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "LoadUnit",
                             "s", SERVICE))["data"][0]
     data = json.loads(output("busctl", "--json=short", "get-property", "org.freedesktop.systemd1", obj,
                              "org.freedesktop.systemd1.Service", "ExecStart"))["data"]
@@ -101,11 +101,30 @@ def install(choice, base):
         safe(RECORD)
         previous = json.loads(RECORD.read_text())
     managed = previous.get("drop")
-    if managed and os.path.lexists(DROP) and DROP.read_text() not in (managed, previous.get("prior_drop")):
-        raise ValueError(f"administrator modified {DROP}")
     if os.path.lexists(DROP):
         safe(DROP.parent, directory=True)
         safe(DROP)
+        if managed and DROP.read_text() not in (managed, previous.get("prior_drop")):
+            raise ValueError(f"administrator modified {DROP}")
+    preserve_base = False
+    fragment = Path("/etc/systemd/system") / SERVICE
+    if os.path.lexists(fragment):
+        safe(fragment)
+        text = fragment.read_text()
+        starts = re.findall(r"(?m)^ExecStart=(.+)$", text)
+        if len(starts) != 1:
+            raise ValueError("review the existing backend unit before changing forwarding")
+        old = starts[0]
+        old_args = arguments(old)
+        template = (POLICY.parents[1] / "systemd/generic.service").read_text()
+        rendered = template.replace("%DAEMON_NAME%", "wsprrypi").replace("%SYSLOG_IDENTIFIER%", "wsprrypi").replace("%EXEC_START%", old)
+        standard = re.sub(r"(?m)^# Created for WsprryPi version .*", "", rendered) == re.sub(
+            r"(?m)^# Created for WsprryPi version .*", "", text)
+        stock = ["/usr/local/bin/wsprrypi", "-J", "--state-directory", "/var/lib/wsprrypi/application-state"]
+        preserve_base = not standard or old_args not in (stock, stock + ["--no-web"]) or (
+            "--no-web" in old_args and "--no-web" not in arguments(base))
+        if preserve_base:
+            base = old
     paths = [Path(p) for p in output("systemctl", "show", "--value", "-p", "DropInPaths", SERVICE).split()]
     if DROP.exists():
         paths.append(DROP)
@@ -130,7 +149,9 @@ def install(choice, base):
     with tempfile.NamedTemporaryFile(dir=CACHE, delete=False) as handle:
         stage = Path(handle.name)
         try:
-            with source.open("rb") as inp:
+            with os.fdopen(os.open(source, os.O_RDONLY | os.O_NONBLOCK), "rb") as inp:
+                if not stat.S_ISREG(os.fstat(inp.fileno()).st_mode):
+                    raise ValueError("expected a regular station artifact")
                 shutil.copyfileobj(inp, handle)
             handle.flush()
             if hashlib.sha256(stage.read_bytes()).hexdigest() != policy["sha256"]:
@@ -150,16 +171,18 @@ def install(choice, base):
         write(DROP, desired.encode())
     elif managed:
         DROP.unlink(missing_ok=True)
-    write(RECORD, json.dumps({"argv": argv, "drop": desired}).encode())
+    write(RECORD, json.dumps({"argv": argv, "drop": desired, "preserve_base": preserve_base}).encode())
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("operation", choices=("on", "off", "loaded", "running"))
+    cli.add_argument("operation", choices=("on", "off", "loaded", "running", "base-policy"))
     cli.add_argument("command", nargs="?")
     args = cli.parse_args()
     try:
-        if args.operation in ("loaded", "running"):
+        if args.operation == "base-policy":
+            print("preserve" if json.loads(RECORD.read_text())["preserve_base"] else "render")
+        elif args.operation in ("loaded", "running"):
             check_active(json.loads(RECORD.read_text())["argv"], args.operation == "running")
         else:
             install(args.operation, args.command)

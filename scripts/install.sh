@@ -8480,13 +8480,21 @@ manage_service() {
             esac
         fi
 
-        install_systemd_service_unit \
+        local base_policy=render
+        if [[ "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
+            base_policy=$(python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" base-policy) || return 1
+        fi
+        if [[ "$base_policy" == preserve ]]; then
+            logI "Preserving the existing backend unit and its startup arguments."
+        else
+            install_systemd_service_unit \
             "$source_path" "$service_path" "$runtime_service_path" \
             "$daemon_systemd_name" "$semantic_version" "$daemon_name" \
             "$exec_start" "$syslog_identifier" "/dev/null" "$debug" || {
             debug_end "$debug"
             return 1
         }
+        fi
         exec_command "Reload systemd" systemctl daemon-reload "$debug" || {
             debug_end "$debug"
             return 1
@@ -10501,6 +10509,10 @@ _main() {
     process_args "$@" "$debug" || return $? # Parse command-line arguments
     validate_binary_options || return 1
     enforce_sudo "$debug"             # Ensure proper privileges for script execution
+    if [[ "$DRY_RUN" != true ]]; then
+        exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
+        flock -x "$HISTORY_INSTALL_LOCK_FD" || return 1
+    fi
     setup_log "$debug"                # Setup logging environment
 
     logI "Checking environment." # Below takes a sec, show signs of life
