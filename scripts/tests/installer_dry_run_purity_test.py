@@ -753,7 +753,7 @@ if resolve_wsprrypi_service_ports "$LISTENERS"; then exit 98; fi
             SOURCE_ROOT=ROOT,
         )
 
-    def test_utc_timezone_dry_run_neither_prompts_nor_reconfigures(self) -> None:
+    def test_utc_timezone_unattended_install_and_dry_run_preserve_configuration(self) -> None:
         sentinel = self.root / "timezone-command-invoked"
         before = snapshot(self.root)
         self.run_shell(
@@ -765,9 +765,8 @@ date() {
 }
 read() { printf read >"$SENTINEL"; return 99; }
 dpkg-reconfigure() { printf dpkg-reconfigure >"$SENTINEL"; return 99; }
-DRY_RUN=true
 TERSE=true
-set_time debug
+for DRY_RUN in true false; do set_time debug; done
 [[ ! -e "$SENTINEL" ]]
 ''',
             SENTINEL=sentinel,

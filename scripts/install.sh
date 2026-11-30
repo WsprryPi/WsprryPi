@@ -5751,7 +5751,6 @@ set_time() {
     eval set -- "$(debug_filter "$@")"
 
     # Declare local variables
-    local need_set=false
     local current_date tz yn
 
     # Get the current date and time
@@ -5760,19 +5759,15 @@ set_time() {
 
     # Log and return if the timezone is not GMT or BST
     if [[ "$tz" != "GMT" && "$tz" != "BST" && "$tz" != "UTC" ]]; then
-        need_set=true
         debug_print "Timezone '$tz' is neither GMT, BST, nor UTC" "$debug"
         debug_end "$debug"
         return 0
     fi
 
-    # Check if the script is in terse mode
-    if [[ "$TERSE" == "true" && "$need_set" == "true" ]]; then
-        logW "Timezone detected as $tz, which may need to be updated."
+    if [[ "$TERSE" == true || ! -t 0 ]]; then
+        logI "Keeping the existing $tz timezone for unattended installation."
         debug_end "$debug"
-        return 1
-    else
-        logI "Timezone detected as $tz."
+        return 0
     fi
 
     # Inform the user about the current date and time
