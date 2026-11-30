@@ -29,12 +29,7 @@ Previous completed cycle: [WsprryPi 4.0 Beta 7](https://github.com/WsprryPi/Wspr
 
 ## Completed items
 
-1. ✅ **Increase Fleet capacity to 32 remote devices.** Consolidate the limit
-   into one authoritative constant and coordinate runtime, UI, persistence,
-   tests, and documentation changes. Follow the
-   [implementation prompt](Fleet%2032%20Device%20Implementation%20Prompt.md),
-   including repeated adversarial review and both required Pi/Pico integration
-   suites.
+1. ✅ **Increase Fleet capacity to 32 remote devices.** The shared limit covers runtime, persistence, API, UI, and documentation. Both Pi/Pico integration suites passed.
 2. ✅ **Prepare, integrate, validate, and publish the selected RP1 RC.**
    Record the selected version and immutable source revision; accept the exact
    provider candidate in WsprryPi before provider publication, and verify the

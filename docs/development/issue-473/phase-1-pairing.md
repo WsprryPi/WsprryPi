@@ -2,7 +2,7 @@
 
 Status: D02 workflow/behavior approved by the user on 2026-11-15; not implemented. Exact protocol/schema details are fixed by the [normative supplement](phase-1-contract-details.md); production implementation and security validation remain required. Replaces manual provisioning in D02. User constraints recorded 2026-11-15: no certificate/file/fingerprint workflow, keys generated and stored on devices, automatic credential lifecycle, ownership replacement through ordinary UI, and no change to existing WTP contracts.
 
-Implementation sequencing amendment (approved 2026-11-16): new Pi pairing/TLS and controller-to-remote-Pi management are deferred to the [phase-6.2 security milestone](deferred-pi-security.md). These approved design contracts remain unchanged; phase 2 no longer claims their implementation. Existing WTP/Pico TLS and the requirement for an automatic certificate-free operator workflow remain unchanged.
+The November 16, 2026 sequencing decision placed Pi pairing, TLS, and controller-to-remote-Pi management in phase 6.2. The [security acceptance record](phase-6-2-final-acceptance.json) records their subsequent implementation and validation.
 
 ## Operator workflow
 

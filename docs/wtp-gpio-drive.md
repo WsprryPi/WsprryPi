@@ -13,3 +13,5 @@ The ordinary Pico Si5351 profile `qrp-labs-rev6-25mhz-clk0` uses a separate nomi
 ## Qualification boundary
 
 Nominal drive selection does not establish measured RF amplitude, power, or spectral performance. Physical pad programming, restart/re-enumeration and RF behavior require evidence for the selected firmware, board, output, and load.
+
+For a conducted Pico drive sweep, record the initial saved and boot-active settings, disable both schedules, and verify idle output. After a drive change, restart, rediscover the device and boot, and verify the active drive before starting a finite tone. Reconcile each job by identity and confirm inactive output before proceeding. Stop on uncertain shutdown or drive readback. Restore and verify the original boot-active drive with scheduling disabled. If the drive was initially unsaved, restoring its numeric value leaves a saved setting. Full-band Si5351 measurements at 2, 4, and 6 mA, calibrated power, and independent fault cutoff require separate bench evidence.

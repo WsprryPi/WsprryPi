@@ -101,8 +101,6 @@ The [release punchlist](../../release_tools/Release%20Punchlist.md) is the selec
 
 Follow the [repository and work-harness cleanup instructions](repository-cleanup-prompt.md) for an explicit cleanup request. Inventory exact deletion, rewrite, retention and hold decisions first. Preserve current dependencies, active work and recovery assets; retire obsolete prompts and evidence without creating an archive.
 
-## Selected coordinated logging work
-
-The [UDP syslog plan](udp-syslog-plan.md) links the reviewed cross-repository design and coordinated Pi/backend/UI deliverables.
+## UDP logging
 
 The [UDP logging contract](udp-logging.md) describes the worker package, export-safe journal projection, independent installation status and finite tests. The linked Pico qualification record identifies successful production pairs, physical acceptance and restoration; the combined backlog tracks coordinated publication.

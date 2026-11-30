@@ -1,8 +1,8 @@
-# Pico History UDP source proof and contract candidate
+# Pico History UDP contract and source evidence
 
 ## Disposition
 
-This is source-proof and contract work for [TODO #9 Slice 4](../../../../TODO.md) under the [plan](../../history-observation-pico-completion-plan.md) and [implementation prompt](../../history-observation-pico-completion-implementation-prompt.md). The approved design sends over Station Wi-Fi, buffers while Pico is AP-only, and replays on return to the enrolled LAN. Physical USB enrollment, durable local Pi ACKs, persistent Pico boot generation, and bounded replay are selected. The schemas and fixtures define the candidate wire contract. The companion [enrollment, flash and receipt contract](enrollment-and-receipt.md) specifies the new owner boundaries, exact formats and remaining approvals. Station source proof covers the existing diagnostic sender. Production History delivery, durable ACKs and gap reporting still need qualification. The sections describing existing sources record the pre-implementation baseline. The validation manifest records candidate execution evidence separately.
+The Pico sends authenticated completions over Station Wi-Fi, buffers them while AP-only, and replays them when it rejoins the enrolled LAN. The Pi acknowledges a completion after durable receipt and exposes the frame through `read_pico`. See the [USB enrollment and receipt contract](enrollment-and-receipt.md), [validation record](../validation.md), and [physical qualification procedure](physical-qualification.md).
 
 | Message | Direction | Artifact |
 | --- | --- | --- |
@@ -56,12 +56,29 @@ The selected authentication design uses HMAC-SHA-256 with a unique 32-byte rando
 
 | Type | Body and semantic checks |
 | --- | --- |
-| WSPR Completion | `["wspr", occurrence, slot, startOrNull, end, type, index, count, stationCall, stationGrid, dbm, payload50, dialHz, placementOrNull, selector]`. Occurrence and times are 16 lowercase hex digits. The payload is exactly 13 lowercase hex digits holding 50 bits. Placement is a 16-digit two’s-complement nHz delta when applied. Each frame binds its accepted station data, encoded payload, and nominal tuning to its own transmission slot. See the [compact wire specification](../../history-observation-pico-completion-plan.md#compact-wspr-wire-encoding). |
+| WSPR Completion | `["wspr", occurrence, slot, startOrNull, end, type, index, count, stationCall, stationGrid, dbm, payload50, dialHz, placementOrNull, selector]`. Occurrence and times are 16 lowercase hex digits. The payload is exactly 13 lowercase hex digits holding 50 bits. Placement is a 16-digit two’s-complement nHz delta when applied. Each frame binds its accepted station data, encoded payload, and nominal tuning to its own transmission slot. See the [compact wire specification](#compact-wspr-wire-encoding). |
 | Keyed Completion | `[job, occurrence, mode, plannedStartUtcNs, actualStartMonoNsOrNull, terminalEndMonoNs, nominalDurationNs, null]`. QRSS, FSKCW, and DFCW retain their native job binding and positive duration up to 3,600,000,000,000 ns. |
 | Gap | `[reason, firstCompletionSequenceOrNull, lastCompletionSequenceOrNull]`. A range is inclusive with positive ordered endpoints and expresses a contiguous set Pico discarded before seeing a valid ACK. Two null endpoints assert unknown coverage. Reasons distinguish overflow, lost capture, unavailable evidence, combined loss, and sequence exhaustion. Reject mixed null endpoints and reversed ranges. A gap carries no completion. |
 | Acknowledgment | `[acknowledgedType, unsignedRecordSha256]`. The target type is Completion or Gap. Compute SHA-256 over the original canonical array of elements 0 through 9. Require exact matching type, identity, generation and digest for a live pending record under the approved assignment, key epoch and Station path. |
 
 The producer projection carries authenticated Pico/device cleanup trust, one finite job or an exact native frame, physical occurrence identity, assignment, source sequence, distinct time bases, and separate coverage. The `completion` discriminator carries the fixed predicate of complete, successful disable, inactive output and no error. Its sender must prove that predicate and exclude inhibited or simulated execution before encoding. ACK carries no outcome beyond durable Pi admission. The WSPR projection includes the accepted call, grid, advertised power, payload interpretation, and nominal RF center. Realized RF, correction provenance, and UTC end remain unmeasured. A gap describes collection health and contributes zero completed transmissions. Native Pi evidence and the remote-aware local major-1 schema will be validated independently.
+
+### Compact WSPR wire encoding
+
+The WSPR completion body has 15 elements, including the discriminator and the selector. The signed envelope supplies the Pico, Pi, assignment, and boot identities, boot generation, key epoch, and source sequence.
+
+| Body fields | Canonical encoding and validation |
+| --- | --- |
+| `occurrence`, `slotUtcNs`, `startMonoNsOrNull`, `endMonoNs` | Positive unsigned 64-bit values as quoted, exactly 16 lowercase hex digits, most significant first. Only an unobserved start uses JSON `null`. Compare observed start and end in the same boot. |
+| `type`, `index`, `count` | One-digit JSON integers. Permit Type 1, 2, or 3 in a single-frame plan and only Type 2 then Type 3 for the native pair. Check the combination against the encoder plan for the supplied station inputs. |
+| `stationCall`, `stationGrid`, `dbm`, `payload50` | Accepted Pico station token (up to 12 ASCII characters, including brackets or slash), four- or six-character uppercase grid, and legal WSPR dBm as a minimal JSON integer. Copy the frame's actual 50-bit encoder payload into exactly 13 quoted lowercase hex digits, first digit 0–3. Verify payload equality against the selected frame of the canonical encoder plan. Project the on-air locator only for Types 1 and 3, the Type 2 alternate spelling when defined, and the Type 3 15-bit hash and original hash-input call (strip the enclosing brackets for standalone hashed input). |
+| `dialHz`, `placementNhzOrNull` | Selected dial in whole Hz as a minimal JSON integer within the native range 6,503–159,998,496. Placement, when applied, is a signed 64-bit nHz delta encoded as exactly 16 quoted lowercase hex digits in two’s complement. Emit `null` on the current fixed-tone path. An explicitly applied zero is `"0000000000000000"`. Preserve that distinction in storage and publication. |
+
+The last digit records the selector for this frame. Zero means unknown, 1 through 5 identify a selected filter, and 6 means no selector was used.
+
+The native job ID is 16 lowercase `e` characters followed by the 16 hexadecimal digits of this frame’s UTC slot. The first UTC slot of a pair is this slot minus `(index − 1) × 120,000,000,000` ns. A WSPR-2 frame occupies 110,592,000,000 ns of its 120 s slot. Nominal center in nHz is `dialHz × 1,000,000,000 + 1,500,000,000,000 + placement`. Absent placement contributes zero to this calculation. Tone zero is 2,197,265,625 nHz below center and tone spacing is 1,464,843,750 nHz.
+
+At maximum field widths the signed envelope adds 300 bytes to a 164-byte body. The 464-byte datagram leaves 16 bytes within the 480-byte limit. A 120-byte retry entry stores the frame context for regeneration. All 128 entries occupy 15,360 bytes of the 16 KiB ring budget.
 
 ## Route and durable receipt
 

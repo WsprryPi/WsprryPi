@@ -226,14 +226,16 @@ The user explicitly authorized an antivirus exception limited to the temporary w
 
 All three origins are the corresponding `https://github.com/WsprryPi/<repository>.git` repositories. Local ancestry checks place the accepted #473 Pi `7de3c3019376594c447c4b35124f2a4dfe062edd` and Docs base `12873e228b61b86b0c68a3bc08fea830a925ef1f` in their current histories. The ordinary Pico checkout does not descend from #473's accepted `ad697eaf982f35f554ffd319694837e901a32205`; the selected newer companion does. These statements describe inspected refs, not authority to synchronize checkouts or proof that every subsequent change was tested historically.
 
+The [integrated requirement matrix](issue-473/phase-8-requirement-matrix.md#complete-state-and-phase-coverage) records the acceptance evidence for each row.
+
 | #473 phase | Owning acceptance and retained requirement |
 | --- | --- |
 | 1 | `issue-473/phase-1-decisions.md`, `phase-1-pairing.md`, and `phase-1-contract-details.md`: approved D01–D12, target-bound management, automatic certificate-free pairing, and independent management/RF authority. |
-| 2 | `issue-473/phase-2-progress.md`: explicit controller-only startup, independent local/Pico management, readiness, persistence, and the subsequently closed remote-Pi security deferral. |
-| 3 | `issue-473/phase-3-progress.md`: shared Device selector, per-target drafts, explicit saves, and stale-response fencing. |
-| 4 | `issue-473/phase-4-progress.md`: target-owned solar policy, complete settings validation, and unchanged feature-disabled behavior. |
-| 5 | `issue-473/phase-5-progress.md`: known-authority retirement and reconciliation; offline/unknown outcomes remain held. |
-| 6.1 and 6.2 | `issue-473/phase-6-1-progress.md`, `phase-6-2-decisions.md`, and `phase-6-2-final-acceptance.json`: native recurrence, D62-01–05 and P62-01–16, authenticated pairing/renewal, attached-Pico management, and recovery. |
+| 2 | explicit controller-only startup, independent local/Pico management, readiness, persistence, and the subsequently closed remote-Pi security deferral. |
+| 3 | shared Device selector, per-target drafts, explicit saves, and stale-response fencing. |
+| 4 | target-owned solar policy, complete settings validation, and unchanged feature-disabled behavior. |
+| 5 | known-authority retirement and reconciliation; offline/unknown outcomes remain held. |
+| 6.1 and 6.2 | `phase-6-2-decisions.md`, and `phase-6-2-final-acceptance.json`: native recurrence, D62-01–05 and P62-01–16, authenticated pairing/renewal, attached-Pico management, and recovery. |
 | 7 | `issue-473/phase-7-acceptance.json` and `phase-7-autonomy-evidence.json`: shared Scheduling and independent target execution after controller/browser closure. |
 | 8 | `issue-473/phase-8-requirement-matrix.md`, `phase-8-acceptance.json`, and `phase-8-autonomy-evidence.json`: integrated software closeout, both carriers, operator guides, visual review, and exact historical source bindings. |
 

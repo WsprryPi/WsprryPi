@@ -1,10 +1,10 @@
 # Issue 473: phase 1 contracts and proposed decisions
 
-Status: ✅ phase-1 design-and-decision gate complete on 2026-11-15. All D01–D12 approved. This record establishes design approval; see the [phase list](../issue-473-phases.md) for current implementation status. Baseline inspection date: 2026-11-15. This design record itself claims no application qualification and authorizes no later-phase execution.
+Status: ✅ phase-1 design-and-decision gate complete on 2026-11-15. All D01–D12 approved. This record establishes design approval; see the [integrated requirement matrix](phase-8-requirement-matrix.md) for current implementation status. Baseline inspection date: 2026-11-15. This design record itself claims no application qualification and authorizes no later-phase execution.
 
-Read the [plan](../device-owned-solar-scheduling-plan.md), [phase prompt](01-contracts-and-decisions.md), and [execution rules](execution-rules.md). Recommendations below are proposals, including numeric limits, have the approval status recorded below.
+The approval status for each recommendation and numeric limit is recorded below.
 
-Implementation sequencing amendment (approved 2026-11-16): new Pi pairing/TLS and controller-to-remote-Pi management are deferred to the [phase-6.2 security milestone](deferred-pi-security.md). These approved design contracts remain unchanged; phase 2 no longer claims their implementation. Existing WTP/Pico TLS and the requirement for an automatic certificate-free operator workflow remain unchanged.
+The November 16, 2026 sequencing decision placed Pi pairing, TLS, and controller-to-remote-Pi management in phase 6.2. The [security acceptance record](phase-6-2-final-acceptance.json) records their subsequent implementation and validation.
 
 ## Evidence and authority
 

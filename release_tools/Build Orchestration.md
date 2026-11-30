@@ -97,11 +97,7 @@ Staging produces four named archives, `picotool-SHA256SUMS` and `picotool-manife
 
 ## Beta 1 publication procedure
 
-For item 16d, the operator selected the developer-operated procedure (Option B)
-on October 21, 2026. Use the accepted existing exports; no new Actions publisher
-or permanent release architecture is introduced. The retained
-[proposal](Four-Target%20Release%20Executable%20Implementation%20Prompt.md)
-does not authorize implementing its unselected Actions option.
+Beta 1 used developer-operated builds and existing accepted exports for the four release targets.
 
 1. Resolve supporting-source acceptance, freeze the reviewed application and
    Docs commits, and require applicable exact-source CI. Identify the binaries'

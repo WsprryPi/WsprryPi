@@ -72,6 +72,20 @@ The visual review found and corrected nearly invisible disabled secondary labels
 
 Earlier validation failures were resolved and affected checks rerun: a mixed native/Linux ignored object directory was replaced with isolated build directories; a Docker bind-mount permission failure in the TLS certificate-copy fixture was avoided by using native container `/tmp`; build-cache count expectations were updated for the actual added HTTP source dependency; and the slow-peer fixture gained explicit fresh review only after definite pre-admission ETag conflicts; the new retirement assertion was corrected to require the plan's higher-priority Removed headline after deletion. Intentional negative/fault-injection diagnostics in the full semantics/TLS suites are expected and did not fail the final commands. No required check remains failed, cancelled, timed out or skipped.
 
+## Regression coverage from the subsequent reviews
+
+The seven reviews exercised successive Pi candidates against Pico `b4e966797cf016f6b8ed873dbe638522fc4d81c7`. The source manifest below identifies the original validation candidate. The individual review manifests identify the later fixes and their paired test inputs. [Reviewed source manifests](https://github.com/WsprryPi/WsprryPi/tree/330e306fdc375f46dbeba61861e46b9cdcc7e5c6/release_tools)
+
+| Boundary | Regression verified on the reviewed candidates |
+| --- | --- |
+| Persistence, Pause, and retirement | A delayed writer cannot publish an older assignment or ETag over a newer commit. Once admitted, protective Pause survives an unrelated commit. Shutdown fences admission before waiting for owners. An exiting owner refuses late Reconcile without creating a pending action. Reconciliation after an uncertain durable deletion can reclaim capacity without recreating the assignment. Failed replacement startup exposes its error and clears the stopped manager. |
+| Ownership and identity | Takeover requires matching device, product, and boot evidence. Initial assignment seeds its generation from one bound observation. Current foreign occupancy takes precedence over an earlier owned job’s terminal history. Metadata types and the full port range are validated before use. |
+| Freshness and controller restarts | Delayed clock sampling, delayed browser snapshot installation, and repeated cached replies cannot make observations younger. Regressing clocks or ages invalidate the evidence. A refresh makes at most one confirmation read after an incarnation change. Returning to the established controller restores pending action lookup. |
+| Action results and recovery | A timeout, unreadable reply, or ambiguous host failure retains the action reference. Review waits for an in-flight POST and a fresh full read. Lookup and terminal replies must match the original action and its immutable bindings before updating trusted state. Review can retire obsolete or quiescent references without losing the server’s recovery obligation. |
+| Setup restoration and edits | Returning from the browser cache restores the editor, shows restore failures, and prevents conflicting actions while the catalog loads. A changed profile requires review. A delayed Save confirmation preserves subsequent edits, even when another action supplies the latest device summary. Reconcile remains unavailable for busy or inhibited owners. Rendered checks cover loading feedback and disabled Save text. |
+
+The paired network and USB handlers, browser fixtures, and inhibited engines provide software evidence for those candidates. Physical transport, installed-service behavior, and RF performance require separate qualification.
+
 ## Documentation Impact
 
 - Updated WsprryPi engineering guides: `docs/wtp-fleet.md` and `docs/wtp-status-recovery.md` describe freshness, host resources, asynchronous correlation, dispatch ownership, bounded tracking, retirement recovery duty and fixture boundaries.

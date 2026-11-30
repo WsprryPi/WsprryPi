@@ -16,8 +16,7 @@ validation workflows. Completed execution handoffs are retired under the
 - [4.0.0 release evidence](4.0.0-Release-Evidence.md): source and issue
   dispositions, post-Beta changes, validation limits, remaining stable gates,
   and the full preserved local and published Beta 1 material.
-- Historical Beta 1 preparation: [execution prompt](Item%2016%20Beta%201%20Preparation%20Prompt.md),
-  [source inventory](4.0-Beta-1-Source-Inventory.json),
+- Historical Beta 1 preparation: [source inventory](4.0-Beta-1-Source-Inventory.json),
   [candidate manifest](4.0-Beta-1-Candidate-Manifest.json),
   [artifact checksums](4.0-Beta-1-SHA256SUMS), and the
   [published prerelease](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-beta.1).

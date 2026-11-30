@@ -1,6 +1,6 @@
 # Issue 473 integrated requirement-to-evidence matrix
 
-Status: accepted 2026-11-18. All named current-source checks and documentation review pass; exact commands, return codes, candidate identity and hashes are retained in the [acceptance record](phase-8-acceptance.json). Historical design approval alone is not test evidence. See [closeout progress](phase-8-progress.md), the [authoritative plan](../device-owned-solar-scheduling-plan.md), [D01–D12](phase-1-decisions.md) and [phase-6.2 amendments](phase-6-2-decisions.md).
+Status: accepted 2026-11-18. All named current-source checks and documentation review pass; exact commands, return codes, candidate identity and hashes are retained in the [acceptance record](phase-8-acceptance.json). Historical design approval alone is not test evidence. See [D01–D12](phase-1-decisions.md) and [phase-6.2 amendments](phase-6-2-decisions.md).
 
 ## Candidate and evidence identity
 
@@ -84,6 +84,20 @@ Paths beginning `src/` and `WsprryPi-UI/` name Pi. “Docs” names the authoriz
 | Autonomy | Separate configs/journals/clocks/sites, real production-main recurrence and simulator events during absence, no replay on reconnect; typed identity/health/lease fixtures disclosed. No cached forecast substituted for execution. |
 | UI/accessibility | Desktop/mobile, light/dark, keyboard/focus, readable disabled/errors, invalid raw drafts, capacity, uncertainty and capability holds; current screenshots and independent Impeccable full assessment. |
 | Documentation | Strict warning-free Sphinx build, local links/fragments, matching target units/defaults/state and actual page renders; existing images reviewed for material accuracy. |
+
+## Supporting acceptance evidence
+
+The integrated gate ran on Pi `7de3c3019376594c447c4b35124f2a4dfe062edd` and Pico `ad697eaf982f35f554ffd319694837e901a32205`. The final record identifies the four reviewed operator guides, their hashes, the commands, and the applicable test inputs. [Integrated acceptance](phase-8-acceptance.json)
+
+| Tested boundary | Evidence |
+| --- | --- |
+| Pairing dependency and protected transport | [Provider qualification](phase-6-2-provider-qualification.md), [provider checks](phase-6-2-provider-evidence.json), [foundation tests](phase-6-2-foundation-evidence.json), [transport tests](phase-6-2-transport-evidence.json) |
+| Enrollment and rotation | [Bootstrap](phase-6-2-bootstrap-pair-evidence.json), [automatic enrollment](phase-6-2-automatic-enrollment-evidence.json), [discovery and rotation](phase-6-2-discovery-rotation-evidence.json) |
+| Authority, attached-Pico access, and recovery | [Current owners](phase-6-2-current-owners-evidence.json), [gateway context](phase-6-2-gateway-context-evidence.json), [typed gateway](phase-6-2-typed-gateway-evidence.json), [lifetime](phase-6-2-lifetime-evidence.json), [local recovery](phase-6-2-local-recovery-evidence.json) |
+| Software integration and packaged roles | [Integration checks](phase-6-2-integration-evidence.json), [final provider, platform, and carrier acceptance](phase-6-2-final-acceptance.json) |
+| Shared Scheduling and target autonomy | [Scheduling acceptance](phase-7-acceptance.json), [initial autonomy evidence](phase-7-autonomy-evidence.json), [integrated autonomy evidence](phase-8-autonomy-evidence.json) |
+
+With the controller and browser absent, each of two production-main owners recorded three admissions and two simulated executions using its own site, configuration, and journal. Reconnection preserved the consumed slots, reservations, and execution plan IDs. These runs used typed clock-health, identity, and lease fixtures. The qualification limits below apply.
 
 ## Qualification limits and explicitly retained backlog
 
