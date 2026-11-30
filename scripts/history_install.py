@@ -62,7 +62,9 @@ def select_command(base, paths, managed, enabling=True):
     command = base
     manual = False
     for path in sorted(set(paths), key=lambda p: p.name):
-        if path == DROP and managed:
+        # PID 1 can still list our removed drop-in if opt-out was interrupted
+        # between unlink and daemon-reload. The next reload uses the disk state.
+        if path == DROP and (managed or not os.path.lexists(path)):
             continue
         safe(path)
         section = ""

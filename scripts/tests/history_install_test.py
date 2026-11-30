@@ -13,6 +13,14 @@ BASE = "/usr/local/bin/wsprrypi -J --state-directory /var/lib/custom --no-web"
 
 
 class HistoryCommand(unittest.TestCase):
+    def test_opt_out_retries_after_unlink_before_reload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            removed = Path(tmp) / history.DROP.name
+            with patch.object(history, "DROP", removed):
+                command, argv = history.select_command(BASE, [removed], None, enabling=False)
+            self.assertEqual(command, BASE)
+            self.assertNotIn(history.FLAG, argv)
+
     def test_arguments_and_custom_override(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(history, "safe"):
             drop = Path(tmp) / history.DROP.name
