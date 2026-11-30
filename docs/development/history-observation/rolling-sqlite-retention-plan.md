@@ -4,6 +4,8 @@ This proposed follow-up to the [bounded producer closeout](validation.md#slice-4
 
 [Wsprry Insights Phase 5](https://github.com/WsprryPi/Wsprry-Insights/blob/main/ROADMAP.md#5-qualify-sustained-pico-collection) uses this plan’s paired verification results to qualify sustained collection on a commissioned Pico, including replay and reassignment to another Pi. Update both documents when the retention policy, coverage behavior, or qualification results change.
 
+The [candidate qualification record](validation.md#item-2-candidate-qualification) records the exercised workloads, failure recovery, and the approved commissioning behavior for a migrated trial store with a saturated lifecycle reserve.
+
 ## Recommended defaults
 
 Retain seven days of history with a total disk budget of 256 MiB per Pi. Apply the same age rule to both sources. Under disk pressure, expire the oldest publications first even if they are younger than seven days. Include tables, indexes, protected Pico retry state, the write-ahead log (WAL), and SQLite shared memory in the budget. Local collection continues while Insights is offline. If the reader falls behind the retained window, the Pi reports the boundary and Insights records a coverage gap.

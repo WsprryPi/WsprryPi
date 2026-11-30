@@ -1,5 +1,6 @@
 """Review the backend command independently of a running transmitter."""
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -27,7 +28,7 @@ class HistoryCommand(unittest.TestCase):
                         patch.object(history, "RECORD", record), patch.object(history, "DROP", drop), \
                         patch.object(history, "safe"), patch.object(history, "output", side_effect=output), \
                         patch.object(history, "install_archive") as install_archive, \
-                        patch.object(history, "check_producer_support"):
+                        patch.object(history, "check_station_contract"), patch.object(history, "check_producer_support"):
                     if enabled:
                         (root / "forwarding.enabled").touch()
                     history.install("preserve", BASE)
@@ -35,6 +36,14 @@ class HistoryCommand(unittest.TestCase):
                     self.assertEqual(json.loads(record.read_text())["argv"],
                                      history.arguments(BASE) + ([history.FLAG] if enabled else []))
                     self.assertEqual(drop.exists(), enabled)
+
+    def test_station_schema_matches_producer_before_activation(self):
+        schema = Path(__file__).resolve().parents[2] / "docs/development/history-observation/contract-1.schema.json"
+        current = hashlib.sha256(schema.read_bytes()).hexdigest()
+        with patch.object(history, "output", return_value=current):
+            history.check_station_contract()
+        with patch.object(history, "output", return_value="0" * 64), self.assertRaisesRegex(ValueError, "drain"):
+            history.check_station_contract()
 
     def test_collector_address_accepts_only_an_https_ingestion_origin(self):
         self.assertEqual(history.collector_address("https://EXAMPLE.org:443/v1/batches"), "https://example.org")

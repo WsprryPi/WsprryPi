@@ -1,6 +1,6 @@
 # SQLite data model
 
-WsprryPi keeps application state and Pico History receipts in separate SQLite files. Each diagram shows the application tables in one file. Edges show relationships maintained by the backend. Neither schema declares SQL foreign keys. Expand the SQL below each diagram for the exact constraints and indexes.
+WsprryPi keeps application state and native/Pico History in separate SQLite files. Each diagram shows the application tables in one file. Edges show relationships maintained by the backend. The History schema also enforces foreign keys for timeline lane membership and stored Gap projections. Expand the SQL below each diagram for the exact constraints and indexes.
 
 ## Application state · `state.sqlite3`
 

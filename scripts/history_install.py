@@ -125,8 +125,8 @@ def install_archive(choice, installed):
                 shutil.copyfileobj(inp, handle)
             handle.flush()
             digest = hashlib.sha256(stage.read_bytes()).hexdigest()
-            # Existing Phase 1 explicit unattended callers may still use their verified cache.
-            if not os.environ.get("HISTORY_STATION_ARTIFACT") and installed and digest == policy["previous_station"]["sha256"]:
+            # An older cached installer remains usable for an explicit opt-out.
+            if not os.environ.get("HISTORY_STATION_ARTIFACT") and installed and choice == "off" and digest == policy["previous_station"]["sha256"]:
                 policy = policy["previous_station"]
             if digest != policy["sha256"]:
                 raise ValueError("station artifact digest differs from the pinned candidate")
@@ -137,6 +137,19 @@ def install_archive(choice, installed):
             stage.unlink(missing_ok=True)
     options = [] if choice == "preserve" else ["--forwarding", choice]
     subprocess.run([sys.executable, "-I", cached, *options], check=True)
+
+
+# setup-enable runs from the standalone installed helper, outside the source checkout.
+OBSERVATION_SCHEMA_SHA256 = "ddb55395088fbb1da2da784bb5bd6d978cadf75d7be3177f215f0991dc64828a"
+
+
+def check_station_contract():
+    actual = output(str(STATION_PYTHON), "-I", "-c",
+                    "from importlib.resources import files; import hashlib; "
+                    "print(hashlib.sha256(files('wsprry_history').joinpath("
+                    "'contract-1.schema.json').read_bytes()).hexdigest())")
+    if actual != OBSERVATION_SCHEMA_SHA256:
+        raise ValueError("drain the previous station queue and install the pinned station artifact before enabling forwarding")
 
 
 def check_producer_support(executable):
@@ -196,6 +209,8 @@ def install(choice, base, *, runtime=False, check_only=False):
     command, argv = select_command(base, paths, managed, enabling=choice == "on")
     if choice == "on":
         check_producer_support(argv[0])
+        if installed and (runtime or not supplied):
+            check_station_contract()
     # An explicit opt-out stops forwarding even when an administrator retains the producer switch.
     desired = None
     if choice == "on" and FLAG not in argv:

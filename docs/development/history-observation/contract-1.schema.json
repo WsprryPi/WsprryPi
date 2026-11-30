@@ -1674,6 +1674,7 @@
                 "retired",
                 "gap_conflict",
                 "completion_conflict",
+                "coverage_hold",
                 "incomplete_frame"
               ]
             },
@@ -1701,10 +1702,11 @@
             {
               "type": "object",
               "allOf": [{"$ref": "#/$defs/picoWindow"}],
-              "required": ["state", "reason"],
+              "required": ["state", "reason", "after"],
               "unevaluatedProperties": false,
               "properties": {
                 "state": {"const": "resync"},
+                "after": {"$ref": "#/$defs/remotePosition"},
                 "reason": {"enum": ["stream_changed", "invalid_position", "position_future"]}
               }
             },

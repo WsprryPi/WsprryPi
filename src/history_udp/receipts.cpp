@@ -175,7 +175,7 @@ CREATE TABLE gap_projection (position INTEGER PRIMARY KEY REFERENCES publication
 PRAGMA user_version=2;
 )SQL";
 
-constexpr std::int64_t receipt_capacity = 2048, reserve_capacity = 128;
+constexpr std::int64_t receipt_capacity = 2048, reserve_capacity = 256;
 constexpr auto wal_threshold = 8 * 1024 * 1024;
 
 std::array<unsigned char, 14> route_bytes(const Route& route) {
@@ -471,6 +471,11 @@ std::optional<Authority> authority(sqlite3* db, std::string_view pico) {
     result.gap = read.number(9);
     result.profile = read.string(10);
     result.ssid = read.string(11);
+    const bool empty_key = std::all_of(key.begin(),key.end(),[](unsigned char n) { return n == 0; });
+    require(id(pico) && id(result.assignment) && id(result.operation) &&
+            (result.state == "retired") == empty_key &&
+            (result.generation ? id(result.boot) : result.boot.empty()) &&
+            (result.state != "active" || result.generation > 0));
     return result;
 }
 
@@ -503,10 +508,9 @@ void advance(sqlite3* db, std::string_view pico, std::string_view boot, std::uin
 
 } // namespace
 
-void Receipts::Unlock::operator()(int* directory) const noexcept {
-    if (*directory >= 0)
-        close(*directory);
-    delete directory;
+Receipts::Directory::~Directory() {
+    if (fd >= 0)
+        close(fd);
 }
 
 Receipts::~Receipts() = default;
@@ -525,8 +529,19 @@ Receipts::Receipts(const std::string& directory, std::string pi, std::string inc
     struct stat entry{};
     require(!lstat(directory.c_str(), &entry) && S_ISDIR(entry.st_mode) &&
             (entry.st_mode & 07777) == 0700 && entry.st_uid == geteuid());
-    directory_fd_.reset(new int(open(directory.c_str(),O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC)));
-    require(*directory_fd_ >= 0 && flock(*directory_fd_,LOCK_EX|LOCK_NB) == 0);
+    directory_.fd = open(directory.c_str(),O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    require(directory_.fd >= 0 && flock(directory_.fd,LOCK_EX|LOCK_NB) == 0);
+    const auto intent_path = directory + "/retirement.pending";
+    require(private_file(intent_path,true));
+    if (lstat(intent_path.c_str(),&entry) == 0) {
+        require(mode == Open::Existing && entry.st_size > 0 && entry.st_size <= 160);
+        std::ifstream record(intent_path,std::ios::binary);
+        retirement_intent_.resize(static_cast<std::size_t>(entry.st_size));
+        require(bool(record.read(retirement_intent_.data(),entry.st_size)));
+        held_ = true;
+    } else {
+        require(errno == ENOENT);
+    }
     if (mode == Open::Initialize) {
         const auto fd = open(path_.c_str(), O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY | O_CLOEXEC, 0600);
         require(fd >= 0);
@@ -648,6 +663,22 @@ Receipts::Receipts(const std::string& directory, std::string pi, std::string inc
         verify(2);
     }
     {
+        Statement owners(db,"SELECT pico FROM authority");
+        unsigned tracked = 0;
+        while (owners.row()) {
+            const auto pico = owners.string(0);
+            auto current = authority(db,pico);
+            require(++tracked <= 8 && current.has_value());
+            Statement assignment(db,"SELECT pico FROM assigned WHERE assignment=?");
+            assignment.put(1,current->assignment);
+            require(assignment.row() && assignment.string(0) == pico);
+            if (current->state == "active")
+                require(previously_accepted(db,pico,current->assignment,current->boot));
+        }
+        Statement detached_retry(db,"SELECT 1 FROM retry r LEFT JOIN authority a USING(pico) WHERE a.pico IS NULL"
+            " OR a.state<>'active' OR r.assignment<>a.assignment OR r.epoch<>a.epoch OR r.boot<>a.boot OR"
+            " (r.kind='gap' AND r.sequence<>a.gap) OR (r.kind='completion' AND r.sequence>a.completion) LIMIT 1");
+        require(!detached_retry.row());
         Statement foreign(db,"PRAGMA foreign_key_check");
         require(!foreign.row());
         Statement lanes(db,"SELECT count(*),sum(ordinal-floor_ordinal) FROM lane");
@@ -667,7 +698,7 @@ Receipts::Receipts(const std::string& directory, std::string pi, std::string inc
         Statement missing(db,"SELECT 1 FROM publication p LEFT JOIN timeline t ON t.lane='pico' AND t.position=p.position"
             " LEFT JOIN gap_projection g ON g.position=p.position WHERE t.position IS NULL OR"
             " ((p.kind='gap')<>(g.position IS NOT NULL)) OR p.kind NOT IN"
-            " ('boot','retired','boot_closed','epoch_closed','completion','completion_conflict','gap','gap_conflict')"
+            " ('boot','retired','boot_closed','epoch_closed','completion','completion_conflict','gap','gap_conflict','coverage_hold')"
             " UNION ALL SELECT 1 FROM native_record n LEFT JOIN timeline t ON t.lane='native' AND t.position=n.position"
             " WHERE t.position IS NULL LIMIT 1");
         require(!missing.row());
@@ -813,7 +844,11 @@ bool Receipts::checkpoint(bool reserved) {
         return true;
     if (error)
         return false;
+    if (retention_.observe_checkpoint)
+        retention_.observe_checkpoint();
     const auto rc = sqlite3_wal_checkpoint_v2(db_.get(), nullptr, SQLITE_CHECKPOINT_TRUNCATE,nullptr,nullptr);
+    if (retention_.observe_checkpoint)
+        retention_.observe_checkpoint();
     return rc == SQLITE_OK || (reserved && rc == SQLITE_BUSY && size < 2*wal_threshold);
 }
 
@@ -859,6 +894,7 @@ bool Receipts::maintain_locked() {
             break;
         batch.push_back({prefix.integer(0),prefix.string(1),prefix.integer(2),prefix.integer(3)});
     }
+    const auto deadline = std::chrono::steady_clock::now()+std::chrono::milliseconds(5);
     for (const auto& row : batch) {
         Statement remove(db,row.lane == "native" ? "DELETE FROM native_record WHERE position=?"
                                                  : "DELETE FROM publication WHERE position=?");
@@ -875,6 +911,8 @@ bool Receipts::maintain_locked() {
         floor.put_position(4,row.ordinal-1);
         floor.done();
         require(sqlite3_changes(db) == 1);
+        if (std::chrono::steady_clock::now() >= deadline)
+            break;
     }
     tx.commit(retention_, Write::Expiry);
     return !pressure || !batch.empty();
@@ -1024,25 +1062,37 @@ std::optional<Receipts::Binding> Receipts::binding(std::string_view pico) {
 bool Receipts::retire(std::string_view pico, std::string_view assignment, std::uint32_t epoch) {
     const std::lock_guard lock(mutex_);
     try {
-        require(checkpoint(true));
         auto* db = db_.get();
-        Transaction tx(db);
-        sample_age(db,retention_.clock());
         const auto prior = authority(db, pico);
         if (!prior || prior->assignment != assignment || prior->epoch != epoch)
             return false;
-        if (prior->state == "retired") {
-            execute(db, "UPDATE meta SET fence=1-fence");
-            tx.commit();
-            return true;
+        const auto intent = pi_+"."+incarnation_+"."+std::string(pico)+"."+std::string(assignment)+"."+std::to_string(epoch);
+        if (retirement_intent_.empty()) {
+            const int fd = openat(directory_.fd,"retirement.pending",O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
+            require(fd >= 0);
+            const bool synced = write(fd,intent.data(),intent.size()) == static_cast<ssize_t>(intent.size()) &&
+                                fsync(fd) == 0;
+            close(fd);
+            require(synced && fsync(directory_.fd) == 0);
+            retirement_intent_ = intent;
         }
+        if (retirement_intent_ != intent)
+            return false;
+        held_ = true;
+        require(checkpoint(true));
+        Transaction tx(db);
+        sample_age(db,retention_.clock());
         Statement update(db, "UPDATE authority SET state='retired',key=zeroblob(32) WHERE pico=?");
         update.put(1, pico);
         update.done();
         trim_retry(db,pico);
-        if (count(db, pico, false) < reserve_capacity)
+        if (prior->state != "retired" && count(db, pico, false) < reserve_capacity)
             disposition(db, pico, assignment, epoch, prior->boot, 0, "retired");
-        tx.commit();
+        execute(db, "UPDATE meta SET fence=1-fence");
+        tx.commit(retention_,Write::Retirement);
+        require(unlinkat(directory_.fd,"retirement.pending",0) == 0 && fsync(directory_.fd) == 0);
+        retirement_intent_.clear();
+        held_ = false;
         return true;
     } catch (const StorageFault&) {
         held_ = true;
@@ -1094,25 +1144,34 @@ std::optional<std::string> Receipts::receive(std::string_view bytes, const Route
                 conflict = !duplicate;
             }
         }
-        if (!is_gap && !duplicate) {
-            const auto occurrence = decimal(r->completion.at("occurrence").get_ref<const std::string&>());
-            const auto prior = preceding_run(db,r->pico,r->boot,occurrence);
-            if (prior && occurrence <= prior->last) {
-                if (count(db, r->pico, false) < reserve_capacity)
+        if (!duplicate) {
+            const auto guards = count(db,r->pico,false);
+            // Once a terminal hold has been recorded, the last published
+            // invalidations are the last provable coverage for this Pico.
+            if (guards > reserve_capacity)
+                return {};
+            bool targeted = false;
+            if (!is_gap) {
+                const auto occurrence = decimal(r->completion.at("occurrence").get_ref<const std::string&>());
+                const auto prior = preceding_run(db,r->pico,r->boot,occurrence);
+                if (prior && occurrence <= prior->last) {
                     disposition(db,r->pico,prior->assignment,prior->epoch,r->boot,
                                 prior->sequence + (occurrence-prior->first),"completion_conflict",r->digest);
-                if (!conflict) {
-                    tx.commit();
-                    return {};
+                    targeted = true;
                 }
             }
-        }
-        if (conflict) {
-            if (count(db, r->pico, false) < reserve_capacity)
-                disposition(db, r->pico, r->assignment, r->epoch, r->boot, r->sequence,
-                            is_gap ? "gap_conflict" : "completion_conflict", r->digest);
-            tx.commit();
-            return {};
+            if (conflict) {
+                disposition(db,r->pico,r->assignment,r->epoch,r->boot,r->sequence,
+                            is_gap ? "gap_conflict" : "completion_conflict",r->digest);
+            }
+            if (conflict || targeted) {
+                // A single datagram may invalidate two distinct originals. Keep
+                // three emergency slots for both targets and this terminal marker.
+                if (count(db,r->pico,false) > reserve_capacity)
+                    disposition(db,r->pico,r->assignment,r->epoch,r->boot,0,"coverage_hold");
+                tx.commit();
+                return {};
+            }
         }
         if (duplicate) {
             execute(db, "UPDATE meta SET fence=1-fence");
@@ -1188,7 +1247,7 @@ std::string Receipts::observation(std::optional<std::string_view> position) {
             return result.dump();
         }
         const auto refuse = [&](std::string_view reason) {
-            result.update(Json{{"state","resync"},{"reason",reason}});
+            result.update(Json{{"state","resync"},{"reason",reason},{"after",*position}});
             return result.dump();
         };
         const auto prefix = "01." + incarnation_ + ".";
@@ -1251,7 +1310,7 @@ std::string Receipts::observation(std::optional<std::string_view> position) {
                 }
             } else {
                 require((kind == "boot" || kind == "boot_closed" || kind == "epoch_closed" ||
-                         kind == "retired" || kind == "completion_conflict" || kind == "gap_conflict") &&
+                         kind == "retired" || kind == "coverage_hold" || kind == "completion_conflict" || kind == "gap_conflict") &&
                         payload.empty() && rows.string(9).empty());
                 record["coverage"] = "unknown";
             }

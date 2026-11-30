@@ -37,13 +37,14 @@ public:
         std::int64_t realtime, elapsed;
         bool synchronized;
     };
-    enum class Write { Migration, Publication, Expiry, AckFence, CleanStop };
+    enum class Write { Migration, Publication, Expiry, AckFence, CleanStop, Retirement };
     enum class Phase { BeforeCommit, AfterCommit };
     struct Retention {
         std::function<ClockSample()> clock;
         bool enabled = false;
         std::int64_t ordinary_pages = 30720;
         std::function<void(Write, Phase)> observe_commit{};
+        std::function<void()> observe_checkpoint{};
     };
     Receipts(const std::string& directory, std::string pi, std::string incarnation, Open mode, Retention);
     bool maintain() override;
@@ -70,13 +71,14 @@ public:
     std::string observation(std::optional<std::string_view> position);
 
 private:
-    struct Unlock { void operator()(int*) const noexcept; };
-    std::unique_ptr<int,Unlock> directory_fd_;
+    struct Directory { int fd = -1; ~Directory(); };
+    Directory directory_;
     struct Close { void operator()(sqlite3*) const; };
     std::unique_ptr<sqlite3, Close> db_;
     std::mutex mutex_;
     std::string pi_, incarnation_, path_;
     bool held_ = false;
+    std::string retirement_intent_;
 
     Retention retention_;
     bool checkpoint(bool reserved = false);

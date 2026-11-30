@@ -3152,6 +3152,7 @@ $(BIN_DIR)/history_retention_fixture: tests/history_retention_fixture.cpp tests/
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -O2 -pthread -I. -IWSPR-Transmitter/src -IChipset-Offsets/src $(OPENSSL_CFLAGS) $(SQLITE_CFLAGS) $(filter %.cpp,$^) -o $@ $(OPENSSL_LIBS) $(SQLITE_LIBS)
 history-retention-load-test: $(BIN_DIR)/history_retention_fixture
+	$(Q)python3 -B tests/history_retention_load.py $< --stall
 	$(Q)python3 -B tests/history_retention_load.py $< --picos 2
 	$(Q)python3 -B tests/history_retention_load.py $< --picos 8
 	$(Q)python3 -B tests/history_retention_load.py $< --picos 8 --pages 2048 --slots 1440
@@ -3164,3 +3165,10 @@ history-retention-migration-test: $(BIN_DIR)/history_retention_migration
 	$(Q)test -f "$(HISTORY_TRIAL_SOURCE)/src/history_udp/receipts.cpp"
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -O2 -pthread -DHISTORY_TRIAL_OWNER -I"$(HISTORY_TRIAL_SOURCE)/src" $(OPENSSL_CFLAGS) $(SQLITE_CFLAGS) tests/history_retention_migration.cpp $(addprefix $(HISTORY_TRIAL_SOURCE)/src/,history_udp/receipts.cpp history_udp/wire.cpp WSPR-Reference/src/wspr/wspr_ref_encoder.cpp) -o $(BIN_DIR)/history_trial_migration_fixture $(OPENSSL_LIBS) $(SQLITE_LIBS)
 	$(Q)python3 -B tests/history_retention_migration.py $(BIN_DIR)/history_trial_migration_fixture $(BIN_DIR)/history_retention_migration
+
+.PHONY: history-retention-admission-test
+$(BIN_DIR)/history_retention_admission: tests/history_retention_admission.cpp tests/history_fixture_signing.hpp history_udp/wire.cpp history_udp/receipts.cpp history_udp/receipts.hpp WSPR-Reference/src/wspr/wspr_ref_encoder.cpp
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -O2 -pthread -I. $(OPENSSL_CFLAGS) $(SQLITE_CFLAGS) $(filter %.cpp,$^) -o $@ $(OPENSSL_LIBS) $(SQLITE_LIBS)
+history-retention-admission-test: $(BIN_DIR)/history_retention_admission
+	$(Q)$<

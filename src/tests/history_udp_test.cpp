@@ -180,10 +180,13 @@ int main() {
     Cleanup capacity_cleanup{std::filesystem::canonical(capacity_directory).string()};
     Receipts limited(capacity_cleanup.directory, current.pi, incarnation, Receipts::Open::Initialize);
     assert(limited.prepare(current) && limited.activate(current, decoded->boot, decoded->generation));
+    auto protected_gap = Json::parse(gap);
+    protected_gap[8] = "1";
+    assert(limited.receive(signed_data(protected_gap,key),route));
     auto packet = Json::parse(completion);
-    // The boot occupies one of 128 lifecycle positions. Fill the rest through authenticated receipts.
+    // The boot occupies one of 256 lifecycle positions. Fill the rest through authenticated receipts.
     std::string last_accepted;
-    for (unsigned n = 1; n <= 127; ++n) {
+    for (unsigned n = 1; n <= 255; ++n) {
         packet[8] = std::to_string(n);
         char occurrence[17];
         std::snprintf(occurrence, sizeof(occurrence), "%016x", n);
@@ -195,10 +198,20 @@ int main() {
         assert(!limited.receive(signed_data(contradiction, key), route));
     }
     const auto full = limited.observation(std::nullopt);
-    packet[8] = "128";
-    packet[9][1] = "0000000000000080";
+    packet[8] = "256";
+    packet[9][1] = "0000000000000100";
     assert(!limited.receive(signed_data(packet, key), route));
     assert(limited.receive(last_accepted, route));
-    assert(limited.observation(std::nullopt) == full && limited.retire(current.pico, current.assignment, current.epoch));
+    assert(limited.observation(std::nullopt) == full);
+    // The first new conflict after the ordinary guard fills still publishes
+    // its original target and a durable coverage hold before refusing more work.
+    const auto boundary = Json::parse(full)["head"].get<std::string>();
+    protected_gap[9] = Json::array({"capture_loss",nullptr,nullptr});
+    assert(!limited.receive(signed_data(protected_gap,key),route));
+    const auto held = Json::parse(limited.observation(boundary))["records"];
+    assert(held.size()==2 && held[0]["kind"]=="gap_conflict" && held[1]["kind"]=="coverage_hold");
+    assert(!limited.receive(signed_data(protected_gap,key),route));
+    assert(limited.receive(last_accepted,route));
+    assert(limited.retire(current.pico, current.assignment, current.epoch));
 
 }

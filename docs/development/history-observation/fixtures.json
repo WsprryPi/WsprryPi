@@ -2,6 +2,24 @@
   "description": "Current major-1 native and Pico producer fixtures.",
   "valid_documents": [
     {
+      "case": "Fully expired sparse Pico window with one missed publication",
+      "document": {
+        "contract": "wsprrypi.history-observation",
+        "major": 1,
+        "kind": "pico_page",
+        "pico": {
+          "state": "expired",
+          "pi": "22222222222222222222222222222222",
+          "origin": "01.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.3",
+          "floor_ordinal": "2",
+          "head": "01.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.3",
+          "head_ordinal": "2",
+          "after": "01.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.1",
+          "after_ordinal": "1"
+        }
+      }
+    },
+    {
       "case": "describe",
       "document": {"contract": "wsprrypi.history-observation", "major": 1, "op": "describe"}
     },
@@ -1632,6 +1650,24 @@
     }
   ],
   "invalid_documents": [
+    {
+      "case": "Distinct issued Pico positions cannot share an ordinal",
+      "document": {
+        "contract": "wsprrypi.history-observation",
+        "major": 1,
+        "kind": "pico_page",
+        "pico": {
+          "state": "expired",
+          "pi": "22222222222222222222222222222222",
+          "origin": "01.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.3",
+          "floor_ordinal": "2",
+          "head": "01.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.3",
+          "head_ordinal": "2",
+          "after": "01.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.1",
+          "after_ordinal": "2"
+        }
+      }
+    },
     {
       "case": "extra client principal",
       "failure": "schema",

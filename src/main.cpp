@@ -621,7 +621,7 @@ static int application_main(int argc, char *argv[])
                     if (!initialized)
                         llog.logS(WARN,"History observation awaiting store initialization.");
                 }
-                catch (const wsprrypi::history::StartupError &error)
+                catch (const std::exception &error)
                 {
                     llog.logS(WARN, "History observation unavailable (", error.what(), ").");
                 }

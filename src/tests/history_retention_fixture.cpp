@@ -9,6 +9,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -50,7 +51,7 @@ struct Samples {
 // Requests and acknowledgments use stdin/stdout to let an independently
 // credentialed reader drain each burst through the actual observation socket.
 int main(int argc, char** argv) {
-    assert(argc == 6);
+    assert(argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--stall"));
     const fs::path database_dir = argv[1];
     const auto picos = std::stoi(argv[4]);
     assert(picos >= 1 && picos <= 8);
@@ -66,8 +67,32 @@ int main(int argc, char** argv) {
         const auto n = elapsed.load();
         return Receipts::ClockSample{"fixture-boot",1'700'000'000+n,n,true};
     };
+    std::atomic<std::uint64_t> peak{0};
+    const auto measure = [&] {
+        std::uint64_t total = 0;
+        for (const auto suffix : {"","-wal","-shm"}) {
+            const auto path = database_dir / (std::string("history-receipts.sqlite3")+suffix);
+            if (fs::exists(path))
+                total += fs::file_size(path);
+        }
+        auto previous = peak.load();
+        while (previous < total && !peak.compare_exchange_weak(previous,total)) {}
+        assert(total <= 268435456);
+    };
+    Receipts::Retention retention{sample,true,pages};
+    std::promise<void> entered, release;
+    auto permit = release.get_future();
+    std::atomic<bool> stall{argc == 7};
+    retention.observe_commit = [&](Receipts::Write write, Receipts::Phase phase) {
+        measure();
+        if (write == Receipts::Write::Publication && phase == Receipts::Phase::BeforeCommit && stall.exchange(false)) {
+            entered.set_value();
+            assert(permit.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        }
+    };
+    retention.observe_checkpoint = measure;
     auto owner = std::make_shared<Receipts>(database_dir.string(),pi,std::string(32,'f'),Receipts::Open::Initialize,
-                                           Receipts::Retention{sample,true,pages});
+                                           retention);
     const auto original = decode(vectors.at("cases")[0].at("datagram").get<std::string>());
     std::vector<Candidate> grants;
     for (int i = 1; i <= picos; ++i) {
@@ -76,20 +101,38 @@ int main(int argc, char** argv) {
         assert(owner->prepare(grants.back()) && owner->activate(grants.back(),original->boot,original->generation));
     }
     history::Store native(pi,owner);
+    if (argc == 7) {
+        const auto generation = native.admit({});
+        assert(generation && entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        const auto& grant = grants.front();
+        packet[2] = grant.pico;
+        packet[4] = grant.assignment;
+        const auto bytes = fixture::signed_data(packet,key);
+        std::promise<void> receiving;
+        auto received = std::async(std::launch::async,[&] {
+            receiving.set_value();
+            return owner->receive(bytes,grant.route);
+        });
+        receiving.get_future().wait();
+        Samples callbacks;
+        for (std::size_t i = 1; i < history::Store::handoff_capacity; ++i)
+            callbacks.take([&] { native.started(generation); });
+        callbacks.take([&] { assert(!native.admit({})); });
+        assert(received.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout);
+        release.set_value();
+        assert(received.get() == acknowledgment(*decode(bytes),key));
+        const auto deadline = Clock::now()+std::chrono::seconds(5);
+        while (!native.snapshot().window.unknown_loss_range)
+            assert(Clock::now() < deadline);
+        const auto stats = callbacks.report();
+        assert(stats["thread_cpu"]["p99_ns"] <= 50000 && stats["thread_cpu"]["max_ns"] <= 250000);
+        std::cout << "Stalled SQLite writer, concurrent Pico intake, and native overflow: " << stats.dump() << std::endl;
+        return 0;
+    }
     history::ObservationServer endpoint(native,{argv[2],argv[3]},[&](auto cursor) { return owner->observation(cursor); });
     std::cout << "ready" << std::endl;
-    std::uint64_t slots = 0, peak = 0;
+    std::uint64_t slots = 0;
     Samples callbacks, commits;
-    const auto measure = [&] {
-        std::uint64_t total = 0;
-        for (const auto suffix : {"","-wal","-shm"}) {
-            const auto path = database_dir / (std::string("history-receipts.sqlite3")+suffix);
-            if (fs::exists(path))
-                total += fs::file_size(path);
-        }
-        peak = std::max(peak,total);
-        assert(total <= 268435456);
-    };
     for (unsigned count; std::cin >> count;) {
         if (!count)
             break;
@@ -126,6 +169,6 @@ int main(int argc, char** argv) {
         }
         std::cout << slots << std::endl;
     }
-    std::cout << Json{{"slots",slots},{"picos",picos},{"peak_bytes",peak},
+    std::cout << Json{{"slots",slots},{"picos",picos},{"peak_bytes",peak.load()},
                       {"callbacks",callbacks.report()},{"commit_ack",commits.report()}}.dump() << std::endl;
 }

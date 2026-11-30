@@ -1,6 +1,7 @@
 """Compare the unmodified trial owner's evidence with the candidate migration and replay."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -42,6 +43,8 @@ def check(old, new, root):
             assert not any(lost*32 in statement for statement in state if statement.startswith('INSERT INTO "authority"'))
             prior_states.append(state)
     assert prior_states[0] == prior_states[1]
+    for lost in ("a","b"):
+        run(new,"commission",root/("saturated-" + lost))
     for label, count in (("empty",0),("sparse",1),("full",2048)):
         folder = root/label
         folder.mkdir(mode=0o700)
@@ -65,7 +68,7 @@ def check(old, new, root):
                 assert con.execute("PRAGMA user_version").fetchone() == (1,)
                 assert con.execute("SELECT count(*) FROM sqlite_schema WHERE name='lane'").fetchone() == (0,)
         if label == "sparse":
-            for kind in ("migration","expiry","fence","clean","publication"):
+            for kind in ("migration","expiry","fence","clean","publication","retire"):
                 for after in (False,True):
                     case = root / f"{kind}-{after}"
                     shutil.copytree(folder, case)
@@ -86,12 +89,20 @@ def check(old, new, root):
                             assert connection.execute("SELECT count(*) FROM publication").fetchone() == (0 if after else 2,)
                         elif kind == "fence":
                             assert connection.execute("SELECT fence FROM meta").fetchone() == (fence ^ after,)
+                        elif kind == "retire":
+                            assert connection.execute("SELECT state FROM authority").fetchone() == ("retired" if after else "active",)
+                            assert (case/"retirement.pending").exists()
                         elif kind == "clean":
                             assert connection.execute("SELECT clean FROM native_session").fetchone() == (after,)
                         else:
                             assert connection.execute("SELECT head FROM lane WHERE name='native'").fetchone() == (after,)
                             assert connection.execute("SELECT count(*) FROM native_record").fetchone() == (after,)
                     run(new,"read",case,691201)
+                    if kind == "retire":
+                        assert run(new,"read",case) == {"state":"unavailable"}
+                        run(new,"retire",case)
+                        assert not (case/"retirement.pending").exists()
+                        assert subprocess.run([new,"probe-fence",case,"0"]).returncode == 3
                     if kind == "fence":
                         run(new,"retry",case,691201)
         migrated = run(new,"read",folder)
@@ -113,13 +124,76 @@ def check(old, new, root):
             assert expired["state"] == "expired" and expired["after_ordinal"] == "1"
             assert run(new,"read",folder,604801,scope+".2")["reason"] == "invalid_position"
             assert run(new,"retry",folder,691200)["head"] == floor["head"]
+    for scenario in ("time","pinned"):
+        directory = root/scenario
+        directory.mkdir(mode=0o700)
+        run(old,"trial",directory,1)
+        run(new,"read",directory)
+        db = directory/"history-receipts.sqlite3"
+        if scenario == "pinned":
+            with sqlite3.connect(db) as pin:
+                pin.execute("BEGIN")
+                initial = pin.execute("SELECT count(*) FROM publication").fetchone()
+                run(new,"pressure",directory)
+                assert pin.execute("SELECT count(*) FROM publication").fetchone() == initial
+                peak=sum(f.stat().st_size for f in directory.iterdir())
+                assert 8*1024**2 <= peak <= 268435456
+            with sqlite3.connect(db) as checked:
+                assert checked.execute("SELECT state,hex(key) FROM authority").fetchone() == ("retired","00"*32)
+            print(f"Pinned WAL refused new intake, allowed exact fence and retirement; observed {peak} bytes.")
+        else:
+            start=1700000000
+            for elapsed,boot,wall,trust,expected in (
+                    (100,"fixture",start+100,"trusted",100),
+                    (101,"fixture",start+900000,"trusted",100),
+                    (102,"fixture",start+102,"trusted",100),
+                    (103,"fixture",start+103,"trusted",100),
+                    (104,"fixture",start+104,"trusted",101),
+                    (0,"new",start+2000000,"unknown",101),
+                    (500,"new",start+2000500,"unknown",101),
+                    (501,"new",start+2000501,"trusted",101),
+                    (502,"new",start+2000502,"trusted",102)):
+                subprocess.run([new,"clock",directory,str(elapsed),boot,str(wall),trust],check=True,capture_output=True)
+                with sqlite3.connect(db) as clock:
+                    assert clock.execute("SELECT age FROM age_clock").fetchone() == (expected,)
+                    assert clock.execute("SELECT floor FROM lane WHERE name='pico'").fetchone() == (0,)
     print("Verified full, empty, sparse, corrupted, pending, and retired trial store cases.")
+
+
+def full_filesystem(old,new,root):
+    # Require a dedicated small tmpfs mount. Never fill a workstation volume.
+    assert os.path.ismount(root) and root.is_dir()
+    stats=os.statvfs(root)
+    assert 0 < stats.f_blocks*stats.f_frsize <= 64*1024**2 and not any(root.iterdir())
+    directory=root/"fixture"
+    directory.mkdir(mode=0o700)
+    run(old,"trial",directory,1)
+    for phase in ("migration","fence"):
+        pad=root/"fixture-filler"
+        with pad.open("wb") as full:
+            os.posix_fallocate(full.fileno(),0,os.statvfs(root).f_bavail*stats.f_frsize)
+        if phase == "migration":
+            run(new,"read",directory,refuse=True)
+        else:
+            trial=subprocess.run([new,"probe-fence",directory,"0"],capture_output=True)
+            assert trial.returncode in (2,3),trial
+        pad.unlink()
+        if phase == "migration":
+            with sqlite3.connect(directory/"history-receipts.sqlite3") as db:
+                assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        window=run(new,"read",directory)
+        assert window["head_ordinal"] == "2"
+        run(new,"retry",directory)
+    print("Full disposable filesystem refused migration and retry fence; prior evidence recovered unchanged.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("trial",type=Path)
     parser.add_argument("candidate",type=Path)
+    parser.add_argument("--empty-tmpfs",type=Path)
     args = parser.parse_args()
+    if args.empty_tmpfs:
+        full_filesystem(args.trial.resolve(),args.candidate.resolve(),args.empty_tmpfs)
     with tempfile.TemporaryDirectory() as root:
         check(args.trial.resolve(),args.candidate.resolve(),Path(root))
