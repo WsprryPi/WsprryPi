@@ -80,8 +80,9 @@ class BinaryTests(unittest.TestCase):
                     libraries = ['libatomic.so.1', f'libgpiodcxx.so.{gpiod}',
                                  'libssl.so.3', 'libcrypto.so.3', 'libsystemd.so.0',
                                  'libavahi-client.so.3', 'libavahi-common.so.3',
-                                 'libstdc++.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libc.so.6']
-                    expected = ['libatomic1', 'libc6', 'libgcc-s1', 'libstdc++6', 'libsystemd0',
+                                 'libstdc++.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libc.so.6', 'libsqlite3.so.0',
+                                 'ld-linux-armhf.so.3' if cpu == 'armv6' else 'ld-linux-aarch64.so.1']
+                    expected = ['libatomic1', 'libsqlite3-0', 'libc6', 'libgcc-s1', 'libstdc++6', 'libsystemd0',
                                 'libavahi-client3', 'libavahi-common3',
                                 'libgpiod2' if release == 'bookworm' else 'libgpiod3',
                                 'libssl3' if release == 'bookworm' else 'libssl3t64']

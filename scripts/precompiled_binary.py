@@ -60,7 +60,8 @@ def inspect(binary, cpu, release):
     mapping = {'libatomic.so.1': 'libatomic1', 'libstdc++.so.6': 'libstdc++6',
                'libgcc_s.so.1': 'libgcc-s1', 'libc.so.6': 'libc6', 'libm.so.6': 'libc6',
                'libpthread.so.0': 'libc6', 'librt.so.1': 'libc6', 'libdl.so.2': 'libc6',
-               'libsystemd.so.0': 'libsystemd0',
+               'libsystemd.so.0': 'libsystemd0', 'libsqlite3.so.0': 'libsqlite3-0',
+               Path(loader).name: 'libc6',
                'libavahi-client.so.3': 'libavahi-client3', 'libavahi-common.so.3': 'libavahi-common3',
                'libssl.so.3': 'libssl3' if release == 'bookworm' else 'libssl3t64',
                'libcrypto.so.3': 'libssl3' if release == 'bookworm' else 'libssl3t64'}
