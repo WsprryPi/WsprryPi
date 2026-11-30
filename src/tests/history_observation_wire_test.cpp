@@ -6,6 +6,7 @@
 #include <cassert>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <thread>
 
 namespace {
@@ -48,6 +49,33 @@ Json call(Store &store, std::string_view body)
 Json request(std::string_view op)
 {
     return {{"contract", "wsprrypi.history-observation"}, {"major", 1}, {"op", op}};
+}
+
+void invalid_typed_records()
+{
+    Record input{};
+    input.sequence = 1;
+    input.context = simulated();
+    input.context.run = 1;
+    input.context.backend = wsprrypi::BackendKind::RPI_CLOCK_GPIO;
+    input.context.profile.reason = Unavailable::NotCaptured;
+    const auto invalid = [&](auto change) {
+        Record changed = input;
+        change(changed);
+        const auto encoded = wire::encode(changed,executor);
+        assert(encoded.replacement == Loss::InvalidObservation);
+        assert(Json::parse(encoded.payload)["loss"]["reason"] == "observation_invalid");
+    };
+    invalid([](auto& r) { r.context.correction.value.emplace().input_ppm = std::numeric_limits<double>::quiet_NaN(); });
+    invalid([](auto& r) { r.context.accepted_observed.monotonic = ClockReading{100,0}; });
+    invalid([](auto& r) { r.context.frequency_nhz.value = 0; });
+    invalid([](auto& r) { r.context.profile.value = wsprrypi::HardwareProfile::SI5351; });
+    invalid([](auto& r) { r.kind = RecordKind::Terminal; r.terminal.selector = {Selector::Selected,28,true}; });
+    invalid([](auto& r) {
+        auto& wspr = r.context.wspr.value.emplace();
+        wspr.alternate_call.reason = wspr.call_hash.reason = Unavailable::NotApplicable;
+        wspr.payload50.value = std::uint64_t{1} << 50;
+    });
 }
 
 void replay_rejection()
@@ -187,6 +215,7 @@ int main(int argc, char **argv)
     if (argc != 1)
         return 2;
     protocol();
+    invalid_typed_records();
     replay_rejection();
     std::cout << "History observation wire contract passed\n";
 }

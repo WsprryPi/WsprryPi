@@ -176,15 +176,19 @@ const char *name(Enum value, const std::array<const char *, Size> &names)
 
 Json missing(std::string_view reason) { return {{"state", "unavailable"}, {"reason", reason}}; }
 Json known(Json value) { return {{"state", "known"}, {"value", std::move(value)}}; }
+using Missing = Unavailable;
 template <typename T, typename Encode>
-Json field(const Field<T> &input, Encode encode)
+Json field(const Field<T> &input, Encode encode,
+           std::initializer_list<Missing> allowed = {Missing::NotCaptured, Missing::OutOfRange})
 {
     static constexpr std::array reasons{"not_captured", "not_applicable", "not_encoded", "out_of_range"};
-    return input.value ? known(encode(*input.value)) : missing(name(input.reason, reasons));
+    if (input.value)
+        return known(encode(*input.value));
+    if (std::find(allowed.begin(),allowed.end(),input.reason) == allowed.end())
+        throw std::invalid_argument("Invalid typed History field reason");
+    return missing(name(input.reason, reasons));
 }
 Json decimal(std::uint64_t value) { return std::to_string(value); }
-template <typename T>
-Json numeric(T value) { return value; }
 template <std::size_t Size>
 Json text(const Text<Size> &value)
 {
@@ -193,42 +197,96 @@ Json text(const Text<Size> &value)
     return value.view();
 }
 
+void valid(bool condition)
+{
+    if (!condition)
+        throw std::invalid_argument("Invalid typed History observation");
+}
+
+double ppm(double value)
+{
+    valid(value >= -1'000'000 && value <= 1'000'000);
+    return value;
+}
+
+Json positive(std::uint64_t value)
+{
+    valid(value > 0);
+    return decimal(value);
+}
+
+Json call_text(const Text<17>& value, bool allow_brackets)
+{
+    const auto encoded = text(value);
+    auto body = value.view();
+    if (allow_brackets && body.starts_with('<') && body.ends_with('>'))
+        body = body.substr(1,body.size()-2);
+    valid(!body.empty() && body.size() <= 15 &&
+          body.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/") == body.npos);
+    return encoded;
+}
+
+Json locator_text(const Text<6>& value)
+{
+    const auto encoded = text(value);
+    const auto body = value.view();
+    valid((body.size() == 4 || body.size() == 6) &&
+          body.substr(0,2).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == body.npos &&
+          body.substr(2,2).find_first_not_of("0123456789") == body.npos &&
+          body.substr(4).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == body.npos);
+    return encoded;
+}
+
 Json time(const Time &value, bool observed = true)
 {
     const auto clock = [observed](const std::optional<ClockReading> &reading) {
-        return reading ? known({{"ns", decimal(reading->ns)}, {"resolution_ns", decimal(reading->resolution_ns)}})
+        return reading ? known({{"ns", decimal(reading->ns)}, {"resolution_ns", positive(reading->resolution_ns)}})
                        : missing(observed ? "clock_unavailable" : "not_observed");
     };
     return {{"realtime", clock(value.realtime)}, {"monotonic", clock(value.monotonic)}};
 }
 
-Json wspr(const WsprContext &value, std::size_t count)
+Json wspr(const WsprContext &value, const FramePlan& frame)
 {
     static constexpr std::array plans{"type1_single", "type2_single", "type3_single", "type2_type3_paired"};
-    return {{"plan", name(value.plan, plans)}, {"frame_count", count}, {"callsign", field(value.callsign, text<17>)},
-        {"locator", field(value.locator, text<6>)}, {"frame_callsign", field(value.frame_callsign, text<17>)},
+    const auto count = frame.count;
+    valid(count == (value.plan == WsprPlan::Paired ? 2U : 1U));
+    const bool type3 = value.plan == WsprPlan::Type3 || (value.plan == WsprPlan::Paired && frame.index == 2);
+    const bool type2 = value.plan == WsprPlan::Type2 || (value.plan == WsprPlan::Paired && frame.index == 1);
+    valid(type2 || (!value.alternate_call.value && value.alternate_call.reason == Missing::NotApplicable));
+    valid(type3 == (value.call_hash.value.has_value() || value.call_hash.reason != Missing::NotApplicable));
+    const auto call = [](const auto& v) { return call_text(v,true); };
+    return {{"plan", name(value.plan, plans)}, {"frame_count", count}, {"callsign", field(value.callsign, call)},
+        {"locator", field(value.locator, locator_text)}, {"frame_callsign", field(value.frame_callsign, call)},
         {"payload50", field(value.payload50, [](std::uint64_t bits) {
             std::string encoded;
+            valid(bits < (std::uint64_t{1} << 50));
             hex(encoded, bits, 13);
             return encoded;
+        }, {Missing::NotCaptured})},
+        {"alternate_call", field(value.alternate_call, [](const auto& v) { return call_text(v,false); }, {Missing::NotCaptured, Missing::OutOfRange, Missing::NotApplicable})}, {"call_hash", field(value.call_hash, [](auto v) { valid(v < 32768); return v; }, {Missing::NotCaptured, Missing::NotApplicable})},
+        {"frame_locator", field(value.frame_locator, locator_text, {Missing::NotCaptured, Missing::NotEncoded, Missing::OutOfRange})}, {"advertised_dbm", field(value.advertised_dbm, [](int v) {
+            valid(v >= 0 && v <= 60 && (v%10 == 0 || v%10 == 3 || v%10 == 7));
+            return v;
         })},
-        {"alternate_call", field(value.alternate_call, text<17>)}, {"call_hash", field(value.call_hash, numeric<std::uint16_t>)},
-        {"frame_locator", field(value.frame_locator, text<6>)}, {"advertised_dbm", field(value.advertised_dbm, numeric<int>)},
-        {"nominal_dial_nhz", field(value.dial_nhz, decimal)}, {"placement_offset_nhz", field(value.placement_nhz, numeric<std::int64_t>)}};
+        {"nominal_dial_nhz", field(value.dial_nhz, positive)}, {"placement_offset_nhz", field(value.placement_nhz, [](std::int64_t v) {
+            valid(v >= -80'000'000'000LL && v <= 80'000'000'000LL);
+            return v;
+        })}};
 }
 
 Json correction(const Correction &value)
 {
-    return {{"input_ppm", value.input_ppm}, {"committed_gpio", field(value.gpio, [](const GpioCorrection &gpio) {
+    return {{"input_ppm", ppm(value.input_ppm)}, {"committed_gpio", field(value.gpio, [](const GpioCorrection &gpio) {
         static constexpr std::array modes{"fixed_manual", "qualified_estimate_plus_residual",
                                           "stale_estimate_plus_residual", "uncalibrated"};
-        return Json{{"intrinsic_ppm", gpio.intrinsic_ppm}, {"additional_ppm", gpio.additional_ppm},
-            {"effective_ppm", gpio.effective_ppm}, {"selected_component_ppm", gpio.selected_component_ppm},
-            {"residual_ppm", gpio.residual_ppm}, {"mode", name(gpio.mode, modes)},
-            {"parent", field(gpio.parent, [](auto parent) { return name(parent, clock_parents); })},
-            {"nominal_parent_hz", field(gpio.nominal_parent_hz, decimal)},
+        return Json{{"intrinsic_ppm", ppm(gpio.intrinsic_ppm)}, {"additional_ppm", ppm(gpio.additional_ppm)},
+            {"effective_ppm", ppm(gpio.effective_ppm)}, {"selected_component_ppm", ppm(gpio.selected_component_ppm)},
+            {"residual_ppm", ppm(gpio.residual_ppm)}, {"mode", name(gpio.mode, modes)},
+            {"parent", field(gpio.parent, [](auto parent) { return name(parent, clock_parents); }, {Missing::NotCaptured})},
+            {"nominal_parent_hz", field(gpio.nominal_parent_hz, positive)},
             {"reference_observed_utc_s", field(gpio.reference_observed_utc_s, decimal)}};
-    })}};
+    }, {Missing::NotCaptured, Missing::NotApplicable, Missing::OutOfRange})}};
 }
 
 Json context(const Context &value)
@@ -244,19 +302,32 @@ Json context(const Context &value)
     case TransmissionMode::DFCW: mode = "dfcw"; meaning = "dfcw_dot"; break;
     default: throw std::invalid_argument("Invalid typed observation mode");
     }
+    const bool simulated = value.backend == BackendKind::SIMULATED;
+    const bool skip = value.skip_window;
+    valid((!simulated || (!value.profile.value && !value.correction.value)) &&
+          (!skip || (value.mode == TransmissionMode::WSPR && value.frame.index == 1 &&
+                     !value.frequency_nhz.value && !value.wspr.value && !value.correction.value)) &&
+          (value.mode == TransmissionMode::WSPR || (!value.wspr.value && value.frame.index == 1)));
+    if (value.profile.value) {
+        const auto profile = *value.profile.value;
+        valid((value.backend == BackendKind::RPI_CLOCK_GPIO &&
+               profile >= HardwareProfile::BCM2835 && profile <= HardwareProfile::BCM2711) ||
+              (value.backend == BackendKind::RP1_GPCLK && profile == HardwareProfile::RP1_GPCLK) ||
+              (value.backend == BackendKind::SI5351 && profile == HardwareProfile::SI5351));
+    }
     return {{"source", "native_pi"}, {"executor_id", std::string(value.executor.data(), value.executor.size())},
             {"key", {{"run", decimal(value.run)}, {"frame", value.frame.index}}},
             {"lifecycle", value.skip_window ? "skip_window" : "finite_frame"}, {"mode", mode},
             {"backend", name(value.backend, backends)},
             {"trust", value.backend == BackendKind::SIMULATED ? "software_fixture" : "local_execution_owner"},
-            {"profile", field(value.profile, [](auto profile) { return name(profile, hardware_profiles); })},
+            {"profile", simulated ? missing("not_applicable") : field(value.profile, [](auto profile) { return name(profile, hardware_profiles); }, {Missing::NotCaptured})},
             {"accepted_observed", time(value.accepted_observed)},
-            {"planned_start_utc_ns", field(value.planned_start_utc_ns, decimal)},
-            {"frequency", field(value.frequency_nhz, [meaning](auto nhz) {
-                return Json{{"meaning", meaning}, {"nhz", decimal(nhz)}};
+            {"planned_start_utc_ns", field(value.planned_start_utc_ns, decimal, {Missing::NotCaptured, Missing::OutOfRange, Missing::NotApplicable})},
+            {"frequency", skip ? missing("not_applicable") : field(value.frequency_nhz, [meaning](auto nhz) {
+                return Json{{"meaning", meaning}, {"nhz", positive(nhz)}};
             })},
-            {"wspr", field(value.wspr, [&value](const WsprContext &data) { return wspr(data, value.frame.count); })},
-            {"correction", field(value.correction, correction)}};
+            {"wspr", skip || value.mode != TransmissionMode::WSPR ? missing("not_applicable") : field(value.wspr, [&value](const WsprContext &data) { return wspr(data, value.frame); }, {Missing::NotCaptured})},
+            {"correction", simulated || skip ? missing("not_applicable") : field(value.correction, correction, {Missing::NotCaptured, Missing::NotApplicable, Missing::OutOfRange})}};
 }
 
 Json loss(std::uint64_t sequence, std::string_view reason)
@@ -284,8 +355,11 @@ Json record(const Record &value)
     static constexpr std::array cleanups{"confirmed", "failed", "unavailable", "not_required"};
     const auto &terminal = value.terminal;
     Json selector = {{"state", terminal.selector.state == Selector::None ? "none" : "unknown"}};
-    if (terminal.selector.state == Selector::Selected)
+    valid(terminal.selector.state >= Selector::Unknown && terminal.selector.state <= Selector::Selected);
+    if (terminal.selector.state == Selector::Selected) {
+        valid(terminal.selector.gpio >= 0 && terminal.selector.gpio <= 27);
         selector = {{"state", "selected"}, {"gpio", terminal.selector.gpio}, {"high", terminal.selector.high}};
+    }
     return {{"seq", decimal(value.sequence)}, {"kind", "terminal"},
             {"terminal", {{"context", context(value.context)}, {"outcome", name(terminal.outcome, outcomes)},
                 {"source_outcome", name(terminal.source, sources)}, {"reason", name(terminal.reason, reasons)},
