@@ -432,6 +432,12 @@
         },
         {
             "$ref": "#/$defs/test-tone-status"
+        },
+        {
+            "$ref": "#/$defs/saved-settings-capacity-error"
+        },
+        {
+            "$ref": "#/$defs/saved-settings-workspace-error"
         }
     ],
     "$defs": {
@@ -1830,13 +1836,13 @@
                 "saved",
                 "boot_active",
                 "pending_restart",
-                "selected_id",
-                "selection_known",
                 "output_active",
                 "rf_active",
                 "storage_healthy",
                 "reserved",
-                "admission_error"
+                "admission_error",
+                "runtime",
+                "cleanup_pending"
             ],
             "properties": {
                 "schema": {
@@ -1867,113 +1873,7 @@
                 "saved": {
                     "anyOf": [
                         {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": [
-                                "policy",
-                                "release_ms",
-                                "settle_ms",
-                                "selectors",
-                                "ranges"
-                            ],
-                            "properties": {
-                                "policy": {
-                                    "enum": [
-                                        "fixed_manual",
-                                        "required"
-                                    ]
-                                },
-                                "release_ms": {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 250
-                                },
-                                "settle_ms": {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 250
-                                },
-                                "selectors": {
-                                    "type": "array",
-                                    "maxItems": 5,
-                                    "items": {
-                                        "type": "object",
-                                        "additionalProperties": false,
-                                        "required": [
-                                            "id",
-                                            "name",
-                                            "gp",
-                                            "active_high"
-                                        ],
-                                        "properties": {
-                                            "id": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 5
-                                            },
-                                            "name": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 16,
-                                                "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
-                                            },
-                                            "gp": {
-                                                "type": "integer",
-                                                "anyOf": [
-                                                    {
-                                                        "minimum": 0,
-                                                        "maximum": 22
-                                                    },
-                                                    {
-                                                        "minimum": 26,
-                                                        "maximum": 28
-                                                    }
-                                                ]
-                                            },
-                                            "active_high": {
-                                                "type": "boolean"
-                                            }
-                                        }
-                                    }
-                                },
-                                "ranges": {
-                                    "type": "array",
-                                    "maxItems": 10,
-                                    "items": {
-                                        "type": "object",
-                                        "additionalProperties": false,
-                                        "required": [
-                                            "name",
-                                            "selector",
-                                            "low_hz",
-                                            "high_hz"
-                                        ],
-                                        "properties": {
-                                            "name": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 16,
-                                                "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
-                                            },
-                                            "selector": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 5
-                                            },
-                                            "low_hz": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 1000000000
-                                            },
-                                            "high_hz": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 1000000000
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            "$ref": "#/$defs/filter-selector-settings"
                         },
                         {
                             "type": "null"
@@ -1983,113 +1883,7 @@
                 "boot_active": {
                     "anyOf": [
                         {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": [
-                                "policy",
-                                "release_ms",
-                                "settle_ms",
-                                "selectors",
-                                "ranges"
-                            ],
-                            "properties": {
-                                "policy": {
-                                    "enum": [
-                                        "fixed_manual",
-                                        "required"
-                                    ]
-                                },
-                                "release_ms": {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 250
-                                },
-                                "settle_ms": {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 250
-                                },
-                                "selectors": {
-                                    "type": "array",
-                                    "maxItems": 5,
-                                    "items": {
-                                        "type": "object",
-                                        "additionalProperties": false,
-                                        "required": [
-                                            "id",
-                                            "name",
-                                            "gp",
-                                            "active_high"
-                                        ],
-                                        "properties": {
-                                            "id": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 5
-                                            },
-                                            "name": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 16,
-                                                "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
-                                            },
-                                            "gp": {
-                                                "type": "integer",
-                                                "anyOf": [
-                                                    {
-                                                        "minimum": 0,
-                                                        "maximum": 22
-                                                    },
-                                                    {
-                                                        "minimum": 26,
-                                                        "maximum": 28
-                                                    }
-                                                ]
-                                            },
-                                            "active_high": {
-                                                "type": "boolean"
-                                            }
-                                        }
-                                    }
-                                },
-                                "ranges": {
-                                    "type": "array",
-                                    "maxItems": 10,
-                                    "items": {
-                                        "type": "object",
-                                        "additionalProperties": false,
-                                        "required": [
-                                            "name",
-                                            "selector",
-                                            "low_hz",
-                                            "high_hz"
-                                        ],
-                                        "properties": {
-                                            "name": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 16,
-                                                "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
-                                            },
-                                            "selector": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 5
-                                            },
-                                            "low_hz": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 1000000000
-                                            },
-                                            "high_hz": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 1000000000
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            "$ref": "#/$defs/filter-selector-settings"
                         },
                         {
                             "type": "null"
@@ -2097,21 +1891,6 @@
                     ]
                 },
                 "pending_restart": {
-                    "type": "boolean"
-                },
-                "selected_id": {
-                    "anyOf": [
-                        {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 5
-                        },
-                        {
-                            "type": "null"
-                        }
-                    ]
-                },
-                "selection_known": {
                     "type": "boolean"
                 },
                 "output_active": {
@@ -2173,6 +1952,104 @@
                 },
                 "contract": {
                     "const": "Wsprry-Control/1"
+                },
+                "runtime": {
+                    "anyOf": [
+                        {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "backend",
+                                        "stage",
+                                        "id"
+                                    ],
+                                    "properties": {
+                                        "backend": {
+                                            "const": "gpio"
+                                        },
+                                        "stage": {
+                                            "enum": [
+                                                "unknown",
+                                                "idle",
+                                                "selected"
+                                            ]
+                                        },
+                                        "id": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 5
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                },
+                                {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                        "backend",
+                                        "stage",
+                                        "logical",
+                                        "last_ack",
+                                        "fault"
+                                    ],
+                                    "properties": {
+                                        "backend": {
+                                            "const": "i2c"
+                                        },
+                                        "stage": {
+                                            "enum": [
+                                                "unknown",
+                                                "idle",
+                                                "intermediate",
+                                                "selected"
+                                            ]
+                                        },
+                                        "logical": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 255
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "last_ack": {
+                                            "anyOf": [
+                                                {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 255
+                                                },
+                                                {
+                                                    "type": "null"
+                                                }
+                                            ]
+                                        },
+                                        "fault": {
+                                            "type": "boolean"
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "cleanup_pending": {
+                    "type": "boolean"
                 }
             },
             "title": "Control/1 filter-selector-resource"
@@ -4752,113 +4629,7 @@
                     }
                 },
                 "settings": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                        "policy",
-                        "release_ms",
-                        "settle_ms",
-                        "selectors",
-                        "ranges"
-                    ],
-                    "properties": {
-                        "policy": {
-                            "enum": [
-                                "fixed_manual",
-                                "required"
-                            ]
-                        },
-                        "release_ms": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 250
-                        },
-                        "settle_ms": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 250
-                        },
-                        "selectors": {
-                            "type": "array",
-                            "maxItems": 5,
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": false,
-                                "required": [
-                                    "id",
-                                    "name",
-                                    "gp",
-                                    "active_high"
-                                ],
-                                "properties": {
-                                    "id": {
-                                        "type": "integer",
-                                        "minimum": 1,
-                                        "maximum": 5
-                                    },
-                                    "name": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 16,
-                                        "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
-                                    },
-                                    "gp": {
-                                        "type": "integer",
-                                        "anyOf": [
-                                            {
-                                                "minimum": 0,
-                                                "maximum": 22
-                                            },
-                                            {
-                                                "minimum": 26,
-                                                "maximum": 28
-                                            }
-                                        ]
-                                    },
-                                    "active_high": {
-                                        "type": "boolean"
-                                    }
-                                }
-                            }
-                        },
-                        "ranges": {
-                            "type": "array",
-                            "maxItems": 10,
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": false,
-                                "required": [
-                                    "name",
-                                    "selector",
-                                    "low_hz",
-                                    "high_hz"
-                                ],
-                                "properties": {
-                                    "name": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 16,
-                                        "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
-                                    },
-                                    "selector": {
-                                        "type": "integer",
-                                        "minimum": 1,
-                                        "maximum": 5
-                                    },
-                                    "low_hz": {
-                                        "type": "integer",
-                                        "minimum": 1,
-                                        "maximum": 1000000000
-                                    },
-                                    "high_hz": {
-                                        "type": "integer",
-                                        "minimum": 1,
-                                        "maximum": 1000000000
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    "$ref": "#/$defs/filter-selector-settings"
                 },
                 "contract": {
                     "const": "Wsprry-Control/1"
@@ -5473,7 +5244,14 @@
             "additionalProperties": false,
             "required": [
                 "schema",
-                "path"
+                "path",
+                "backends",
+                "variants",
+                "maximum_gpio_ranges",
+                "maximum_i2c_ranges",
+                "maximum_settings_bytes",
+                "maximum_put_bytes",
+                "maximum_get_bytes"
             ],
             "properties": {
                 "schema": {
@@ -5484,6 +5262,33 @@
                 },
                 "contract": {
                     "const": "Wsprry-Control/1"
+                },
+                "backends": {
+                    "const": [
+                        "gpio",
+                        "i2c"
+                    ]
+                },
+                "variants": {
+                    "const": [
+                        "pcf8574",
+                        "pcf8574a"
+                    ]
+                },
+                "maximum_gpio_ranges": {
+                    "const": 10
+                },
+                "maximum_i2c_ranges": {
+                    "const": 16
+                },
+                "maximum_settings_bytes": {
+                    "const": 2816
+                },
+                "maximum_put_bytes": {
+                    "const": 3072
+                },
+                "maximum_get_bytes": {
+                    "const": 8192
                 }
             },
             "title": "Control/1 filter-selector-capabilities"
@@ -5648,7 +5453,14 @@
                     "additionalProperties": false,
                     "required": [
                         "schema",
-                        "path"
+                        "path",
+                        "backends",
+                        "variants",
+                        "maximum_gpio_ranges",
+                        "maximum_i2c_ranges",
+                        "maximum_settings_bytes",
+                        "maximum_put_bytes",
+                        "maximum_get_bytes"
                     ],
                     "properties": {
                         "schema": {
@@ -5656,6 +5468,33 @@
                         },
                         "path": {
                             "const": "/api/control/v1/filter-selector"
+                        },
+                        "backends": {
+                            "const": [
+                                "gpio",
+                                "i2c"
+                            ]
+                        },
+                        "variants": {
+                            "const": [
+                                "pcf8574",
+                                "pcf8574a"
+                            ]
+                        },
+                        "maximum_gpio_ranges": {
+                            "const": 10
+                        },
+                        "maximum_i2c_ranges": {
+                            "const": 16
+                        },
+                        "maximum_settings_bytes": {
+                            "const": 2816
+                        },
+                        "maximum_put_bytes": {
+                            "const": 3072
+                        },
+                        "maximum_get_bytes": {
+                            "const": 8192
                         }
                     }
                 },
@@ -17102,6 +16941,495 @@
                     ]
                 }
             }
+        },
+        "filter-selector-settings": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "backend",
+                        "policy",
+                        "release_ms",
+                        "settle_ms",
+                        "selectors",
+                        "ranges"
+                    ],
+                    "properties": {
+                        "backend": {
+                            "const": "gpio"
+                        },
+                        "policy": {
+                            "enum": [
+                                "fixed_manual",
+                                "required"
+                            ]
+                        },
+                        "release_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 250
+                        },
+                        "settle_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 250
+                        },
+                        "selectors": {
+                            "type": "array",
+                            "maxItems": 5,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "id",
+                                    "name",
+                                    "gp",
+                                    "active_high"
+                                ],
+                                "properties": {
+                                    "id": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 5
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 16,
+                                        "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
+                                    },
+                                    "gp": {
+                                        "type": "integer",
+                                        "anyOf": [
+                                            {
+                                                "minimum": 0,
+                                                "maximum": 22
+                                            },
+                                            {
+                                                "minimum": 26,
+                                                "maximum": 28
+                                            }
+                                        ]
+                                    },
+                                    "active_high": {
+                                        "type": "boolean"
+                                    }
+                                }
+                            }
+                        },
+                        "ranges": {
+                            "type": "array",
+                            "maxItems": 10,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "name",
+                                    "selector",
+                                    "low_hz",
+                                    "high_hz"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 16,
+                                        "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
+                                    },
+                                    "selector": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 5
+                                    },
+                                    "low_hz": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 1000000000
+                                    },
+                                    "high_hz": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 1000000000
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "backend",
+                        "policy",
+                        "release_ms",
+                        "settle_ms",
+                        "sda",
+                        "scl",
+                        "variant",
+                        "address",
+                        "mode",
+                        "inversion_mask",
+                        "idle",
+                        "intermediate",
+                        "labels",
+                        "ranges"
+                    ],
+                    "properties": {
+                        "backend": {
+                            "const": "i2c"
+                        },
+                        "policy": {
+                            "enum": [
+                                "fixed_manual",
+                                "required"
+                            ]
+                        },
+                        "release_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 250
+                        },
+                        "settle_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 250
+                        },
+                        "sda": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 26
+                        },
+                        "scl": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 27
+                        },
+                        "variant": {
+                            "enum": [
+                                "pcf8574",
+                                "pcf8574a"
+                            ]
+                        },
+                        "address": {
+                            "type": "integer",
+                            "minimum": 32,
+                            "maximum": 63
+                        },
+                        "mode": {
+                            "enum": [
+                                "simple",
+                                "binary"
+                            ]
+                        },
+                        "inversion_mask": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 255
+                        },
+                        "idle": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 255
+                        },
+                        "intermediate": {
+                            "anyOf": [
+                                {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 255
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "labels": {
+                            "type": "array",
+                            "minItems": 8,
+                            "maxItems": 8,
+                            "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 16,
+                                "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
+                            }
+                        },
+                        "ranges": {
+                            "type": "array",
+                            "maxItems": 16,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "name",
+                                    "low_hz",
+                                    "high_hz",
+                                    "channel",
+                                    "binary"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 16,
+                                        "pattern": "^[A-Za-z0-9_/-](?:[A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?$"
+                                    },
+                                    "low_hz": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 1000000000
+                                    },
+                                    "high_hz": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 1000000000
+                                    },
+                                    "channel": {
+                                        "anyOf": [
+                                            {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 8
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "binary": {
+                                        "anyOf": [
+                                            {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 255
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "allOf": [
+                        {
+                            "oneOf": [
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 0
+                                        },
+                                        "scl": {
+                                            "const": 1
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 4
+                                        },
+                                        "scl": {
+                                            "const": 5
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 8
+                                        },
+                                        "scl": {
+                                            "const": 9
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 12
+                                        },
+                                        "scl": {
+                                            "const": 13
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 16
+                                        },
+                                        "scl": {
+                                            "const": 17
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 20
+                                        },
+                                        "scl": {
+                                            "const": 21
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 2
+                                        },
+                                        "scl": {
+                                            "const": 3
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 6
+                                        },
+                                        "scl": {
+                                            "const": 7
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 10
+                                        },
+                                        "scl": {
+                                            "const": 11
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 14
+                                        },
+                                        "scl": {
+                                            "const": 15
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 18
+                                        },
+                                        "scl": {
+                                            "const": 19
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "sda": {
+                                            "const": 26
+                                        },
+                                        "scl": {
+                                            "const": 27
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "oneOf": [
+                                {
+                                    "properties": {
+                                        "variant": {
+                                            "const": "pcf8574"
+                                        },
+                                        "address": {
+                                            "type": "integer",
+                                            "minimum": 32,
+                                            "maximum": 39
+                                        }
+                                    }
+                                },
+                                {
+                                    "properties": {
+                                        "variant": {
+                                            "const": "pcf8574a"
+                                        },
+                                        "address": {
+                                            "type": "integer",
+                                            "minimum": 56,
+                                            "maximum": 63
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        "saved-settings-capacity-error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "contract",
+                "error"
+            ],
+            "properties": {
+                "contract": {
+                    "const": "Wsprry-Control/1"
+                },
+                "error": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "code",
+                        "required_bytes",
+                        "available_bytes"
+                    ],
+                    "properties": {
+                        "code": {
+                            "const": "saved_settings_too_large"
+                        },
+                        "required_bytes": {
+                            "type": "integer",
+                            "minimum": 1985,
+                            "maximum": 32768
+                        },
+                        "available_bytes": {
+                            "const": 1984
+                        }
+                    }
+                }
+            }
+        },
+        "saved-settings-workspace-error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "contract",
+                "error"
+            ],
+            "properties": {
+                "contract": {
+                    "const": "Wsprry-Control/1"
+                },
+                "error": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "code"
+                    ],
+                    "properties": {
+                        "code": {
+                            "const": "saved_settings_workspace_unavailable"
+                        }
+                    }
+                }
+            }
         }
     },
     "management_routes": {
@@ -17197,7 +17525,7 @@
         "message-schedule/pause": 2048,
         "logging": 512,
         "udp-logging": 2048,
-        "filter-selector": 1792,
+        "filter-selector": 3072,
         "consumer/field": 512,
         "consumer/time/challenge": 512,
         "consumer/time/submit": 512,
@@ -17260,7 +17588,20 @@
         },
         "filter_selector": {
             "schema": "filter-selector",
-            "path": "/api/control/v1/filter-selector"
+            "path": "/api/control/v1/filter-selector",
+            "backends": [
+                "gpio",
+                "i2c"
+            ],
+            "variants": [
+                "pcf8574",
+                "pcf8574a"
+            ],
+            "maximum_gpio_ranges": 10,
+            "maximum_i2c_ranges": 16,
+            "maximum_settings_bytes": 2816,
+            "maximum_put_bytes": 3072,
+            "maximum_get_bytes": 8192
         },
         "application_resources": {
             "schema": "application",

@@ -111,8 +111,8 @@ async function main() {
                 if (String(url).endsWith('/version')) return originalFetch(url,options);
                 window.__requests.push({url,options});
                 if (String(url).endsWith('/member/filter-selector')) {
-                    const defaults={policy:'fixed_manual',release_ms:20,settle_ms:20,selectors:[],ranges:[]};
-                    window.__filters ||= {contract:'Wsprry-Control/1',schema:'filter-selector',target:window.__resourceFixtures.loaded.target,saved:structuredClone(defaults),boot_active:structuredClone(defaults),pending_restart:false,selected_id:null,selection_known:true,admission_error:null,output_active:false,rf_active:false,storage_healthy:true,reserved:[{gp:2,role:'rf'},{gp:14,role:'button'}]};
+                    const defaults={backend:'gpio',policy:'fixed_manual',release_ms:20,settle_ms:20,selectors:[],ranges:[]};
+                    window.__filters ||= {contract:'Wsprry-Control/1',schema:'filter-selector',target:window.__resourceFixtures.loaded.target,saved:structuredClone(defaults),boot_active:structuredClone(defaults),pending_restart:false,runtime:{backend:'gpio',stage:'idle',id:null},cleanup_pending:false,admission_error:null,output_active:false,rf_active:false,storage_healthy:true,reserved:[{gp:2,role:'rf'},{gp:14,role:'button'}]};
                     if(options.method==='PUT'){window.__filters.saved=JSON.parse(options.body).settings;window.__filters.pending_restart=true;}
                     return {ok:true,headers:{get:()=> '"'+(window.__filters.pending_restart?'4':'3').repeat(64)+'"'},json:async()=>structuredClone(window.__filters)};
                 }
@@ -453,7 +453,7 @@ async function main() {
         }
         const filterButton=text=>evaluate(`Array.from(document.querySelectorAll('#filter-selector-controls button')).find(b=>b.textContent===${JSON.stringify(text)}).click()`);
         const filterField=(label,value)=>evaluate(`(()=>{const l=Array.from(document.querySelectorAll('#filter-selector-controls label')).find(l=>l.firstChild?.textContent===${JSON.stringify(label)}),input=l.querySelector('input,select');input.value=${JSON.stringify(String(value))};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-        await filterButton('Read saved selectors');await waitFor(()=>evaluate('document.getElementById("filter-selector-controls").innerText.includes("Saved: fixed")'),'selector read');
+        await filterButton('Read saved selectors');await waitFor(()=>evaluate('document.getElementById("filter-selector-controls").innerText.includes("Saved GPIO · fixed")'),'selector read');
         await filterButton('Add selector');await filterField('Selector name','HF filters');await filterField('Pico GPIO',6);await filterField('Polarity','false');
         await filterButton('Add frequency range');await filterField('Range name','40m');await filterField('Selector',1);await filterField('From (Hz)',7000000);await filterField('Through (Hz)',7300000);await filterField('Selection policy','required');
         assert.equal(await evaluate(`Array.from(document.querySelectorAll('#filter-selector-controls button')).find(b=>b.textContent==='Save selectors').disabled`),false);

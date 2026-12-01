@@ -102,7 +102,9 @@ std::optional<CallParts> compound_call(const std::string& call) {
 }
 
 Json wspr_completion(const Json& b) {
-    if (!tuple(b,15) || b[0] != "wspr" || !b[14].is_number_unsigned() || b[14] > 6) return nullptr;
+    if (!tuple(b,15) || b[0] != "wspr" || !b[14].is_number_unsigned()) return nullptr;
+    const auto selection = b[14].get<std::uint64_t>();
+    if (selection > 6 && (selection < 256 || selection > 511)) return nullptr;
     const auto occ = text(b[1]), slot = text(b[2]), start = text(b[3]), end = text(b[4]);
     if (!lower_hex(occ,16) || !hex_number(occ) || !lower_hex(slot,16) || !hex_number(slot) ||
         !lower_hex(end,16) || !hex_number(end) ||
@@ -150,6 +152,8 @@ Json wspr_completion(const Json& b) {
     Json selector = {{"state", b[14] == 6 ? "none" : "unknown"}};
     if (b[14] > 0 && b[14] < 6)
         selector = {{"state","selected"},{"filter_id",b[14]}};
+    else if (selection >= 256)
+        selector = {{"state","selected"},{"i2c_pattern",selection - 256}};
     Json frame={{"selector",std::move(selector)},{"index",index},{"count",count},{"first_planned_utc_ns",std::to_string(planned-delta)},
         {"period_ns","120000000000"},{"type",type},{"station_call",call},{"station_grid",grid},
         {"advertised_dbm",power},{"payload50",b[11]},{"encoded_call",type==3 ? Json(nullptr) : Json(call)},

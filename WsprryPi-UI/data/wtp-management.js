@@ -668,7 +668,15 @@
         exchange:async(method,body,revision)=>{
             const r=await root.fetch((root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1')+'/member/filter-selector',{
                 method,cache:'no-store',signal:AbortSignal.timeout(20000),...(body?{headers:{'Content-Type':'application/json','X-WsprryPico-Request':'1','If-Match':revision},body:JSON.stringify({...body,contract:"Wsprry-Control/1"})}:{})});
-            const data=await r.json();if(!r.ok){const e=Error('Selector request was refused or unconfirmed. Read saved selectors and verify the selected Pico.');e.code=data.error?.code;throw e;}
+            const data=await r.json();if(!r.ok){
+                const problem=data.error;
+                if(r.status===413 && data.mutation_attempted===false && problem?.code==='saved_settings_too_large' &&
+                   Object.keys(problem).sort().join(',')==='available_bytes,code,required_bytes' &&
+                   Number.isInteger(problem.required_bytes) && problem.required_bytes>1984 && problem.required_bytes<=32768 && problem.available_bytes===1984)
+                    throw Error('These settings need '+problem.required_bytes+' bytes. The journal holds 1,984 bytes. Shorten labels or remove unused ranges.');
+                if(r.status===503 && data.mutation_attempted===false && problem?.code==='saved_settings_workspace_unavailable' && Object.keys(problem).length===1)
+                    throw Error('The Pico could not reserve memory for the save. The previous settings are intact.');
+                const e=Error('Selector request was refused or unconfirmed. Read saved selectors and verify the selected Pico.');e.code=data.error?.code;throw e;}
             return {data:controlValue(data),revision:r.headers.get('ETag')||''};
         },afterSave:()=>{configRevision='';resources=null;render();}
     }) : null;

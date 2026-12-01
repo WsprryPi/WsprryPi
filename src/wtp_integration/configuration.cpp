@@ -382,6 +382,22 @@ Json parsed(const PicoHttpResponse &r, bool capabilities = false) {
   try { auto value = strict_browser_json(r.body); require(value.is_object() && (value.contains("error") || (value.contains("contract") && value["contract"] == "Wsprry-Control/1")), "unsupported_remote_contract", 409); value.erase("contract"); if (capabilities) require(capabilities_shape(value),"invalid_remote_capabilities"); return value; }
   catch (...) { throw Rejected{502, "invalid_remote_response"}; }
 }
+// Only the immediate reply to a settings mutation can confirm a precommit refusal.
+std::optional<PicoHttpResponse> commit_refusal(const PicoHttpResponse& reply) {
+  if (reply.status != 413 && reply.status != 503) return {};
+  if (reply.body.size() > 256) return {};
+  const auto value = strict_browser_json(reply.body);
+  if (!fields(value,{"contract","error"}) || value.at("contract")!="Wsprry-Control/1") return {};
+  const auto& error = value.at("error");
+  const bool workspace = reply.status==503 && fields(error,{"code"}) &&
+      error.at("code")=="saved_settings_workspace_unavailable";
+  const bool capacity = reply.status==413 && fields(error,{"code","available_bytes","required_bytes"}) &&
+      error.at("code")=="saved_settings_too_large" && error.at("available_bytes").is_number_integer() &&
+      error.at("available_bytes")==1984 && error.at("required_bytes").is_number_integer() &&
+      error.at("required_bytes")>1984 && error.at("required_bytes")<=32768;
+  if (!workspace && !capacity) return {};
+  return PicoHttpResponse{reply.status,Json{{"error",error},{"mutation_attempted",false}}.dump(),{}};
+}
 void success(const PicoHttpResponse &r) {
   if (r.status == 200) return;
   // Never reflect arbitrary remote strings or a response containing submitted credentials.
@@ -551,7 +567,9 @@ PicoHttpResponse pico_configuration_request(const PicoManagementExchange &exchan
       const auto payload = candidate.dump();
       require(payload.size() <= update_limit, "configuration_too_large", 413);
       attempted = true;
-      auto r = exchange(resource, verb, payload, revision); success(r);
+      auto r = exchange(resource, verb, payload, revision);
+    if (auto refusal=commit_refusal(r); refusal) return *refusal;
+    success(r);
       auto result = parsed(r);
       require(saved_config_document(result) && shape(result["config"], false, true) &&
           result["config"].dump().size() <= config_limit && etag(r.etag), "management_outcome_unknown");
@@ -971,13 +989,48 @@ PicoHttpResponse gpio_drive_progress_request(const PicoManagementExchange &excha
 }
 
 bool valid_filter_settings(const Json &v) {
-  if (!fields(v,{"policy","release_ms","settle_ms","selectors","ranges"}) ||
-      !(v["policy"] == "fixed_manual" || v["policy"] == "required") ||
-      !v["selectors"].is_array() || v["selectors"].size()>5 || !v["ranges"].is_array() || v["ranges"].size()>10 || v.dump().size()>1536) return false;
+  if (!v.is_object() || !v.contains("backend") || !v.contains("policy") ||
+      !v.contains("release_ms") || !v.contains("settle_ms") || !v.contains("ranges") ||
+      !(v["policy"]=="fixed_manual" || v["policy"]=="required") ||
+      !v["ranges"].is_array() || v.dump().size()>2816) return false;
   const auto number=[](const Json &n,unsigned low,unsigned high) { return n.is_number_integer() && n>=low && n<=high; };
   const auto gp=[&](const Json &n) { return number(n,0,22) || number(n,26,28); };
-  const auto name=[](const Json &n) {return n.is_string() && std::regex_match(n.get<std::string>(),std::regex("[A-Za-z0-9_/-]([A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?"));};
+  const auto name=[](const Json &n) {
+    static const std::regex pattern("[A-Za-z0-9_/-]([A-Za-z0-9 _/-]{0,14}[A-Za-z0-9_/-])?");
+    return n.is_string() && std::regex_match(n.get_ref<const std::string&>(),pattern);
+  };
   if (!number(v["release_ms"],0,250) || !number(v["settle_ms"],0,250)) return false;
+  if (v["backend"]=="i2c") {
+    if (!fields(v,{"backend","policy","release_ms","settle_ms","sda","scl","variant","address","mode",
+                    "inversion_mask","idle","intermediate","labels","ranges"}) ||
+        !gp(v["sda"]) || !gp(v["scl"]) || v["sda"].get<unsigned>()%2 || v["scl"]!=v["sda"].get<unsigned>()+1 ||
+        !((v["variant"]=="pcf8574" && number(v["address"],32,39)) ||
+          (v["variant"]=="pcf8574a" && number(v["address"],56,63))) ||
+        !(v["mode"]=="simple" || v["mode"]=="binary") ||
+        !number(v["inversion_mask"],0,255) || !number(v["idle"],0,255) ||
+        !(v["intermediate"].is_null() || number(v["intermediate"],0,255)) ||
+        !v["labels"].is_array() || v["labels"].size()!=8 || v["ranges"].size()>16 ||
+        !std::all_of(v["labels"].begin(),v["labels"].end(),name)) return false;
+    std::set<std::string> ranges;
+    for (std::size_t i=0;i<v["ranges"].size();++i) {
+      const auto &r=v["ranges"][i];
+      if (!fields(r,{"name","channel","binary","low_hz","high_hz"}) || !name(r["name"]) ||
+          !ranges.insert(r["name"].get<std::string>()).second || !number(r["low_hz"],1,1000000000) ||
+          !number(r["high_hz"],1,1000000000) || r["low_hz"]>r["high_hz"] ||
+          !(r["channel"].is_null() || number(r["channel"],1,8)) ||
+          !(r["binary"].is_null() || number(r["binary"],0,255))) return false;
+      for (std::size_t j=0;j<i;++j) {
+        const auto &p=v["ranges"][j];
+        if (p["low_hz"]>r["high_hz"] || r["low_hz"]>p["high_hz"]) continue;
+        for (const auto *key:{"channel","binary"})
+          if (!p[key].is_null() && !r[key].is_null() && r[key]!=p[key]) return false;
+      }
+    }
+    return true;
+  }
+  if (!fields(v,{"backend","policy","release_ms","settle_ms","selectors","ranges"}) ||
+      v["backend"]!="gpio" || !v["selectors"].is_array() || v["selectors"].size()>5 ||
+      v["ranges"].size()>10) return false;
   std::set<unsigned> ids,pins; std::set<std::string> names;
   for (const auto &o:v["selectors"]) {
     if (!fields(o,{"id","name","gp","active_high"}) || !number(o["id"],1,5) || !name(o["name"]) || !gp(o["gp"]) || !o["active_high"].is_boolean()) return false;
@@ -992,6 +1045,43 @@ bool valid_filter_settings(const Json &v) {
   }
   return true;
 }
+bool filter_allocation(const Json &value, const Json &reserved) {
+  for (const auto &pin:reserved) {
+    if (value["backend"]=="gpio") {
+      for (const auto &o:value["selectors"]) if (o["gp"]==pin["gp"]) return false;
+    } else {
+      for (const auto *role:{"sda","scl"}) {
+        const auto own_role=std::string("i2c_")+role;
+        if (pin["gp"]==value[role] && pin["role"]!=own_role) return false;
+        if (pin["role"]==own_role && pin["gp"]!=value[role] &&
+            ((pin["gp"].get<unsigned>()/2)%2)==((value[role].get<unsigned>()/2)%2)) return false;
+      }
+    }
+  }
+  return true;
+}
+bool filter_runtime(const Json &v) {
+  const auto &r=v["runtime"], &boot=v["boot_active"];
+  if (boot.is_null()) return r.is_null() && v["saved"].is_null() && !v["cleanup_pending"].get<bool>();
+  if (!r.is_object() || !r.contains("backend") || r["backend"]!=boot["backend"] || !r.contains("stage")) return false;
+  const auto &stage=r["stage"];
+  if (r["backend"]=="gpio") {
+    if (!fields(r,{"backend","stage","id"}) || v["cleanup_pending"]==true) return false;
+    if (stage=="idle" || stage=="unknown") return r["id"].is_null();
+    return stage=="selected" && boot["policy"]=="required" && v["output_active"]==true &&
+           r["id"].is_number_integer() && std::any_of(boot["selectors"].begin(),boot["selectors"].end(),
+                [&](const auto &o){return r["id"]==o["id"];});
+  }
+  const auto byte=[](const Json &v){return v.is_number_integer() && v>=0 && v<=255;};
+  if (!fields(r,{"backend","stage","logical","last_ack","fault"}) || !r["fault"].is_boolean() ||
+      !(r["last_ack"].is_null() || byte(r["last_ack"])) || (v["cleanup_pending"]==true && v["rf_active"]==true)) return false;
+  if (stage=="unknown") return r["logical"].is_null();
+  if (!byte(r["logical"]) || !byte(r["last_ack"]) ||
+      (r["logical"].get<unsigned>()^boot["inversion_mask"].get<unsigned>())!=r["last_ack"]) return false;
+  if (stage=="idle") return r["logical"]==boot["idle"];
+  return boot["policy"]=="required" && ((stage=="intermediate" && r["logical"]==boot["intermediate"]) ||
+           (stage=="selected" && v["output_active"]==true));
+}
 PicoHttpResponse filter_selector_request(const PicoManagementExchange &exchange,
     const std::string &device,const std::string &boot,const std::string &method,
     const std::string &body,const std::string &revision,const std::string &carrier,const std::string &generation) {
@@ -999,7 +1089,7 @@ PicoHttpResponse filter_selector_request(const PicoManagementExchange &exchange,
   try {
     require(identity(device) && identity(boot),"member_identity_unavailable",409);
     require(method=="GET" || method=="PUT","not_found",404);
-    require(body.size()<=1792,"body_too_large",413);
+    require(body.size()<=3072,"body_too_large",413);
     const Json target{{"scope","member"},{"device_id",device},{"boot_id",boot}};
     Json input;
     if (method=="PUT") {
@@ -1014,8 +1104,8 @@ PicoHttpResponse filter_selector_request(const PicoManagementExchange &exchange,
     require(valid_management_contract(management,carrier,device,boot,generation) && management["schema"]==caps["management_carriers"]["schema"],"unsupported_management_contract",409);
     const auto read=[&] {
       auto r=exchange("filter-selector","GET",{},{});success(r);const auto v=parsed(r);
-      require(fields(v,{"schema","target","saved","boot_active","pending_restart","selected_id","selection_known","admission_error","output_active","rf_active","storage_healthy","reserved"}) && v["schema"]=="filter-selector" && v["target"]==target && etag(r.etag),"invalid_remote_resource");
-      for (const auto key:{"pending_restart","selection_known","output_active","rf_active","storage_healthy"})require(v[key].is_boolean(),"invalid_remote_resource");
+      require(fields(v,{"schema","target","saved","boot_active","pending_restart","runtime","cleanup_pending","admission_error","output_active","rf_active","storage_healthy","reserved"}) && v["schema"]=="filter-selector" && v["target"]==target && etag(r.etag),"invalid_remote_resource");
+      for (const auto key:{"pending_restart","cleanup_pending","output_active","rf_active","storage_healthy"})require(v[key].is_boolean(),"invalid_remote_resource");
       require((v["saved"].is_null() || valid_filter_settings(v["saved"])) && (v["boot_active"].is_null() || valid_filter_settings(v["boot_active"])) && v["storage_healthy"]==(!v["saved"].is_null() && !v["boot_active"].is_null()),"invalid_remote_resource");
       require(v["admission_error"].is_null() || v["admission_error"]=="filter_coverage_required","invalid_remote_resource");
       require(v["reserved"].is_array() && v["reserved"].size()<=26,"invalid_remote_resource");std::set<unsigned> reserved;
@@ -1024,22 +1114,23 @@ PicoHttpResponse filter_selector_request(const PicoManagementExchange &exchange,
             (p["role"]=="rf" || p["role"]=="button" || p["role"]=="amplifier" || p["role"]=="indicator" || p["role"]=="i2c_sda" || p["role"]=="i2c_scl" || p["role"]=="loopback" || p["role"]=="si5351_gate" || p["role"]=="gps_rx" || p["role"]=="gps_pps" || p["role"]=="gps_tx"),"invalid_remote_resource");
         require(reserved.insert(p["gp"].get<unsigned>()).second,"invalid_remote_resource");
       }
-      if(!v["saved"].is_null()) for(const auto &o:v["saved"]["selectors"])require(!reserved.contains(o["gp"].get<unsigned>()),"invalid_remote_resource");
+      if(!v["saved"].is_null()) require(filter_allocation(v["saved"],v["reserved"]),"invalid_remote_resource");
       require(v["saved"].is_null() || v["boot_active"].is_null() || v["saved"]==v["boot_active"] || v["pending_restart"]==true,"invalid_remote_resource");
       require(v["rf_active"]==false || v["output_active"]==true,"invalid_remote_resource");
-      require(v["selected_id"].is_null() || (v["selected_id"].is_number_integer() && v["selection_known"]==true && v["output_active"]==true && !v["boot_active"].is_null() && v["boot_active"]["policy"]=="required" &&
-          std::any_of(v["boot_active"]["selectors"].begin(),v["boot_active"]["selectors"].end(),[&](const auto &o){return o["id"]==v["selected_id"];})),"invalid_remote_resource");
+      require(r.body.size()<=8192 && filter_runtime(v),"invalid_remote_resource");
       return r;
     };
     const auto before=read();if(method=="GET")return before;
     require(before.etag==revision,"revision_conflict",412);const auto state=parsed(before);
-    require(state["storage_healthy"]==true && state["selection_known"]==true && state["output_active"]==false,"remote_busy_or_output_unresolved",409);
-    for(const auto &o:input["settings"]["selectors"])for(const auto &p:state["reserved"])require(o["gp"]!=p["gp"],"filter_pin_conflict",400);
+    require(state["storage_healthy"]==true && state["runtime"]["stage"]=="idle" && !state["runtime"].value("fault",false) && state["cleanup_pending"]==false && state["output_active"]==false,"remote_busy_or_output_unresolved",409);
+    require(filter_allocation(input["settings"],state["reserved"]),"filter_pin_conflict",400);
     const auto status_response=exchange("status","GET",{},{});success(status_response);const auto status=parsed(status_response);
     require(status.is_object() && status.contains("job") && status["job"].is_object(),"invalid_remote_resource");const auto &job=status["job"];
     require(job.contains("boot_id") && job["boot_id"]==boot && job.contains("output_active") && job["output_active"]==false && job.contains("owner_id") && job["owner_id"].is_null() && job.contains("state") &&
         (job["state"]=="empty" || job["state"]=="complete" || job["state"]=="aborted" || job["state"]=="missed"),"remote_busy_or_output_unresolved",409);
-    attempted=true;const auto result=exchange("filter-selector","PUT",body,revision);success(result);const auto confirmed=read();
+    attempted=true;const auto result=exchange("filter-selector","PUT",body,revision);
+    if (auto refusal=commit_refusal(result)) return *refusal;
+    success(result);const auto confirmed=read();
     require(result.etag!=revision && result.etag==confirmed.etag && parsed(result)==parsed(confirmed) && parsed(confirmed)["saved"]==input["settings"],"management_outcome_unknown");return result;
   } catch (const Rejected &e) {return {e.status,Json{{"error",{{"code",e.code}}},{"mutation_attempted",attempted}}.dump(),{}};}
     catch (...) {return {502,Json{{"error",{{"code",attempted?"management_outcome_unknown":"invalid_remote_resource"}}},{"mutation_attempted",attempted}}.dump(),{}};}
@@ -1110,7 +1201,9 @@ PicoHttpResponse amplifier_timing_request(const PicoManagementExchange &exchange
         job.contains("owner_id") && job["owner_id"].is_null() && job.contains("state") &&
         (job["state"] == "empty" || job["state"] == "complete" || job["state"] == "aborted" || job["state"] == "missed"),"remote_busy_or_output_unresolved",409);
     attempted=true;
-    const auto result=exchange("amplifier-timing","PUT",body,revision); success(result);
+    const auto result=exchange("amplifier-timing","PUT",body,revision);
+    if (auto refusal=commit_refusal(result); refusal) return *refusal;
+    success(result);
     const auto confirmed=read();
     require(result.etag != revision && result.etag == confirmed.etag && parsed(result) == parsed(confirmed) &&
         parsed(confirmed)["saved"] == input["timing"],"management_outcome_unknown");
@@ -1173,7 +1266,9 @@ PicoHttpResponse gpio_drive_request(const PicoManagementExchange &exchange,
     require(state.at("boot_id") == boot && state.at("output_active") == false && state.at("owner_id").is_null() &&
         (state.at("state") == "empty" || state.at("state") == "complete" || state.at("state") == "aborted" || state.at("state") == "missed"),"remote_busy_or_output_unresolved",409);
     attempted = true;
-    const auto result = exchange("gpio-drive","PUT",body,revision); success(result);
+    const auto result = exchange("gpio-drive","PUT",body,revision);
+    if (auto refusal=commit_refusal(result); refusal) return *refusal;
+    success(result);
     const auto confirmed = read();
     require(result.etag != revision && result.etag == confirmed.etag && parsed(result) == parsed(confirmed) &&
         parsed(confirmed)["saved"] == input["gpio_drive_ma"],"management_outcome_unknown");
@@ -1277,7 +1372,9 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
       require(job.at("boot_id")==boot && job.at("output_active")==false && job.at("owner_id").is_null() &&
         (job.at("state")=="empty" || job.at("state")=="complete" || job.at("state")=="aborted" || job.at("state")=="missed"),"remote_busy_or_output_unresolved",409);
       attempted=true;
-      const auto result=checked(exchange(resource,"PUT",body,revision));
+      const auto reply=exchange(resource,"PUT",body,revision);
+      if (auto refusal=commit_refusal(reply)) return *refusal;
+      const auto result=checked(reply);
       const auto confirmed=read();
       require(result.etag==confirmed.etag && result.etag!=revision && parsed(result)["target"]==target &&
         parsed(result)["saved"]==input["settings"] && parsed(confirmed)["saved"]==input["settings"],"management_outcome_unknown");
@@ -1452,7 +1549,9 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
     if (write && resource=="hardware")
       expected_hardware_pins=normalized_plan(input["pins"],application["hardware"]["saved"].value("amplifier_active_high",true));
     attempted = write;
-    auto result = exchange(resource_path(resource),method,body,preview ? "" : revision); success(result);
+    auto result = exchange(resource_path(resource),method,body,preview ? "" : revision);
+    if (auto refusal=commit_refusal(result); !preview && refusal) return *refusal;
+    success(result);
     require(result.body.size() <= 4096,preview ? "invalid_pin_validation" : "management_outcome_unknown");
     const auto value = parsed(result);
     if (preview) {

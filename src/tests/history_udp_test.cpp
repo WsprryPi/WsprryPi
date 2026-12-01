@@ -42,6 +42,24 @@ int main() {
             assert(authenticate(*packet, key) == (expectation != "authentication"));
     }
 
+    for (const auto& item : fixture["cases"]) {
+        if (item["expected"] != "accept" || item["datagram"].get_ref<const std::string&>().size() != largest)
+            continue;
+        auto example = Json::parse(item["datagram"].get_ref<const std::string&>());
+        for (unsigned pattern = 0; pattern <= 255; ++pattern) {
+            example[9][14] = 256 + pattern;
+            const auto bytes = signed_data(example, key);
+            const auto decoded_pattern = decode(bytes);
+            assert(bytes.size() == 466 && bytes.size() <= datagram_limit);
+            assert(decoded_pattern && authenticate(*decoded_pattern, key));
+            const Json expected = {{"state", "selected"}, {"i2c_pattern", pattern}};
+            assert(decoded_pattern->completion.at("frame").at("selector") == expected);
+        }
+        for (const auto invalid : {7, 255, 512}) {
+            example[9][14] = invalid;
+            assert(!decode(signed_data(example, key)));
+        }
+    }
     assert(largest == 464 && largest <= datagram_limit);
     const auto& cases = fixture["cases"];
     const auto completion = cases[0]["datagram"].get<std::string>();
