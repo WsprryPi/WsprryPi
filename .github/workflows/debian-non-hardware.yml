@@ -872,7 +872,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: WsprryPi/RP1-GPIO-CLK-DKMS
-          ref: e17d710499e8c7c630d2eda6adececd7f6b797f5 # v1.0.0 provider source; package remains release-selected
+          ref: cc53e2024ccf186ff158b296817f6dad7f30bf76 # v1.1.2 provider source; package remains release-selected
           path: src/build/rp1-provider-reference
           persist-credentials: false
 
