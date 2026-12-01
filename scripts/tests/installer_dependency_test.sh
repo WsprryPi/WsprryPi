@@ -299,6 +299,7 @@ fi
     LOCAL_REPO_DIR=/fixture
     metadata_selected=false
     metadata_helpers_fail=false
+    RP1_APPLICATION_HARDWARE=rp1
     metadata_helpers=0
     metadata_removals=0
     metadata_warnings=0

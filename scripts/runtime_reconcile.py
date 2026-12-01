@@ -168,13 +168,20 @@ class Linux:
             if os.path.exists(name): os.unlink(name)
 
     @contextlib.contextmanager
-    def lock(self, wait=False):
-        fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    def lock(self, wait=False, existing_only=False):
+        flags = os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_RDONLY if existing_only else os.O_RDWR | os.O_CREAT)
+        try:
+            fd = os.open(LOCK, flags, 0o600)
+        except FileNotFoundError:
+            if not existing_only:
+                raise
+            yield
+            return
         try:
             info = os.fstat(fd)
             require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
                     stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1,
-                    'unsafe reconciliation lock')
+                    f'{LOCK}: unsafe reconciliation lock')
             deadline = time.monotonic() + (30 if wait else 0)
             while True:
                 try:

@@ -31,7 +31,7 @@ for step in process_args enforce_sudo setup_log validate_depends validate_sys_ac
     manage_service manage_browser_service manage_udp_logging activate_rp1_gpclk_runtime_administration manage_web \
     manage_apache validate_wsprrypi_runtime manage_sound \
     cleanup_files_in_directories restore_daemon_state flag_need_reboot \
-    begin_application_ownership complete_application_ownership remove_application_ownership \
+    prepare_application_startup begin_application_ownership complete_application_ownership remove_application_ownership \
     finish_script egress; do
     eval "$step() { :; }"
 done

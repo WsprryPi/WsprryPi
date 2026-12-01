@@ -296,6 +296,21 @@ class Tests(unittest.TestCase):
             close.assert_called_once_with(41)
             sleep.assert_called_once_with(0.1)
 
+    def test_retirement_lock_probe_never_creates_a_lock_and_refuses_busy_recovery(self):
+        import install_runtime_reconcile as installation
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'worker.lock'
+            with patch.object(recovery, 'LOCK', path):
+                with installation.worker_lock(existing_only=True):
+                    self.assertFalse(path.exists())
+                path.touch(mode=0o600)
+                metadata = SimpleNamespace(st_mode=0o100600, st_uid=0, st_nlink=1)
+                with path.open('rb') as worker, patch.object(recovery.os, 'fstat', return_value=metadata):
+                    recovery.fcntl.flock(worker, recovery.fcntl.LOCK_EX)
+                    with self.assertRaisesRegex(ValueError, 'worker.lock'):
+                        with installation.worker_lock(existing_only=True):
+                            self.fail('retirement admitted while worker held lock')
+
     def test_installation_restores_both_configured_routes_and_retries(self):
         for route in ('gpio4', 'gpio20'):
             for boundary in (None, 'route-ensure', 'complete'):

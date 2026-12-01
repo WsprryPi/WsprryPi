@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 
+from rp1_startup import hardware
+
 
 SERVICE_NAME = "wsprrypi.service"
 INSTALL_PATH = Path("/usr/local/bin/wsprrypi")
@@ -96,6 +98,7 @@ def main():
     notice = git_root / "docs/licenses/botan/BSD-2-Clause.txt"
     if notice.is_symlink() or not notice.is_file() or not notice.stat().st_size:
         raise RuntimeError("Required Botan license notice is missing or unsafe")
+    capable = hardware() == "rp1"
     run(["sudo", "install", "-d", "-m", "0755", "/usr/local/share/licenses/wsprrypi"])
     run(["sudo", "install", "-m", "0644", str(notice),
          "/usr/local/share/licenses/wsprrypi/BOTAN-LICENSE.txt"])
@@ -107,10 +110,11 @@ def main():
         run(["sudo", "systemctl", "stop", SERVICE_NAME])
 
     try:
-        run(["sudo", "install", "-d", "-o", "root", "-g", "root", "-m", "0755", "/usr/local/lib/wsprrypi"])
-        install_file(git_root / "scripts" / "route_application.py",
-                     Path("/usr/local/lib/wsprrypi/route_application.py"))
-        run(["sudo", "python3", str(git_root / "scripts" / "install_runtime_reconcile.py"), "install"])
+        if capable:
+            run(["sudo", "install", "-d", "-o", "root", "-g", "root", "-m", "0755", "/usr/local/lib/wsprrypi"])
+            install_file(git_root / "scripts" / "route_application.py",
+                         Path("/usr/local/lib/wsprrypi/route_application.py"))
+            run(["sudo", "python3", str(git_root / "scripts" / "install_runtime_reconcile.py"), "install"])
         install_file(source, INSTALL_PATH)
     finally:
         if was_active:
@@ -128,6 +132,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, OSError) as exc:
+    except (RuntimeError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)

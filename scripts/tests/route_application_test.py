@@ -113,7 +113,7 @@ class Tests(unittest.TestCase):
                 'FGGLD= RESET= FGGRN= FGRED= MOVE_UP= CLEAR_LINE=\n'
                 'python3() { printf "%s\\n" "$*" >>"$CALLS"; }\n'
                 'install() { printf "%s\\n" "$*" >>"$CALLS"; }\n'+
-                'ACTION=install\nLOCAL_REPO_DIR=/selected-checkout\nDRY_RUN='+dry_run+
+                'ACTION=install\nRP1_APPLICATION_HARDWARE=rp1\nLOCAL_REPO_DIR=/selected-checkout\nDRY_RUN='+dry_run+
                 '\nmanage_route_application\n')
             with tempfile.TemporaryDirectory() as directory:
                 calls = Path(directory)/'calls'

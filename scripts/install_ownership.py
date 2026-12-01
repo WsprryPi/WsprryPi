@@ -102,33 +102,34 @@ def bound_companion(root):
     except (ValueError,KeyError,TypeError):return False
 
 
-def begin(root,source):
+def begin(root,source, *, preflight_retirement=False):
     old=load(root)
     ini=digest(read(physical(root,'/usr/local/etc/wsprrypi.ini')))
     protect=(old['protectBackups'] if old else False) or (ini is not None and (old is None or ini!=old['iniSha256']))
     files=old['files'] if old else {}
     for name,kind in FILES.items():
+        if preflight_retirement and name==CODE:continue
         raw=read(physical(root,name))
         if name not in files:
             if name==HISTORY_CONTROL and raw is not None:
-                raise ValueError('unattributed Insights control retained')
+                raise ValueError('unattributed Insights control retained: '+name)
             if name==CODE and raw is not None and not bound_companion(root):
                 raise ValueError('unattributed route companion retained')
             files[name]={'preserve':raw is not None and name!=CODE,'sha256':digest(raw),'kind':kind}
         if kind=='code':
             allowed={files[name]['sha256'],digest((source/'scripts'/Path(name).name).read_bytes())}
-            if digest(raw) not in allowed and raw is not None:raise ValueError('changed application companion retained')
+            if digest(raw) not in allowed and raw is not None:raise ValueError('changed application companion retained: '+name)
     value={'version':1,'phase':'installing','files':files,
            'directories':old['directories'] if old else {n:physical(root,n).exists() for n in DIRECTORIES},
            'protectBackups':protect,'iniSha256':ini}
-    save(root,value)
+    if not preflight_retirement:save(root,value)
 
 
-def complete(root):
+def complete(root, *, collect_route_cache=True):
     value=load(root)
     if value is None:raise ValueError('application installation has no ownership transaction')
     cache=physical(root,'/usr/local/lib/wsprrypi/__pycache__')
-    if cache.exists():
+    if collect_route_cache and cache.exists():
         for path in cache.iterdir():
             if path.name.startswith(('route_application.','rp1_gpclk_dkms_install.','runtime_reconcile.')) and path.suffix=='.pyc':
                 name='/'+str(path.relative_to(root))
@@ -187,10 +188,11 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation',choices=['begin','complete','remove'])
     parser.add_argument('--source',type=Path,default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--omit-route-cache',action='store_true')
     args=parser.parse_args()
     try:
         if os.geteuid()!=0:raise ValueError('application ownership effects require root')
         if args.operation=='begin':begin(Path('/'),args.source)
-        elif args.operation=='complete':complete(Path('/'))
+        elif args.operation=='complete':complete(Path('/'),collect_route_cache=not args.omit_route_cache)
         else:remove(Path('/'))
     except (OSError,ValueError,TypeError,KeyError) as error:raise SystemExit(str(error))

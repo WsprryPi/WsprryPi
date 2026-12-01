@@ -1778,6 +1778,8 @@ rp1-gpclk-dkms-installer-test:
 	$(Q)python3 -B ../scripts/tests/rp1_gpclk_dkms_install_test.py
 	$(Q)python3 -B ../scripts/tests/rp1_installer_shell_test.py
 	$(Q)python3 -B ../scripts/tests/install_ownership_test.py
+	$(Q)python3 -B ../scripts/tests/rp1_startup_test.py
+	$(Q)python3 -B ../scripts/tests/copy_exe_notice_test.py
 
 .PHONY: rp1-gpclk-update-contract-test
 rp1-gpclk-update-contract-test:
