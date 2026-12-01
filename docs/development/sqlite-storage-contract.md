@@ -27,6 +27,8 @@ Storage, startup, installer, route maintenance, and the advanced-settings comman
 
 The current managed-store publication stages settings, receipts, catalog anchor and recurrence together, optionally including configuration and initialization proof. `anchor.coordinate` is already the cross-owner admission boundary. The SQLite adapter commits this decision as one SQL transaction; the generic journals used by pairing and progress retain their independent owners. Callers still validate payloads and authorize actions before the storage primitive commits.
 
+For a remote save, the target owns the settings and exact result. The controller’s per-target journal and an attached-Pico gateway’s journal retain their own record of an accepted write until its outcome is recovered or explicitly reviewed. A successful read of current settings alone cannot establish the outcome of the original operation. Pairing keys, epochs, and revocation history remain under the pairing owner. See the [remote operation and review rules](issue-473/phase-1-contract-details.md#approved-remote-accepted-write-ownership-and-explicit-review).
+
 ## SQLite primitive contract
 
 Use a fixed `state.sqlite3` inside an owner-only selected state directory. Opening established state never creates it. Fresh creation is an explicit operation, refuses existing files, and binds storage format 1 to the selected role and 32-character device/controller identity. No browser input selects a directory or database filename. A process-exclusive directory lock rejects a second normal writer. File, sidecar, mode, ownership, hard-link and symlink checks protect the private namespace; platform adapters must preserve the same intent.

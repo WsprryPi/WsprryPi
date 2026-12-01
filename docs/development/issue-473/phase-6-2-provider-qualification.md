@@ -1,6 +1,6 @@
 # Phase 6.2 PAKE provider qualification
 
-Status: the approved PAKE-only candidate passed security/source review, conformance, maintenance rehearsal and final application/platform/package software gates on 2026-11-18. See [final acceptance](phase-6-2-final-acceptance.json), [provider checks](phase-6-2-provider-evidence.json) and [approved D62-01](phase-6-2-decisions.md#d62-01--pake-provider-and-narrow-wire-amendment). This qualifies the identified source and software matrix, not a physical installation or independent cryptographic audit.
+Status: the approved PAKE-only candidate passed security/source review, conformance, maintenance rehearsal and final application/platform/package software gates on 2026-11-18. See [final acceptance](phase-6-2-final-acceptance.json), [provider checks](phase-6-2-provider-evidence.json) and [approved D62-01](phase-1-contract-details.md#phase-62-approved-amendments). This qualifies the identified source and software matrix, not a physical installation or independent cryptographic audit.
 
 ## Exact candidate and boundary
 

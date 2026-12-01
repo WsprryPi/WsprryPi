@@ -1,8 +1,6 @@
 # Phase 1 normative contract details
 
-Status: design specification for approved D01–D12; not a production API, firmware change, migration, or security qualification. This closes the encoding, field-set, and handover details left implicit in the [decision document](phase-1-decisions.md) and [pairing workflow](phase-1-pairing.md). No phase-2 implementation is authorized.
-
-The November 16, 2026 sequencing decision placed Pi pairing, TLS, and controller-to-remote-Pi management in phase 6.2. The [security acceptance record](phase-6-2-final-acceptance.json) records their subsequent implementation and validation.
+This specification supplements the [approved D01–D12 decisions](phase-1-decisions.md). The [security acceptance record](phase-6-2-final-acceptance.json) identifies the Pi/Pico sources and software tests that qualified the pairing, gateway, and authority changes. The [SQLite storage contract](../sqlite-storage-contract.md) identifies the current persistence owners.
 
 ## Interpretation and version boundaries
 
@@ -48,7 +46,40 @@ Controller-only startup is explicit `--controller-only`; omission keeps the exis
 
 ## Phase-6.2 approved amendments
 
-On 2026-11-17 the user approved D62-01–D62-05 and required companion scope. The exact current pairing profile below incorporates D62-01; provider security, maintenance, platform, and packaging qualification remains mandatory. D62-03 clarifies assignment identity below. The approved decision register specifies the additional gateway, registration, retirement-purpose, and remote-resume closures to be materialized together before their implementation is accepted. No WTP, existing Pico authentication, or control-major change is authorized.
+The following decisions and execution closures were accepted for the source pair in the [final acceptance record](phase-6-2-final-acceptance.json). The handover and handback provisions describe the legacy assignments covered by that record. Current Fleet routes expose [catalog and retirement history](../controller-browser-routes.md).
+
+| Decision | Accepted scope |
+| --- | --- |
+| D62-01 | Pair/1 uses RFC 9383 SPAKE2+ with mutual confirmation. Botan supplies PAKE only. OpenSSL and Mbed TLS retain their TLS roles. See the [provider qualification and maintenance requirements](phase-6-2-provider-qualification.md). |
+| D62-02 | An authenticated managed Pi negotiates typed management of its attached Pico over USB. Direct USB and direct network Pico access retain their own admission rules. |
+| D62-03 | The frozen assignment digest identifies the assignment at retirement. The current HTTP context ETag guards concurrent requests. |
+| D62-04 | Only the designated, currently paired controller may consume a durable, one-use target resume grant. Retirement-only credentials cannot resume an assignment. |
+| D62-05 | The target owns authenticated controller registration and history. Incomplete history or an unreachable outstanding authority holds handover. Retirement callbacks use separately scoped credentials. |
+
+| Closure | Accepted definition |
+| --- | --- |
+| P62-01 | Protected redacted `GET /api/control/v1/host/pairing`; required nullable authorization and gateway metadata on the current target context. Codes remain confined to the initiating window POST. |
+| P62-02 | Privately retain the controller's fresh temporary P-256 rotation key before prepare dispatch; atomically erase it when the derived next TLS key and exact recovery continuation are durable. Preserve the existing operation bounds and WAL version 1. |
+| P62-03 | Rotation HKDF info is the existing prefix followed by canonical JSON `[rotate-prepare request, rotate-prepared response]`, in that order with all existing fields. Algorithms, salt, shared-secret encoding and messages remain unchanged. |
+| P62-04 | Retirement transport salt hashes the exact canonical closed object `{purpose:"Wsprry-Pair/1/retirement-tls",target_id,controller_id,pair_id,authorization_generation,client_role:"target",server_role:"controller"}`; retain the approved verifier IKM, HKDF info, TLS purpose and version 1. |
+| P62-05 | Add the bounded private outgoing `pi-management-peers/1` index and pairing-only `peers` WAL image, stage pending keys before commit, bind the index digest in the selector, and retain version 1 and the six-image bound. Enroll only after authenticated commit readback. |
+| P62-06 | Separate bounded LAN management DNS-SD record with the actual bootstrap web port, fixed TLS port and public identity/boot/suite/schema bindings; protected closed `pair-discovery` projection, with 64 observations and 30-second expiry. Discovery grants no authority and preserves WTP discovery. |
+| P62-07 | Correct the service type to `_wsprry-mgmt._tcp.local.` to meet DNS-SD's 15-character service-name limit; retain P62-06's host, fields, ports, policies and workflow. |
+| P62-08 | Require nullable `action` in the current public Pair/1 window: the exact protected local Pair/Replace/Recover action while open, otherwise null; copy it into the existing hello without guessing or another operator step. |
+| P62-09 | Add the bounded private uncertain outgoing-pair recovery entries, preserving one current profile per target, combined 32 recovery rows, exact unresolved operation bindings and recovery-only key use. |
+| P62-10 | Add required read-only `renewal_required:boolean` to nonnull paired target-context authorization, computed by the target and inherited by attached-Pico contexts; automatically renew before settings mutation while preserving refusal/replay safeguards. |
+| P62-11 | Protected local pairing receipt GET, with its distinct server-owned local pairing binding; retain recovery after Remove without revoked TLS authority or a borrowed transmitter context. |
+| P62-12 | Distinct actual parent Pi/runtime-boot gateway binding, current incoming authorization generation as profile generation and connection generation `1`; no additional child grant. |
+| P62-13 | Bounded private remote-target enrollment index and shared existing per-target journals/epoch anchors; preserve unknown-write barriers across restart, replacement and moved Picos with unchanged storage versions/limits. |
+| P62-14 | Protected fixed unknown-operation review, 30-second current authenticated read token, and target-context retirement before clearing the controller/gateway barrier; retain historical unknown and old-pair receipt privacy. |
+| P62-15 | An original-pair proof permits recovery of an existing resume acknowledgement over a fresh pair with the same controller. The fresh pair cannot consume the old grant. |
+| P62-16 | The grant binds the actual WTP generation and listener ports. Atomic consumption may refresh only verified connection metadata and preserves the frozen assignment digest. |
+
+## Pairing lifecycle
+
+The target operator opens a bounded pairing window and enters the temporary code at the controller. Discovery supplies an address hint. Each backend authenticates the peer and keeps its own keys. The controller stages the pending pair before requesting commit and reports success only after authenticated confirmation. A lost reply is resolved by reconnecting with the pending key and reading the matching durable result.
+
+Each target admits one manager. Target-local replacement leaves the old manager effective until the target atomically commits the new authorization generation and revokes the old pair. Removal persists revocation and closes management sessions. Both operations preserve autonomous scheduling and RF ownership. Pairing alone cannot prove retirement of an earlier scheduler. Reconnect and key renewal run automatically. A changed address requires verification against the existing pair, and loss of pairing identity requires a new target-local pairing flow. Ambiguous storage holds management writes. The initiating browser receives the temporary code without gaining access to machine credentials.
 
 ## Exact pairing bootstrap and UI command shapes
 
