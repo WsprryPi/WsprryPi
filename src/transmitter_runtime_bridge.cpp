@@ -4,6 +4,8 @@
  */
 
 #include "transmitter_runtime_bridge.hpp"
+#include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_hardware.hpp"
 
 #include "wspr_transmit.hpp"
 #include "wtp_pi_control.hpp"
@@ -161,6 +163,7 @@ void transmitter_clear_execution_state_after_stop() noexcept
 
 void transmitter_configure_execution(const TransmissionRequest &request, wsprrypi::BackendKind skip_backend)
 {
+    wsprrypi::pi_selector::require_local_admission();
     auto *store = history_store.load(std::memory_order_acquire);
     const auto revision = store ? fence_history(*store) : 0;
     auto callback = transmitter_callbacks();
@@ -193,6 +196,7 @@ void transmitter_configure_execution(
     TransmitterRuntimeCallback callback, history::OwnerFrame frame,
     const WsprRuntimeStatusSnapshot::GpioCorrectionProvenance *correction)
 {
+    wsprrypi::pi_selector::require_local_admission();
     auto *store = history_store.load(std::memory_order_acquire);
     const auto revision = store ? fence_history(*store) : 0;
     if (!callback)
@@ -235,6 +239,7 @@ std::string transmitter_format_frequency_mhz(double frequency_hz)
 
 void transmitter_start_async()
 {
+    wsprrypi::pi_selector::require_local_admission();
     auto *store = history_store.load(std::memory_order_acquire);
     if (store)
         arm_history(*store);
@@ -245,6 +250,8 @@ void transmitter_start_async()
         throw std::runtime_error("Local output is not available for transmission");
     }
     try {
+        // A save may have acquired the configuration gate since the first check.
+        wsprrypi::pi_selector::require_local_admission();
         wsprTransmitter.startAsync();
     } catch (...) {
         if (store)
@@ -272,7 +279,9 @@ bool transmitter_output_inactive_confirmed() noexcept
 
 void transmitter_shutdown_for_process_exit()
 {
+    wsprrypi::pi_selector::cancel_output();
     wsprTransmitter.shutdownForProcessExit();
+    wsprrypi::pi_selector::shutdown_outputs(transmitter_output_inactive_confirmed());
     if (auto *store = history_store.load(std::memory_order_acquire))
         fence_history(*store);
     wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());

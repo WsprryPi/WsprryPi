@@ -36,7 +36,6 @@
 
 namespace
 {
-    std::mutex g_i2c_transaction_mutex;
     static constexpr std::uint8_t kOutputEnableRegister = 3;
     static constexpr std::uint8_t kClkControlBaseRegister = 16;
     static constexpr std::uint8_t kOutputDisableAll = 0xff;
@@ -128,13 +127,14 @@ Si5351Device::~Si5351Device()
 
 bool Si5351Device::open()
 {
+    std::lock_guard lock(device_mutex_);
     if (isOpen())
     {
         last_error_.clear();
         return true;
     }
 
-    clearRegisterCache();
+    clearRegisterCacheLocked();
 
     if (!adapter_->open()) {
         setLastError("Open Si5351 transport failed.");
@@ -148,8 +148,9 @@ bool Si5351Device::open()
 
 bool Si5351Device::close()
 {
-    const bool was_open = std::exchange(open_, false);
-    clearRegisterCache();
+    std::lock_guard lock(device_mutex_);
+    const bool was_open = open_.exchange(false);
+    clearRegisterCacheLocked();
     if (was_open && !adapter_->close()) {
         last_error_ += std::string(last_error_.empty() ? "" : "; ") + "Close Si5351 transport failed: " + adapter_->diagnostic() +
             "; cleanup failed; output state is unconfirmed.";
@@ -169,34 +170,45 @@ bool Si5351Device::probe()
     return readRegister(kOutputEnableRegister, value);
 }
 
+bool Si5351Device::transaction(const std::function<bool()> &operation)
+{
+    std::lock_guard lock(device_mutex_);
+    last_error_.clear();
+    if (adapter_->transaction(operation)) return true;
+    if (last_error_.empty()) setLastError("Si5351 adapter transaction refused.");
+    return false;
+}
+
 bool Si5351Device::initialize()
 {
-    if (!isOpen())
-    {
-        setLastError("Cannot initialize Si5351 because I2C device is closed.");
-        return false;
-    }
+    return transaction([&] {
+        if (!isOpen())
+        {
+            setLastError("Cannot initialize Si5351 because I2C device is closed.");
+            return false;
+        }
 
-    clearRegisterCache();
+        clearRegisterCacheLocked();
 
-    std::uint8_t crystal_register_value = 0;
-    if (config_.reference_source == ReferenceSource::CRYSTAL &&
-        !crystal_load_register_value(
-            config_.crystal_load_capacitance_pf, crystal_register_value))
-    {
-        setLastError("Si5351 crystal load capacitance must be 6, 8, or 10 pF.");
-        return false;
-    }
+        std::uint8_t crystal_register_value = 0;
+        if (config_.reference_source == ReferenceSource::CRYSTAL &&
+            !crystal_load_register_value(
+                config_.crystal_load_capacitance_pf, crystal_register_value))
+        {
+            setLastError("Si5351 crystal load capacitance must be 6, 8, or 10 pF.");
+            return false;
+        }
 
-    if (!disableAllOutputs())
-        return false;
+        if (!writeRegisterLocked(kOutputEnableRegister, kOutputDisableAll))
+            return false;
 
-    if (config_.reference_source == ReferenceSource::CRYSTAL &&
-        !writeRegister(kCrystalLoadRegister, crystal_register_value))
-        return false;
+        if (config_.reference_source == ReferenceSource::CRYSTAL &&
+            !writeRegisterLocked(kCrystalLoadRegister, crystal_register_value))
+            return false;
 
-    last_error_.clear();
-    return true;
+        last_error_.clear();
+        return true;
+    });
 }
 
 bool Si5351Device::disableAllOutputs()
@@ -206,73 +218,81 @@ bool Si5351Device::disableAllOutputs()
 
 bool Si5351Device::enableOutput(Output output)
 {
-    std::uint8_t index = 0;
-    if (!output_index(output, index))
-    {
-        setLastError("Cannot enable unknown Si5351 output.");
-        return false;
-    }
+    return transaction([&] {
+        std::uint8_t index = 0;
+        if (!output_index(output, index))
+        {
+            setLastError("Cannot enable unknown Si5351 output.");
+            return false;
+        }
 
-    std::uint8_t value = 0;
-    if (!readRegister(kOutputEnableRegister, value))
-        return false;
+        std::uint8_t value = 0;
+        if (!readRegisterLocked(kOutputEnableRegister, value))
+            return false;
 
-    value &= static_cast<std::uint8_t>(~(1u << index));
-    return writeRegister(kOutputEnableRegister, value);
+        value &= static_cast<std::uint8_t>(~(1u << index));
+        return writeRegisterLocked(kOutputEnableRegister, value);
+    });
 }
 
 bool Si5351Device::disableOutput(Output output)
 {
-    std::uint8_t index = 0;
-    if (!output_index(output, index))
-    {
-        setLastError("Cannot disable unknown Si5351 output.");
-        return false;
-    }
+    return transaction([&] {
+        std::uint8_t index = 0;
+        if (!output_index(output, index))
+        {
+            setLastError("Cannot disable unknown Si5351 output.");
+            return false;
+        }
 
-    std::uint8_t value = 0;
-    if (!readRegister(kOutputEnableRegister, value))
-        return false;
+        std::uint8_t value = 0;
+        if (!readRegisterLocked(kOutputEnableRegister, value))
+            return false;
 
-    value |= static_cast<std::uint8_t>(1u << index);
-    return writeRegister(kOutputEnableRegister, value);
+        value |= static_cast<std::uint8_t>(1u << index);
+        return writeRegisterLocked(kOutputEnableRegister, value);
+    });
 }
 
 bool Si5351Device::setDriveStrength(
     Output output,
     DriveStrength strength)
 {
-    std::uint8_t index = 0;
-    if (!output_index(output, index))
-    {
-        setLastError("Cannot set drive strength for unknown Si5351 output.");
-        return false;
-    }
+    return transaction([&] {
+        std::uint8_t index = 0;
+        if (!output_index(output, index))
+        {
+            setLastError("Cannot set drive strength for unknown Si5351 output.");
+            return false;
+        }
 
-    std::uint8_t bits = 0;
-    if (!drive_strength_bits(strength, bits))
-    {
-        setLastError("Cannot set unknown Si5351 drive strength.");
-        return false;
-    }
+        std::uint8_t bits = 0;
+        if (!drive_strength_bits(strength, bits))
+        {
+            setLastError("Cannot set unknown Si5351 drive strength.");
+            return false;
+        }
 
-    const std::uint8_t address =
-        static_cast<std::uint8_t>(kClkControlBaseRegister + index);
+        const std::uint8_t address =
+            static_cast<std::uint8_t>(kClkControlBaseRegister + index);
 
-    std::uint8_t value = 0;
-    if (!readRegister(address, value))
-        return false;
+        std::uint8_t value = 0;
+        if (!readRegisterLocked(address, value))
+            return false;
 
-    value = static_cast<std::uint8_t>(
-        (value & static_cast<std::uint8_t>(~kDriveStrengthMask)) | bits);
-    return writeRegister(address, value);
+        value = static_cast<std::uint8_t>(
+            (value & static_cast<std::uint8_t>(~kDriveStrengthMask)) | bits);
+        return writeRegisterLocked(address, value);
+    });
 }
 
-bool Si5351Device::writeRegister(
-    std::uint8_t address,
-    std::uint8_t value)
+bool Si5351Device::writeRegister(std::uint8_t address, std::uint8_t value)
 {
-    std::lock_guard<std::mutex> transaction_lock(g_i2c_transaction_mutex);
+    return transaction([&] { return writeRegisterLocked(address, value); });
+}
+
+bool Si5351Device::writeRegisterLocked(std::uint8_t address, std::uint8_t value)
+{
     if (!isOpen())
     {
         setLastError("Cannot write Si5351 register because I2C device is "
@@ -309,11 +329,13 @@ bool Si5351Device::writeRegister(
     return true;
 }
 
-bool Si5351Device::readRegister(
-    std::uint8_t address,
-    std::uint8_t& value)
+bool Si5351Device::readRegister(std::uint8_t address, std::uint8_t &value)
 {
-    std::lock_guard<std::mutex> transaction_lock(g_i2c_transaction_mutex);
+    return transaction([&] { return readRegisterLocked(address, value); });
+}
+
+bool Si5351Device::readRegisterLocked(std::uint8_t address, std::uint8_t &value)
+{
     if (!isOpen())
     {
         setLastError("Cannot read Si5351 register because I2C device is "
@@ -371,35 +393,36 @@ std::size_t Si5351Device::writeGroupEnd(
 
 bool Si5351Device::writeRegisters(const std::vector<RegisterWrite>& writes)
 {
-    for (std::size_t begin = 0; begin < writes.size();)
-    {
-        const std::size_t end = config_.optimize_register_writes
-            ? writeGroupEnd(writes, begin) : begin + 1;
-        if (end == begin + 1)
+    return transaction([&] {
+        for (std::size_t begin = 0; begin < writes.size();)
         {
-            if (!writeRegister(writes[begin].address, writes[begin].value)) return false;
-        }
-        else
-        {
-            std::lock_guard<std::mutex> transaction_lock(g_i2c_transaction_mutex);
-            if (!isOpen()) { setLastError("Cannot write Si5351 block: device closed."); return false; }
-            std::uint8_t buffer[9] = {writes[begin].address};
-            for (std::size_t i = begin; i < end; ++i) buffer[i - begin + 1] = writes[i].value;
-            const std::size_t size = end - begin + 1;
-            const auto written = adapter_->write(buffer, size);
-            if (written != static_cast<std::ptrdiff_t>(size))
+            const std::size_t end = config_.optimize_register_writes
+                ? writeGroupEnd(writes, begin) : begin + 1;
+            if (end == begin + 1)
             {
-                // Some bytes may have reached silicon. Never retry or trust cache.
-                setLastError("Si5351 parameter block write failed or was short.");
-                return false;
+                if (!writeRegisterLocked(writes[begin].address, writes[begin].value)) return false;
             }
-            for (std::size_t i = begin; i < end; ++i)
-                updateRegisterCache(writes[i].address, writes[i].value);
+            else
+            {
+                if (!isOpen()) { setLastError("Cannot write Si5351 block: device closed."); return false; }
+                std::uint8_t buffer[9] = {writes[begin].address};
+                for (std::size_t i = begin; i < end; ++i) buffer[i - begin + 1] = writes[i].value;
+                const std::size_t size = end - begin + 1;
+                const auto written = adapter_->write(buffer, size);
+                if (written != static_cast<std::ptrdiff_t>(size))
+                {
+                    // Some bytes may have reached silicon. Never retry or trust cache.
+                    setLastError("Si5351 parameter block write failed or was short.");
+                    return false;
+                }
+                for (std::size_t i = begin; i < end; ++i)
+                    updateRegisterCache(writes[i].address, writes[i].value);
+            }
+            begin = end;
         }
-        begin = end;
-    }
-    last_error_.clear();
-    return true;
+        last_error_.clear();
+        return true;
+    });
 }
 
 const Si5351Device::Config& Si5351Device::getConfig() const noexcept
@@ -409,6 +432,12 @@ const Si5351Device::Config& Si5351Device::getConfig() const noexcept
 
 void Si5351Device::clearRegisterCache()
 {
+    std::lock_guard lock(device_mutex_);
+    clearRegisterCacheLocked();
+}
+
+void Si5351Device::clearRegisterCacheLocked()
+{
     for (std::size_t i = 0; i < cache_valid_.size(); ++i)
     {
         cache_valid_[i] = false;
@@ -416,8 +445,9 @@ void Si5351Device::clearRegisterCache()
     }
 }
 
-const std::string& Si5351Device::getLastError() const noexcept
+std::string Si5351Device::getLastError() const
 {
+    std::lock_guard lock(device_mutex_);
     return last_error_;
 }
 
@@ -434,7 +464,7 @@ void Si5351Device::updateRegisterCache(
 
 void Si5351Device::setLastError(const std::string& message)
 {
-    clearRegisterCache();
+    clearRegisterCacheLocked();
     last_error_ = message;
     const auto detail = adapter_->diagnostic();
     if (!detail.empty()) last_error_ += " " + detail;

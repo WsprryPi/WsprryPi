@@ -1,6 +1,7 @@
 #include "application_recovery/restore_hold.hpp"
 // SPDX-License-Identifier: MIT
 #include "pi_managed_host_runtime.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "application_storage/application_state.hpp"
 #include "config_handler.hpp"
 #include "wtp_pi_control.hpp"
@@ -82,6 +83,9 @@ PiHostReadiness pi_managed_host_state(){const auto host=pi_managed_host();return
 bool pi_managed_host_held(){return pi_managed_host_selected()&&pi_managed_host_state()!=PiHostReadiness::Ready;}
 bool pi_managed_host_http_allowed(std::string_view method,std::string_view path){
     if(!pi_managed_host_held())return true;
+    if (path=="/config/band-selector" && (method=="GET" || method=="POST"))
+        return pi_managed_host_state()==PiHostReadiness::OutputRecovery && pi_selector::uses_i2c() &&
+            !pi_selector::hardware_error().empty();
     if(method=="GET"&&(path=="/"||path=="/version"||path=="/config"||
         path=="/api/control/v1/host/readiness"||path=="/api/control/v1/host/configuration-recovery"))return true;
     if(path=="/api/control/v1/host/management-session")return method=="POST";

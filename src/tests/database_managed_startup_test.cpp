@@ -2,6 +2,7 @@
 #include "application_storage/application_state.hpp"
 #include "application_storage/sqlite_catalog.hpp"
 #include "config_handler.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "config_handler_serialization.hpp"
 #include "scheduling.hpp"
 #include "privileged_network_managed_ini.hpp"
@@ -122,7 +123,13 @@ int main(int argc,char **argv){
             check(owner.configuration_validated()&&!owner.admission_ready(),"Validation remains separate from activation");
             check(owner.draft().has_value(),"Saved database draft is observed without file parsing");
             unsigned gates=0;
-            owner.activate([&](const auto &action){++gates;action();});
+            bool refuse_before_save=false, lose_response=false;
+            owner.activate([&](const auto &action){
+                ++gates;
+                if (refuse_before_save) throw std::runtime_error("Fixture refused admission");
+                action();
+                if (lose_response) throw std::runtime_error("Fixture lost save acknowledgement");
+            });
             check(owner.admission_ready(),"Explicit startup activation opens only owner readiness");
             patch_all_from_web({{"CW",{{"Message","HYBRID SQL SETTINGS"}}}});
             check(gates>0&&owner.store().settings()["configuration"]["CW"]["Message"]=="HYBRID SQL SETTINGS",
@@ -157,6 +164,42 @@ int main(int argc,char **argv){
             check(database_configuration_input().settings.configuration["CW"]["Message"]=="HYBRID SQL SETTINGS"&&
                 database_configuration_input().settings.private_settings.network_safety==SavedNetworkSafety::InsecureDisabled,
                 "Stop excludes transient runtime edits and preserves private policy");
+            auto view = local_band_selector_settings();
+            auto selector = view.at("band_selector");
+            auto ptt = view.at("ptt");
+            const auto save_selector = [&](const auto &revision) {
+                return persist_owned_band_selector({{"expected_revision",revision},{"band_selector",selector},{"ptt",ptt}});
+            };
+            selector["route"]="i2c";
+            selector["adapter"]={{"bus",999}};
+            selector["address"]=32;selector["speed"]={{"adapter",selector["adapter"]},{"hz",100000},{"source","declared"}};
+            selector["idle"]=0;selector["binary"]["20m"]=0;
+            ptt={{"enabled",true},{"pin",21},{"active_high",true}};
+            selector["confirmation"]=pi_selector::confirmation_for(selector,ptt);
+            refuse_before_save=true;
+            refuses([&]{save_selector(view.at("revision"));});
+            refuse_before_save=false;
+            check(local_band_selector_settings()==view && !pi_selector::domain().restart.load(),
+                "Pre-admission refusal leaves both settings and the gate unchanged");
+            lose_response=true;
+            refuses([&]{save_selector(view.at("revision"));});
+            lose_response=false;
+            const auto committed=local_band_selector_settings();
+            const auto revision=committed.at("revision").get<std::string>();
+            check(committed.at("band_selector")==selector && committed.at("ptt")==ptt &&
+                revision!=view.at("revision").get<std::string>(),"After a lost acknowledgement both fields read back at the new revision");
+            check(pi_selector::domain().restart.load(),"Selector change latches restart before admission");
+            check(save_selector(revision)==revision,"Identical save preserves record revision");
+            refuses([&]{save_selector(view.at("revision"));});
+            check(local_band_selector_settings().at("ptt")==ptt,"PTT and selector committed together");
+            check(!owner.store().settings()["configuration"].contains("band_selector"),"Private selector never enters the shared contract");
+            patch_all_from_web({{"CW",{{"Message","UNRELATED"}}}});
+            check(database_configuration_input().settings.private_settings.band_selector==selector,"Unrelated save preserves the selector");
+            refuses([&]{patch_all_from_web({{"Operation",{{"Amp Pin",22}}}});});
+            view=local_band_selector_settings();
+            selector["route"]="native";ptt["enabled"]=false;selector["confirmation"]=nullptr;
+            save_selector(view.at("revision"));
+            check(pi_selector::domain().restart.load(),"Returning to native does not clear restart inhibition");
             const auto repaired=database_configuration_input().settings;
             persist_stock_configuration(true);
             check(database_configuration_input().settings==repaired,"Repair preserves every current supported saved field");

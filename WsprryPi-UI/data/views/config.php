@@ -1189,7 +1189,8 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 </div>
                             </fieldset>
 
-                            <fieldset class="config-panel">
+                            <?php include __DIR__ . "/local-band-selector.php"; ?>
+                            <fieldset class="config-panel" id="native-band-table">
                                 <legend>Band GPIO</legend>
                                 <p class="config-panel__summary">
                                     Assign optional GPIO outputs by band, including whether each output is enabled and whether it drives active-high.

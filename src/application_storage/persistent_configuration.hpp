@@ -4,6 +4,10 @@
 #include "json.hpp"
 
 namespace wsprrypi {
+class InvalidSavedBandSelector final : public StateStorageError {
+public:
+    InvalidSavedBandSelector() : StateStorageError(Code::InvalidInput) {}
+};
 enum class SavedNetworkSafety { Enforced, InsecureDisabled };
 struct PrivateConfiguration {
     bool debug_logging{};
@@ -11,6 +15,7 @@ struct PrivateConfiguration {
     bool allow_unqualified_frequency{}, allow_non_amateur_frequency{};
     bool startup_loop_tx{};
     int startup_tx_iterations{};
+    std::optional<nlohmann::json> band_selector{};
     bool operator==(const PrivateConfiguration &) const = default;
 };
 struct PersistentConfiguration {

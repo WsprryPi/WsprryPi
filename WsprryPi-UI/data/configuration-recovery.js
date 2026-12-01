@@ -226,6 +226,8 @@
         if (!observer && node('main-content')) {
             observer = new MutationObserver(lockOrdinaryControls);observer.observe(node('main-content'),{subtree:true,childList:true,attributes:true,attributeFilter:['disabled']});
         }
+        if (!value.writable && value.validation === 'unvalidated' && value.binding && panel && !panel.hidden)
+            void root.LocalBandSelector?.openOutputRecovery(panel);
         if(value.writable && !blocked && !polling) void pollReady();
         return true;
     }

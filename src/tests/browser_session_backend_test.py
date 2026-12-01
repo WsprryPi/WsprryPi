@@ -319,6 +319,31 @@ def main(fixture, recovery_helper=None):
                     assert time.monotonic()<deadline
                     time.sleep(0.05)
                 assert process.poll() is None and saved_configuration()==original_saved
+                # Exercise both HTTP processes and the authoritative native owner
+                # before ending the fixture. Use a manual draft with no output.
+                selector_path = "/config/band-selector"
+                status, body = browser_http("GET", selector_path)
+                assert status == 200, (status, body)
+                view = json.loads(body)
+                assert view["band_selector"]["route"] == "native", view
+                profile = view["band_selector"]
+                profile["route"] = "manual"
+                profile["binary"]["20m"] = 0
+                payload = json.dumps({"expected_revision": view["revision"], "band_selector": profile, "ptt": view["ptt"]})
+                headers = {"Origin": f"http://127.0.0.1:{ports[0]}", "Content-Type": "application/json"}
+                status, body = browser_http("POST", selector_path, payload, headers)
+                assert status == 200, (status, body)
+                revision = json.loads(body)["revision"]
+                status, body = browser_http("GET", selector_path)
+                confirmed = json.loads(body)
+                assert status == 200 and confirmed["revision"] == revision and confirmed["band_selector"] == profile
+                assert confirmed["status"]["restart_required"] and confirmed["status"]["active_route"] == "native"
+                status, body = browser_http("POST", selector_path, payload, headers)
+                assert status == 412, (status, body)
+                expected = json.loads(original_saved)
+                expected["private"]["band_selector"] = profile
+                original_saved = saved_configuration()
+                assert json.loads(original_saved) == expected
                 # Backend exit drains local handlers before tearing down owners;
                 # the separate web process retains its admitted endpoint.
                 process.send_signal(signal.SIGTERM)

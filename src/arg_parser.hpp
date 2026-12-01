@@ -145,6 +145,7 @@ bool validate_config_candidate(
     ArgParserConfig &candidate,
     std::string *error_message = nullptr,
     bool require_live_backend = true);
+bool selector_owns_i2c_preflight(const ArgParserConfig &);
 bool backend_ready_for_transmission(
     const ArgParserConfig &candidate,
     std::string *error_message = nullptr);
