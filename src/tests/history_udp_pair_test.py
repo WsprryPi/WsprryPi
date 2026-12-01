@@ -170,6 +170,8 @@ def receiver(args):
             selector = {"state": "none" if kind == 1 else "unknown"}
             if count == 2:
                 selector = {"state": "selected", "filter_id": 5 if index == 2 else 2}
+            elif call in ("AA0NT/Q", "<AA0NT>"):
+                selector = {"state": "selected", "i2c_pattern": 0 if call == "AA0NT/Q" else 255}
             assert completed["frame"] == {
                 "selector": selector,
                 "index": index, "count": count, "type": kind, "first_planned_utc_ns": str(FIRST_SLOT_NS),

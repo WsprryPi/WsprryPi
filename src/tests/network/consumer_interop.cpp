@@ -1525,6 +1525,39 @@ int main(int argc, char **argv) {
     assert(Json::parse(result.body)["mutation_attempted"]==false && t.mutations==0 && t.f.flash.bytes==bytes);
     c->logout();
   }
+  // Verify the current selector through the encrypted production coordinator.
+  {
+    Test t;
+    auto c=t.client();
+    assert(c->login(device,"consumer_station","test-password").status==200);
+    const auto exchange=[&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);};
+    const auto call=[&](std::string method,std::string body={},std::string revision={}) {
+      pi::PicoHttpResponse result;
+      assert(with_management([&]{result=pi::pico_resource_request(exchange,c->device(),c->boot(),
+          "filter-selector",method,body,revision,"consumer_station",c->generation());},true));
+      return result;
+    };
+    const auto before=call("GET");
+    assert(before.status==200);
+    const auto original=Json::parse(before.body);
+    const Json settings={{"backend","i2c"},{"policy","required"},{"release_ms",20},{"settle_ms",20},
+        {"sda",4},{"scl",5},{"variant","pcf8574a"},{"address",63},{"mode","binary"},
+        {"inversion_mask",255},{"idle",129},{"intermediate",0},
+        {"labels",{"P0","P1","P2","P3","P4","P5","P6","P7"}},
+        {"ranges",Json::array({{{"name","20m"},{"low_hz",14000000},{"high_hz",14350000},{"channel",3},{"binary",0}}})}};
+    Json input={{"contract","Wsprry-Control/1"},{"schema","filter-selector"},{"target",original.at("target")},{"settings",settings}};
+    const auto saved=call("PUT",input.dump(),before.etag);
+    assert(saved.status==200);
+    const auto readback=call("GET");
+    assert(readback.status==200 && readback.etag==saved.etag);
+    const auto record=Json::parse(readback.body);
+    assert(record.at("saved")==settings && record.at("runtime").at("backend")=="gpio" && record.at("pending_restart")==true);
+    const auto flash=t.f.flash.bytes;
+    input["settings"]["selectors"]=Json::array();
+    assert(call("PUT",input.dump(),readback.etag).status==400);
+    assert(t.f.flash.bytes==flash && call("GET").etag==readback.etag);
+    c->logout();
+  }
   // Malformed selector metadata/readback must refuse before persistence.
   for (unsigned variant=0;variant<16;++variant) {
     Test t;auto c=t.client();assert(c->login(device,"consumer_station","test-password").status==200);
@@ -1538,13 +1571,13 @@ int main(int argc, char **argv) {
         if(variant==4)v["extra"]=0;
         if(variant==5)v["saved"]["release_ms"]=20.0;
         if(variant==6)v["target"]["boot_id"]=std::string(32,'f');
-        if(variant==7)v["selected_id"]=9;
+        if(variant==7)v["runtime"]["id"]=9;
         if(variant==8)v["boot_active"]=Json::array();
         if(variant==9){v["saved"]["policy"]="required";v["pending_restart"]=false;}
         if(variant==10)v["reserved"][0]["role"]="relay";
         if(variant==11)v["reserved"].push_back(v["reserved"][0]);
         if(variant==12)v["storage_healthy"]=false;
-        if(variant==13){v["selection_known"]=false;v["selected_id"]=1;}
+        if(variant==13){v["runtime"]["stage"]="unknown";v["runtime"]["id"]=1;}
         if(variant==14){v["rf_active"]=true;v["output_active"]=false;}
         if(variant==15)v["saved"]["settle_ms"]=251;
       }r.body=v.dump();return r;};

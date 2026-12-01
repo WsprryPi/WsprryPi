@@ -157,10 +157,12 @@
               ]
             },
             {
-              "title": "Frame selector (0 unknown, 1–5 verified filter ID, 6 unused)",
+              "title": "Verified frame selector",
               "type": "integer",
-              "minimum": 0,
-              "maximum": 6
+              "oneOf": [
+                {"minimum": 0, "maximum": 6},
+                {"minimum": 256, "maximum": 511}
+              ]
             }
           ],
           "oneOf": [

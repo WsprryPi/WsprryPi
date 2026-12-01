@@ -1437,3 +1437,13 @@ legend {
     --bs-btn-disabled-color: var(--bs-body-color);
     --bs-btn-disabled-border-color: var(--bs-border-color);
 }
+
+.selector-replacement:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.selector-replacement input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}

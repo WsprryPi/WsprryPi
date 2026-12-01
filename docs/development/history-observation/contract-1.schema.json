@@ -1799,6 +1799,12 @@
               "additionalProperties": false,
               "required": ["state", "filter_id"],
               "properties": {"state": {"const": "selected"}, "filter_id": {"type": "integer", "minimum": 1, "maximum": 5}}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state", "i2c_pattern"],
+              "properties": {"state": {"const": "selected"}, "i2c_pattern": {"type": "integer", "minimum": 0, "maximum": 255}}
             }
           ]
         }
