@@ -28,7 +28,7 @@ public:
                          std::uint64_t);
   nlohmann::json reconcileStartup();
   nlohmann::json reconcileIdleStartup(const std::string &route);
-  nlohmann::json reconcileDevelopmentStartup(const std::string &route);
+  nlohmann::json reconcileDevelopmentStartup(const std::string &route, bool ordinary_wspr = false);
 
 private:
   nlohmann::json request(const nlohmann::json &);

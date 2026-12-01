@@ -210,6 +210,8 @@ def check(program, args, expected):
 base = {"type": "TYPE1", "callsign": "AA0NT", "power_dbm": 20, "locator": "EM18"}
 check("wspr-encode", ["AA0NT", "EM18", "20"],
       dict(base, plan_type="Type1Single", message_count=1, symbols=type1))
+check("wspr-encode", ["AA0NT", "EM18ig", "20"],
+      dict(base, plan_type="Type1Single", message_count=1, symbols=type1))
 check("wspr-decode", [type1], dict(base, is_partial=False, has_hash=False, has_ambiguity=False))
 check("wspr-decode", [ambiguous],
       {"type": "TYPE2", "callsign": "<hashed>/Z", "power_dbm": 20, "extra": "/Z",
@@ -220,7 +222,7 @@ for symbols, extra in ((suffix, "/12"), (ambiguous, "/Z")):
           {"status": "CORRELATED", "type": "TYPE2", "callsign": "<callsign>" + extra,
            "power_dbm": 20, "locator": "EM18IG", "extra": extra, "hash": 19169,
            "is_partial": False, "has_hash": True, "has_ambiguity": False})
-print("Five CLI JSON documents match exact independently specified fields, types, and vectors.")
+print("Six CLI JSON documents match exact independently specified fields, types, and vectors.")
 PY_JSON
 
 printf "All major regressions completed successfully.\n"

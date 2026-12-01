@@ -32,6 +32,16 @@ int main()
     assert(!decideRp1GpclkDevelopmentUse(defaults).allowed);
     for (auto route : {kRp1GpclkDevelopmentRouteGpio4, kRp1GpclkDevelopmentRouteGpio20})
         assert(decideRp1GpclkDevelopmentUse(allowed(route)).allowed);
+    auto ordinary = allowed(kRp1GpclkDevelopmentRouteGpio4);
+    ordinary.non_radiating_topology_confirmed = false;
+    assert(!decideRp1GpclkDevelopmentUse(ordinary).allowed);
+    ordinary.development_testing_enabled = false;
+    ordinary.ordinary_wspr = true;
+    ordinary.physical_connection_confirmed = ordinary.attenuation_and_load_confirmed = false;
+    ordinary.experimental_status_acknowledged = ordinary.bounded_operation_confirmed = false;
+    assert(decideRp1GpclkDevelopmentUse(ordinary).allowed);
+    ordinary.route_transaction_resolved = false;
+    assert(!decideRp1GpclkDevelopmentUse(ordinary).allowed);
     auto i = allowed(kRp1GpclkDevelopmentRouteGpio4);
     i.identity.compatibility_id = "another-compatible-provider";
     assert(decideRp1GpclkDevelopmentUse(i).allowed);

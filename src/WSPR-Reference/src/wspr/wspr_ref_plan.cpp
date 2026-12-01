@@ -221,7 +221,7 @@ namespace wspr
             return make_error_result(
                 TransmissionPlanStatus::InvalidLocator,
                 "Locator must be 4 or 6 characters long.",
-                "Use a 4-character locator for Type 1 and Type 2, or a 6-character locator for Type 3.",
+                "Use a valid 4-character or 6-character Maidenhead locator.",
                 normalized_callsign,
                 normalized_locator,
                 power_dbm,
@@ -387,7 +387,7 @@ namespace wspr
             return result;
         }
 
-        if (normalized_locator.size() == 6)
+        if (normalized_locator.size() == 6 && !is_likely_type1_callsign(normalized_callsign))
         {
             if (preference == TransmissionPlanPreference::RequirePaired)
             {
@@ -427,18 +427,6 @@ namespace wspr
             return result;
         }
 
-        if (normalized_locator.size() != 4)
-        {
-            return make_error_result(
-                TransmissionPlanStatus::Type1RequiresFourCharLocator,
-                "Type 1 planning requires a 4-character locator.",
-                "Use a standard 4-character locator for Type 1 transmission planning.",
-                normalized_callsign,
-                normalized_locator,
-                power_dbm,
-                preference);
-        }
-
         if (preference == TransmissionPlanPreference::RequirePaired)
         {
             auto result = make_error_result(
@@ -458,7 +446,7 @@ namespace wspr
         auto result = make_success_result(
             TransmissionPlanType::Type1Single,
             normalized_callsign,
-            normalized_locator,
+            normalized_locator.substr(0, 4),
             power_dbm,
             preference,
             "Planned Type 1 single-message transmission.");

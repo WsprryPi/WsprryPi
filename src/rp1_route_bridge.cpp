@@ -15,12 +15,12 @@ int route_gpio(const std::string &value)
     return value == "GPIO4" ? 4 : value == "GPIO20" ? 20 : 0;
 }
 
-nlohmann::json reconcile_development(const std::string &route)
+nlohmann::json reconcile_development(const std::string &route, bool ordinary_wspr = false)
 {
     return development_reconcile_invoker
         ? development_reconcile_invoker(route)
         : wsprrypi::productionRp1GpclkRouteService()
-              .reconcileDevelopmentStartup(route);
+              .reconcileDevelopmentStartup(route, ordinary_wspr);
 }
 
 void apply_observed_route(
@@ -34,7 +34,7 @@ void apply_observed_route(
             "message", std::string("RP1 route reconciliation failed.")));
 
     auto &development = request.rp1_development;
-    development.enabled = true;
+
     development.persisted_gpio = route_gpio(observed.value("persisted", std::string{}));
     development.active_gpio = route_gpio(observed.value("active", std::string{}));
     development.module_gpio = requested_gpio;
@@ -58,6 +58,15 @@ void apply_observed_route(
     development.confirmation_operation_id = operation_id;
     development.confirmation_gpio = requested_gpio;
 }
+}
+
+void prepare_rp1_wspr_frame(const ArgParserConfig &cfg, TransmissionRequest &request)
+{
+    const auto route = "GPIO" + std::to_string(cfg.gpio_tx_pin);
+    const auto observed = reconcile_development(route, true);
+    apply_observed_route(observed, cfg.gpio_tx_pin,
+        "wspr-frame-" + std::to_string(observed.value("generation", 0ULL)), request);
+    request.rp1_development.ordinary_wspr = true;
 }
 
 bool apply_direct_rp1_development_confirmation_bridge(
@@ -89,6 +98,7 @@ bool apply_direct_rp1_development_confirmation_bridge(
         apply_observed_route(
             reconcile_development(route), requested_gpio, operation_id, request);
         auto &development = request.rp1_development;
+        development.enabled = true;
         development.physical_connection_confirmed = true;
         development.attenuation_and_load_confirmed = true;
         development.bounded_operation_confirmed = true;
@@ -119,6 +129,7 @@ void apply_test_tone_rp1_development_confirmation_bridge(
         reconcile_development(route), confirmation.route_gpio,
         confirmation.operation_id, request);
     auto &development = request.rp1_development;
+    development.enabled = true;
     development.physical_connection_confirmed = confirmation.physical_connection;
     development.attenuation_and_load_confirmed = confirmation.attenuation_and_load;
     development.bounded_operation_confirmed = confirmation.bounded_operation;

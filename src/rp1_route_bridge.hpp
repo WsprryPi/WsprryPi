@@ -25,6 +25,7 @@ struct Rp1RouteStatus
     std::string journal;
 };
 
+void prepare_rp1_wspr_frame(const ArgParserConfig &, TransmissionRequest &);
 bool apply_direct_rp1_development_confirmation_bridge(
     const ArgParserConfig &, TransmissionRequest &, std::string *);
 void apply_test_tone_rp1_development_confirmation_bridge(

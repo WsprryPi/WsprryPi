@@ -431,6 +431,7 @@ nlohmann::json Rp1GpclkRouteService::operate(const std::string &operation,
                                              const std::string &route,
                                              std::uint64_t generation) {
   std::lock_guard<std::mutex> guard(mutex_);
+  invalidateRp1WsprFrame();
   try {
   invalidateRp1GpclkDevelopmentOperation();
   const int gpio = gpioForRoute(route);
@@ -669,6 +670,7 @@ nlohmann::json Rp1GpclkRouteService::operate(const std::string &operation,
 }
 nlohmann::json Rp1GpclkRouteService::reconcileStartup() {
   std::lock_guard<std::mutex> guard(mutex_);
+  invalidateRp1WsprFrame();
   invalidateRp1GpclkDevelopmentOperation();
   operations_.set_transmission_inhibited(
       true, "RP1 GPCLK route reconciliation is pending");
@@ -749,6 +751,7 @@ nlohmann::json Rp1GpclkRouteService::reconcileRuntime(
 nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
     const std::string &route) {
   std::lock_guard<std::mutex> guard(mutex_);
+  invalidateRp1WsprFrame();
   operations_.set_transmission_inhibited(
       true, "RP1 GPCLK idle startup reconciliation is pending");
   if (startup_failure_latched_)
@@ -812,8 +815,9 @@ nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
   return rendered;
 }
 nlohmann::json Rp1GpclkRouteService::reconcileDevelopmentStartup(
-    const std::string &route) {
+    const std::string &route, bool ordinary_wspr) {
   std::lock_guard<std::mutex> guard(mutex_);
+  invalidateRp1WsprFrame();
   operations_.set_transmission_inhibited(
       true, "RP1 GPCLK route reconciliation is pending");
   if (startup_failure_latched_)
@@ -829,7 +833,16 @@ nlohmann::json Rp1GpclkRouteService::reconcileDevelopmentStartup(
 
   ++generation_;
   auto discovered = request({{"operation", "query"}});
-  if (runtime_profile_) return reconcileRuntime(expected, true);
+  const auto bind_frame = [&](const nlohmann::json &result) {
+    if (ordinary_wspr && result.value("ok", false))
+      bindRp1WsprFrame(expected == "GPIO4" ? kRp1GpclkDevelopmentRouteGpio4 :
+          kRp1GpclkDevelopmentRouteGpio20, generation_);
+  };
+  if (runtime_profile_) {
+    auto result = reconcileRuntime(expected, true);
+    bind_frame(result);
+    return result;
+  }
   auto rendered = render(discovered, expected);
   const bool reconciled = rendered.value("ok", false) &&
                           rendered.value("reconciled", false) &&
@@ -852,6 +865,7 @@ nlohmann::json Rp1GpclkRouteService::reconcileDevelopmentStartup(
   operations_.set_transmission_inhibited(
       !reconciled,
       reconciled ? "" : "RP1 GPCLK route reconciliation is incomplete");
+  bind_frame(rendered);
   return rendered;
 }
 #ifndef WSPRRYPI_ROUTE_SERVICE_TEST

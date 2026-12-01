@@ -336,6 +336,14 @@ int main() {
     assert(!wsprrypi::consumeRp1GpclkDevelopmentOperation(
         authorization.operation_id, authorization.requested_route,
         authorization.identity).has_value());
+    const auto route = wsprrypi::kRp1GpclkDevelopmentRouteGpio4;
+    const auto first = lifecycle.reconcileDevelopmentStartup("GPIO4", true);
+    const auto second = lifecycle.reconcileDevelopmentStartup("GPIO4", true);
+    const auto generation = second.at("generation").get<std::uint64_t>();
+    assert(first.at("ok") && second.at("ok"));
+    assert(!wsprrypi::consumeRp1WsprFrame(route, first.at("generation")));
+    assert(wsprrypi::consumeRp1WsprFrame(route, generation));
+    assert(!wsprrypi::consumeRp1WsprFrame(route, generation));
     assert(!lifecycle_requests.empty());
     assert(!lifecycle_inhibited);
   }

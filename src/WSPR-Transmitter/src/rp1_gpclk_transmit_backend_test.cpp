@@ -615,6 +615,40 @@ void test_older_backend_cannot_replace_new_terminal_evidence()
 
 int main()
 {
+    for (const int gpio : {4, 20}) {
+        Owner owner;
+        auto provider = std::make_unique<Provider>();
+        auto* observed = provider.get();
+        WsprRp1GpclkBackend backend(owner, std::move(provider));
+        auto inputs = developmentInputs(2, gpio);
+        auto& d = inputs.rp1_development;
+        d.enabled = false;
+        d.ordinary_wspr = true;
+        d.physical_connection_confirmed = d.attenuation_and_load_confirmed = false;
+        d.non_radiating_topology_confirmed = d.bounded_operation_confirmed = false;
+        d.experimental_status_acknowledged = false;
+        const auto route = gpio == 4 ? RP1_GPCLK_ROUTE_GPIO4 : RP1_GPCLK_ROUTE_GPIO20;
+        const auto plan = framePlan();
+        for (const auto& other : {qrssPlan(), tonePlan(true),
+                twoTonePlan(wsprrypi::TransmissionMode::FSKCW, false),
+                twoTonePlan(wsprrypi::TransmissionMode::DFCW, true)}) {
+            wsprrypi::bindRp1WsprFrame(route, d.route_transaction_generation);
+            expect(backend.configure(other, inputs).ok && !backend.execute(other).ok &&
+                !observed->acquired, "ordinary WSPR authorization cannot admit another mode");
+        }
+        wsprrypi::bindRp1WsprFrame(route, d.route_transaction_generation);
+        expect(backend.configure(plan, inputs).ok, "ordinary WSPR must configure");
+        wsprrypi::invalidateRp1WsprFrame();
+        expect(!backend.execute(plan).ok && !observed->acquired,
+            "route invalidation before execution must refuse acquisition");
+        wsprrypi::bindRp1WsprFrame(route, d.route_transaction_generation);
+        expect(backend.configure(plan, inputs).ok && backend.execute(plan).ok &&
+            observed->submitted && observed->released && observed->endpointClosed(),
+            "ordinary WSPR must complete and release the selected route");
+        observed->submitted = false;
+        expect(backend.configure(plan, inputs).ok && !backend.execute(plan).ok &&
+            !observed->submitted, "reconfiguring a copied frame cannot restore its authorization");
+    }
     test_direct_band_range();
     test_physical_endpoint_dither_profiles();
     test_physical_program_validation();

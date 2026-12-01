@@ -1920,7 +1920,7 @@ bool runtime_transmit_preparation_enabled(
            (cfg.mode == ModeType::WSPR || cfg.mode == ModeType::QRSS ||
             cfg.mode == ModeType::FSKCW || cfg.mode == ModeType::DFCW) &&
            cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
-           !cfg.rp1_development_confirmation_json.empty() &&
+           (cfg.mode == ModeType::WSPR || !cfg.rp1_development_confirmation_json.empty()) &&
            !managed_reload_tx_inhibited &&
            !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
            rp1_route_transaction_inhibited.load(std::memory_order_acquire);
@@ -3347,7 +3347,10 @@ bool configure_current_wspr_transmission(
             placement->applied_offset_hz);
 
         std::string development_error;
-        if (!apply_direct_rp1_development_confirmation(
+        if (cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
+            cfg.rp1_development_confirmation_json.empty())
+            prepare_rp1_wspr_frame(cfg, request_out);
+        else if (!apply_direct_rp1_development_confirmation(
                 cfg, request_out, &development_error))
         {
             throw std::runtime_error(development_error);

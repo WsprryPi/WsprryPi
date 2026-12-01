@@ -925,7 +925,7 @@ void test_idle_startup_overrides()
         init_default_config();
         config.use_ini = true;
         config.transmit_backend = TransmitBackendKind::SIMULATED;
-        config.callsign = "AA0NT";
+        config.callsign = "AA0NTXYZ";
         config.grid_square = "EM18IG";
         config.transmit = false;
         std::string error;
@@ -4803,10 +4803,33 @@ int main(int argc, char *argv[])
     }
 
     {
-        require_patch_rejects_with_plan_status(
-            make_identity_patch("AA0NT", "EM18IG"),
-            "BareLongCallsignRequiresExplicitType3",
-            "bare standard callsign with a 6-character locator under default planner policy");
+        ScopedTemporaryFile station("/tmp/wsprrypi-type1-locator-XXXXXX");
+        prime_valid_runtime_identity_config();
+        config.use_ini = true;
+        config.ini_filename = station.path();
+        iniFile.set_filename(config.ini_filename);
+        config_to_json();
+        json_to_ini();
+        auto patch = make_identity_patch("AA0NT", "EM18ig");
+        patch["WSPR"]["TX Power"] = 30;
+        patch_all_from_web(patch);
+        std::string error;
+        require(load_json(station.path(), &error, nullptr), "reload Type 1 station: " + error);
+        require((config.grid_square == "EM18ig" || config.grid_square == "EM18IG") &&
+                config.power_dbm == 30, "persisted station must retain the subsquare and power");
+        reset_runtime_planning_state_for_identity_test();
+        require(set_config(true), "reloaded six-character station must schedule");
+        const auto request = current_transmission_request_for_test();
+        require(request.payload.plan_type == "Type1Single" && request.payload.frameCount() == 1 &&
+                request.payload.locator == "EM18", "Type 1 frame must use the four-character square");
+        std::string symbols;
+        for (auto symbol : request.payload.frames.front().symbols)
+            symbols.push_back(static_cast<char>('0' + symbol));
+        require(symbols ==
+                "132000023222131000302321113200002232032102202212112031230201103022233010303232030"
+                "030312223301032223220223023201110310211030023110000210300110002222310323322011202",
+                "scheduled symbols must encode AA0NT EM18 30");
+        finish_runtime_planning_state_for_identity_test();
     }
 
     {
@@ -8273,9 +8296,11 @@ int main(int argc, char *argv[])
         set_scheduler_execution_suppressed_for_test(false);
     }
 
-    for (const bool managed : {false, true})
+    for (const auto &[managed, bench] : {std::pair{false, false}, std::pair{true, false},
+                                      std::pair{false, true}, std::pair{true, true}})
     {
         init_default_config();
+        config.rp1_development_confirmation_json.clear();
         reset_managed_reload_runtime_for_test();
         reset_current_transmission_request_for_test();
         reset_committed_execution_route_for_test();
@@ -8296,9 +8321,10 @@ int main(int argc, char *argv[])
             "wsprrypi",
             "--backend", "rp1-gpclk",
             "--transmit-gpio", "4",
-            "--rp1-development-confirmation-json", confirmation_json,
             "-x", "3",
             "AA0NT", "EM18", "20", "20m"};
+        if (bench)
+            args.insert(args.begin() + 1, {"--rp1-development-confirmation-json", confirmation_json});
         std::vector<char *> argv = argv_for(args);
         std::string validation_error;
         require(
@@ -8345,13 +8371,15 @@ int main(int argc, char *argv[])
         require(
             configured && reconcile_calls == 1 &&
                 committed.mode == TransmissionMode::WSPR &&
-                committed.rp1_development.enabled &&
-                committed.rp1_development.operation_id ==
-                    "wspr-frame-operation-43" &&
+                committed.rp1_development.enabled == bench &&
+                committed.rp1_development.ordinary_wspr == !bench &&
+                committed.rp1_development.non_radiating_topology_confirmed == bench &&
+                (bench ? committed.rp1_development.operation_id == "wspr-frame-operation-43"
+                       : committed.rp1_development.operation_id.starts_with("wspr-frame-")) &&
                 committed.rp1_development.route_transaction_generation == 43 &&
                 committed.rp1_development.confirmation_gpio == 4 &&
                 config.transmit == managed &&
-                config.rp1_development_confirmation_json == confirmation_json &&
+                config.rp1_development_confirmation_json == (bench ? confirmation_json : "") &&
                 (managed || (!config.loop_tx && config.tx_iterations.load() == 3)),
             "direct and managed RP1 WSPR must reconcile before its runtime gate, bind and commit the frame request, and preserve launch semantics");
 
@@ -8359,7 +8387,7 @@ int main(int argc, char *argv[])
         {
             patch_all_from_web({{"Operation", {{"Transmit", false}}}});
             require(!config.transmit &&
-                    config.rp1_development_confirmation_json == confirmation_json &&
+                    config.rp1_development_confirmation_json == (bench ? confirmation_json : "") &&
                     get_public_config_json().dump().find("wspr-frame-operation-43") == std::string::npos,
                 "HTTP configuration transactions must retain process launch confirmation without exposing or persisting it");
         }

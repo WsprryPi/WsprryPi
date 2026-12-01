@@ -20,11 +20,33 @@ bool known_route(std::uint32_t route) noexcept
 }
 
 std::mutex authorization_mutex;
+std::optional<std::pair<std::uint32_t, std::uint64_t>> prepared_wspr_frame;
 std::optional<wsprrypi::Rp1GpclkDevelopmentPolicyInputs> armed_operation;
 } // namespace
 
 namespace wsprrypi
 {
+void bindRp1WsprFrame(std::uint32_t route, std::uint64_t generation)
+{
+    std::lock_guard<std::mutex> lock(authorization_mutex);
+    prepared_wspr_frame.emplace(route, generation);
+}
+
+bool consumeRp1WsprFrame(std::uint32_t route, std::uint64_t generation)
+{
+    std::lock_guard<std::mutex> lock(authorization_mutex);
+    if (!prepared_wspr_frame || *prepared_wspr_frame != std::pair{route, generation})
+        return false;
+    prepared_wspr_frame.reset();
+    return true;
+}
+
+void invalidateRp1WsprFrame()
+{
+    std::lock_guard<std::mutex> lock(authorization_mutex);
+    prepared_wspr_frame.reset();
+}
+
 void armRp1GpclkDevelopmentOperation(Rp1GpclkDevelopmentPolicyInputs inputs)
 {
     std::lock_guard<std::mutex> lock(authorization_mutex);
@@ -70,7 +92,7 @@ bool rp1GpclkDevelopmentOperationArmedForRoute(
 Rp1GpclkDevelopmentDecision decideRp1GpclkDevelopmentUse(
     const Rp1GpclkDevelopmentPolicyInputs& i) noexcept
 {
-    if (!i.development_testing_enabled)
+    if (!i.development_testing_enabled && !i.ordinary_wspr)
         return deny(D::development_testing_disabled, "development-testing-disabled", "RP1 GPCLK development testing requires a deliberate operation-scoped enablement.");
     if (!i.rp1_backend_selected)
         return deny(D::unsupported_backend, "unsupported-backend", "The operation is not using the RP1 GPCLK backend.");
@@ -102,6 +124,10 @@ Rp1GpclkDevelopmentDecision decideRp1GpclkDevelopmentUse(
         i.route_transaction_generation == 0 ||
         i.confirmation_route_transaction_generation != i.route_transaction_generation)
         return deny(D::stale_operator_confirmation, "stale-operator-confirmation", "Operator confirmation is absent, stale, or bound to another route or operation.");
+    // Ordinary WSPR shares the route, ownership, and one-use operation checks
+    // above. The physical declarations below describe the bench fixture.
+    if (i.ordinary_wspr && !i.development_testing_enabled)
+        return {true, D::allowed, "wspr-frame-allowed", "RP1 route ready for one WSPR frame.", ""};
     if (!i.physical_connection_confirmed || !i.attenuation_and_load_confirmed ||
         !i.bounded_operation_confirmed || !i.non_radiating_topology_confirmed ||
         !i.experimental_status_acknowledged)
