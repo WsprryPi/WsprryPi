@@ -17,19 +17,15 @@ An explicitly selected simulator may supply a typed launch clock for the worker'
 `WSPR-Transmitter` is a C++20 component for generating WSPR (Weak Signal
 Propagation Reporter) RF transmissions with precise symbol timing.
 
-Legacy GPIO TONE treats the committed RF frequency as the carrier. Its
-single-frequency table has zero spacing, so the continuous symbol-zero emitter
-does not subtract the WSPR half-span. A request that would require dithering
-across an integer-divider boundary is rejected during configuration instead of
-silently moving the carrier. The reported frequency is a synthesis target, not
-a measurement; clock error and quantization still require separate validation.
-WSPR's four centered tones and QRSS/FSKCW/DFCW reference compensation retain
-their existing semantics.
+### Legacy GPIO test-tone frequency
 
-Run `make legacy-tone-frequency-test SUDO=` from this component's `src`
-directory for hardware-free table and frequency-contract coverage. See the
-[frequency correction and validation note](../../docs/issue-446-validation.md)
-for historical test-tone calibration handling and physical-validation limits.
+Legacy GPIO TONE targets the committed RF carrier during setup, start, and watchdog recovery. The [divider planner](src/gpio_frequency_plan.cpp) builds a zero-spacing table, so the continuous symbol-zero emitter targets that carrier. Both dither words must have the same integer divider. A pair that crosses the integer boundary fails configuration before GPIO routing in table setup. Hardware resources may already have been allocated during preparation.
+
+When interpreting historical measurements, identify the build. At `654d51ab253fb5aaa26cf0ef3e8208cd2ffcfd6f`, a 14,097,100 Hz request targeted 14,097,097.802734375 Hz because the legacy TONE path used WSPR symbol zero. That 2.197265625 Hz displacement was independent of dial/audio offset and clock PPM. Corrected builds target 14,097,100 Hz for that request. WSPR uses its four centered tones, and QRSS, FSKCW, and DFCW retain their reference compensation. Si5351, RP1, and simulated TONE plans receive no extra correction.
+
+Run `make legacy-tone-frequency-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=` from the component’s `src` directory for hardware-free coverage of the production plan adapter, table construction, divider limits, and symbol-frequency mapping. The reported carrier is a synthesis target. RF accuracy, including clock error and quantization, requires physical measurement.
+
+### Raspberry Pi 5 output
 
 On Raspberry Pi 5, RP1 output exclusively uses the externally provisioned endpoint `/dev/rp1-gpclk`; it never falls back to the legacy DMA backend. This component does not install or attest the provider. Runtime protocol and capability checks, operation-scoped ownership, bounded one-second DMA chunks, operational readiness, and cleanup remain required. WsprryPi translates every supported product mode into the provider's generic finite-event UAPI; product mode and operator authorization remain application policy and are not sent to the kernel. GPIO4 and GPIO20 are independent routes. The root-owned, mode-0600 endpoint is the production authority. The consumer accepts module `1.0.1` and the distinct `v1.0.1-rp1-gpio4` and `v1.0.1-rp1-gpio20` identities through its typed consumer contract. That compatibility gate does not grant output authorization, publication status, or qualification.
 

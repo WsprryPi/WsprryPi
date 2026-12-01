@@ -444,3 +444,24 @@ python -m sphinx -E -a -b html -n -W --keep-going docs docs/_build/html
 ```
 
 The final review covered migration rollback, sparse cursor identity, conflicts after expiry, retirement under pressure, process-boot frame identity, atomic gap and checkpoint persistence, offline upgrade drain, and the packaged reader. All required software checks passed. The operator installation, forwarding controls, and troubleshooting sections were rendered and reviewed at 390 and 1,280 pixels. Target-media latency, physical power loss, and commissioned-device reassignment remain separate qualification work.
+
+## Collector reassignment from Setup
+
+Setup selects the Pi, previews the change, and dispatches the confirmed request over the authenticated paired connection. The selected station owns its destination, credentials, queue, and native and assigned-Pico checkpoints. Its installed commands are `destination` for readback, `request-destination` to record the pending change, and `enable-destination` to enable forwarding against the reviewed Pi, destination, and enrollment revision. Reassignment preserves the saved forwarding preference. Credential and trust transfer take place on the station. After a timeout, Setup must read the station state before attempting another change. The [station manifest](../../../config/history-station.json) selects the current archive. The [Insights interface](https://github.com/WsprryPi/Wsprry-Insights/blob/e49b9b2301398617f7f3f9c793b5bc0ab3f8cf2a/docs/transmission.md#change-a-stations-collector) and [station qualification record](https://github.com/WsprryPi/Wsprry-Insights/blob/e49b9b2301398617f7f3f9c793b5bc0ab3f8cf2a/engineering/development/station-destination.md) cover station-side admission, interruptions, reboot, and replay.
+
+On November 30, 2026, the shipped Setup page at WsprryPi `e5460afe78d9b586ea3e58a556b257d7aad85dfa` exercised the production HTTP guard and paired management channel from a radio-free controller to a disposable Bookworm arm64 station. The earlier controller at `eb3357c0e979e295be03162c0d7bf0725237601f` returned HTTP 403 on the protected status read before the station adapter was called. The tested station archive was `wsprry-history-station-0.1.0.pyz` from Insights `b960d959cf0e74889f3386e115f7c133cdc29cd4`, SHA-256 `0b4591842c3c4e29e8c308302a330d0d160ba063cb4f732db91cdf3005a57352`, with compatible producer revision `195c138e57d239e1fab612511197f973b94d6be2`.
+
+| Check | Observed result |
+| --- | --- |
+| Reassignment | Forwarding began off, with six native and assigned-Pico records in the queue and zero matching rows in either collector. Setup read the original destination with HTTP 200. Confirmation returned HTTP 200 after 11.0 seconds. The new destination was pending, uploads were held, and the six IDs, payload digests, and both source checkpoints were preserved. |
+| Enrollment and enable | After protected enrollment, Setup showed the station ready with forwarding still off. Explicit enable returned HTTP 200 after 15.2 seconds within the 24-second exchange limit. Requests with missing or invalid CSRF tokens received HTTP 403. |
+| Lost acknowledgment | The replacement collector committed the batch and dropped its first acknowledgment. After retry, its database contained exactly one row per original ID with all six payload digests intact. The former collector stayed offline with zero matching rows. The Pi queue contained zero of the tracked IDs. |
+| Readback | Setup reported forwarding on, workers running, uploads permitted, and delivery accepted. The acknowledgment for `https://collector.fixture:8444` advanced from 16:32:46 to 17:56:33 UTC. Checking both origin and time distinguished fresh acceptance from an older receipt for the same address. The enabled transmitter startup option was reported as awaiting restart. |
+
+The [paired browser regression](../../../WsprryPi-UI/tests/pairing_actual_browser_test.js) exercises protected status, accepted and refused mutations, and a delayed station response in the Debian browser job. The database and queue counts above came from a separate disposable-collector exercise with an already-paired station. Fresh pairing, live station restart, and RF operation were outside that exercise.
+
+```sh
+make -C src privileged-network-policy-test paired-insights-browser-test pi-pair-machine-service-test pi-pair-tls-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+(cd WsprryPi-UI && npm test && node tests/insights_setup_browser_test.js)
+python3 -B scripts/tests/ci_execution_graph_test.py
+```
