@@ -2,7 +2,7 @@
 
 ## Slice 5 integrated acceptance
 
-Controller-only installation is qualified on Ubuntu 26.04 arm64, macOS 27 on Apple silicon, and Windows 11 x64 build 26300. All #475 acceptance gates passed. The issue is marked **Ready for Release** and remains open to track release notes. [Issue #475](https://github.com/WsprryPi/WsprryPi/issues/475) · [Native installer PR #483](https://github.com/WsprryPi/WsprryPi/pull/483) · [Integrated acceptance PR #484](https://github.com/WsprryPi/WsprryPi/pull/484)
+Controller-only installation is qualified on Ubuntu 26.04 arm64, macOS 27 on Apple silicon, and Windows 11 x64 build 26300. Qualification for #475 is complete. All acceptance gates passed. [Issue #475](https://github.com/WsprryPi/WsprryPi/issues/475) · [Native installer PR #483](https://github.com/WsprryPi/WsprryPi/pull/483) · [Integrated acceptance PR #484](https://github.com/WsprryPi/WsprryPi/pull/484)
 
 ### Native installation and recovery
 
