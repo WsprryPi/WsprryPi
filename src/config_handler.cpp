@@ -2980,7 +2980,7 @@ void persist_stock_configuration(bool preserve_compatible_values)
             (wsprrypi::pi_selector::uses_i2c() && wsprrypi::pi_selector::saved_ptt(before.settings.configuration)!=wsprrypi::pi_selector::saved_ptt(defaults));
         if (changed) {
             std::lock_guard guard(domain.mutex);
-            if (domain.busy) throw std::runtime_error("output_busy");
+            if (domain.output_owned()) throw std::runtime_error("output_busy");
             domain.restart.store(true);
         }
         config_stock_coordinator(candidate.normalized_json,bytes);

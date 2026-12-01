@@ -18,6 +18,7 @@ struct Domain {
     Json ptt;
     std::string fault;
     std::function<Json()> status;
+    bool output_owned() const { return busy || (status && status().value("owned",false)); }
     std::function<void()> cancel;
 };
 inline Domain &domain() { static Domain value; return value; }

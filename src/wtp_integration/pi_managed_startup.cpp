@@ -175,7 +175,7 @@ void PiManagedStartup::prepare(){
             state->guarded([&] {
                 auto &domain = pi_selector::domain();
                 std::lock_guard lock(domain.mutex);
-                if (domain.busy) throw std::runtime_error("output_busy");
+                if (domain.output_owned()) throw std::runtime_error("output_busy");
                 // Keep the local gate closed from the first possibly durable write.
                 if (before != after) domain.restart.store(true);
                 state->store.persist_selector(internal,before,after);

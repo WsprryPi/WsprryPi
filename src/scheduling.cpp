@@ -1858,6 +1858,7 @@ bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
     } catch (const std::exception &error) { result = {false,error.what()}; }
     if (!result.ok)
     {
+        if (wsprrypi::pi_selector::uses_i2c()) wsprrypi::pi_selector::hardware_fault(result.error);
         std::lock_guard<std::mutex> lock(startup_quiesce_error_mtx);
         startup_quiesce_error = result.error.empty()
             ? "The selected transmission backend did not report a reason."

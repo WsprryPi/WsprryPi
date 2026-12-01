@@ -543,7 +543,7 @@ int main()
             ui_source.find("\"Use Amp\": use_amp") != std::string::npos &&
             ui_source.find("\"Amp Pin\": amp_pin") != std::string::npos &&
             ui_source.find("\"Amp Pin Active High\": amp_pin_active_high") != std::string::npos &&
-            ui_source.find("const amp_pin = Number.isInteger(amp_pin_value) ? amp_pin_value : -1;") != std::string::npos &&
+            ui_source.find("const amp_pin = savedAmp?.pin ?? (Number.isInteger(amp_pin_value) ? amp_pin_value : -1);") != std::string::npos &&
             ui_source.find("getUseAmp() ? getAmpPin() : null") != std::string::npos &&
             ui_source.find("function validateGpioConflictFields()") != std::string::npos,
         "index.js must serialize Use Amp, retain Amp Pin as data, include Amp Pin Active High, and validate Amp GPIO conflicts only when enabled");
