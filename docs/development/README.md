@@ -44,7 +44,9 @@ Controller objects, generated headers, link maps, license notices, and executabl
 
 The [controller browser route inventory](controller-browser-routes.md) records the role bootstrap, navigation, HTTP methods, WebSocket commands, and hardware-free browser checks.
 
-A build is not a qualified installation. The [platform matrix](issue-475-platform-matrix.md) records current #475 evidence and outstanding native gates. The finite `src/tests/controller_profile_production_test.py` gate and reviewed `scripts/tests/controller_native_namespace.sh` isolation launcher require an explicitly authorized isolated native Linux amd64 environment, private OS home, hidden host service sockets, and ordinary unprivileged execution. It uses the actual binary and host identity without fixture identity or hardware-suppression environment, checks empty enrollment and restart, refuses local operations, and audits syscall traces. Do not run it against an interactive account's unisolated home or live transmitters. Native path/transport adapters, browser acceptance, and installed services belong to later authorized slices.
+Controller installation, native service lifecycle, browser behavior, and Pi/Pico software integration passed on Ubuntu 26.04 arm64, macOS 27 on Apple silicon, and Windows 11 x64 build 26300. The [platform matrix](issue-475-platform-matrix.md#slice-5-integrated-acceptance) records the accepted bundles, native results, and separate distribution and hardware qualification gates.
+
+Run the Linux startup audit in an explicitly authorized, isolated native amd64 or arm64 environment with a private OS home, hidden host service sockets, and an unprivileged account. The isolation launcher is `scripts/tests/controller_native_namespace.sh`. The audit in `src/tests/controller_profile_production_test.py` exercises the actual binary and host identity, checks empty enrollment and restart, verifies refusal of local operations, and inspects syscall traces. Keep the audit isolated from interactive home directories and live transmitters.
 
 ## Production application and browser regressions
 
