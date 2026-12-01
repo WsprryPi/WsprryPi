@@ -110,7 +110,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                 <?php require __DIR__ . '/configuration-recovery.php'; ?>
                 <?php require __DIR__ . '/insights.php'; ?>
 
-                <form id="wsprform" data-transmitter-only class="needs-validation config-setup-form" novalidate>
+                <form id="wsprform" hidden inert class="needs-validation config-setup-form" novalidate>
                     <div class="tab-content config-tabs-content" id="configTabsContent">
                         <div id="configSaveStatusDetail" class="form-text" aria-live="polite" aria-atomic="true" hidden></div>
                         <div

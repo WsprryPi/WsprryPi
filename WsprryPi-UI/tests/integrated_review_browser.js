@@ -211,6 +211,11 @@ async function reviewIntegratedUi(client, origin, evidence) {
         await client.send("Page.navigate", {url:`${origin}/index.php?page=${view}${view==='spots'?'&demo=1':''}`});
         await waitFor(`window.__integratedReviewRetiredDocument!==${retired} && document.readyState==='complete' && typeof applyThemePreference==='function' && window.PicoFirmwareSafety?.locked===false`, `${view} fresh document and idle host firmware status`);
         await client.send("Page.bringToFront");
+        if (view === 'config') {
+            // This visual fixture renders sample settings while its HTTP router refuses /config.
+            await waitFor('window.ControllerMode?.transmitter', 'verified local Setup host');
+            await evaluate('SetupTargets.localLoaded()');
+        }
         if (view==='operation') {
             console.log(await evaluate(`(${operationDisconnectFixture.toString()})()`));
             console.log(await evaluate(`(${runtimeContractBehavior.toString()})()`));

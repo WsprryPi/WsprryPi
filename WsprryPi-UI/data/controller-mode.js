@@ -35,7 +35,7 @@
         node("hostRoleTitle").textContent = active() ? "Controller host" : "Wsprry Pi connection";
         const text = phase === "changed" ? "The host identity or role changed. Reload this page before managing devices."
             : phase === "unauthorized" ? "This browser is not authorized to verify the host. Check network access, then retry."
-            : phase === "unavailable" ? "Host status could not be verified. Retry the connection before using device controls."
+            : (phase === "unavailable" || phase === "interrupted") ? "Host status could not be verified. Retry the connection before using device controls."
             : !current ? "Checking the host before enabling controls."
             : active() && !current.controller_ready ? "The controller is starting. Device management is unavailable."
             : "";
@@ -45,7 +45,7 @@
         const host = node("controllerHostIdentity");
         host.hidden = !active();
         host.textContent = active() ? "Controller ID " + current.device_id : "";
-        retry.hidden = phase !== "unauthorized" && phase !== "unavailable";
+        retry.hidden = !["unauthorized", "unavailable", "interrupted"].includes(phase);
         notice.classList.toggle("alert-warning", !retry.hidden);
         notice.classList.toggle("alert-info", retry.hidden);
         if (restoreFocus && retry.hidden) root.document.getElementById("main-content")?.focus({preventScroll: true});
@@ -76,6 +76,12 @@
         }
     }
 
+    function connectionFailure() {
+        // Only a previously verified transmitter can supply a read-only Setup view.
+        // An authoritative refusal or invalid document ends that continuity.
+        publish(transmitter() || phase === "interrupted" ? "interrupted" : "unavailable");
+    }
+
     function refresh() {
         if (phase === "changed" || parked) return;
         if (checking) return checking;
@@ -87,16 +93,17 @@
                 });
                 if (parked) return;
                 if (!response.ok) {
-                    publish([401, 403].includes(response.status) ? "unauthorized" : "unavailable");
+                    if (response.status >= 500) connectionFailure();
+                    else publish([401, 403].includes(response.status) ? "unauthorized" : "unavailable");
                     return;
                 }
-                const data = await response.json();
+                const data = await response.json().catch(() => null);
                 if (parked) return;
                 const next = status(data?.host_status);
                 if (next) publish("verified", next);
                 else publish("unavailable");
             } catch (_) {
-                if (!parked) publish("unavailable");
+                if (!parked) connectionFailure();
             } finally {
                 checking = null;
                 if (!parked && phase !== "changed") timer = root.setTimeout(refresh, 5000);
@@ -109,6 +116,7 @@
         get active() { return active(); },
         get available() { return available(); },
         get transmitter() { return transmitter(); },
+        get transmitterInterrupted() { return phase === "interrupted"; },
         get deviceId() { return active() ? current.device_id : null; },
         get ready() { return active() && available() && current.controller_ready; },
         get blocked() { return !available() || active() && !current.controller_ready; },
