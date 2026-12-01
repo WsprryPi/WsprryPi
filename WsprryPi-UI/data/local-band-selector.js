@@ -7,8 +7,9 @@
     const holds = ["release_ms", "dwell_ms", "settle_ms", "lead_ms", "tail_ms"];
     const numbers = ["address", "inversion_mask", "idle", "intermediate", ...holds];
     const bound = ["board", "chip", "mapping", "adapter", "address", "speed", "inversion_mask", "idle", "intermediate", ...holds];
-    const eligible = () => window.SetupTargets?.localWritable === true &&
-        !window.PicoFirmwareSafety?.locked && !window.ConfigurationRecovery?.active;
+    let recoveryEditor = false;
+    const eligible = () => recoveryEditor || (window.SetupTargets?.localWritable === true &&
+        !window.PicoFirmwareSafety?.locked && !window.ConfigurationRecovery?.active);
     let saved, draft, pending = false, reading = false;
     const inputs = root.querySelectorAll("input,select,button:not(#selector-reload)");
     const lockInputs = locked => { for (const input of inputs) input.disabled = locked; };
@@ -192,6 +193,21 @@
     field("reload").addEventListener("click",load);
     field("save").addEventListener("click",save);
     window.LocalBandSelector = {
+        async openOutputRecovery(panel) {
+            if (recoveryEditor || !panel || !window.ConfigurationRecovery?.active) return;
+            // The local owner permits this read only for its held selector.
+            // Storage and ordinary configuration recovery keep the editor closed.
+            try {
+                const response = await fetch(path,{cache:"no-store",credentials:"same-origin",redirect:"error"});
+                if (!response.ok) return;
+                const data = await response.json();
+                if (recoveryEditor || data.status.active_route !== "i2c" || !data.status.output.fault) return;
+                recoveryEditor = true;
+                panel.prepend(root);
+                populate(data);
+                field("reload").disabled = false;
+            } catch (_) { /* General recovery remains available. */ }
+        },
         refresh() {
             if (!eligible()) return;
             if (saved) field("save").disabled = pending;

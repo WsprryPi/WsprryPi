@@ -98,7 +98,7 @@ Json recovery_validation_request(const Json &request,const std::string &boot){
         const auto source=validate_staged_recovery_source(text(job));const bool move=admission["purpose"]=="move";
         require(source.settings.role==database->role()&&(move||source.manifest["source"]["identity"]==database->identity()));
         std::unique_lock configuration(config_update_mutex(),std::try_to_lock);if(!configuration.owns_lock())throw LocalCommandRefused(LocalRefusal::Busy);
-        const auto destination=configuration_from_snapshot(database->snapshot(),database->role());const auto proposed=recovery_destination_settings(source.settings,destination,move);
+        const auto [proposed,changes]=preview_recovery_settings(source.settings,database->snapshot(),move);
         if(database->role()==StateRole::Pi)require(prepare_saved_recovery_configuration(proposed).valid);
         if(database->role()==StateRole::Pi&&source.state.records.contains(StateRecord::ManagedSettings)){
             const auto source_settings=parse_recovery_json(source.state.records.at(StateRecord::ManagedSettings),1048576,32);
@@ -111,7 +111,7 @@ Json recovery_validation_request(const Json &request,const std::string &boot){
             }
         }
         const auto context=recovery_destination_context(database);const auto listeners=web_service_bootstrap(database,boot);
-        const auto changes=recovery_configuration_changes(destination,proposed);const auto retained=move?recovery_configuration_changes(proposed,source.settings):Json::array();
+        const auto retained=move?recovery_configuration_changes(proposed,source.settings):Json::array();
         const auto current_catalog=application_catalog().snapshot({});
         auto definitions=Json::array();for(const auto &row:source.profiles.at("profiles"))definitions.push_back({{"id",row.at("id")},{"name",row.at("name")},
             {"destination_status",recovery_definition_resolution(row,current_catalog.first.at("profiles"),move)}});

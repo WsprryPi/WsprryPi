@@ -76,6 +76,71 @@ void late_write() {
     assert((writes==std::vector<int>{255,250,255}));
     assert(refuses([&]{ runtime.reserve(Clock::now()+1s); }));
 }
+void cancel_during_hold(int phase) {
+    auto p = profile();
+    p.release_ms = phase==0 ? 120 : 0;
+    p.intermediate = 2;
+    p.dwell_ms = phase==1 ? 120 : 0;
+    p.settle_ms = phase==2 ? 120 : 0;
+    p.lead_ms = phase==3 ? 120 : 0;
+    bool armed = false;
+    std::promise<void> entered;
+    std::vector<int> events;
+    auto observe=[&](int value){
+        events.push_back(value);
+        if (armed && value==std::array{-2,253,250,-1}[phase]) {
+            armed=false;
+            entered.set_value();
+        }
+    };
+    Runtime runtime(p,{[&](auto byte,auto,const auto &){observe(byte);return true;},
+                       [&](bool on){observe(on?-1:-2);return true;},true});
+    runtime.initialize();
+    armed=true;
+    const auto id=runtime.reserve(Clock::now()+1s);
+    runtime.stage(id,frequencies);
+    auto prepare=std::async(std::launch::async,[&]{return refuses([&]{runtime.prepare(id,{});});});
+    assert(entered.get_future().wait_for(2s)==std::future_status::ready);
+    runtime.cancel(id);
+    assert(prepare.get() && !runtime.admit(id));
+    (void)runtime.finish(id,false,true);
+    assert(events.back()==255);
+    assert(std::count(events.begin(),events.end(),-1)==(phase==3?1:0));
+}
+
+void blocked_startup() {
+    std::promise<void> release;
+    auto gate=release.get_future();
+    std::atomic<unsigned> writes{};
+    Runtime runtime(profile(),{[&](auto byte,auto,const auto &invalid){
+        assert(byte==255);
+        if (++writes==1) {gate.wait();assert(invalid.load());}
+        return true;
+    },[](bool on){assert(!on);return true;},true});
+    assert(refuses([&]{runtime.initialize();}));
+    assert(runtime.owned() && !runtime.status()["commanded_state_known"].get<bool>());
+    release.set_value();
+    runtime.shutdown(true);
+    assert(writes==2 && !runtime.owned() && !runtime.status()["fault"].get<std::string>().empty());
+}
+
+void maximum_cleanup() {
+    auto p=profile();
+    p.tail_ms=1000;p.release_ms=1000;
+    std::vector<int> events;
+    Runtime runtime(p,{[&](auto byte,auto,const auto &){events.push_back(byte);return true;},
+                       [&](bool on){events.push_back(on?-1:-2);return true;},false});
+    runtime.initialize();
+    const auto id=runtime.reserve(Clock::now()+1s);
+    runtime.stage(id,frequencies);
+    assert(refuses([&]{runtime.prepare(id,Clock::now()+500ms);}));
+    runtime.prepare(id,{});
+    const auto start=Clock::now();
+    assert(runtime.admit(id) && runtime.finish(id,true,true));
+    assert(Clock::now()-start>=2s && runtime.status()["ptt_configured"]==false);
+    assert((events==std::vector<int>{-2,255,-2,250,-1,-2,255}));
+}
+
 void stop_during_tail() {
     auto p = profile(true);
     p.tail_ms = 1000;
@@ -101,6 +166,9 @@ int main() {
     normal(true);
     late_write();
     stop_during_tail();
+    for (int phase=0;phase<4;++phase) cancel_during_hold(phase);
+    maximum_cleanup();
+    blocked_startup();
     Runtime lost(profile(),{[](auto,auto,const auto &) { return true; },
             [](bool){ return true; },true,[]{throw std::runtime_error("Rebound");}});
     lost.initialize();

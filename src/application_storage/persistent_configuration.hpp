@@ -4,6 +4,10 @@
 #include "json.hpp"
 
 namespace wsprrypi {
+class InvalidSavedBandSelector final : public StateStorageError {
+public:
+    InvalidSavedBandSelector() : StateStorageError(Code::InvalidInput) {}
+};
 enum class SavedNetworkSafety { Enforced, InsecureDisabled };
 struct PrivateConfiguration {
     bool debug_logging{};

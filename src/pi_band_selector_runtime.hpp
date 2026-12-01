@@ -39,6 +39,7 @@ public:
     void shutdown(bool rf_inactive);
     Json status() const;
     bool owned() const;
+    bool cleaning() const;
 private:
     using Lock = std::unique_lock<std::mutex>;
     struct Write {
@@ -69,5 +70,6 @@ private:
     bool ptt_inactive_{}, ptt_release_failed_{}, idle_required_{};
     std::string error_;
     std::thread worker_;
+    std::thread startup_cleanup_;
 };
 } // namespace wsprrypi::pi_selector

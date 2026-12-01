@@ -522,6 +522,17 @@ static bool validate_pi_io_gpio_assignments(
     return true;
 }
 
+bool selector_owns_i2c_preflight(const ArgParserConfig &candidate)
+{
+    if (candidate.band_selector_profile.empty()) return false;
+    const auto profile = nlohmann::json::parse(candidate.band_selector_profile);
+    if (profile.at("route") != "i2c") return false;
+    const auto &adapter = profile.at("adapter");
+    return candidate.si5351_adapter_identity.empty()
+        ? adapter.contains("bus") && adapter.at("bus") == candidate.si5351_i2c_bus
+        : adapter.contains("identity") && adapter.at("identity") == candidate.si5351_adapter_identity;
+}
+
 bool backend_ready_for_transmission(
     const ArgParserConfig &candidate,
     std::string *error_message)
@@ -538,6 +549,9 @@ bool backend_ready_for_transmission(
 
     if (candidate.transmit_backend == TransmitBackendKind::SI5351)
     {
+        // The startup quiesce and staged Si5351 backend share the selector lease.
+        // A separate probe process cannot acquire that adapter.
+        if (selector_owns_i2c_preflight(candidate)) return true;
         return si5351_device_detected(
             candidate.si5351_i2c_bus,
             candidate.si5351_i2c_address,
@@ -2625,7 +2639,7 @@ bool parse_command_line(int argc, char *argv[], bool *history_observation)
             const auto saved = wsprrypi::database_configuration_input();
             initialize_privileged_network_runtime(saved.settings.private_settings.network_safety ==
                 wsprrypi::SavedNetworkSafety::Enforced ? "enforced" : "insecure-disabled");
-        } catch (const std::exception &) {
+        } catch (const wsprrypi::InvalidSavedBandSelector &) {
             // Recovery must start even when a damaged private profile prevents
             // decoding the ordinary configuration. Keep every local output held.
             wsprrypi::pi_selector::domain().restart.store(true);

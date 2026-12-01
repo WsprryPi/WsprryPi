@@ -1097,7 +1097,7 @@ $(STARTUP_QUIESCE_PARENT_TEST_OBJ): $(STARTUP_QUIESCE_PARENT_TEST_SRC)
 
 .PHONY: pi-band-selector-orchestration-test
 pi-band-selector-orchestration-test: $(BIN_DIR)/pi_band_selector_orchestration_test
-	$(Q)set -e; for scenario in missing direct managed scheduled managed-blocked scheduled-blocked; do $< $$scenario; done
+	$(Q)set -e; for scenario in missing direct managed scheduled managed-blocked scheduled-blocked tail-stop tail-shutdown switch-backend ini-reload metadata callback-replacement backend-prepare; do $< $$scenario; done
 
 
 $(BIN_DIR)/pi_band_selector_orchestration_test: tests/pi_band_selector_orchestration_test.cpp $(STARTUP_QUIESCE_PARENT_TEST_DEPS)

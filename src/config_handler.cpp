@@ -2676,7 +2676,7 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
             config.transmit_backend != TransmitBackendKind::SI5351;
         update_lock.unlock(); // Physical validation must not block config snapshots or local updates.
         tone_transaction.unlock();
-        if (si5351_selection_changed || selecting_si5351)
+        if ((si5351_selection_changed || selecting_si5351) && !selector_owns_i2c_preflight(candidate_config))
         {
             if (candidate_config.si5351_i2c_address < 0x60 ||
                 candidate_config.si5351_i2c_address > 0x6F)

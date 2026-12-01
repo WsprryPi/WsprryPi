@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "pi_band_selector_hardware.hpp"
 #include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_allocation.hpp"
 #include "application_storage/application_state.hpp"
 #include "config_types.hpp"
 #include "gpio_output.hpp"
@@ -13,6 +14,7 @@ namespace wsprrypi::pi_selector {
 namespace {
 std::optional<Outputs> simulated;
 std::shared_ptr<Runtime> runtime;
+bool simulated_owner{};
 using Wall = std::chrono::system_clock;
 Time monotonic(Wall::time_point target) {
     return Clock::now() + std::chrono::duration_cast<Clock::duration>(target - Wall::now());
@@ -28,7 +30,11 @@ public:
         require_local_admission();
         owner_->prepare(epoch_,target_);
     }
-    bool admit() override { return !domain().restart.load() && owner_->admit(epoch_); }
+    bool admit() override {
+        return !domain().restart.load() && owner_->admit(epoch_) &&
+            (!target_ || Clock::now() <= *target_ + Millis(50));
+    }
+    bool cleanupPending() const override { return owner_->cleaning(); }
     void cancel() noexcept override { owner_->cancel(epoch_); }
     bool finish(bool normal,bool inactive) override {
         const bool ok = owner_->finish(epoch_,normal,inactive);
@@ -66,12 +72,14 @@ void set_selector_simulation_fixture(Outputs outputs) {
 }
 void bind_outputs(const ArgParserConfig &cfg,WsprTransmitter &transmitter) {
     auto &d = domain();
-    std::lock_guard lock(d.mutex);
+    std::unique_lock lock(d.mutex);
     const auto profile_json = cfg.band_selector_profile.empty() ? std::optional<Json>{}
         : std::optional(Json::parse(cfg.band_selector_profile));
     const Json ptt = {{"enabled",cfg.use_amp},{"pin",cfg.amp_pin},{"active_high",cfg.amp_pin_active_high}};
     if (d.booted) {
-        if (profile_json != d.active || (uses_i2c() && d.ptt != ptt)) d.restart.store(true);
+        const bool simulate = cfg.transmit_backend == TransmitBackendKind::SIMULATED;
+        if (profile_json != d.active || (uses_i2c() && (d.ptt != ptt || simulate != simulated_owner)))
+            d.restart.store(true);
         return;
     }
     d.booted = true;
@@ -81,14 +89,7 @@ void bind_outputs(const ArgParserConfig &cfg,WsprTransmitter &transmitter) {
     const auto profile = decode(*d.active,d.ptt);
     d.route.store(profile.route);
     if (!uses_i2c()) return;
-    try {
-
-        const bool simulate = cfg.transmit_backend == TransmitBackendKind::SIMULATED;
-        if (simulate) require(simulated && simulated->write && simulated->ptt,"Simulated I²C selection requires injected selector and PTT owners.");
-        runtime = std::make_shared<Runtime>(profile,simulate ? *simulated : physical(profile,cfg));
-        d.status = [owner=runtime] { return owner->status(); };
-        d.cancel = [owner=runtime] { owner->cancel_current(); };
-    } catch (const std::exception &error) { d.fault = error.what(); }
+    simulated_owner = cfg.transmit_backend == TransmitBackendKind::SIMULATED;
     transmitter.setOutputReservation([](Wall::time_point slot) -> std::shared_ptr<WsprTransmitter::OutputJob> {
         auto &state = domain();
         std::lock_guard admission(state.mutex);
@@ -98,13 +99,40 @@ void bind_outputs(const ArgParserConfig &cfg,WsprTransmitter &transmitter) {
         state.busy = true;
         return job;
     });
+    d.busy = true;
+    const auto fixture = simulated;
+    const bool simulate = simulated_owner;
+    lock.unlock();
+    try {
+        if (simulate) require(fixture && fixture->write && fixture->ptt,"Simulated I²C selection requires injected selector and PTT owners.");
+        else check_allocation(*profile_json,ptt,cfg);
+        auto owner = std::make_shared<Runtime>(profile,simulate ? *fixture : physical(profile,cfg));
+        lock.lock();
+        runtime = owner;
+        d.status = [owner] { return owner->status(); };
+        d.cancel = [owner] { owner->cancel_current(); };
+    } catch (const std::exception &error) {
+        if (!lock.owns_lock()) lock.lock();
+        d.fault = error.what();
+    }
+    d.busy = false;
 }
 void initialize_outputs() {
     if (!uses_i2c()) return;
-    if (!runtime) throw std::runtime_error(domain().fault);
-    runtime->initialize();
+    std::shared_ptr<Runtime> owner;
+    {
+        std::lock_guard lock(domain().mutex);
+        owner = runtime;
+        if (!owner) throw std::runtime_error(domain().fault);
+    }
+    owner->initialize();
 }
 void shutdown_outputs(bool rf_inactive) {
-    if (runtime) runtime->shutdown(rf_inactive);
+    std::shared_ptr<Runtime> owner;
+    {
+        std::lock_guard lock(domain().mutex);
+        owner = runtime;
+    }
+    if (owner) owner->shutdown(rf_inactive);
 }
 } // namespace wsprrypi::pi_selector

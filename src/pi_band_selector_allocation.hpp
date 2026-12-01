@@ -37,7 +37,17 @@ inline void check_adapter_node(const std::filesystem::path &node, const std::fil
         if (iter->path().filename() != "phandle") continue;
         const auto id = property_cells(iter->path());
         if (id.size()!=1 || std::find(handles.begin(),handles.end(),id.front()) == handles.end()) continue;
-        const auto pins = property_cells(iter->path().parent_path()/"brcm,pins");
+        const auto group = iter->path().parent_path();
+        auto pins = property_cells(group/"brcm,pins");
+        // Newer pin controllers use generic NUL-separated pin names.
+        std::ifstream names(group/"pins",std::ios::binary);
+        for (std::string name; std::getline(names,name,'\0');) {
+            if (!name.starts_with("gpio")) continue;
+            std::uint32_t pin{};
+            const auto end = name.data()+name.size();
+            const auto parsed = std::from_chars(name.data()+4,end,pin);
+            if (parsed.ec == std::errc{} && parsed.ptr == end) pins.push_back(pin);
+        }
         for (const auto pin : pins) {
             const auto used = [pin](bool enabled,int assigned){return enabled && assigned >= 0 && unsigned(assigned)==pin;};
             require(!used(cfg.use_amp,cfg.amp_pin) && !used(cfg.use_led,cfg.led_pin) &&

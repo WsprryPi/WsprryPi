@@ -21,6 +21,7 @@ Runtime::~Runtime() {
         if (owner_) cancel_locked();
         cv_.notify_all();
     }
+    if (startup_cleanup_.joinable()) startup_cleanup_.join();
     if (worker_.joinable()) worker_.join();
 }
 void Runtime::fault(const std::string &message) {
@@ -103,7 +104,12 @@ void Runtime::initialize() {
         !write(lock,epoch,*profile_.idle,Clock::now()+operation_time) ||
         !wait(lock,epoch,Clock::now()+Millis(profile_.settle_ms))) {
         fault("Band selector initialization failed.");
-        if (!pending_) owner_ = 0;
+        if (ptt_inactive_ && !ptt_release_failed_) {
+            idle_required_ = true;
+            // Startup has already confirmed RF inactivity. Retain the epoch
+            // while the original syscall retires, then request one fresh idle.
+            startup_cleanup_ = std::thread([this,epoch] { (void)finish(epoch,false,true); });
+        }
         throw std::runtime_error(error_);
     }
     initialized_ = true;
@@ -219,6 +225,12 @@ bool Runtime::finish(std::uint64_t epoch, bool normal, bool rf_inactive) {
 }
 void Runtime::shutdown(bool rf_inactive) {
     Lock lock(mutex_);
+    auto retirement = std::move(startup_cleanup_);
+    if (retirement.joinable()) {
+        lock.unlock();
+        retirement.join();
+        lock.lock();
+    }
     if (owner_) { cancel_locked(); return; }
     if (!initialized_ || !rf_inactive || stopping_ || ptt_release_failed_) return;
     finishing_ = true;
@@ -228,6 +240,7 @@ void Runtime::shutdown(bool rf_inactive) {
     initialized_ = false;
     if (!pending_) owner_ = 0;
 }
+bool Runtime::cleaning() const { std::lock_guard lock(mutex_); return owner_ && finishing_; }
 bool Runtime::owned() const { std::lock_guard lock(mutex_); return owner_ != 0; }
 Json Runtime::status() const {
     std::lock_guard lock(mutex_);

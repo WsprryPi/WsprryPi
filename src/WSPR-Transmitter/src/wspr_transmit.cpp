@@ -463,6 +463,7 @@ void WsprTransmitter::selectBackend(
         return;
     }
 
+    requireOutputReplaceable();
     shutdown();
     requireBackendCleanup("backend replacement");
 
@@ -553,6 +554,7 @@ std::unique_ptr<wsprrypi::ITransmissionBackend> WsprTransmitter::createBackend(
             config.trace_path = simulated_config.trace_path;
             config.fail_startup_quiesce = simulated_config.fail_startup_quiesce;
             config.fail_configure = simulated_config.fail_configure;
+            config.configure_hook = simulated_config.configure_hook;
             config.fail_event = simulated_config.fail_event;
             config.cancel_event = simulated_config.cancel_event;
             config.fail_cleanup = simulated_config.fail_cleanup;
@@ -790,6 +792,7 @@ void WsprTransmitter::configureExecution(
         requestStopTx();
     }
 
+    requireOutputReplaceable();
     shutdown();
     requireBackendCleanup("legacy execution reconfiguration");
     scheduled_launch_={};
@@ -909,6 +912,7 @@ void WsprTransmitter::configureExecution(
         requestStopTx();
     }
 
+    requireOutputReplaceable();
     shutdown();
     requireBackendCleanup("canonical execution reconfiguration");
     scheduled_launch_={request.slot.start_time,std::move(launch_guard)};
@@ -1425,7 +1429,7 @@ inline void WsprTransmitter::fire_transmit_cb(
             event,
             level,
             msg,
-            value, on_transmit_cb_, scheduled_start_ns});
+            value, on_transmit_cb_, scheduled_start_ns, output_epoch_.load()});
     }
 
     callback_cv_.notify_one();
@@ -1456,7 +1460,7 @@ void WsprTransmitter::callback_worker_loop()
             cb = std::move(pending.callback);
         }
 
-        if (cb)
+        if (cb && pending.output_epoch == output_epoch_.load())
         {
             dispatched_start_ns = pending.scheduled_start_ns;
             cb(pending.event, pending.level, pending.msg, pending.value);
@@ -2107,12 +2111,20 @@ void WsprTransmitter::prepareCanonicalOutput(const wsprrypi::TransmissionRequest
         current_execution_plan_.reference_frequency_hz;
 }
 
+void WsprTransmitter::requireOutputReplaceable() const
+{
+    const auto job = outputJob();
+    if (output_cleanup_failed_.load() || (job && job->cleanupPending()))
+        throw std::runtime_error("Local output cleanup is pending or unresolved.");
+}
+
 bool WsprTransmitter::finishOutputJob(bool normal, bool inactive)
 {
     const auto job = outputJob();
     if (!job) return true;
     // Stop must still reach this epoch throughout the post-RF tail and cleanup.
     const bool finished = job->finish(normal, inactive);
+    if (!finished) output_cleanup_failed_.store(true);
     std::lock_guard lock(output_job_mutex_);
     if (output_job_ == job) output_job_.reset();
     return finished;
@@ -2150,7 +2162,7 @@ wsprrypi::CleanupResult WsprTransmitter::cleanupTransmissionBackend() noexcept
 
 void WsprTransmitter::requireBackendCleanup(const char* context)
 {
-    if (observeBackendCleanup(context))
+    if (observeBackendCleanup(context) && !output_cleanup_failed_.load())
         return;
 
     std::string error = std::string(context) + " cleanup failed";

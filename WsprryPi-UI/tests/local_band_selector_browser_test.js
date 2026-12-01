@@ -130,6 +130,20 @@ async function main() {
                 }
             }
         }
+        const outputRecovery = {...cases.find(v=>v.valid && v.family==="configuration-recovery" && v.value.binding).value,
+            writable:false,validation:"unvalidated"};
+        await evaluate(`window.refuseRead=false; ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)})`);
+        await waitFor(()=>evaluate('sel("route").closest("#configurationRecoveryPanel") && !sel("save").disabled'),"offline selector editor");
+        assert.equal(await evaluate('document.getElementById("wsprform").inert && !sel("reload").disabled && selectorPosts.length===1'),true);
+        for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
+            await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:device==="mobile"});
+            await evaluate('document.getElementById("local-band-selector").scrollIntoView({block:"start",behavior:"instant"})');
+            assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+            if(evidence) {
+                const shot=await client.send("Page.captureScreenshot",{format:"png"});
+                fs.writeFileSync(path.join(evidence,device+"-output-recovery.png"),shot.data,"base64");
+            }
+        }
         console.log("PASS: Pi-only selector draft, zero, shared PTT save, stale conflict, confirmation, and responsive states.");
     } catch (error) { failure = error; } finally {
         await finishFixture({failure: failure, client, browser: chromium, php, profile: profileDir});

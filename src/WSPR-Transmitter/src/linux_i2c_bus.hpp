@@ -137,7 +137,11 @@ public:
     void validate() const {
         const auto &binding = adapter_->binding;
         const auto current = linux_i2c_identity::resolve(inventory_(), identity_, binding.bus);
-        if (!current.error.empty() || !(current.adapter == binding)) adapter_->poisoned.store(true);
+        struct stat node{};
+        if (!current.error.empty() || !(current.adapter == binding) ||
+            ::fstat(device_.fd,&node) != 0 || !S_ISCHR(node.st_mode) ||
+            major(node.st_rdev) != 89 || minor(node.st_rdev) != static_cast<unsigned>(binding.bus))
+            adapter_->poisoned.store(true);
         if (adapter_->poisoned.load()) throw std::runtime_error("I²C binding or transfer state is uncertain. Reinitialize the adapter.");
     }
 private:

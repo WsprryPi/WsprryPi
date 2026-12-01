@@ -123,7 +123,13 @@ int main(int argc,char **argv){
             check(owner.configuration_validated()&&!owner.admission_ready(),"Validation remains separate from activation");
             check(owner.draft().has_value(),"Saved database draft is observed without file parsing");
             unsigned gates=0;
-            owner.activate([&](const auto &action){++gates;action();});
+            bool refuse_before_save=false, lose_response=false;
+            owner.activate([&](const auto &action){
+                ++gates;
+                if (refuse_before_save) throw std::runtime_error("Fixture refused admission");
+                action();
+                if (lose_response) throw std::runtime_error("Fixture lost save acknowledgement");
+            });
             check(owner.admission_ready(),"Explicit startup activation opens only owner readiness");
             patch_all_from_web({{"CW",{{"Message","HYBRID SQL SETTINGS"}}}});
             check(gates>0&&owner.store().settings()["configuration"]["CW"]["Message"]=="HYBRID SQL SETTINGS",
@@ -170,7 +176,18 @@ int main(int argc,char **argv){
             selector["idle"]=0;selector["binary"]["20m"]=0;
             ptt={{"enabled",true},{"pin",21},{"active_high",true}};
             selector["confirmation"]=pi_selector::confirmation_for(selector,ptt);
-            const auto revision=save_selector(view.at("revision"));
+            refuse_before_save=true;
+            refuses([&]{save_selector(view.at("revision"));});
+            refuse_before_save=false;
+            check(local_band_selector_settings()==view && !pi_selector::domain().restart.load(),
+                "Pre-admission refusal leaves both settings and the gate unchanged");
+            lose_response=true;
+            refuses([&]{save_selector(view.at("revision"));});
+            lose_response=false;
+            const auto committed=local_band_selector_settings();
+            const auto revision=committed.at("revision").get<std::string>();
+            check(committed.at("band_selector")==selector && committed.at("ptt")==ptt &&
+                revision!=view.at("revision").get<std::string>(),"After a lost acknowledgement both fields read back at the new revision");
             check(pi_selector::domain().restart.load(),"Selector change latches restart before admission");
             check(save_selector(revision)==revision,"Identical save preserves record revision");
             refuses([&]{save_selector(view.at("revision"));});

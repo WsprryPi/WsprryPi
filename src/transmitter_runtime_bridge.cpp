@@ -250,6 +250,8 @@ void transmitter_start_async()
         throw std::runtime_error("Local output is not available for transmission");
     }
     try {
+        // A save may have acquired the configuration gate since the first check.
+        wsprrypi::pi_selector::require_local_admission();
         wsprTransmitter.startAsync();
     } catch (...) {
         if (store)

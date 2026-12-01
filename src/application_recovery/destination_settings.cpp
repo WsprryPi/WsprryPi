@@ -42,4 +42,28 @@ nlohmann::json recovery_configuration_changes(const PersistentConfiguration &bef
     }
     return changes;
 }
+RecoverySettingsPreview preview_recovery_settings(const PersistentConfiguration &source,
+    const StateSnapshot &snapshot, bool move) {
+    try {
+        const auto destination = configuration_from_snapshot(snapshot,source.role);
+        auto proposed = recovery_destination_settings(source,destination,move);
+        return {proposed,recovery_configuration_changes(destination,proposed)};
+    } catch (const InvalidSavedBandSelector &) {
+        // Only a same-device full restore replaces the circuit. The storage
+        // decoder has verified the envelope, public settings, and private
+        // siblings, including duplicate-key, depth, and size bounds.
+        if (move || source.role != StateRole::Pi) throw;
+        auto before = nlohmann::json::parse(snapshot.records.at(StateRecord::Configuration));
+        const auto damaged = before.at("private").at("band_selector");
+        before.at("private").erase("band_selector");
+        const auto comparison = decode_persistent_configuration(before.dump(),source.role);
+        auto changes = recovery_configuration_changes(comparison,source);
+        std::erase_if(changes.get_ref<nlohmann::json::array_t &>(),[](const auto &change) {
+            return change.at("setting") == "private.band_selector";
+        });
+        changes.push_back({{"setting","private.band_selector"},{"before",damaged},
+            {"after",source.private_settings.band_selector.value_or(nlohmann::json(nullptr))}});
+        return {source,std::move(changes)};
+    }
+}
 }

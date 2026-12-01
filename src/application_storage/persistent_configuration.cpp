@@ -72,7 +72,13 @@ PersistentConfiguration unpack(const Json &document, StateRole expected) {
             settings.at("startup_tx_iterations")<=std::numeric_limits<int>::max());
         if (has_selector) {
             const auto &profile = settings.at("band_selector");
-            (void)pi_selector::decode(profile, pi_selector::saved_ptt(document.at("configuration")));
+            try {
+                (void)pi_selector::decode(profile, pi_selector::saved_ptt(document.at("configuration")));
+            } catch (const std::invalid_argument &) {
+                throw InvalidSavedBandSelector();
+            } catch (const Json::exception &) {
+                throw InvalidSavedBandSelector();
+            }
             private_settings.band_selector = profile;
         }
         private_settings.startup_loop_tx=settings.at("startup_loop_tx").get<bool>();
