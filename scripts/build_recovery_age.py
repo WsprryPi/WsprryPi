@@ -40,6 +40,37 @@ def target(compiler):
     return system, arch
 
 
+def extract_toolchain(source, staging):
+    members = []
+    total = 0
+    for item in source:
+        name = Path(item.name)
+        if (not name.parts or name.parts[0] != 'go' or '..' in name.parts or '\0' in item.name
+                or item.size < 0 or item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
+                or item.sparse is not None or (len(name.parts) == 1 and not item.isdir())):
+            raise ValueError('Unsafe toolchain member')
+        total += item.size
+        if len(members) >= 30000 or total > 1024 * 1024 * 1024:
+            raise ValueError('Toolchain archive exceeds bound')
+        members.append(item)
+
+    directories = set()
+    for item in members:
+        name = Path(item.name)
+        directory = staging
+        for part in (name if item.isdir() else name.parent).parts:
+            directory /= part
+            if directory not in directories:
+                directory.mkdir(mode=0o755)
+                directory.chmod(0o755)
+                directories.add(directory)
+        if not item.isdir():
+            destination = staging / name
+            with source.extractfile(item) as data, destination.open('xb') as output:
+                shutil.copyfileobj(data, output)
+            destination.chmod(0o755 if item.mode & 0o100 else 0o644)
+
+
 def toolchain(root, provider, supplied):
     if supplied:
         executable = Path(supplied).resolve(strict=True)
@@ -71,14 +102,7 @@ def toolchain(root, provider, supplied):
             staging = Path(tempfile.mkdtemp(prefix='go-extract-', dir=root))
             try:
                 with tarfile.open(archive) as source:
-                    members = source.getmembers()
-                    if len(members) > 30000 or sum(item.size for item in members) > 1024 * 1024 * 1024:
-                        raise ValueError('Toolchain archive exceeds bound')
-                    for item in members:
-                        name = Path(item.name)
-                        if name.is_absolute() or '..' in name.parts or name.parts[0] != 'go' or not (item.isfile() or item.isdir()):
-                            raise ValueError('Unsafe toolchain member')
-                    source.extractall(staging, members=members, filter='data')
+                    extract_toolchain(source, staging)
                 staging.rename(directory)
             finally:
                 if staging.exists():

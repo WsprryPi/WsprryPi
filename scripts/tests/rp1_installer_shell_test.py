@@ -848,7 +848,11 @@ printf 'return_status=%s\n' "$status" >>"$CAPTURE"
         ):
             with self.subTest(failing_step=failing_step):
                 lines, stdout = self.run_uninstall_orchestration(failing_step)
-                self.assertTrue(expected_teardown.issubset(lines))
+                if failing_step == "manage_route_application":
+                    self.assertNotIn("remove_application_ownership", lines)
+                    self.assertNotIn("manage_exe", lines)
+                else:
+                    self.assertTrue(expected_teardown.issubset(lines))
                 self.assertIn("remove_owned_rp1_gpclk_dkms_provider", lines)
                 self.assertLess(
                     lines.index("remove_owned_rp1_gpclk_dkms_provider"),

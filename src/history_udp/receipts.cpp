@@ -771,7 +771,9 @@ void Receipts::close_session(std::string_view process) {
 void Receipts::publish(std::string_view process, std::uint64_t previous,
                        std::span<const history::NativePublication> records, std::uint64_t loss, bool uncertain) {
     const std::lock_guard lock(mutex_);
-    require(records.size() <= 2 && previous <= INT64_MAX-records.size() && checkpoint(records.empty()));
+    require(records.size() <= 2 &&
+            previous <= std::uint64_t{INT64_MAX} - records.size() &&
+            checkpoint(records.empty()));
     require(records.empty() || ordinary_room());
     auto* db = db_.get();
     Transaction tx(db);

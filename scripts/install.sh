@@ -5563,7 +5563,7 @@ cleanup_uninstall_source() {
 validate_uninstall_helpers() {
     local scripts="$LOCAL_REPO_DIR/scripts" name path
     local python_helpers=(
-        udp_log_control.py rp1_qualification.py install_runtime_reconcile.py
+        udp_log_control.py rp1_qualification.py rp1_startup.py install_runtime_reconcile.py
         runtime_reconcile.py route_application.py rp1_gpclk_dkms_install.py install_ownership.py
         pico_usb_deploy.py pico_usb_bundle.py picotool_install.py precompiled_binary.py
     )
@@ -7627,6 +7627,24 @@ manage_pico_usb_runtime() {
     debug_end "$debug"
 }
 
+# Resolve this once for the application lifecycle, independently of provider policy.
+prepare_application_startup() {
+    local selector="${LOCAL_REPO_DIR}/scripts/rp1_startup.py"
+    if [[ "$DRY_RUN" == true && "$IS_REPO" != true && "$INSTALL_SOURCE_READY" != true ]]; then
+        RP1_APPLICATION_HARDWARE=deferred
+        logI "Dry run: source unavailable. Pi 5/CM5 use RP1 startup integration; on recognized older Pis omit it and retire only verified files. Unknown hardware holds the change."
+        return 0
+    fi
+    RP1_APPLICATION_HARDWARE=$(python3 -B "$selector" classify) || return 1
+    if [[ "$RP1_APPLICATION_HARDWARE" == non-rp1 ]]; then
+        if [[ "$DRY_RUN" == true ]]; then
+            python3 -B "$selector" "$ACTION" --plan || return 1
+        else
+            exec_command "Retire attributable non-RP1 startup files" python3 -B "$selector" "$ACTION" "$@" || return 1
+        fi
+    fi
+}
+
 # Install the application-owned route companion from the selected checkout.
 begin_application_ownership() {
     [[ "$DRY_RUN" == "true" ]] && return 0
@@ -7636,8 +7654,10 @@ begin_application_ownership() {
 
 complete_application_ownership() {
     [[ "$DRY_RUN" == "true" ]] && return 0
+    local flags=()
+    [[ "$RP1_APPLICATION_HARDWARE" != non-rp1 ]] || flags+=(--omit-route-cache)
     exec_command "Commit application installation ownership" python3 \
-        "$LOCAL_REPO_DIR/scripts/install_ownership.py" complete "$@"
+        "$LOCAL_REPO_DIR/scripts/install_ownership.py" complete "${flags[@]}" "$@"
 }
 
 preserve_shared_picotool() {
@@ -7662,6 +7682,7 @@ manage_route_application() {
         exec_command "Install Insights station control adapter" \
             install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/history_install.py" \
             /usr/local/lib/wsprrypi/history_install.py "$@" || return 1
+        [[ "$RP1_APPLICATION_HARDWARE" == rp1 ]] || return 0
         exec_command "Install route application companion" \
             install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/route_application.py" \
             /usr/local/lib/wsprrypi/route_application.py "$@" || return 1
@@ -7670,6 +7691,7 @@ manage_route_application() {
         exec_command "Install RP1 qualification helper and bundled evidence" \
             python3 "${LOCAL_REPO_DIR}/scripts/rp1_qualification.py" install-runtime "$@" || return 1
     elif [[ "$ACTION" == "uninstall" ]]; then
+        [[ "$RP1_APPLICATION_HARDWARE" == rp1 ]] || return 0
         exec_command "Remove attributable RP1 qualification helper files" \
             python3 "${LOCAL_REPO_DIR}/scripts/rp1_qualification.py" remove-runtime "$@" || return 1
         exec_command "Remove runtime reconciliation support" \
@@ -10410,7 +10432,8 @@ manage_wsprry_pi() {
                 break
             elif [[ "$ACTION" == "uninstall" ]]; then
                 if [[ "$function_name" == "prepare_owned_rp1_gpclk_runtime_removal" ||
-                    "$function_name" == "remove_owned_rp1_gpclk_dkms_provider" ]]; then
+                    "$function_name" == "remove_owned_rp1_gpclk_dkms_provider" ||
+                    "$function_name" == "manage_route_application" ]]; then
                     overall_status=1
                     break
                 fi
@@ -10584,6 +10607,7 @@ _main() {
         git_clone "$debug" || return 1
         prepare_rp1_gpclk_dkms_installation "$debug" || return 1
         prepare_precompiled_executable "$debug" || return 1
+        prepare_application_startup "$debug" || return 1
         begin_application_ownership "$debug" || return 1
         prepare_rp1_gpclk_runtime_update "$debug" || return 1
         if [[ "$BINARY_SOURCE" != "build" ]]; then
@@ -10608,6 +10632,7 @@ _main() {
     # Validate all teardown helpers before provider, service, or file removal.
     prepare_uninstall_source "$debug" || return 1
     if [[ "$ACTION" == uninstall ]]; then
+        prepare_application_startup "$debug" || return 1
         preserve_shared_picotool "$debug" || return 1
     fi
 
