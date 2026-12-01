@@ -41,6 +41,8 @@
 
 // Primary header for this source file
 #include "scheduling.hpp"
+#include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_hardware.hpp"
 #include "application_recovery/restore_hold.hpp"
 #include "scheduling_internal.hpp"
 #include "recurrence_admission.hpp"
@@ -776,6 +778,7 @@ static std::vector<BandGPIOConfig> collect_selector_gpio_shutdown_targets(
 void shutdown_all_configured_selector_gpios(
     const ArgParserConfig &cfg) noexcept
 {
+    if (!wsprrypi::pi_selector::uses_native()) return;
     std::vector<BandGPIOConfig> targets =
         collect_selector_gpio_shutdown_targets(cfg);
     last_selector_shutdown_cleanup_targets = targets;
@@ -1074,7 +1077,7 @@ static bool amp_gpio_configured(const ArgParserConfig &cfg) noexcept
 
 static bool should_control_amp_gpio() noexcept
 {
-    return amp_gpio_configured(config);
+    return !wsprrypi::pi_selector::uses_i2c() && amp_gpio_configured(config);
 }
 
 static void mark_tx_led_active_state(bool active) noexcept
@@ -1148,6 +1151,11 @@ wsprrypi::history::Selector assert_transmit_gpio_outputs(const char *context) no
 {
     std::lock_guard<std::mutex> lk(transmit_gpio_lifecycle_mtx);
 
+    if (!wsprrypi::pi_selector::uses_native()) {
+        set_amp_gpio_state(true, context);
+        set_tx_led_state(true, context);
+        return {};
+    }
     const bool prepared = refresh_committed_band_gpio_selection();
     if (!prepared)
     {
@@ -1184,6 +1192,7 @@ bool deassert_transmit_gpio_outputs(
     transmitter_history_output_replaced();
     const bool amp = set_amp_gpio_state(false, context);
     const bool led = set_tx_led_state(false, context);
+    if (!wsprrypi::pi_selector::uses_native()) return amp && led;
     bool selector_deasserted = false;
     const bool selector_released = stop_active_transmission_selectors(
         selector_config,
@@ -1837,7 +1846,16 @@ static wsprrypi::StartupQuiesceResult invoke_startup_quiesce()
 
 bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
 {
-    const wsprrypi::StartupQuiesceResult result = invoke_startup_quiesce();
+    wsprrypi::StartupQuiesceResult result;
+    try {
+        wsprrypi::pi_selector::require_local_admission();
+        if (wsprrypi::pi_selector::uses_i2c() && !wsprrypi::pi_selector::hardware_error().empty())
+            throw std::runtime_error(wsprrypi::pi_selector::hardware_error());
+        result = invoke_startup_quiesce();
+#if !WSPRRYPI_CONTROLLER_ONLY
+        if (result.ok) wsprrypi::pi_selector::initialize_outputs();
+#endif
+    } catch (const std::exception &error) { result = {false,error.what()}; }
     if (!result.ok)
     {
         std::lock_guard<std::mutex> lock(startup_quiesce_error_mtx);
@@ -1854,7 +1872,7 @@ bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
 
 bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept
 {
-    if(wsprrypi::local_restore_output_held())return false;
+    if(wsprrypi::pi_selector::domain().restart.load() || wsprrypi::local_restore_output_held())return false;
     if (!cfg.use_ini)
     {
         if (cfg.mode == ModeType::TONE &&
@@ -1909,6 +1927,7 @@ bool runtime_transmit_preparation_enabled(
 
 static std::string direct_tone_inhibition_reason(const ArgParserConfig &cfg)
 {
+    if (wsprrypi::pi_selector::domain().restart.load()) return "Restart the application to activate saved band selection.";
     if (cfg.use_ini)
         return "Direct CLI tone request is unavailable in managed INI mode.";
     if (managed_reload_tx_inhibited)
@@ -2319,6 +2338,13 @@ BandGPIOPrepareStatus prepare_band_gpio_for_frequency_or_log(
         return BandGPIOPrepareStatus::Failed;
     }
 
+    if (!wsprrypi::pi_selector::uses_native()) {
+        if (entry.selector_gpio != kSelectorGpioUnset) {
+            llog.logS(ERROR,"Remove the explicit native GPIO suffix or select the native band route.");
+            return BandGPIOPrepareStatus::Failed;
+        }
+        return BandGPIOPrepareStatus::Inactive;
+    }
     transmitter_history_output_replaced();
     const auto band = lookup.lookup_ham_band(source_frequency_hz);
     if (!band.has_value())
@@ -3366,6 +3392,7 @@ bool request_wspr_shutdown(std::string_view reason)
 {
     const bool already_requested =
         exiting_wspr.exchange(true, std::memory_order_seq_cst);
+    wsprrypi::pi_selector::cancel_output();
 
     if (!reason.empty())
     {

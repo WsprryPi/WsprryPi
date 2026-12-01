@@ -5,6 +5,8 @@
 
 #include "arg_parser.hpp"
 #include "arg_parser_internal.hpp"
+#include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_hardware.hpp"
 
 #include "band_lookup.hpp"
 #include "config_handler.hpp"
@@ -55,6 +57,10 @@ void apply_runtime_config_side_effects()
                 : config.transmit_backend == TransmitBackendKind::RP1_GPCLK
                     ? wsprrypi::BackendKind::RP1_GPCLK
                     : wsprrypi::BackendKind::RPI_CLOCK_GPIO;
+    if (wsprrypi::pi_selector::domain().restart.load()) return;
+    wsprrypi::pi_selector::bind_outputs(config,wsprTransmitter);
+    if (wsprrypi::pi_selector::domain().restart.load()) return;
+    if (wsprrypi::pi_selector::uses_i2c() && !wsprrypi::pi_selector::hardware_error().empty()) return;
     WsprTransmitter::Si5351RuntimeConfig si5351_config;
     si5351_config.i2c_bus = config.si5351_i2c_bus;
     si5351_config.adapter_identity = config.si5351_adapter_identity;
@@ -133,10 +139,15 @@ void apply_runtime_config_side_effects()
         log_startup_config_message(WARN, "System-clock frequency estimate disabled and manual GPIO PPM is zero.");
     }
 
+    if (backend_kind == wsprrypi::BackendKind::SIMULATED && wsprrypi::pi_selector::uses_i2c()) return;
     if (config.use_led && (config.led_pin >= 0 && config.led_pin <= 27))
     {
         if (!ledControl.enableGPIOPin(config.led_pin, true))
         {
+            if (wsprrypi::pi_selector::uses_i2c()) {
+                wsprrypi::pi_selector::hardware_fault("Cannot acquire Transmit LED GPIO: " + ledControl.lastError());
+                return;
+            }
             llog.logS(ERROR,
                       "Failed to enable TX LED GPIO ",
                       config.led_pin,
@@ -150,7 +161,7 @@ void apply_runtime_config_side_effects()
         ledControl.stop();
     }
 
-    if (config.use_amp && config.amp_pin >= 0 && config.amp_pin <= 27)
+    if (!wsprrypi::pi_selector::uses_i2c() && config.use_amp && config.amp_pin >= 0 && config.amp_pin <= 27)
     {
         if (!ampControl.enableGPIOPin(
                 config.amp_pin,
@@ -177,6 +188,10 @@ void apply_runtime_config_side_effects()
             GPIOInput::PullMode::PullUp,
             callback_shutdown_system))
         {
+            if (wsprrypi::pi_selector::uses_i2c()) {
+                wsprrypi::pi_selector::hardware_fault("Cannot acquire Shutdown Button GPIO: " + shutdownMonitor.lastError());
+                return;
+            }
             llog.logS(ERROR,
                       "Failed to enable shutdown monitor GPIO ",
                       config.shutdown_pin,

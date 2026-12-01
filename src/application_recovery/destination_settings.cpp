@@ -31,9 +31,14 @@ nlohmann::json recovery_configuration_changes(const PersistentConfiguration &bef
         const auto next=proposed.at("configuration").at(section).at(name);
         if(next!=value)changes.push_back({{"setting",section+"."+name},{"before",value},{"after",next}});
     }
-    for(const auto &[name,value]:old.at("private").items()){
-        const auto next=proposed.at("private").at(name);
-        if(next!=value)changes.push_back({{"setting","private."+name},{"before",value},{"after",next}});
+    // A backup can predate a private setting, in either direction.
+    auto keys = old.at("private");
+    keys.update(proposed.at("private"));
+    for (const auto &[name, unused] : keys.items()) {
+        const auto previous = old.at("private").value(name, nlohmann::json(nullptr));
+        const auto next = proposed.at("private").value(name, nlohmann::json(nullptr));
+        if (next != previous)
+            changes.push_back({{"setting","private."+name},{"before",previous},{"after",next}});
     }
     return changes;
 }

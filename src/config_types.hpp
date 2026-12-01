@@ -343,6 +343,8 @@ struct ArgParserConfig
     std::vector<double> wspr_dial_freq_set; ///< Parsed WSPR dial frequencies.
     std::vector<WsprFrequencyEntry>
         wspr_frequency_entries; ///< Parsed entries with optional GPIO/polarity metadata.
+    std::string band_selector_profile; ///< Canonical saved profile; empty for legacy input.
+    bool native_selector_enabled = true; ///< Retain the native table when routed elsewhere.
     bool frequency_estimate_good;                       ///< A more qualitative measurement of NTP vs simply running
     std::array<BandGPIOConfig, HAM_BAND_COUNT> band_gpio; ///< Per-band GPIO assignment.
 
@@ -518,6 +520,8 @@ struct ArgParserConfig
         ini_filename = other.ini_filename;
         wspr_dial_freq_set = other.wspr_dial_freq_set;
         wspr_frequency_entries = other.wspr_frequency_entries;
+        band_selector_profile = other.band_selector_profile;
+        native_selector_enabled = other.native_selector_enabled;
         frequency_estimate_good = other.frequency_estimate_good;
         band_gpio = other.band_gpio;
         return *this;

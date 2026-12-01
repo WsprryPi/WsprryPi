@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "persistent_configuration.hpp"
+#include "pi_band_selector_profile.hpp"
 #include "wtp_integration/control_contract.hpp"
 #include "wtp_integration/controller_contract.hpp"
 #include <set>
@@ -50,8 +51,11 @@ PersistentConfiguration unpack(const Json &document, StateRole expected) {
     require(document.at("role") == std::string(role_name(expected)));
     validate_configuration(document.at("configuration"), expected);
     const auto &settings = document.at("private");
+    const bool has_selector = settings.contains("band_selector");
     require(expected == StateRole::Pi
-        ? fields(settings, {"debug_logging", "network_safety", "allow_unqualified_frequency", "allow_non_amateur_frequency", "startup_loop_tx", "startup_tx_iterations"})
+        ? (has_selector
+            ? fields(settings, {"debug_logging", "network_safety", "allow_unqualified_frequency", "allow_non_amateur_frequency", "startup_loop_tx", "startup_tx_iterations", "band_selector"})
+            : fields(settings, {"debug_logging", "network_safety", "allow_unqualified_frequency", "allow_non_amateur_frequency", "startup_loop_tx", "startup_tx_iterations"}))
         : fields(settings, {"debug_logging", "network_safety"}));
     require(settings.at("debug_logging").is_boolean() &&
         (settings.at("network_safety") == "enforced" || settings.at("network_safety") == "insecure-disabled"));
@@ -66,6 +70,11 @@ PersistentConfiguration unpack(const Json &document, StateRole expected) {
         require(settings.at("startup_loop_tx").is_boolean()&&settings.at("startup_tx_iterations").is_number_integer()&&
             settings.at("startup_tx_iterations")>=std::numeric_limits<int>::min()&&
             settings.at("startup_tx_iterations")<=std::numeric_limits<int>::max());
+        if (has_selector) {
+            const auto &profile = settings.at("band_selector");
+            (void)pi_selector::decode(profile, pi_selector::saved_ptt(document.at("configuration")));
+            private_settings.band_selector = profile;
+        }
         private_settings.startup_loop_tx=settings.at("startup_loop_tx").get<bool>();
         private_settings.startup_tx_iterations=settings.at("startup_tx_iterations").get<int>();
     }
@@ -94,12 +103,13 @@ std::string encode_persistent_configuration(const Json &source, const PrivateCon
             const auto &operation = source.at("Operation");
             configuration["Operation"] = {{"Web Port", operation.at("Web Port")}, {"Socket Port", operation.at("Socket Port")}};
             require(!settings.allow_unqualified_frequency && !settings.allow_non_amateur_frequency&&
-                !settings.startup_loop_tx&&settings.startup_tx_iterations==0);
+                !settings.startup_loop_tx&&settings.startup_tx_iterations==0&&!settings.band_selector);
         }
         require(settings.network_safety == SavedNetworkSafety::Enforced || settings.network_safety == SavedNetworkSafety::InsecureDisabled);
         Json private_settings{{"debug_logging", settings.debug_logging}, {"network_safety",
             settings.network_safety == SavedNetworkSafety::Enforced ? "enforced" : "insecure-disabled"}};
         if (role == StateRole::Pi) {
+            if (settings.band_selector) private_settings["band_selector"] = *settings.band_selector;
             private_settings["allow_unqualified_frequency"] = settings.allow_unqualified_frequency;
             private_settings["allow_non_amateur_frequency"] = settings.allow_non_amateur_frequency;
             private_settings["startup_loop_tx"]=settings.startup_loop_tx;

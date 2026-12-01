@@ -30,6 +30,7 @@
 #include "arg_parser.hpp"
 #include "backend_capabilities.hpp"
 #include "pi_managed_host_runtime.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "test_tone_frequency_plan.hpp"
 #include "arg_parser_internal.hpp"
 
@@ -365,6 +366,8 @@ static std::string transmit_gpio_validation_message()
     return oss.str();
 }
 
+static std::vector<std::string> split_frequency_tokens(const std::string &);
+
 static bool validate_pi_io_gpio_assignments(
     const ArgParserConfig &candidate,
     std::string *error_message)
@@ -459,6 +462,16 @@ static bool validate_pi_io_gpio_assignments(
         }
         return true;
     };
+
+    if (!candidate.native_selector_enabled) {
+        for (const auto &token : split_frequency_tokens(candidate.frequencies)) {
+            if (token.find('@') != std::string::npos) {
+                if (error_message) *error_message = "Remove the frequency's GPIO suffix or choose native Band GPIO.";
+                return false;
+            }
+        }
+        return true;
+    }
 
     for (const BandGPIOConfig &band_config : candidate.band_gpio)
     {
@@ -1502,8 +1515,10 @@ bool validate_config_candidate(
             {
                 return entry.enabled;
             });
-        if (candidate.use_led || candidate.use_amp || candidate.use_shutdown ||
-            band_gpio_requested)
+        const bool selector_owns_amp = !candidate.band_selector_profile.empty() &&
+            nlohmann::json::parse(candidate.band_selector_profile).at("route") == "i2c";
+        if (candidate.use_led || (candidate.use_amp && !selector_owns_amp) || candidate.use_shutdown ||
+            (candidate.native_selector_enabled && band_gpio_requested))
         {
             if (error_message != nullptr)
             {
@@ -2606,8 +2621,16 @@ bool parse_command_line(int argc, char *argv[], bool *history_observation)
             if(simulated)config.transmit_backend=TransmitBackendKind::SIMULATED;
             config_to_json();startup_config_handoff_ready.store(true,std::memory_order_release);
         }
-        const auto saved=wsprrypi::database_configuration_input();
-        initialize_privileged_network_runtime(saved.settings.private_settings.network_safety==wsprrypi::SavedNetworkSafety::Enforced?"enforced":"insecure-disabled");
+        try {
+            const auto saved = wsprrypi::database_configuration_input();
+            initialize_privileged_network_runtime(saved.settings.private_settings.network_safety ==
+                wsprrypi::SavedNetworkSafety::Enforced ? "enforced" : "insecure-disabled");
+        } catch (const std::exception &) {
+            // Recovery must start even when a damaged private profile prevents
+            // decoding the ordinary configuration. Keep every local output held.
+            wsprrypi::pi_selector::domain().restart.store(true);
+            initialize_privileged_network_runtime("enforced");
+        }
         if(const auto host=wsprrypi::pi_managed_host())host->restore_recovery_listener_ports();
     }
 

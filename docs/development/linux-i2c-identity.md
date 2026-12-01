@@ -14,6 +14,8 @@ Discovery walks `/sys/class/i2c-dev` and USB ancestors and requires a matching c
 
 ## Access and lifetime
 
+The Pi-local PCF8574/PCF8574A selector uses the same Linux adapter identity resolution and a separate slave address. Cooperating WsprryPi devices share an advisory whole-adapter lease; a second process cannot enter a leased adapter for discovery or transmission. The per-adapter transaction guard covers complete register operations, including Si5351 pointer-write/read pairs. A noncooperating program can ignore the advisory lock. See the [selector configuration and admission contract](pi-local-band-selection.md).
+
 The production Linux adapter resolves the identity before open. It then checks sysfs object identities and the opened character device's I2C major/minor, queries `I2C_FUNCS`, requires `I2C_FUNC_I2C`, and selects the configured slave. Before each transfer it resolves again and verifies the retained sysfs inode binding and file descriptor. Detach/rebind and metadata changes invalidate the session instead of reopening another device. This narrows discovery/use races; it cannot turn userspace sysfs checks into an atomic kernel device lease.
 
 Register reads retain the existing pointer-write/read sequence, with STOP between syscalls. Exact transfer sizes remain mandatory; a partial transfer is never retried as successful. Startup inhibition, cancellation, and cleanup use the same selected transport. Close errors now fail startup or execution cleanup and remain in the retained cleanup receipt. Disconnect can leave a separately powered synthesizer generating output; software disable/readback is not measured RF inactivity. Kernel transaction deadlines and physical recovery remain host/kernel qualification requirements.

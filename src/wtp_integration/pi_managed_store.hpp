@@ -112,6 +112,7 @@ public:
     void persist_private(const nlohmann::json &internal,const std::string &before,const std::string &after);
     // Local administrator's closed advanced-settings after-image. The parent
     // validates semantics; this owner independently refuses all other changes.
+    void persist_selector(const nlohmann::json &internal,const std::string &before,const std::string &after);
     void persist_advanced(const nlohmann::json &internal,const std::string &before,const std::string &after);
     // Durable acceptance under the service's exact observed-output reservation.
     // Changes only the existing saved Transmit permission; schedule enablement

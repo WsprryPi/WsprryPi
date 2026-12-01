@@ -5,6 +5,7 @@
  */
 
 #include "scheduling.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "scheduling_internal.hpp"
 #include "recurrence_admission.hpp"
 #include "native_recurrence.hpp"
@@ -227,6 +228,10 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         result.message="Restored settings require destination review in Maintenance before local output can resume.";
         return result;
     }
+    if (wsprrypi::pi_selector::domain().restart.load()) {
+        result.message = "Restart the application to activate saved band selection.";
+        return result;
+    }
     if (exiting_wspr.load()) { result.message = "Application is stopping."; return result; }
     result.source = tone_request.source;
     if (!web_test_tone.load() && current_test_tone_status().state == "unknown") {
@@ -287,9 +292,10 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
             result.message = "Unable to resolve the planned RF band.";
             return result;
         }
-        const auto selector_plan = plan_test_tone_selector(
-            *resolved_band, planning_snapshot.wspr_frequency_entries,
-            planning_snapshot.band_gpio);
+        const auto selector_plan = wsprrypi::pi_selector::uses_native()
+            ? plan_test_tone_selector(*resolved_band, planning_snapshot.wspr_frequency_entries,
+                                      planning_snapshot.band_gpio)
+            : TestToneSelectorPlanResult{TestToneSelectorPlan{*resolved_band}, {}};
         if (!selector_plan)
         {
             result.message = selector_plan.error;
@@ -384,7 +390,7 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         entry = WsprFrequencyEntry{};
         entry.dial_frequency_hz = dial_freq;
         entry.token = frequency_plan.band;
-        if (selector_plan.enabled)
+        if (wsprrypi::pi_selector::uses_native() && selector_plan.enabled)
         {
             entry.selector_gpio = selector_plan.config.gpio;
             entry.selector_gpio_active_high = selector_plan.config.active_high;
@@ -816,6 +822,7 @@ TestToneStopResult end_test_tone(std::uint64_t expected_generation, TestToneEndP
 
 StopTransmissionResult stop_transmission_by_user_request(bool persist_transmit)
 {
+    wsprrypi::pi_selector::cancel_output();
     std::lock_guard transaction(lifecycle_mutex);
     checkpoint("stop_locked");
     StopTransmissionResult result;

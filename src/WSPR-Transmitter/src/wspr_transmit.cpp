@@ -298,7 +298,7 @@ void WsprTransmitter::TransmissionScheduler::run()
         // Spawn the TX thread slightly before the window boundary so it
         // can apply affinity/scheduling and then sleep until the exact
         // boundary.
-        constexpr auto kLead = std::chrono::seconds(2);
+        const auto kLead = std::chrono::seconds(parent_->reserve_output_ ? 3 : 2);
 
         const auto pre = when - kLead;
 
@@ -443,6 +443,8 @@ void WsprTransmitter::selectBackend(
     const Si5351RuntimeConfig &runtime_config,
     const SimulatedRuntimeConfig &simulated_config)
 {
+    std::unique_lock preparation(output_configuration_mutex_,std::defer_lock);
+    if (reserve_output_) preparation.lock();
     if (!backend_is_compiled(backend_kind))
     {
         throw std::invalid_argument(
@@ -464,6 +466,8 @@ void WsprTransmitter::selectBackend(
     shutdown();
     requireBackendCleanup("backend replacement");
 
+    transmission_controller_.reset();
+    backend_.reset();
     rpi_backend_ = nullptr;
     selected_backend_ = backend_kind;
     selected_si5351_config_ = runtime_config;
@@ -702,6 +706,8 @@ void WsprTransmitter::clearExecutionStateAfterStop() noexcept
 void WsprTransmitter::configureExecution(
     const TransmissionRequest &request)
 {
+    std::unique_lock preparation(output_configuration_mutex_,std::defer_lock);
+    if (reserve_output_) preparation.lock();
     if (!hasSelectedBackend())
     {
         throw std::logic_error(
@@ -723,7 +729,8 @@ void WsprTransmitter::configureExecution(
     }
 
     if (request.isTone() &&
-        (selected_backend_ == wsprrypi::BackendKind::SI5351 ||
+        ((selected_backend_ == wsprrypi::BackendKind::SIMULATED && reserve_output_) ||
+         selected_backend_ == wsprrypi::BackendKind::SI5351 ||
          selected_backend_ == wsprrypi::BackendKind::RP1_GPCLK))
     {
         wsprrypi::TransmissionRequest controller_request;
@@ -786,6 +793,7 @@ void WsprTransmitter::configureExecution(
     shutdown();
     requireBackendCleanup("legacy execution reconfiguration");
     scheduled_launch_={};
+    repeat_request_.reset();
 
     stop_requested_.store(false);
 
@@ -825,9 +833,12 @@ void WsprTransmitter::configureExecution(
 
     try
     {
+        if (reserve_output_)
+            replaceOutputJob(reserve_output_({}));
         prepareTransmissionBackend();
 
         const auto configure_result = configureTransmissionBackend();
+        if (auto job = outputJob()) job->stage({configure_result.applied_frequency_hz});
 
         if (current_request_.actual_rf_frequency_hz != 0.0)
             current_request_.actual_rf_frequency_hz = configure_result.applied_frequency_hz;
@@ -849,6 +860,8 @@ void WsprTransmitter::configureExecution(
     const TransmissionRequest& legacy_request,
     std::function<bool()> launch_guard)
 {
+    std::unique_lock preparation(output_configuration_mutex_,std::defer_lock);
+    if (reserve_output_) preparation.lock();
     if (!hasSelectedBackend())
     {
         throw std::logic_error(
@@ -857,7 +870,8 @@ void WsprTransmitter::configureExecution(
 
     if (request.mode == wsprrypi::TransmissionMode::TONE &&
         request.output.backend != wsprrypi::BackendKind::SI5351 &&
-        request.output.backend != wsprrypi::BackendKind::RP1_GPCLK)
+        request.output.backend != wsprrypi::BackendKind::RP1_GPCLK &&
+        !(request.output.backend == wsprrypi::BackendKind::SIMULATED && reserve_output_))
     {
         throw std::invalid_argument(
             std::string(
@@ -923,35 +937,10 @@ void WsprTransmitter::configureExecution(
 
     try
     {
-        prepareTransmissionBackend();
-
-        const auto configure_result =
-            transmission_controller_->prepare(
-                request,
-                wsprrypi::TransmissionPrepareOptions{
-                    current_request_.power_level,
-                    current_request_.rp1_development});
-
-        if (!configure_result.ok)
-        {
-            throw std::runtime_error(
-                configure_result.error.empty()
-                    ? "Execution-plan backend configuration failed."
-                    : configure_result.error);
-        }
-
-        const wsprrypi::ExecutionPlan* prepared_plan =
-            transmission_controller_->prepared_plan();
-        if (prepared_plan == nullptr)
-        {
-            throw std::runtime_error(
-                "Execution-plan controller did not retain the prepared plan.");
-        }
-
-        current_execution_plan_ = *prepared_plan;
-        current_request_.actual_rf_frequency_hz =
-            current_execution_plan_.reference_frequency_hz;
-
+        if (reserve_output_)
+            replaceOutputJob(reserve_output_(request.slot.start_time));
+        prepareCanonicalOutput(request);
+        if (reserve_output_) repeat_request_ = request;
         state_.store(State::ENABLED, std::memory_order_release);
     }
     catch (...)
@@ -1105,11 +1094,14 @@ void WsprTransmitter::startAsync()
 
 void WsprTransmitter::shutdown()
 {
+    if (auto job = outputJob()) job->cancel();
     // Set the stop flag first so a newly spawned transmit thread
     // will abort before it touches DMA/PWM state.
     stop_requested_.store(true, std::memory_order_release);
     stop_cv_.notify_all();
 
+    std::unique_lock preparation(output_configuration_mutex_,std::defer_lock);
+    if (reserve_output_) preparation.lock();
     // Stop the scheduler thread. Note: do not set soft_off_ here.
     //
     // soft_off_ is an application-level "no new scheduling" latch (used
@@ -1130,6 +1122,7 @@ void WsprTransmitter::shutdown()
     }
 
     stopFaultMonitoring();
+    if (outputJob()) (void)finishOutputJob(false, cleanupTransmissionBackend().ok);
 
     // Return to DISABLED when the transmitter is shut down, unless a
     // watchdog recovery is in progress or the transmitter is latched HUNG.
@@ -1151,6 +1144,7 @@ void WsprTransmitter::shutdown()
 
 void WsprTransmitter::requestStopTx()
 {
+    if (auto job = outputJob()) job->cancel();
     stop_requested_.store(true, std::memory_order_release);
     stop_cv_.notify_all();
 
@@ -1566,6 +1560,7 @@ void WsprTransmitter::backendFireTransmitCallback(
 
 bool WsprTransmitter::backendRestartCurrentConfiguration()
 {
+    if (reserve_output_) return false;
     const TransmissionRequest request = current_request_;
 
     shutdown();
@@ -1765,6 +1760,22 @@ void WsprTransmitter::transmit()
         return;
     }
 
+    if (reserve_output_ && !outputJob() && repeat_request_ && !shouldStop()) {
+        const auto ns = scheduled_start_rt_ns_.load();
+        const auto target = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::nanoseconds(ns)));
+        replaceOutputJob(reserve_output_(target));
+        if (shouldStop()) throw std::runtime_error("Repeated output preparation cancelled.");
+        prepareCanonicalOutput(*repeat_request_);
+    }
+    if (auto job = outputJob()) {
+        std::optional<std::chrono::system_clock::time_point> target;
+        const auto ns = scheduled_start_rt_ns_.load();
+        if (scheduled_launch_.bound()) target = scheduled_launch_.start;
+        else if (ns && !transmit_now_.load())
+            target = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::nanoseconds(ns)));
+        job->prepare(target);
+    }
+
     // RAII guard that guarantees TX is turned off no matter how we exit.
     struct TxOffGuard
     {
@@ -1793,7 +1804,8 @@ void WsprTransmitter::transmit()
     if (activeExecutionIsTone())
     {
         if (selected_backend_ == wsprrypi::BackendKind::SI5351 ||
-            selected_backend_ == wsprrypi::BackendKind::RP1_GPCLK)
+            selected_backend_ == wsprrypi::BackendKind::RP1_GPCLK ||
+            (selected_backend_ == wsprrypi::BackendKind::SIMULATED && outputJob()))
         {
             state_.store(State::TRANSMITTING, std::memory_order_release);
             fire_transmit_cb(TransmissionCallbackEvent::STARTING,
@@ -1803,7 +1815,7 @@ void WsprTransmitter::transmit()
 
             const auto t0_chrono = std::chrono::steady_clock::now();
             const auto execute_result =
-                transmission_controller_->execute_prepared();
+                executePreparedOutput();
             const bool canceled =
                 execute_result.stopped || shouldStop();
             if (!execute_result.ok)
@@ -1839,6 +1851,8 @@ void WsprTransmitter::transmit()
 
         const auto t0_chrono = std::chrono::steady_clock::now();
 
+        if (auto job = outputJob(); reserve_output_ && (!job || !job->admit() || shouldStop()))
+            throw std::runtime_error("Test Tone output admission expired.");
         beginTransmissionOutput();
         TxOffGuard tx_guard(this);
 
@@ -1867,6 +1881,8 @@ void WsprTransmitter::transmit()
 
         endTransmissionOutput();
         tx_guard.dismiss();
+        if (outputJob() && !finishOutputJob(false, cleanupTransmissionBackend().ok))
+            throw std::runtime_error("Test Tone output cleanup remains unresolved.");
 
         const bool canceled = shouldStop();
 
@@ -2006,7 +2022,7 @@ void WsprTransmitter::transmit()
                 0.0);
         }
 
-        const auto execute_result = transmission_controller_->execute_prepared();
+        const auto execute_result = executePreparedOutput();
         const bool canceled = execute_result.stopped ||
                               (shouldStop() && symbol_count > 0);
         if (!execute_result.ok)
@@ -2045,6 +2061,75 @@ void WsprTransmitter::transmit()
                          "",
                          actual);
     }
+}
+
+void WsprTransmitter::prepareCanonicalOutput(const wsprrypi::TransmissionRequest &request)
+{
+    prepareTransmissionBackend();
+
+    const auto configure_result =
+        transmission_controller_->prepare(
+            request,
+            wsprrypi::TransmissionPrepareOptions{
+                current_request_.power_level,
+                current_request_.rp1_development});
+
+    if (!configure_result.ok)
+    {
+        throw std::runtime_error(
+            configure_result.error.empty()
+                ? "Execution-plan backend configuration failed."
+                : configure_result.error);
+    }
+
+    const wsprrypi::ExecutionPlan* prepared_plan =
+        transmission_controller_->prepared_plan();
+    if (prepared_plan == nullptr)
+    {
+        throw std::runtime_error(
+            "Execution-plan controller did not retain the prepared plan.");
+    }
+
+    if (auto job = outputJob()) {
+        const auto realized = backend_->realizedEventFrequencies();
+        const bool simulated = selected_backend_ == wsprrypi::BackendKind::SIMULATED;
+        if (!simulated && realized.size() != prepared_plan->events.size())
+            throw std::runtime_error("Backend did not report the complete frequency realization.");
+        std::vector<double> frequencies;
+        for (std::size_t i = 0; i < prepared_plan->events.size(); ++i) {
+            const auto &event = prepared_plan->events[i];
+            if (event.rf_on) frequencies.push_back(simulated ? event.frequency_hz : realized[i]);
+        }
+        job->stage(frequencies);
+    }
+    current_execution_plan_ = *prepared_plan;
+    current_request_.actual_rf_frequency_hz =
+        current_execution_plan_.reference_frequency_hz;
+}
+
+bool WsprTransmitter::finishOutputJob(bool normal, bool inactive)
+{
+    const auto job = outputJob();
+    if (!job) return true;
+    // Stop must still reach this epoch throughout the post-RF tail and cleanup.
+    const bool finished = job->finish(normal, inactive);
+    std::lock_guard lock(output_job_mutex_);
+    if (output_job_ == job) output_job_.reset();
+    return finished;
+}
+
+wsprrypi::ExecutionResult WsprTransmitter::executePreparedOutput()
+{
+    if (auto job = outputJob(); reserve_output_ && (!job || !job->admit() || shouldStop()))
+        throw std::runtime_error("Local output admission expired.");
+    auto result = transmission_controller_->execute_prepared();
+    if (!finishOutputJob(result.ok && !result.stopped && !shouldStop(),
+                         result.cleanup_attempted && result.cleanup.ok)) {
+        result.ok = false;
+        result.faulted = true;
+        result.error += " Local output cleanup remains unresolved.";
+    }
+    return result;
 }
 
 void WsprTransmitter::join_transmission()
@@ -2201,11 +2286,14 @@ void WsprTransmitter::thread_entry() try
             std::string("WsprTransmitter::thread_entry(): Unexpected error: ") + e.what());
     }
     transmit();
+    if (outputJob()) (void)finishOutputJob(false, cleanupTransmissionBackend().ok);
 }
 catch (const std::exception &error)
 {
     state_.store(State::FAILED, std::memory_order_release);
+    if (auto job = outputJob()) job->cancel();
     const auto cleanup = cleanupTransmissionBackend();
+    (void)finishOutputJob(false,cleanup.ok);
     try {
         std::string message = error.what();
         if (!cleanup.ok) message += "; cleanup failed: " + cleanup.error;
@@ -2218,7 +2306,8 @@ catch (const std::exception &error)
 catch (...)
 {
     state_.store(State::FAILED, std::memory_order_release);
-    (void)cleanupTransmissionBackend();
+    if (auto job = outputJob()) job->cancel();
+    (void)finishOutputJob(false,cleanupTransmissionBackend().ok);
     try {
         fire_transmit_cb(TransmissionCallbackEvent::FAILED, LogLevel::ERROR,
                          "Unknown transmission worker failure.", 0.0);
@@ -2308,7 +2397,8 @@ void WsprTransmitter::beginTransmissionOutput()
 
 void WsprTransmitter::refuseScheduledLaunch()
 {
-    if(!observeBackendCleanup("scheduled admission refusal"))return;
+    const auto inactive = observeBackendCleanup("scheduled admission refusal");
+    if (!finishOutputJob(false, inactive) || !inactive) return;
     state_.store(State::CANCELLED,std::memory_order_release);
     fire_transmit_cb(TransmissionCallbackEvent::CANCELLED,LogLevel::INFO,"Prepared occurrence is no longer current.",0.0);
 }

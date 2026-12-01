@@ -30,6 +30,9 @@
 #include "wtp_endpoint/runtime.hpp"
 #include "wtp_runtime_bridge.hpp"
 #include "config_handler.hpp"
+#include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_allocation.hpp"
+#include "wtp_integration/browser_api.hpp"
 #include "application_storage/application_state.hpp"
 #include "application_storage/ini_migration.hpp"
 #include "application_control/advanced_settings.hpp"
@@ -101,6 +104,7 @@ ConfigIniDraftObserver config_ini_draft_observer;
 ConfigIniInputGuard config_ini_input_guard;
 ConfigPrivateCoordinator config_private_coordinator;
 ConfigAdvancedCoordinator config_advanced_coordinator;
+ConfigPrivateCoordinator config_selector_coordinator;
 thread_local bool explicit_config_persistence = false;
 struct ExplicitConfigPersistence {
     bool previous{explicit_config_persistence};
@@ -109,9 +113,9 @@ struct ExplicitConfigPersistence {
 };
 }
 void set_config_persistence_owner(ConfigPersistenceCoordinator owner,ConfigSnapshotValidator validator,
-    ConfigStockCoordinator stock,ConfigIniDraftObserver draft,ConfigIniInputGuard input,ConfigPrivateCoordinator private_owner,ConfigAdvancedCoordinator advanced_owner) {
+    ConfigStockCoordinator stock,ConfigIniDraftObserver draft,ConfigIniInputGuard input,ConfigPrivateCoordinator private_owner,ConfigAdvancedCoordinator advanced_owner,ConfigPrivateCoordinator selector_owner) {
     std::lock_guard lock(config_update_mutex());
-    if(bool(owner)!=bool(validator)||bool(owner)!=bool(stock)||((draft||input||private_owner||advanced_owner)&&!owner))throw std::invalid_argument("Configuration persistence, snapshot and stock owners must be installed together");
+    if(bool(owner)!=bool(validator)||bool(owner)!=bool(stock)||((draft||input||private_owner||advanced_owner||selector_owner)&&!owner))throw std::invalid_argument("Configuration persistence, snapshot and stock owners must be installed together");
     config_persistence_owner=std::move(owner);
     config_snapshot_validator=std::move(validator);
     config_stock_coordinator=std::move(stock);
@@ -119,6 +123,7 @@ void set_config_persistence_owner(ConfigPersistenceCoordinator owner,ConfigSnaps
     config_ini_input_guard=std::move(input);
     config_private_coordinator=std::move(private_owner);
     config_advanced_coordinator=std::move(advanced_owner);
+    config_selector_coordinator=std::move(selector_owner);
 }
 void validate_config_ini_input(const std::string &filename){
     std::lock_guard lock(config_update_mutex());
@@ -690,6 +695,8 @@ void init_default_config()
     config.use_offset = true;
     config.use_led = false;
     config.led_pin = 18;
+    config.native_selector_enabled = true;
+    config.band_selector_profile.clear();
     config.use_amp = false;
     config.amp_pin = -1;
     config.amp_pin_active_high = false;
@@ -1483,6 +1490,8 @@ namespace
         target.wspr_frequency_entries = source.wspr_frequency_entries;
         target.frequency_estimate_good = source.frequency_estimate_good;
         target.band_gpio = source.band_gpio;
+        target.native_selector_enabled = source.native_selector_enabled;
+        target.band_selector_profile = source.band_selector_profile;
     }
 
     bool migrate_legacy_gpio_keys(
@@ -1669,6 +1678,15 @@ namespace
         target.merge_patch(patch);
     }
 
+    void validate_selector_input(const std::optional<nlohmann::json> &profile,
+                                 const nlohmann::json &input, ArgParserConfig &candidate)
+    {
+        candidate.native_selector_enabled = !profile || profile->at("route") == "native";
+        candidate.band_selector_profile = profile ? profile->dump() : "";
+        if (profile)
+            wsprrypi::pi_selector::check_allocation(*profile,wsprrypi::pi_selector::saved_ptt(input),candidate);
+    }
+
     bool build_candidate_from_database(
         const std::string &filename,
         const wsprrypi::PersistentConfiguration &saved,
@@ -1703,6 +1721,7 @@ namespace
                 config_ini_draft_observer(draft);
             }
             config_handler_deserialization::deserialize_json_to_runtime_config(candidate_json,candidate_config);
+            validate_selector_input(saved.private_settings.band_selector,candidate_json,candidate_config);
             candidate_config.enable_web=config.enable_web;
             candidate_config.rp1_development_confirmation_json=config.rp1_development_confirmation_json;
             candidate_config.simulated_backend_override=config.simulated_backend_override;
@@ -1811,9 +1830,32 @@ namespace
                 local_warnings,
                 missing_required_tx_item);
 
+            std::optional<nlohmann::json> selector;
+            auto &domain = wsprrypi::pi_selector::domain();
+            const bool observed = observe_saved_draft && !iniFile.hasPendingChanges();
+            if (const auto it = ini_data.find("Band Selector"); it != ini_data.end()) {
+                try {
+                    if (it->second.size() != 1 || !it->second.contains("Profile"))
+                        throw std::invalid_argument("Expected only Profile in the Band Selector section.");
+                    selector = wsprrypi::strict_browser_json(it->second.at("Profile"),8);
+                } catch (...) {
+                    if (observed) domain.restart.store(true);
+                    throw;
+                }
+                ini_data.erase(it);
+            }
+            if (observed) {
+                std::lock_guard lock(domain.mutex);
+                if (domain.booted && domain.active != selector) domain.restart.store(true);
+            }
             ini_to_json_impl(filename, ini_data, candidate_json);
+            if (observed && wsprrypi::pi_selector::uses_i2c()) {
+                std::lock_guard lock(domain.mutex);
+                if (wsprrypi::pi_selector::saved_ptt(candidate_json) != domain.ptt) domain.restart.store(true);
+            }
             config_handler_deserialization::deserialize_json_to_runtime_config(
                 candidate_json, candidate_config);
+            validate_selector_input(selector,candidate_json,candidate_config);
             candidate_config.enable_web = config.enable_web;
             candidate_config.rp1_development_confirmation_json =
                 config.rp1_development_confirmation_json;
@@ -1956,6 +1998,14 @@ wsprrypi::PrivateConfiguration saved_ini_private_configuration(const std::string
         return value.get<bool>();
     };
     wsprrypi::PrivateConfiguration result;
+    if (native_settings) {
+        for (const auto &[key, value] : values) {
+            if (key.first != "Band Selector") continue;
+            if (key.second != "Profile" || value.size() > 16384)
+                throw std::invalid_argument("Invalid Band Selector INI field or profile size.");
+            result.band_selector = wsprrypi::strict_browser_json(value, 8);
+        }
+    }
     result.debug_logging=boolean("Meta","debug_logging");
     if(values.contains({"Meta","Debug Logging"})) {
         const auto alias=boolean("Meta","Debug Logging");
@@ -2023,7 +2073,7 @@ wsprrypi::IniMigrationConfiguration wsprrypi::decode_ini_migration_configuration
         if(role==StateRole::Controller)
             supported=supported||(section=="Operation"&&(key=="Web Port"||key=="Socket Port"));
         else{
-            supported=supported||(section=="Meta"&&(key=="Loop TX"||key=="TX Iterations"))||
+            supported=supported||(section=="Band Selector"&&key=="Profile")||(section=="Meta"&&(key=="Loop TX"||key=="TX Iterations"))||
                 (supported_sections.contains(section)&&known.contains(section)&&known.at(section).contains(key))||
                 (section=="GPIO"&&key=="Use NTP");
             if(section=="Band GPIO"&&key.ends_with(" Active High"))
@@ -2581,11 +2631,20 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
         config_handler_deserialization::deserialize_json_to_runtime_config(
             candidate_json, candidate_config);
         candidate_config.enable_web = config.enable_web;
-        candidate_config.rp1_development_confirmation_json =
-            config.rp1_development_confirmation_json;
+        candidate_config.rp1_development_confirmation_json = config.rp1_development_confirmation_json;
         candidate_config.simulated_backend_override = config.simulated_backend_override;
         if (candidate_config.simulated_backend_override)
             candidate_config.transmit_backend = TransmitBackendKind::SIMULATED;
+        if (wsprrypi::application_database_selected()) {
+            const auto saved = wsprrypi::database_configuration_input().settings;
+            auto selector = saved.private_settings.band_selector;
+            if (wsprrypi::pi_selector::saved_ptt(candidate_json) != wsprrypi::pi_selector::saved_ptt(saved.configuration)) {
+                if (wsprrypi::pi_selector::uses_i2c() || (selector && selector->at("route") == "i2c"))
+                    throw std::invalid_argument("Save Amp Control with the local band selector.");
+                if (selector) (*selector)["confirmation"] = nullptr;
+            }
+            validate_selector_input(selector,candidate_json,candidate_config);
+        }
 
         // Validate new selections against fresh host metadata, never client Platform data.
         // An unchanged unavailable bus must not prevent recovery to another backend.
@@ -2916,6 +2975,14 @@ void persist_stock_configuration(bool preserve_compatible_values)
         const auto candidate=prepare_ini_after_image(filename,bytes);
         if(wsprrypi::database_configuration_input().record_revision!=before.record_revision)
             throw std::runtime_error("revision_conflict");
+        auto &domain=wsprrypi::pi_selector::domain();
+        const bool changed=before.settings.private_settings.band_selector!=policy.band_selector ||
+            (wsprrypi::pi_selector::uses_i2c() && wsprrypi::pi_selector::saved_ptt(before.settings.configuration)!=wsprrypi::pi_selector::saved_ptt(defaults));
+        if (changed) {
+            std::lock_guard guard(domain.mutex);
+            if (domain.busy) throw std::runtime_error("output_busy");
+            domain.restart.store(true);
+        }
         config_stock_coordinator(candidate.normalized_json,bytes);
         return;
     }
@@ -3011,6 +3078,64 @@ std::string persist_owned_network_safety_setting(const std::string &expected_rev
     if(committed.bytes!=after||!committed.record_revision||
         (after!=*saved.bytes&&*committed.record_revision==expected_revision))
         throw std::runtime_error("Private settings decision was not committed");
+    return *committed.record_revision;
+}
+
+nlohmann::json local_band_selector_settings()
+{
+    using namespace wsprrypi;
+    std::lock_guard lock(config_update_mutex());
+    if (!application_database_selected() || application_database()->role() != StateRole::Pi)
+        throw std::runtime_error("The local Pi configuration is unavailable.");
+    const auto record = application_database()->record(StateRecord::Configuration);
+    if (!record.bytes || !record.record_revision) throw std::runtime_error("Local settings are unavailable.");
+    const auto saved = decode_persistent_configuration(*record.bytes, StateRole::Pi);
+    auto profile = saved.private_settings.band_selector.value_or(pi_selector::draft());
+    if (!saved.private_settings.band_selector) profile["route"] = "native";
+    return {{"revision", *record.record_revision}, {"band_selector", profile},
+            {"ptt", pi_selector::saved_ptt(saved.configuration)}, {"status", pi_selector::selector_status()}};
+}
+
+std::string persist_owned_band_selector(const nlohmann::json &request)
+{
+    using namespace wsprrypi;
+    pi_selector::fields(request, {"expected_revision","band_selector","ptt"});
+    const auto &profile = request.at("band_selector");
+    const auto &ptt = request.at("ptt");
+    (void)pi_selector::confirmation_for(profile, ptt);
+    (void)pi_selector::decode(profile, ptt);
+    std::lock_guard tone(test_tone_lifecycle_mutex());
+    std::lock_guard lock(config_update_mutex());
+    if (!application_database_selected() || !config_selector_coordinator || !config.use_ini ||
+        config.ini_filename != application_configuration_namespace())
+        throw std::runtime_error("The local Pi settings owner is unavailable.");
+    if (exiting_wspr.load() || current_test_tone_status().owned) throw std::runtime_error("output_busy");
+    validate_config_ini_input(config.ini_filename);
+    const auto db = application_database();
+    const auto record = db->record(StateRecord::Configuration);
+    if (!record.bytes || !record.record_revision || request.at("expected_revision") != *record.record_revision)
+        throw std::runtime_error("revision_conflict");
+    auto saved = decode_persistent_configuration(*record.bytes, StateRole::Pi);
+    const auto previous_ptt = pi_selector::saved_ptt(saved.configuration);
+    const auto previous_profile = saved.private_settings.band_selector;
+    saved.configuration["Operation"]["Use Amp"] = ptt.at("enabled");
+    saved.configuration["Operation"]["Amp Pin"] = ptt.at("pin");
+    saved.configuration["Operation"]["Amp Pin Active High"] = ptt.at("active_high");
+    saved.private_settings.band_selector = profile;
+    const auto after = encode_persistent_configuration(saved.configuration, saved.private_settings, StateRole::Pi);
+    const auto candidate = prepare_ini_after_image(config.ini_filename, after);
+    const bool ptt_bound = pi_selector::uses_i2c() || profile.at("route") == "i2c" ||
+        (previous_profile && previous_profile->at("route") == "i2c");
+    if (!ptt_bound && ptt != previous_ptt)
+        throw std::invalid_argument("Use Pi Controls to change Amp Control on the native or manual route.");
+    config_selector_coordinator(candidate.normalized_json, *record.bytes, after);
+    const auto committed = db->record(StateRecord::Configuration);
+    if (committed.bytes != after || !committed.record_revision)
+        throw std::runtime_error("Band selector save could not be confirmed. Check saved settings.");
+    // Generic reads and autosaves must see the new saved PTT allocation. The
+    // process-owned GPIO and immutable selector snapshot change only at restart.
+    for (const auto *key : {"Use Amp","Amp Pin","Amp Pin Active High"})
+        jConfig["Operation"][key] = saved.configuration.at("Operation").at(key);
     return *committed.record_revision;
 }
 

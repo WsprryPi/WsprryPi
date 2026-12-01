@@ -385,7 +385,7 @@ using ConfigAdvancedCoordinator = ConfigPrivateCoordinator;
 // Install all three before admitting writers. Unchanged monitor reloads validate a
 // snapshot without writing or advancing a revision. No UI can replace these.
 void set_config_persistence_owner(ConfigPersistenceCoordinator,ConfigSnapshotValidator,
-    ConfigStockCoordinator,ConfigIniDraftObserver = {},ConfigIniInputGuard = {},ConfigPrivateCoordinator = {},ConfigAdvancedCoordinator = {});
+    ConfigStockCoordinator,ConfigIniDraftObserver = {},ConfigIniInputGuard = {},ConfigPrivateCoordinator = {},ConfigAdvancedCoordinator = {},ConfigPrivateCoordinator selector_owner = {});
 // Return false only when no managed owner applies. Managed reads never fall
 // through to an unsafe file reader, and managed private writes never fall
 // through to an unrelated rename. The private writer accepts only the existing
@@ -399,6 +399,8 @@ std::string persist_owned_network_safety_setting(const std::string &expected_rev
     bool insecure_disabled);
 // Verified administrator IPC only. Exactly the closed advanced field registry;
 // no SQL, network-safety edit, startup counter, or general configuration merge.
+nlohmann::json local_band_selector_settings();
+std::string persist_owned_band_selector(const nlohmann::json &request);
 std::string persist_owned_advanced_settings(const std::string &expected_revision,const nlohmann::json &changes);
 // Existing operator Stop saves only the saved Transmit permission. Returns
 // false solely when no managed owner applies; a held owner never falls back

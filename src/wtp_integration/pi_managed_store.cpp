@@ -3,6 +3,7 @@
 #endif
 // SPDX-License-Identifier: MIT
 #include "pi_managed_store.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "application_storage/persistent_configuration.hpp"
 #include "application_storage/application_state.hpp"
 #include "application_recovery/restore_hold.hpp"
@@ -156,7 +157,13 @@ std::string PiManagedStore::configuration_bytes(const Json &internal) const{
     const auto saved=journal_.inspect("ini");require(saved.has_value());
     // Normal public saves do not persist transient debug/frequency CLI flags.
     // Advanced/private changes enter through their explicit owning mutation.
-    const auto settings=decode_persistent_configuration(saved->bytes,StateRole::Pi);
+    auto settings=decode_persistent_configuration(saved->bytes,StateRole::Pi);
+    auto &profile = settings.private_settings.band_selector;
+    if (pi_selector::saved_ptt(internal) != pi_selector::saved_ptt(settings.configuration)) {
+        if (pi_selector::uses_i2c() || (profile && profile->at("route") == "i2c"))
+            throw std::invalid_argument("Save Amp Control with the local band selector.");
+        if (profile) (*profile)["confirmation"] = nullptr;
+    }
     return encode_persistent_configuration(internal,settings.private_settings,StateRole::Pi);
 }
 void PiManagedStore::bind_recurrence_storage(const std::string &path,bool previous){
@@ -182,7 +189,8 @@ PiManagedStore::DatabaseImportImage PiManagedStore::database_import_image(const 
         (private_settings.network_safety==SavedNetworkSafety::Enforced?policy.mode==PrivilegedNetworkMode::enforced:
             private_settings.network_safety==SavedNetworkSafety::InsecureDisabled&&policy.mode==PrivilegedNetworkMode::insecure_disabled));
     const auto persisted_private=saved_ini_private_configuration(observations_.at("ini").bytes);
-    require(persisted_private.debug_logging==private_settings.debug_logging&&
+    require(persisted_private.band_selector==private_settings.band_selector&&
+        persisted_private.debug_logging==private_settings.debug_logging&&
         persisted_private.allow_unqualified_frequency==private_settings.allow_unqualified_frequency&&
         persisted_private.allow_non_amateur_frequency==private_settings.allow_non_amateur_frequency&&
         persisted_private.network_safety==private_settings.network_safety);
@@ -958,6 +966,23 @@ void PiManagedStore::persist_private(const Json &internal,const std::string &bef
     if(before==after)return;
     publish(Json{{"configuration",settings_["configuration"]},{"scheduling",settings_["scheduling"]}},after,[]{},{});
 }
+void PiManagedStore::persist_selector(const Json &internal,const std::string &before,const std::string &after)
+{
+    std::lock_guard lock(mutex_);
+    check();
+    require(journal_.database_backed() && recurrence_["state"] != "retiring" &&
+            recurrence_["state"] != "reconciling" && before == observations_.at("ini").bytes);
+    auto allowed = decode_persistent_configuration(before,StateRole::Pi);
+    const auto proposed = decode_persistent_configuration(after,StateRole::Pi);
+    require(allowed.configuration == settings_["configuration"] && proposed.private_settings.band_selector &&
+            proposed.configuration == config_handler_serialization::saved_configuration_from_internal_json(internal));
+    for (const auto *key : {"Use Amp","Amp Pin","Amp Pin Active High"})
+        allowed.configuration["Operation"][key] = proposed.configuration.at("Operation").at(key);
+    allowed.private_settings.band_selector = proposed.private_settings.band_selector;
+    require(allowed.configuration == proposed.configuration && allowed.private_settings == proposed.private_settings);
+    if (before != after)
+        publish(Json{{"configuration",proposed.configuration},{"scheduling",settings_["scheduling"]}},after,[]{},{});
+}
 void PiManagedStore::persist_advanced(const Json &internal,const std::string &before,const std::string &after){
     std::lock_guard lock(mutex_);check();
     require(journal_.database_backed()&&recurrence_["state"]!="retiring"&&recurrence_["state"]!="reconciling"&&
@@ -1002,7 +1027,17 @@ void PiManagedStore::publish(const Json &proposed,const std::string &ini,const s
     auto candidate=proposed;
     require(valid_pi_candidate_shape(candidate));
     if(journal_.database_backed()){
-        require(decode_persistent_configuration(ini,StateRole::Pi).configuration==candidate.at("configuration"));
+        const auto saved = decode_persistent_configuration(ini,StateRole::Pi);
+        require(saved.configuration == candidate.at("configuration"));
+        if (saved.private_settings.band_selector && saved.private_settings.band_selector->at("route") != "native") {
+            const auto &solar = candidate.at("scheduling").at("solar");
+            for (const auto *name : {"day","night","morning","evening"}) {
+                const auto &override = solar.at(name).at("wspr_override");
+                if (solar.at("enabled") == true && override.is_object() &&
+                    override.at("Frequency").get<std::string>().find('@') != std::string::npos)
+                    throw std::invalid_argument("Remove the solar WSPR frequency GPIO suffix or choose native Band GPIO.");
+            }
+        }
         if(!legacy_.is_null())require(decode_persistent_configuration(decode_bytes(legacy_.at("ini_hex").get<std::string>()),StateRole::Pi).configuration==legacy_.at("candidate").at("configuration"));
     }
     validate_stored_solar(candidate.at("scheduling"));

@@ -11,6 +11,7 @@ struct PrivateConfiguration {
     bool allow_unqualified_frequency{}, allow_non_amateur_frequency{};
     bool startup_loop_tx{};
     int startup_tx_iterations{};
+    std::optional<nlohmann::json> band_selector{};
     bool operator==(const PrivateConfiguration &) const = default;
 };
 struct PersistentConfiguration {

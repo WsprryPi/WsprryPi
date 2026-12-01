@@ -6,6 +6,7 @@
 #include "web_server_routes.hpp"
 
 #include "httplib.hpp"
+#include "wtp_integration/browser_api.hpp"
 #include "config_handler.hpp"
 #include "web_server_config_http.hpp"
 #include "pi_managed_host_runtime.hpp"
@@ -87,6 +88,27 @@ void register_config(
                     request.get_param_value("address")),
                 set_cors_headers);
         });
+
+#if !WSPRRYPI_CONTROLLER_ONLY
+    const auto selector = [](const httplib::Request &request, httplib::Response &response) {
+        response.set_header("Cache-Control","no-store");
+        try {
+            if (request.method == "POST") {
+                if (request.body.size() > 32768) { response.status = 413; return; }
+                const auto revision = persist_owned_band_selector(wsprrypi::strict_browser_json(request.body, 8));
+                response.set_content(nlohmann::json{{"revision",revision}}.dump(),"application/json");
+            } else {
+                response.set_content(local_band_selector_settings().dump(),"application/json");
+            }
+        } catch (const std::exception &error) {
+            const std::string message = error.what();
+            response.status = message == "revision_conflict" ? 412 : message == "output_busy" ? 409 : 400;
+            response.set_content(nlohmann::json{{"message",message}}.dump(),"application/json");
+        }
+    };
+    server.Get("/config/band-selector", selector);
+    server.Post("/config/band-selector", selector);
+#endif
 
     const auto handle_put_patch =
         [set_cors_headers](
