@@ -1,6 +1,6 @@
 # Issue 473: phase 1 contracts and proposed decisions
 
-Status: ✅ phase-1 design-and-decision gate complete on 2026-11-15. All D01–D12 approved. This record establishes design approval; see the [integrated requirement matrix](phase-8-requirement-matrix.md) for current implementation status. Baseline inspection date: 2026-11-15. This design record itself claims no application qualification and authorizes no later-phase execution.
+Status: ✅ phase-1 design-and-decision gate complete on 2026-11-15. All D01–D12 approved. This record establishes design approval; see the [integrated acceptance record](phase-8-acceptance.json) for the tested implementation and its scope. Baseline inspection date: 2026-11-15. This design record itself claims no application qualification and authorizes no later-phase execution.
 
 The approval status for each recommendation and numeric limit is recorded below.
 

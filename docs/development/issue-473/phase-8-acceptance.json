@@ -3,7 +3,7 @@
   "date": "2026-11-18",
   "status": "complete",
   "scope": "Integrated issue473 hardware-free software closeout; feature-branch delivery only, no release/deployment/merge/issue closure/hardware qualification",
-  "requirements": "phase-8-requirement-matrix.md",
+  "requirements": "https://github.com/WsprryPi/WsprryPi/blob/78c43577c80b45a56244fdb4536295d75e4538a7/docs/development/issue-473/phase-8-requirement-matrix.md",
   "progress": "phase-8-progress.md",
   "source_manifest_sha256": "0c3224da0f2d06bf89964b651b8e002bff809b2d10f4d6eb674817435f1cd40d",
   "source_pair": {

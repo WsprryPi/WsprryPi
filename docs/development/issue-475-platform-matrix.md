@@ -226,7 +226,7 @@ The user explicitly authorized an antivirus exception limited to the temporary w
 
 All three origins are the corresponding `https://github.com/WsprryPi/<repository>.git` repositories. Local ancestry checks place the accepted #473 Pi `7de3c3019376594c447c4b35124f2a4dfe062edd` and Docs base `12873e228b61b86b0c68a3bc08fea830a925ef1f` in their current histories. The ordinary Pico checkout does not descend from #473's accepted `ad697eaf982f35f554ffd319694837e901a32205`; the selected newer companion does. These statements describe inspected refs, not authority to synchronize checkouts or proof that every subsequent change was tested historically.
 
-The [integrated requirement matrix](issue-473/phase-8-requirement-matrix.md#complete-state-and-phase-coverage) records the acceptance evidence for each row.
+The [integrated acceptance record](issue-473/phase-8-acceptance.json) identifies the source pair, checks, and qualification limits for the #473 closeout.
 
 | #473 phase | Owning acceptance and retained requirement |
 | --- | --- |
@@ -237,7 +237,7 @@ The [integrated requirement matrix](issue-473/phase-8-requirement-matrix.md#comp
 | 5 | known-authority retirement and reconciliation; offline/unknown outcomes remain held. |
 | 6.1 and 6.2 | `phase-6-2-decisions.md`, and `phase-6-2-final-acceptance.json`: native recurrence, D62-01–05 and P62-01–16, authenticated pairing/renewal, attached-Pico management, and recovery. |
 | 7 | `issue-473/phase-7-acceptance.json` and `phase-7-autonomy-evidence.json`: shared Scheduling and independent target execution after controller/browser closure. |
-| 8 | `issue-473/phase-8-requirement-matrix.md`, `phase-8-acceptance.json`, and `phase-8-autonomy-evidence.json`: integrated software closeout, both carriers, operator guides, visual review, and exact historical source bindings. |
+| 8 | [Integrated acceptance](issue-473/phase-8-acceptance.json) and [autonomy evidence](issue-473/phase-8-autonomy-evidence.json): integrated software closeout, both carriers, operator guides, visual review, and exact historical source bindings. |
 
 The phase-8 record is acceptance for its identified historical feature candidates. Later WTP retirement, SQLite, frontend separation, and encrypted recovery changes are present in current `devel`; do not reintroduce removed execution paths or apply historical INI ownership to the current runtime. Current owners are defined in [sqlite-storage-contract.md](sqlite-storage-contract.md), `src/application_storage/README.md`, `src/application_control/README.md`, and `src/application_recovery/README.md`. INI is migration input only. Normal Pi operation remains hybrid; the dedicated controller artifact must have zero physical and simulated output backends.
 
