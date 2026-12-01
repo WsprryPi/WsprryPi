@@ -6,13 +6,17 @@ async function main() {
         return selector==="button, input, select, textarea"?this:null;
     },matches(){return this.safe;}});
     const controls=[node("rebootButton"),node("shutdownButton"),node("wtp_use"),node("fleet-use"),node("test_tone"),node("transmit"),node("pre-disabled",true),node("wtp-firmware-read"),node("wtp-firmware-recover"),node("fleet-tab",false,true),node("pairingWindow",false,false,true)];
-    const banner=node("pico-firmware-safety"),message=node("message"),events=new Map(); let observer,scheduled,maintenance=false,failed=false;
+    const banner=node("pico-firmware-safety"),message=node("message"),events=new Map(); let observer,scheduled,maintenance=false,failed=true;
     banner.querySelector=selector=>selector===".page-warning__message"?message:null;
     const root={AbortSignal,document:{readyState:"complete",body:{},getElementById:()=>banner,querySelectorAll:()=>controls,addEventListener:(name,handler)=>events.set(name,handler)},
         MutationObserver:class{constructor(callback){observer=callback;}observe(){}},addEventListener(){},clearTimeout(){},setTimeout(callback){scheduled=callback;return 1;},
         fetch:async()=>{if(failed)throw Error("offline");return {ok:true,json:async()=>({host:{firmware_maintenance:maintenance}})};}};
     root.window=root; vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../data/pico-firmware-safety.js"),"utf8"),root);
     await new Promise(setImmediate);
+    assert(root.PicoFirmwareSafety.locked);
+    assert.match(message.textContent,/Checking controller status/);
+    assert.doesNotMatch(message.textContent,/Pico/);
+    failed=false;await scheduled();assert(!root.PicoFirmwareSafety.locked);
     root.PicoFirmwareSafety.begin();
     for(const control of controls.slice(0,7)) assert(control.disabled,control.id);
     assert(!controls[7].disabled && !controls[8].disabled && !controls[9].disabled);

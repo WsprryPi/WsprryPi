@@ -117,8 +117,9 @@
         if(inventoryBusy||closed||root.ControllerMode?.blocked)return;inventoryBusy=true;
         try{
             const controller=root.ControllerMode?.active;
-            const [value,hostId]=await Promise.all([api.targets(),controller
-                ? root.ControllerMode.deviceId : api.readiness().then(host=>host.device_id)]);
+            const value=await api.targets();
+            const hostId=controller ? root.ControllerMode.deviceId
+                : value.targets.length ? (await api.readiness()).device_id : null;
             if(closed||root.ControllerMode?.blocked)return;
             targets=value.targets.filter(target=>target.device_id!==hostId);
             inventoryState='ready';

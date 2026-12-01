@@ -12,3 +12,5 @@ Remaining feature items:
 2. ✅ Implemented rolling SQLite retention for native Pi and Pico History, including gap reporting to Wsprry Insights and safe Pico retries after expiry. [Validation results](docs/development/history-observation/validation.md#integrated-sources-and-final-checks)
 
 3. ▧ Sign and distribute controller releases for Ubuntu, macOS, and Windows, including macOS notarization. Track [issue #486](https://github.com/WsprryPi/WsprryPi/issues/486), the distribution follow-up to [#475](https://github.com/WsprryPi/WsprryPi/issues/475).
+
+4. ▧ Review HTTP worker sizing for `wsprrypi-web`. Measure page latency, CPU use, resident memory, and backend capacity refusals with concurrent browser clients on a Raspberry Pi. Use the four-worker default as the baseline and assess whether a configurable worker count would help.

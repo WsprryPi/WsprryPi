@@ -263,6 +263,11 @@ function cloneAjaxOptions(options) {
 }
 
 function ajaxWithEndpointFallback(endpoint, options = {}) {
+    const guardedWrite = endpoint === SETTINGS_ENDPOINT && isRuntimeControlView() &&
+        !["GET", "HEAD"].includes(String(options.type || options.method || "GET").toUpperCase());
+    const hostEpoch = window.ControllerMode?.verificationEpoch;
+    const targetEpoch = window.SetupTargets?.selectionEpoch;
+    const operationEpoch = window.FleetOperation?.selectionEpoch;
     const primaryOptions = cloneAjaxOptions(options);
     const fallbackOptions = cloneAjaxOptions(options);
     const deferred = $.Deferred();
@@ -305,6 +310,14 @@ function ajaxWithEndpointFallback(endpoint, options = {}) {
                     rejectDeferred(this,[jqXHR,textStatus,errorThrown]);return;
                 }
 
+                if (guardedWrite && (hostEpoch !== window.ControllerMode?.verificationEpoch ||
+                    targetEpoch !== window.SetupTargets?.selectionEpoch || operationEpoch !== window.FleetOperation?.selectionEpoch ||
+                    window.ControllerMode?.blocked || window.ControllerMode?.active || window.ConfigurationRecovery?.active ||
+                    window.PicoFirmwareSafety?.locked || (isConfigView() && window.SetupTargets?.localWritable === false) ||
+                    (isOperationView() && typeof localOperationBlocked === "function" && localOperationBlocked()))) {
+                    rejectDeferred(this, [jqXHR, textStatus, errorThrown]);
+                    return;
+                }
                 if (!useFallback) {
                     const reason = jqXHR && typeof jqXHR.status === "number" && jqXHR.status > 0
                         ? `HTTP ${jqXHR.status}`
@@ -482,6 +495,7 @@ function isRuntimeControlView() {
 
 // Semaphore for singleton data load
 let populateConfigRunning = false;
+let configReadFailed = false;
 // Semaphore to pause processing (reboot or shutdown)
 let systemPaused = false;
 
@@ -683,6 +697,11 @@ function loadPage() {
             if (!backendCurrentlyConnected) populateConfig();
             return;
         }
+        if (isRuntimeControlView() && websocketCurrentlyConnected && !window.ControllerMode.active) setConnectionState("connected");
+        if (isRuntimeControlView() && !window.ControllerMode.transmitterInterrupted) {
+            backendCurrentlyConnected = false;
+            window.SetupTargets?.invalidateLocal?.();
+        }
         if (!window.ControllerMode.active) return;
         backendCurrentlyConnected = window.ControllerMode.available;
         backendConnectedOnce ||= backendCurrentlyConnected;
@@ -690,7 +709,7 @@ function loadPage() {
         syncConnectionAlert();
         if (backendCurrentlyConnected) updateWsprryPiVersion();
     }
-    if (window.ControllerMode) window.addEventListener("wsprry-host-status", syncHostConnection);
+    if (window.ControllerMode) window.addEventListener("wsprry-host-status", syncHostConnection, isRuntimeControlView());
     syncHostConnection();
 }
 
@@ -966,8 +985,8 @@ function pageLoaded() {
     // Update items with callsign
     updateCallsign();
 
-    // Update footer
-    updateWsprryPiVersion();
+    // Verification already read the version document on these pages.
+    updateWsprryPiVersion(isRuntimeControlView() ? window.ControllerMode?.versionForDisplay : null);
 
     //
     // Per-Page Loaded Actions
@@ -1573,6 +1592,8 @@ function configLoadFailureMessage() {
 }
 
 function setConfigLoadFailureState() {
+    configReadFailed = true;
+    if (isOperationView()) updateOperationStatusSummary(currentRuntimeStatus);
     if (!isRuntimeControlView()) {
         return;
     }
@@ -1598,6 +1619,7 @@ function setConfigLoadFailureState() {
 }
 
 function clearConfigLoadFailureState() {
+    configReadFailed = false;
     if (!isRuntimeControlView()) {
         return;
     }
@@ -1661,11 +1683,13 @@ function populateConfig(callback = null) {
     if (window.ControllerMode && !window.ControllerMode.transmitter) return;
     if (populateConfigRunning) return;
     populateConfigRunning = true;
+    const requestHostEpoch = window.ControllerMode?.verificationEpoch;
     const requestIdentityEpoch = legacyDriveIdentityEpoch;
     let refreshIdentity = false;
 
     function hostCanApplyResponse() {
-        if (!isConfigView() || !window.ControllerMode || window.ControllerMode.transmitter) return true;
+        if (!isRuntimeControlView() || !window.ControllerMode ||
+            (window.ControllerMode.transmitter && requestHostEpoch === window.ControllerMode.verificationEpoch)) return true;
         // The next verified connection must finish this requested settings read.
         backendCurrentlyConnected = false;
         return false;
@@ -2247,7 +2271,9 @@ function populateConfig(callback = null) {
         })
         .always(function () {
             populateConfigRunning = false;
-            if (refreshIdentity && websocketCurrentlyConnected) populateConfig(callback);
+            const replacedRead = isRuntimeControlView() && window.ControllerMode?.transmitter &&
+                requestHostEpoch !== window.ControllerMode.verificationEpoch;
+            if (replacedRead || (refreshIdentity && websocketCurrentlyConnected)) populateConfig(callback);
         });
 }
 
@@ -2289,7 +2315,7 @@ function setConnectionState(state, timestamp = "") {
             text = "Connecting to controller…";
             break;
         case "connected":
-            text = "Controller connected.";
+            text = isRuntimeControlView() && !window.ControllerMode?.active ? "Live link connected." : "Controller connected.";
             break;
         case "transmitting":
             text = "Transmission in progress.";
@@ -4021,6 +4047,9 @@ function connectWebSocket(endpoint, reconnectDelay = 5000, attemptIndex = 0) {
             return;
         }
 
+        if ((msg.type === "transmit" || msg.tx_state !== undefined) && isRuntimeControlView() &&
+            window.ControllerMode && !window.ControllerMode.transmitter) return;
+
         // If the server pushes a “transmit” event:
         if (msg.type === "transmit") {
             applyRuntimeStatus(msg);
@@ -4288,7 +4317,7 @@ function renderUpdateCheckVersionUnavailable() {
     }
 }
 
-function updateWsprryPiVersion() {
+function updateWsprryPiVersion(verifiedVersion = null) {
     let versionElement = document.getElementById("versionText");
 
     if (!versionElement) {
@@ -4296,22 +4325,27 @@ function updateWsprryPiVersion() {
         return;
     }
 
+    function display(response) {
+        if (response && response.wspr_version) {
+            lastWsprryPiVersionResponse = response;
+            versionElement.textContent = response.wspr_version;
+            versionElement.title = response.wspr_version;
+            checkForWsprryPiUpdate(response);
+        } else {
+            versionElement.textContent = "Service unavailable";
+            versionElement.removeAttribute("title");
+            clearWsprryPiUpdateFooter();
+            renderUpdateCheckVersionUnavailable();
+            debugConsole("error", "Invalid JSON format from version.");
+        }
+        syncFixedChromeOffsets();
+    }
+    if (verifiedVersion?.wspr_version) {
+        display(verifiedVersion);
+        return;
+    }
     getJsonWithEndpointFallback(VERSION_ENDPOINT)
-        .done(function (response) {
-            if (response && response.wspr_version) {
-                lastWsprryPiVersionResponse = response;
-                versionElement.textContent = response.wspr_version;
-                versionElement.title = response.wspr_version;
-                checkForWsprryPiUpdate(response);
-            } else {
-                versionElement.textContent = "Service unavailable";
-                versionElement.removeAttribute("title");
-                clearWsprryPiUpdateFooter();
-                renderUpdateCheckVersionUnavailable();
-                debugConsole("error", "Invalid JSON format from version.");
-            }
-            syncFixedChromeOffsets();
-        })
+        .done(display)
         .fail(function (jqXHR, textStatus, errorThrown) {
             versionElement.textContent = "Service unavailable";
             versionElement.removeAttribute("title");
@@ -7642,8 +7676,12 @@ function updateMachinePowerCapabilities(value) {
     machinePowerCapabilities = valid ? value : { reboot: false, power_off: false };
     syncMachinePowerControls();
 }
+function machinePowerContextBlocked() {
+    return window.ControllerMode?.blocked || window.ControllerMode?.active || window.ConfigurationRecovery?.active ||
+        window.FleetOperation?.remote();
+}
 function syncMachinePowerControls(message = "") {
-    const busy = pendingSystemAction !== null || window.PicoFirmwareSafety?.locked === true || window.ControllerMode?.active === true;
+    const busy = pendingSystemAction !== null || window.PicoFirmwareSafety?.locked === true || machinePowerContextBlocked();
     for (const [id, key] of [["rebootButton", "reboot"], ["shutdownButton", "power_off"]]) {
         const button = document.getElementById(id);
         if (button) {
@@ -7760,11 +7798,13 @@ function showSystemModal(action, pause = true) {
 
 // Show the “Are you sure?” question
 function openConfirmModal(action, confirmModal) {
-    if (window.FleetOperation?.remote()) return;
+    if (machinePowerContextBlocked()) return;
     if (window.PicoFirmwareSafety?.locked === true || pendingSystemAction !== null || machinePowerCapabilities[action === "reboot" ? "reboot" : "power_off"] !== true) {
         syncMachinePowerControls();
         return;
     }
+    const hostEpoch = window.ControllerMode?.verificationEpoch;
+    const targetEpoch = window.FleetOperation?.selectionEpoch;
     showConfirmationDialog({
         title: "Please Confirm",
         message: action === "reboot"
@@ -7773,6 +7813,8 @@ function openConfirmModal(action, confirmModal) {
         confirmLabel: "Yes, proceed",
         confirmClass: "btn-danger",
         onConfirm: () => {
+            if (machinePowerContextBlocked() || hostEpoch !== window.ControllerMode?.verificationEpoch ||
+                targetEpoch !== window.FleetOperation?.selectionEpoch) return;
             if (window.PicoFirmwareSafety?.locked === true || pendingSystemAction !== null ||
                 machinePowerCapabilities[action === "reboot" ? "reboot" : "power_off"] !== true) return;
             machinePowerRequestId = nextTestToneRequestId();

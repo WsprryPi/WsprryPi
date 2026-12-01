@@ -17,6 +17,7 @@ async function main() {
         GPIO: {"Transmit Pin": 4, "Power Level": 7}, CW: {}, Calibration: {}, Si5351: {"Power Level": 1}, "Band GPIO": {},
         Platform: {"Raspberry Pi Generation": 4, "GPIO Clock Transmission Supported": true}};
     let php, proxy, browser, client, failure, holdConfig = true;
+    let maintenance = false, configStatus = 200, holdRuntime = false;
     const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
     try {
         const phpPort = await h.freePort();
@@ -32,11 +33,11 @@ async function main() {
             };
             if (route === "/version") {
                 if (versionStatus === 503) failedPolls.push(performance.now());
-                return json({host_status: role}, versionStatus);
+                return json({host_status: role, wspr_version: "Browser fixture"}, versionStatus);
             }
             if (route === "/config" && req.method === "GET") {
-                if (holdConfig) { heldConfig = () => json(config); return; }
-                return json(config);
+                if (holdConfig) { heldConfig = () => json(config, configStatus); return; }
+                return json(config, configStatus);
             }
             if (route === "/config" && req.method === "PATCH") {
                 let body = "";
@@ -44,6 +45,7 @@ async function main() {
                 req.on("end", () => { config = {...config, ...JSON.parse(body)}; json({}); });
                 return;
             }
+            if (route === "/api/control/v1/status") return json({host:{firmware_maintenance:maintenance}});
             if (route.endsWith("/host/devices")) return json({scope: "wsprrypi-wtp-catalog/1", profiles: []});
             if (route.endsWith("/host/fleet")) {
                 res.setHeader("ETag", '"1"');
@@ -66,7 +68,7 @@ async function main() {
         sockets.on("connection", socket => socket.on("message", raw => {
             const command = JSON.parse(raw).command;
             commands.push(command);
-            if (command === "get_tx_state") socket.send(JSON.stringify({tx_state: "idle"}));
+            if (command === "get_tx_state" && !holdRuntime) socket.send(JSON.stringify({tx_state: "idle", runtime_mode: "WSPR", frequency_hz: 14095600, offset_hz: -37}));
         }));
         await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve));
         const origin = `http://127.0.0.1:${proxy.address().port}`;
@@ -94,6 +96,107 @@ async function main() {
                 fs.writeFileSync(path.join(directory, name + "-" + state + ".png"), shot.data, "base64");
             }
         }
+        // Exercise Operation on the same isolated peer, with its first real settings read pending.
+        versionStatus = 200;
+        await client.send("Page.navigate", {url: origin + "/index.php?page=operation"});
+        await h.waitFor(() => !!heldConfig, "Operation settings pending");
+        await until("websocketCurrentlyConnected && !PicoFirmwareSafety.locked", "live link before settings");
+        const headline = "document.getElementById('operationCurrentState').textContent";
+        assert.match(await run(headline), /loading|reading/i, "A pending first read is not a controller failure");
+        assert.equal(await run("document.getElementById('operation_reboot_disable').getClientRects().length"), 0);
+        assert.match(await run("document.getElementById('operationStateDetail').textContent"), /confirms its settings/);
+        await capture("operation-loading");
+        configStatus = 503;
+        heldConfig();
+        await until(headline + " === 'Controller unavailable'", "real config failure");
+        holdConfig = false;
+        configStatus = 200;
+        await until("operationSnapshotLoaded && document.getElementById('operationCurrentState').textContent === 'Transmit paused'", "config retry restores Operation");
+        // A new document has no runtime reading. Saved Transmit=false alone cannot
+        // tell the operator whether output is currently paused.
+        holdRuntime = true;
+        await client.send("Page.navigate", {url: origin + "/index.php?page=operation"});
+        await until("typeof operationSnapshotLoaded !== 'undefined' && operationSnapshotLoaded && websocketCurrentlyConnected && !PicoFirmwareSafety.locked && !runtimeObservedAt", "saved settings before runtime");
+        assert.match(await run(headline), /Waiting for current readings/);
+        assert.equal(await run("document.getElementById('transmit').disabled"), true);
+        await run("void LocalOutput.enable()");
+        holdRuntime = false;
+        await until("operationSnapshotLoaded && document.getElementById('operationCurrentState').textContent === 'Transmit paused'", "config retry restores Operation");
+        const operationReads = count("GET", "/config");
+        const history = "document.getElementById('operationLastObservation')";
+        // Isolate the HTTP transport to observe fallback dispatch across a complete
+        // loss/reverification cycle without exercising an output or settings write.
+        await run(`window.fixturePatchAttempts = 0;
+            window.fixturePatch = $.Deferred();
+            window.originalAjax = $.ajax;
+            $.ajax = options => {
+                if (options.type !== "PATCH") return originalAjax(options);
+                fixturePatchAttempts++;
+                return fixturePatch.promise();
+            };
+            void ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {type:"PATCH"});`);
+        for (let i = 0; i < 2; i++) {
+            await refresh(503);
+            assert(await run(history + "?.getClientRects().length > 0"), "Last confirmed Operation readings remain visible");
+            const saved = await run(history + ".innerText");
+            assert.match(saved, /Transmit paused/);
+            assert.match(saved, /WSPR/);
+            assert.match(saved, /14\.0956 MHz/);
+            assert.match(saved, /Random placement -37 Hz/);
+            assert.match(saved, /\d{1,2}:\d{2}/);
+            await run("patchRebootBehaviorControl();requestTransmitEnabledChange(false,true);stopTransmission();openConfirmModal('reboot',{});");
+            if (!i) await capture("operation-interrupted");
+            assert.equal(await run(history + ".innerText"), saved);
+            holdRuntime = true;
+            await refresh(200);
+            assert(await run(history + ".getClientRects().length > 0"), "Host verification alone cannot refresh a runtime observation");
+            await run("LocalOutput.enable(); requestTransmitEnabledChange(true,false)");
+            assert.equal(count("POST", "/api/control/v1/host/local-output/enable"), 0);
+            holdRuntime = false;
+            await until(history + ".hidden", "fresh runtime read restores live status");
+            assert.equal(await run("document.getElementById('operation_reboot_disable').disabled"), false);
+        }
+        await run("fixturePatch.reject({status:503}, 'error'); $.ajax = originalAjax; void 0");
+        assert.equal(await run("fixturePatchAttempts"), 1, "An old write cannot retry after authority changes");
+        assert.equal(count("GET", "/config"), operationReads);
+        await capture("operation-recovered");
+        maintenance = true;
+        await until("PicoFirmwareSafety.locked", "confirmed maintenance");
+        await refresh(200);
+        assert(await run("PicoFirmwareSafety.locked"));
+        await run("requestTransmitEnabledChange(false,true); stopTransmission()");
+        await refresh(403);
+        for (const socket of sockets.clients) socket.send(JSON.stringify({tx_state:"transmitting"}));
+        await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+        assert.equal(await run("document.getElementById('connStatusText')?.textContent"), "Live link connected");
+        await refresh(503);
+        assert(await run(history + ".hidden"), "Refusal discards the local read-only observation");
+        maintenance = false;
+        heldConfig = null;
+        holdConfig = holdRuntime = true;
+        await refresh(200);
+        await h.waitFor(() => !!heldConfig, "replacement read pending");
+        const firstReply = heldConfig;
+        const beforeReplace = count("GET", "/config");
+        await refresh(403);
+        await refresh(200);
+        firstReply();
+        await h.waitFor(() => heldConfig !== firstReply, "a new read after refused authority");
+        assert.equal(await run("operationSnapshotLoaded"), false, "Old response cannot authorize the new context");
+        assert.equal(count("GET", "/config"), beforeReplace + 1);
+        holdConfig = false;
+        heldConfig();
+        await until("operationSnapshotLoaded && !PicoFirmwareSafety.locked", "replacement settings accepted");
+        assert(await run("localOperationBlocked()"), "Settings alone cannot restore runtime authority");
+        assert.equal(await run("document.getElementById('operationRuntimeSummary').getClientRects().length"), 0,
+            "A settings reply cannot restore withdrawn readings");
+        await run("void LocalOutput.enable()");
+        holdRuntime = false;
+        await until("!localOperationBlocked()", "fresh runtime after refusal");
+        assert.deepEqual(requests.filter(r => !["GET","HEAD"].includes(r.method)), []);
+        heldConfig = null;
+        holdConfig = true;
+        versionStatus = 503;
         await client.send("Page.navigate", {url: origin + "/index.php?page=config"});
         await until("document.getElementById('hostRoleRetry')?.hidden === false", "initial verification failed");
         assert(await run(selectorDisabled));
@@ -118,6 +221,11 @@ async function main() {
         assert.equal(await run("document.activeElement.id"), "callsign");
         await run("document.getElementById('callsign').select()");
         await client.send("Input.insertText", {text: "?"});
+        const healthyPolls = count("GET", "/version");
+        await h.waitFor(() => count("GET", "/version") >= healthyPolls + 2, "ordinary verification with focused draft", 14000);
+        assert.equal(await run("document.activeElement.id"), "callsign");
+        assert.equal(await run("document.getElementById('callsign').value"), "?");
+        assert(await run("SetupTargets.localWritable"));
         for (let cycle = 0; cycle < 2; cycle++) {
             await refresh(503);
             assert(await run(formVisible), "A transient background failure must keep the previously loaded local form visible");
@@ -145,16 +253,27 @@ async function main() {
         assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), []);
         await run("document.getElementById('callsign').select()");
         await client.send("Input.insertText", {text:"W1AW"});
-        await refresh(503);
-        await until("configAutosaveTimer === null", "valid edit held before dispatch");
-        assert.equal(count("PATCH", "/config"), 0);
-        await refresh(200);
-        await h.waitFor(() => config.WSPR["Call Sign"] === "W1AW", "operator edit saved to local fixture");
+        await until("document.getElementById('configSaveStatus').dataset.state === 'saved'", "ordinary healthy autosave");
         assert.equal((await h.getJson(origin + "/config")).WSPR["Call Sign"], "W1AW");
         assert.equal(count("PATCH", "/config"), 1);
+        await run("document.getElementById('callsign').select()");
+        await client.send("Input.insertText", {text:"K1XYZ"});
+        await refresh(503);
+        await until("configAutosaveTimer === null", "valid edit held before dispatch");
+        assert.equal(count("PATCH", "/config"), 1);
+        await refresh(200);
+        await h.waitFor(() => config.WSPR["Call Sign"] === "K1XYZ", "operator edit saved to local fixture");
+        assert.equal((await h.getJson(origin + "/config")).WSPR["Call Sign"], "K1XYZ");
+        assert.equal(count("PATCH", "/config"), 2);
         assert.equal(config.Operation.Transmit, false);
         await until("document.getElementById('configSaveStatus').dataset.state === 'saved'", "visible save confirmation");
         await capture("recovered");
+        const fleetPath = "/api/control/v1/host/fleet";
+        const beforeFleet = count("GET", fleetPath);
+        assert.equal(beforeFleet, 0, "Unopened local Fleet schedules do not compete with settings");
+        await run("document.getElementById('fleet-tab').click()");
+        await h.waitFor(() => count("GET", fleetPath) > beforeFleet, "opening Fleet reads its schedules");
+        await run("document.getElementById('radio-tab').click()");
         await refresh(403);
         assert.equal(await run(formVisible), false);
         await refresh(503);
@@ -170,9 +289,9 @@ async function main() {
         assert.equal(await run(formVisible), false);
         assert.equal(await run("ControllerMode.blocked"), true);
         assert.deepEqual(commands.filter(c => !["get_tx_state","wspr_band_catalog","test_tone_status"].includes(c)), []);
-        assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), [{method:"PATCH",route:"/config"}]);
+        assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), [{method:"PATCH",route:"/config"}, {method:"PATCH",route:"/config"}]);
         assert.deepEqual(exceptions, []);
-        assert.equal(count("GET", "/index.php"), 1);
+        assert.equal(count("GET", "/index.php"), 3);
         console.log("PASS: Setup startup, delayed settings, polling holds, draft recovery, autosave, and host replacement");
     } catch (error) {
         failure = error;

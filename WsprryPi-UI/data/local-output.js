@@ -6,6 +6,9 @@
     const url = suffix => (root.WSPRRYPI_PATHS?.sharedApiPath || "/api/control/v1") + "/host/" + suffix;
     let busy = false, parked = false, timer, observer, initialized = false;
     const canObserve = () => !parked && (!root.ControllerMode || root.ControllerMode.transmitter);
+    const canChange = () => canObserve() && !root.PicoFirmwareSafety?.locked &&
+        !root.ConfigurationRecovery?.active && !root.FleetOperation?.remote() && root.SetupTargets?.localSelected !== false;
+    const canEnable = () => canChange() && !root.localOperationBlocked?.();
     function pauseStatus() {
         clearTimeout(timer);
         const previous = observer;
@@ -50,16 +53,18 @@
     }
     function enable() {
         const result = root.jQuery.Deferred();
-        if (!canObserve())
+        if (!canEnable())
             return result.reject({status: 409, responseJSON: {message: "Local output is unavailable."}}, "error").promise();
         if (busy) return result.reject({status: 409, responseJSON: {message: "A local control action is already pending."}}, "error").promise();
         busy = true;
         pauseStatus();
+        const hostEpoch = root.ControllerMode?.verificationEpoch;
+        const targetEpoch = root.FleetOperation?.selectionEpoch;
         (async () => {
             const current = await root.fetch(url("config"), {cache: "no-store", signal: AbortSignal.timeout(5000)});
             if (!current.ok) throw new Error("Could not read the local configuration. Refresh before enabling.");
             const revision = current.headers.get("ETag");
-            if (!revision || !canObserve()) throw new Error("Local settings could not be verified. Refresh before enabling.");
+            if (!revision || !canEnable() || hostEpoch !== root.ControllerMode?.verificationEpoch || targetEpoch !== root.FleetOperation?.selectionEpoch) throw new Error("Local settings could not be verified. Refresh before enabling.");
             const response = await root.fetch(url("local-output/enable"), {
                 method: "POST", cache: "no-store", signal: AbortSignal.timeout(30000),
                 headers: {"Content-Type": "application/json", "X-WsprryPico-Request": "1", "If-Match": revision},
@@ -90,7 +95,7 @@
         return result.promise();
     }
     async function recover() {
-        if (busy || !canObserve() || !root.confirm("Check that this Pi's output is off and clear the hold?")) return;
+        if (busy || !canChange() || !root.confirm("Check that this Pi's output is off and clear the hold?")) return;
         busy = true;
         pauseStatus();
         const button = byId("local-output-recover");

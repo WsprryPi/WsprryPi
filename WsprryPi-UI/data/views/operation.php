@@ -15,6 +15,12 @@ unset($cardFleetSelector);
                         <button id="operationControllerRefresh" type="button" class="btn btn-outline-secondary">Refresh status</button>
                     </div>
                 </section>
+                <section id="operationLastObservation" hidden aria-labelledby="operationLastState">
+                    <div class="operation-hero__state-label">Last known state</div>
+                    <h2 class="h5" id="operationLastState"></h2>
+                    <p id="operationLastValues" class="mb-1 text-break"></p>
+                    <p id="operationLastTime" class="form-text mb-0"></p>
+                </section>
                 <div id="operationLocalView" data-transmitter-only>
                 <section class="operation-hero" aria-labelledby="operationPageTitle">
                     <div class="operation-hero__status">
@@ -43,9 +49,10 @@ unset($cardFleetSelector);
                                 <input class="form-check-input" type="checkbox" role="switch" id="transmit" aria-describedby="transmitAvailabilityHint operationStateDetail">
                                 <label class="form-check-label" for="transmit">Transmit enabled</label>
                             </div>
-                            <?php require __DIR__ . '/local-output-control.php'; ?>
                             <div id="transmitAvailabilityHint" class="form-text mt-2" aria-live="polite" aria-atomic="true" hidden></div>
                         </div>
+
+                        <?php require __DIR__ . '/local-output-control.php'; ?>
 
                         <button
                             type="button"
@@ -72,7 +79,7 @@ unset($cardFleetSelector);
                         <div class="operation-hero__state-label" id="operationRebootBehaviorTitle">Reboot behavior</div>
                         <div class="operation-reboot-options" role="radiogroup" aria-labelledby="operationRebootBehaviorTitle">
                             <div class="form-check">
-                                <input class="form-check-input" type="radio" name="operation_reboot_behavior" id="operation_reboot_disable" value="disable" checked>
+                                <input class="form-check-input" type="radio" name="operation_reboot_behavior" id="operation_reboot_disable" value="disable">
                                 <label class="form-check-label" for="operation_reboot_disable">Disable transmission on (re)boot</label>
                             </div>
                             <div class="form-check">
@@ -88,7 +95,7 @@ unset($cardFleetSelector);
 
                 </section>
 
-                <section class="operation-summary-grid" aria-label="Runtime summary">
+                <section id="operationRuntimeSummary" class="operation-summary-grid" aria-label="Runtime summary">
                     <article class="operation-panel operation-panel--primary">
                         <div class="operation-panel__label">Current mode</div>
                         <div class="operation-panel__value">

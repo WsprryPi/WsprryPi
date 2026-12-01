@@ -446,10 +446,19 @@
     function init() {
         if(!byId("wtp-controls"))return;
         fleetInit();
-        const refresh=()=>{void fleetLoad().finally(()=>{if(!closed)timer=setTimeout(refresh,5000);});};
-        root.addEventListener("wsprry-host-status",()=>void fleetLoad());
+        // Start the next catalog interval after the verified read finishes.
+        // A timer from before verification would immediately repeat both reads.
+        let refreshSequence = 0;
+        async function refresh() {
+            const sequence = ++refreshSequence;
+            clearTimeout(timer);
+            if (closed || root.ControllerMode?.blocked) return;
+            await fleetLoad();
+            if (!closed && sequence === refreshSequence) timer = setTimeout(refresh, 5000);
+        }
+        root.addEventListener("wsprry-host-status", refresh);
         root.addEventListener("pagehide",()=>{closed=true;clearTimeout(timer);});
-        root.addEventListener("pageshow",()=>{closed=false;clearTimeout(timer);refresh();});
+        root.addEventListener("pageshow",()=>{if(closed){closed=false;void refresh();}});
         render();refresh();
     }
     if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", init);

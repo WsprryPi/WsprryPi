@@ -15,6 +15,7 @@
     function feedback(text) { for(const id of ['configurationRecoveryFeedback','configurationRecoveryFeedbackBottom']) if(node(id)) node(id).textContent = text; }
     function lockOrdinaryControls() {
         if (!active) return;
+        root.renderLastOperationObservation?.();
         root.suspendConfigAutosave?.(true);
         root.document.querySelectorAll('#main-content input,#main-content select,#main-content textarea,#main-content button').forEach(item => {
             if (!item.closest('#configurationRecoveryPanel') && !item.closest('#backupRestore') && !item.disabled) item.disabled = true;

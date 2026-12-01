@@ -2,7 +2,8 @@
 (function(root) {
     "use strict";
     if (!root.document) return;
-    let maintenance = true, observed = false, localPending = false, timer = null, closed = false, polling = false, setupLock;
+    let maintenance = null, localPending = false, timer = null, closed = false, polling = false, setupLock;
+    let maintenanceEpoch = 0;
     const held = new Map();
     const safeIds = new Set(["wtp-firmware-read", "wtp-firmware-recover", "fleet-refresh", "updateCheckToggle", "hostRoleRetry"]);
     function allowed(control) {
@@ -25,16 +26,18 @@
         return safeIds.has(control.id) || !!control.closest("nav") ||
             control.matches('[role="tab"], [data-bs-toggle="tab"], .navbar-toggler, .btn-close');
     }
-    function locked() { return maintenance || localPending; }
+    function locked() { return maintenance !== false || localPending; }
     function render() {
         const active = locked();
         const banner = root.document.getElementById("pico-firmware-safety");
         if (banner) {
             banner.hidden = !active || root.ConfigurationRecovery?.active === true ||
                 !!root.ControllerMode && !root.ControllerMode.transmitter;
-            const text = active ? observed || localPending
+            banner.classList?.toggle("alert-info", maintenance !== true && !localPending);
+            banner.classList?.toggle("alert-warning", maintenance === true || localPending);
+            const text = active ? maintenance === true || localPending
                 ? "Pico firmware maintenance is active. Settings, device selection, transmission, reboot and shutdown are disabled. Use Pico firmware over USB to continue or recover the update."
-                : "Checking Pico firmware status before allowing changes. Settings, transmission, reboot and shutdown remain disabled until the controller responds." : "";
+                : "Checking controller status before enabling changes." : "";
             const message = banner.querySelector('.page-warning__message');
             if (message && message.textContent !== text) message.textContent = text;
         }
@@ -62,13 +65,18 @@
             clearTimeout(timer);render();timer = root.setTimeout(poll,1500);return;
         }
         polling = true;
+        const requestEpoch = root.ControllerMode?.verificationEpoch;
+        const holdEpoch = maintenanceEpoch;
         clearTimeout(timer);
         try {
             const response = await root.fetch((root.WSPRRYPI_PATHS?.sharedApiPath || "/api/control/v1") + "/status",
                 {cache:"no-store", signal:AbortSignal.timeout(5000)});
             if (!response.ok) throw Error("Status unavailable");
             const status = await response.json();
-            if (!root.ControllerMode?.active && typeof status.host?.firmware_maintenance === "boolean") { maintenance = status.host.firmware_maintenance; observed = true; }
+            if ((!root.ControllerMode || root.ControllerMode.transmitter) && requestEpoch === root.ControllerMode?.verificationEpoch &&
+                typeof status.host?.firmware_maintenance === "boolean" && (status.host.firmware_maintenance || holdEpoch === maintenanceEpoch)) {
+                maintenance = status.host.firmware_maintenance;
+            }
         } catch (_) { /* Retain a known hold when a status read fails. */ }
         polling = false;
         render();
@@ -77,14 +85,13 @@
     root.PicoFirmwareSafety = {
         render,
         get locked() { return locked(); },
-        begin() { localPending = true; render(); },
+        begin() { maintenanceEpoch++; localPending = true; render(); },
         observeFirmware(state) {
             if (!state) return;
-            observed = true;
             localPending = state.maintenance === true || (state.running === true && state.operation !== "plan");
             // A selected member cannot clear another member's global hold.
             // Only the host-wide status poll releases a known maintenance state.
-            if (state.maintenance === true) maintenance = true;
+            if (state.maintenance === true) {maintenanceEpoch++; maintenance = true;}
             render();
         }
     };
@@ -108,6 +115,8 @@
                 maintenance = false;
                 render();
             } else {
+                if (root.ControllerMode?.blocked && !root.ControllerMode.transmitterInterrupted && maintenance !== true) maintenance = null;
+                render();
                 void poll();
             }
         };

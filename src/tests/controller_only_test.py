@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 from software_backend_admission import backend_admission
-from software_web_service import start_software_web_service, stop_software_web_service
+from software_web_service import read_with_persistent_http_client, start_software_web_service, stop_software_web_service
 
 
 def free_port():
@@ -263,7 +263,10 @@ def main():
                     assert "code" not in pairing
                     authority = Path(str(directory / "fixture-ledger") + ".pairing-" + state["device_id"]) / "authority.json"
                     assert authority.is_file(), "Trusted controller establishment must initialize its selected pairing history"
-                status, body = request(port, "GET", "/version")
+                if web is None:
+                    status, body = request(port, "GET", "/version")
+                else:
+                    status, body = read_with_persistent_http_client(port, "/version")
                 assert status == 200 and "controller host" in json.loads(body)["wspr_version"]
                 devices_path = "/api/control/v1/host/devices"
                 # Two saved target profiles stay controller-owned catalog state;

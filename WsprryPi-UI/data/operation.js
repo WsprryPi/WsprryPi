@@ -1,5 +1,7 @@
 let isUpdatingTransmitFromBackend = false;
 let isUpdatingRebootBehaviorFromBackend = false;
+let transmitChangePending = false;
+let rebootBehaviorChangePending = false;
 let stopRequestInFlight = false;
 let stopRequestTimeoutHandle = null;
 let operationRetryInFlight = false;
@@ -11,6 +13,83 @@ const GPIO_BACKEND_UNAVAILABLE_MODAL_MESSAGE =
 
 let currentRuntimeTransmitBackend = "gpio";
 let operationSnapshotLoaded = false;
+let lastLocalObservation = null;
+let settingsObservedAt = null;
+let runtimeObservedAt = null;
+let waitingForVerifiedRuntime = false;
+
+function localOperationBlocked() {
+    return window.ControllerMode?.blocked || window.ControllerMode?.active ||
+        window.ConfigurationRecovery?.active || window.PicoFirmwareSafety?.locked ||
+        window.FleetOperation?.remote() || waitingForVerifiedRuntime || !operationSnapshotLoaded ||
+        (!!window.ControllerMode && (!runtimeObservedAt || !websocketCurrentlyConnected || !backendCurrentlyConnected));
+}
+
+// Save only human-readable observations from this page's verified local context.
+// Later socket messages may update the live renderers while this copy is on screen.
+function rememberLocalObservation() {
+    if (!settingsObservedAt || waitingForVerifiedRuntime || window.ControllerMode?.blocked ||
+        window.ControllerMode?.active || window.ConfigurationRecovery?.active || window.FleetOperation?.remote()) return;
+    const summary = document.getElementById("operationRuntimeSummary");
+    if (runtimeObservedAt && summary) summary.hidden = false;
+    const text = id => document.getElementById(id)?.textContent.trim().replace(/\s+/g, " ");
+    const values = document.getElementById("runtime_frequency_value")?.children;
+    const time = date => date?.toLocaleTimeString([], {hourCycle: "h23"});
+    lastLocalObservation = {
+        state: runtimeObservedAt ? text("operationCurrentState") : "Runtime state unknown",
+        mode: text("runtime_mode_value"),
+        frequency: [text("runtime_frequency_primary_label") || "Frequency", values?.[0]?.textContent || "Not available"].join(" "),
+        offset: values?.[1] ? [text("runtime_frequency_secondary_label"), values[1].textContent].join(" ") : "",
+        settingsTime: time(settingsObservedAt),
+        runtimeTime: time(runtimeObservedAt)
+    };
+}
+
+function renderLastOperationObservation(remote = false) {
+    const panel = document.getElementById("operationLastObservation");
+    if (!panel) return;
+    if (remote || window.ConfigurationRecovery?.active) {
+        lastLocalObservation = null;
+        waitingForVerifiedRuntime = false;
+    }
+    const visible = lastLocalObservation && (window.ControllerMode?.transmitterInterrupted ||
+        (window.ControllerMode?.transmitter && waitingForVerifiedRuntime));
+    if (visible && panel.hidden) {
+        const value = lastLocalObservation;
+        document.getElementById("operationLastState").textContent = value.state;
+        document.getElementById("operationLastValues").textContent = [value.mode, value.frequency, value.offset].filter(Boolean).join(" · ");
+        document.getElementById("operationLastTime").textContent = "Settings read at " + value.settingsTime +
+            (value.runtimeTime ? ". Runtime received at " + value.runtimeTime : "") + ". Waiting for current readings.";
+    }
+    panel.hidden = !visible;
+}
+
+function retryPendingOperationReading() {
+    if (websocketCurrentlyConnected && (waitingForVerifiedRuntime || (operationSnapshotLoaded && !runtimeObservedAt)) &&
+        !window.FleetOperation?.remote() && !window.ConfigurationRecovery?.active) getTxState();
+}
+
+function syncOperationVerification() {
+    if (window.ControllerMode.transmitterInterrupted) {
+        waitingForVerifiedRuntime = !!lastLocalObservation;
+    } else if (!window.ControllerMode.transmitter) {
+        waitingForVerifiedRuntime ||= !!lastLocalObservation || operationSnapshotLoaded;
+        lastLocalObservation = null;
+        currentRuntimeStatus = null;
+        settingsObservedAt = runtimeObservedAt = null;
+        if (operationSnapshotLoaded && !window.ControllerMode.active) backendCurrentlyConnected = false;
+        operationSnapshotLoaded = false;
+        configReadFailed = false;
+        const summary = document.getElementById("operationRuntimeSummary");
+        if (summary) summary.hidden = true;
+        updateOperationStatusSummary(null);
+        document.getElementById("operationLocalView")?.removeAttribute("data-settings-loaded");
+    } else {
+        retryPendingOperationReading();
+    }
+    renderLastOperationObservation(window.FleetOperation?.remote());
+}
+
 let gpioBackendUnavailableModalVisible = false;
 let gpioBackendUnavailableModalDismissed = false;
 let operationSnapshot = {
@@ -57,7 +136,7 @@ function setRebootBehaviorFromBackend(value) {
 }
 
 function setRebootBehaviorUiDisabled(disabled) {
-    $('input[name="operation_reboot_behavior"]').prop("disabled", !!disabled);
+    $('input[name="operation_reboot_behavior"]').prop("disabled", !!disabled || rebootBehaviorChangePending || localOperationBlocked());
 }
 
 function browserOfflineOperationMessage() {
@@ -378,7 +457,7 @@ function syncStopButtonState() {
 
     const transmitting =
         currentRuntimeStatus && currentRuntimeStatus.txState === "transmitting";
-    $stop.prop("disabled", stopRequestInFlight || !transmitting);
+    $stop.prop("disabled", localOperationBlocked() || stopRequestInFlight || !transmitting);
 }
 
 function clearStopRequestTimeout() {
@@ -401,7 +480,7 @@ function syncTransmitAvailabilityUi() {
     if (!transmitField) {
         return;
     }
-    if (window.ControllerMode?.active) {transmitField.disabled = true;return;}
+    if (localOperationBlocked() || transmitChangePending) {transmitField.disabled = true;return;}
 
     const unavailableMessage = currentTransmitUnavailableMessage();
     const useGpioUnavailableModal = isGpioUnsupportedReason(unavailableMessage);
@@ -432,7 +511,7 @@ function syncTransmitAvailabilityUi() {
 }
 
 function requestTransmitEnabledChange(enabled, previousEnabled) {
-    if (window.FleetOperation?.remote()) return;
+    if (localOperationBlocked()) return;
     const $transmit = $("#transmit");
 
     if (enabled) {
@@ -458,6 +537,7 @@ function requestTransmitEnabledChange(enabled, previousEnabled) {
         return null;
     }
 
+    transmitChangePending = true;
     $transmit.prop("disabled", true);
 
     const interactiveEnable = enabled && window.LocalOutput;
@@ -499,14 +579,14 @@ function requestTransmitEnabledChange(enabled, previousEnabled) {
             showBackendStatus(message, "danger", "runtime");
         })
         .always(function () {
+            transmitChangePending = false;
             $transmit.prop("disabled", false);
             syncTransmitAvailabilityUi();
         });
 }
 
 function patchTransmitControl() {
-    if (window.ControllerMode?.active) return;
-    if (window.FleetOperation?.remote()) return;
+    if (localOperationBlocked()) return;
     if (isUpdatingTransmitFromBackend) {
         return;
     }
@@ -516,8 +596,7 @@ function patchTransmitControl() {
 }
 
 function patchRebootBehaviorControl() {
-    if (window.ControllerMode?.active) return;
-    if (window.FleetOperation?.remote()) return;
+    if (localOperationBlocked()) return;
     if (isUpdatingRebootBehaviorFromBackend) {
         return;
     }
@@ -540,6 +619,7 @@ function patchRebootBehaviorControl() {
         return;
     }
 
+    rebootBehaviorChangePending = true;
     setRebootBehaviorUiDisabled(true);
 
     ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
@@ -576,13 +656,13 @@ function patchRebootBehaviorControl() {
             showBackendStatus(message, "danger", "runtime");
         })
         .always(function () {
+            rebootBehaviorChangePending = false;
             setRebootBehaviorUiDisabled(false);
         });
 }
 
 function stopTransmission(options = {}) {
-    if (window.ControllerMode?.active) return false;
-    if (window.FleetOperation?.remote()) return;
+    if (localOperationBlocked()) return false;
     const $stop = $("#stop_transmit");
     if ($stop.prop("disabled")) {
         return false;
@@ -634,6 +714,7 @@ function handleStopCommandResponse(message) {
 function handleOperationConfigSnapshot(snapshot = {}) {
     finishOperationRetryFeedback();
     operationSnapshotLoaded = true;
+    document.getElementById("operationLocalView")?.setAttribute("data-settings-loaded", "");
     operationSnapshot = {
         mode: typeof snapshot.mode === "string" ? snapshot.mode : "",
         transmit: snapshot.transmit === true,
@@ -653,8 +734,9 @@ function handleOperationConfigSnapshot(snapshot = {}) {
             : "Never",
     };
     setRebootBehaviorFromBackend(operationSnapshot.enableOnBoot);
-
+    settingsObservedAt = new Date();
     updateOperationStatusSummary(currentRuntimeStatus);
+    rememberLocalObservation();
 }
 
 function getOperationFrequencyFallback(mode = "") {
@@ -748,7 +830,7 @@ function updateOperationStatusSummary(status) {
             return;
         }
 
-        if (!backendConnected) {
+        if (configReadFailed || communicationInterrupted) {
             setOperationStatePresentation(stateNode, detailNode, hintNode, {
                 state: "Controller unavailable",
                 tone: "degraded",
@@ -765,9 +847,9 @@ function updateOperationStatusSummary(status) {
         }
 
         setOperationStatePresentation(stateNode, detailNode, hintNode, {
-            state: "Loading runtime state",
+            state: websocketConnected && runtimeObservedAt ? "Reading saved settings" : "Loading runtime state",
             tone: "loading",
-            detail: "Connecting to the controller and loading the latest operating values.",
+            detail: websocketConnected ? "Controls will be available once the controller confirms its settings and runtime state." : "Connecting to the controller.",
             hint: "Wait for the current runtime snapshot to load before using live controls.",
         });
         if (operationRetryInFlight) {
@@ -776,6 +858,13 @@ function updateOperationStatusSummary(status) {
                 retryVisible: true,
             });
         }
+        return;
+    }
+
+    if (waitingForVerifiedRuntime || (window.ControllerMode && !runtimeObservedAt)) {
+        setOperationStatePresentation(stateNode, detailNode, hintNode, {
+            state: "Waiting for current readings", tone: "loading", detail: "Reading the controller’s runtime state.", hint: ""
+        });
         return;
     }
 
@@ -894,8 +983,18 @@ function updateOperationStatusSummary(status) {
 }
 
 function handleRuntimeStatusUpdate(status) {
+    if (window.ControllerMode?.transmitter && !window.FleetOperation?.remote() && !window.ConfigurationRecovery?.active) {
+        const firstReading = !runtimeObservedAt;
+        runtimeObservedAt = new Date();
+        if (firstReading || waitingForVerifiedRuntime) {
+            waitingForVerifiedRuntime = false;
+            if (backendCurrentlyConnected && websocketCurrentlyConnected) setRuntimeUiDisabled(false);
+        }
+        renderLastOperationObservation();
+    }
     syncStopButtonState();
     updateOperationStatusSummary(status);
+    rememberLocalObservation();
 }
 
 function setOfflineDefaults() {
@@ -910,6 +1009,7 @@ function clearOfflineDefaults() {
 }
 
 function bindOperationNetworkHandlers() {
+    window.addEventListener("wsprry-host-status", syncOperationVerification);
     window.addEventListener("offline", () => {
         showBackendStatus(browserOfflineOperationMessage(), "warning", "runtime");
         updateOperationStatusSummary(currentRuntimeStatus);

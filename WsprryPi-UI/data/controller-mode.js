@@ -17,6 +17,8 @@
     if (!root.document) return;
 
     let current = null;
+    let versionForDisplay = null;
+    let verificationEpoch = 0;
     let phase = "checking";
     let timer, checking, parked;
     const transmitterActions = new Set();
@@ -35,7 +37,7 @@
         node("hostRoleTitle").textContent = active() ? "Controller host" : "Wsprry Pi connection";
         const text = phase === "changed" ? "The host identity or role changed. Reload this page before managing devices."
             : phase === "unauthorized" ? "This browser is not authorized to verify the host. Check network access, then retry."
-            : (phase === "unavailable" || phase === "interrupted") ? "Host status could not be verified. Retry the connection before using device controls."
+            : (phase === "unavailable" || phase === "interrupted") ? "Host status could not be verified. Retrying automatically. Device controls are paused."
             : !current ? "Checking the host before enabling controls."
             : active() && !current.controller_ready ? "The controller is starting. Device management is unavailable."
             : "";
@@ -50,6 +52,7 @@
         notice.classList.toggle("alert-info", retry.hidden);
         if (restoreFocus && retry.hidden) root.document.getElementById("main-content")?.focus({preventScroll: true});
         for (const panel of root.document.querySelectorAll("[data-verified-host]")) panel.inert = root.ControllerMode.blocked;
+        root.syncMachinePowerControls?.();
         root.SetupTargets?.render?.();
         root.FleetOperation?.refresh?.();
         root.TargetOperation?.render?.();
@@ -63,7 +66,12 @@
             nextPhase = "changed";
             next = current;
         }
-        if (phase === nextPhase && current?.controller_ready === next?.controller_ready && current?.role === next?.role) return;
+        if (nextPhase !== "verified") versionForDisplay = null;
+        if (phase === nextPhase && current?.controller_ready === next?.controller_ready && current?.role === next?.role) {
+            if (transmitter()) root.retryPendingOperationReading?.();
+            return;
+        }
+        if (transmitter() && nextPhase !== "verified") verificationEpoch++;
         phase = nextPhase;
         current = next;
         render();
@@ -100,7 +108,10 @@
                 const data = await response.json().catch(() => null);
                 if (parked) return;
                 const next = status(data?.host_status);
-                if (next) publish("verified", next);
+                if (next) {
+                    versionForDisplay = data;
+                    publish("verified", next);
+                }
                 else publish("unavailable");
             } catch (_) {
                 if (!parked) connectionFailure();
@@ -113,6 +124,8 @@
     }
 
     root.ControllerMode = Object.freeze({
+        get verificationEpoch() { return verificationEpoch; },
+        get versionForDisplay() { return versionForDisplay; },
         get active() { return active(); },
         get available() { return available(); },
         get transmitter() { return transmitter(); },

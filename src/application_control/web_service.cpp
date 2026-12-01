@@ -99,6 +99,9 @@ public:
         require(valid_web_bootstrap(bootstrap));bootstrap_=bootstrap;
         auto server=std::make_unique<httplib::Server>();
         server->set_payload_max_length(1024*1024);server->set_read_timeout(5,0);server->set_write_timeout(5,0);
+        // A worker owns its socket until close. Release it after the full
+        // response so idle proxy connections cannot queue other browser reads.
+        server->set_keep_alive_max_count(1);
         server->new_task_queue=[] {return new httplib::ThreadPool(4,8);};
         const auto handler=[this](const auto &request,auto &response){http(request,response);};
         server->Get(R"(/.*)",handler);server->Post(R"(/.*)",handler);server->Put(R"(/.*)",handler);

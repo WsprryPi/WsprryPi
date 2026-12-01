@@ -1225,6 +1225,10 @@ footer .container {
 }
 
 /* Role-specific controls stay off the page until the host is verified. */
+/* The verified local controls give way to a read-only observation during recovery. */
+#operationLocalView:not([data-settings-loaded]) :is(.operation-runtime-toggle, .operation-hero__reboot, #stop_transmit, .operation-hero__controls > .operation-hero__state-label, .operation-hero__controls:has(#operationRecoveryActions[hidden]):has(#local-output-control[hidden])) { display: none; }
+#operationLastObservation:not([hidden]) ~ #operationLocalView { display: none; }
+
 :root:not([data-host-role="transmitter"]) [data-transmitter-only],
 :root:not([data-host-role="controller-only"]) [data-controller-only] {
     display: none !important;

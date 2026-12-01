@@ -56,6 +56,7 @@
         selector.disabled = hostBlocked || frozen || state.busy || !!root.TargetOperation?.busy;
         const remote = !!selected || !!target;
         const noLocalOutput = root.ControllerMode?.active === true;
+        root.renderLastOperationObservation?.(remote || noLocalOutput);
         setHidden("operationLocalView", remote || noLocalOutput);el("operationLocalView").inert = remote || noLocalOutput;
         setHidden("operationFleetView", !selected);root.document.body.classList.toggle("fleet-remote-selected", remote || noLocalOutput);
         const controllerView = el("operationControllerView");
@@ -116,9 +117,11 @@
         const feedback = state.error || (action ? `${root.FleetClient.actionLabel(action)}. ${action.reason || ""}` : output && !output.can_resume ? output.message || output.resume_reason || "Read device status before resuming." : "");
         if (feedback !== announced) {text("operationFleetFeedback", feedback);announced = feedback;}
     }
+    let selectionEpoch = 0;
     function choose() {
         const value = el("operationDevice").value;
         if (root.ControllerMode?.blocked || frozen || latest?.busy || root.TargetOperation?.busy) {render();return;}
+        selectionEpoch++;
         if (value.startsWith('target:')) {selected=null;void root.TargetOperation.select(value.slice(7));render();return;}
         root.TargetOperation?.leave();
         if (!value) selected = null;
@@ -152,6 +155,6 @@
             } catch (e) {text("operationFleetFeedback", e.message);}
         });
     }
-    root.FleetOperation = {remote: () => !!selected || !!root.TargetOperation?.selected, model, refresh: () => render()};
+    root.FleetOperation = {get selectionEpoch() {return selectionEpoch;}, remote: () => !!selected || !!root.TargetOperation?.selected, model, refresh: () => render()};
     if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", init);else init();
 })(window);

@@ -11,7 +11,7 @@ import tempfile
 import time
 from controller_only_test import free_port, request as raw_request
 from software_backend_admission import backend_admission
-from software_web_service import start_software_web_service, stop_software_web_service, wait_for_pairing_transport
+from software_web_service import read_with_persistent_http_client, start_software_web_service, stop_software_web_service, wait_for_pairing_transport
 
 _last_request = {}
 
@@ -254,6 +254,8 @@ def main():
                     assert time.monotonic() < deadline, (root / "service.log").read_text()
                     time.sleep(0.03)
                 assert json.loads(body)["Operation"]["Transmit"] is False
+                status, body = read_with_persistent_http_client(port, "/config")
+                assert status == 200 and json.loads(body)["Operation"]["Transmit"] is False
                 installed = record("recurrence-authority")
                 installed_settings = record("managed-settings")
                 assert installed["state"] == "staged", installed

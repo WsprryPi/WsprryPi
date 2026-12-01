@@ -1,9 +1,27 @@
 # SPDX-License-Identifier: MIT
 """Separate browser process for actual-main fixtures; no installed state."""
+import http.client
 import json
 from pathlib import Path
 import subprocess
 import time
+
+
+def read_with_persistent_http_client(port, path):
+    """A completed proxy read must release its server worker even when the client stays open."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        connection.connect()
+        # Keep our side of the TCP stream open after http.client sees Connection: close.
+        with connection.sock.dup() as peer:
+            connection.request("GET", path, headers={"Connection": "keep-alive"})
+            with connection.getresponse() as response:
+                body = response.read()
+                assert response.will_close, "The browser HTTP listener retained an idle connection"
+                assert peer.recv(1) == b"", "The server must close after delivering the complete response"
+                return response.status, body
+    finally:
+        connection.close()
 
 
 def start_software_web_service(launcher, ledger, output, environment=None):

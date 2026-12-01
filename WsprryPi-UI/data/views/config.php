@@ -22,7 +22,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     aria-live="polite"
                                     aria-atomic="true"></span>
                             </div>
-                            <div id="configSaveStatusHint" class="form-text mt-2">
+                            <div id="configSaveStatusHint" class="form-text mt-2" hidden>
                                 Changes save automatically. If a field is invalid, Setup keeps the edit locally and shows what still needs attention.
                             </div>
                         </div>

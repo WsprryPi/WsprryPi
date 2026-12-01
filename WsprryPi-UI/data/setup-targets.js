@@ -153,10 +153,9 @@
         if (title && !recovery) title.textContent = fleet ? 'Fleet' : (node(activeTab())?.textContent.trim() || 'Setup');
         for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail']) {
             const item = node(id);if (!item || recovery) continue;
-            if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || fleet;
+            if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || fleet || (id === 'configSaveStatusHint' && !localReady);
             if (id === 'configSaveStatusHint' && own) item.textContent = localDraft
                 ? 'Autosave is paused. Review the retained local draft before saving it.'
-                : !localReady ? 'Reading saved settings before allowing local edits.'
                 : 'Changes save automatically. Invalid entries stay in this browser until corrected.';
         }
     }
@@ -256,6 +255,8 @@
         }
     }
     root.SetupTargets = Object.freeze({
+        get selectionEpoch() {return sequence;},
+        invalidateLocal() {localReady = false;render();},
         get localSelected() {return choice === 'local' && (!root.ControllerMode || root.ControllerMode.transmitter);},
         get localWritable() {return localReady && this.localSelected && !localDraft && !root.ConfigurationRecovery?.active && !root.PicoFirmwareSafety?.locked;},
         get retainingLocalDraft() {return localDraft;},
