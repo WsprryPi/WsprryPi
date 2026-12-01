@@ -17,6 +17,7 @@ async function main() {
         GPIO: {"Transmit Pin": 4, "Power Level": 7}, CW: {}, Calibration: {}, Si5351: {"Power Level": 1}, "Band GPIO": {},
         Platform: {"Raspberry Pi Generation": 4, "GPIO Clock Transmission Supported": true}};
     let php, proxy, browser, client, failure, holdConfig = true;
+    let recoveryOutput, submittedRecovery;
     let maintenance = false, configStatus = 200, holdRuntime = false;
     const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
     try {
@@ -36,6 +37,10 @@ async function main() {
                 return json({host_status: role, wspr_version: "Browser fixture"}, versionStatus);
             }
             if (route === "/config" && req.method === "GET") {
+                if (recoveryOutput) {
+                    res.setHeader("X-WsprryPi-Onboard-Output", recoveryOutput);
+                    res.setHeader("X-WsprryPi-Si5351-Build", "yes");
+                }
                 if (holdConfig) { heldConfig = () => json(config, configStatus); return; }
                 return json(config, configStatus);
             }
@@ -43,6 +48,19 @@ async function main() {
                 let body = "";
                 req.on("data", chunk => {body += chunk;});
                 req.on("end", () => { config = {...config, ...JSON.parse(body)}; json({}); });
+                return;
+            }
+            if (recoveryOutput && route.endsWith("/host/management-session") && req.method === "POST") {
+                res.setHeader("X-WsprryPi-CSRF", "f".repeat(64));
+                return json({contract:"Wsprry-Control/1",schema:"controller-browser-session"});
+            }
+            if (route.endsWith("/host/configuration-recovery") && req.method === "PUT") {
+                let body = "";
+                req.on("data", chunk => {body += chunk;});
+                req.on("end", () => {
+                    submittedRecovery = JSON.parse(body).configuration;
+                    json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"candidate_invalid"}},400);
+                });
                 return;
             }
             if (route === "/api/control/v1/status") return json({host:{firmware_maintenance:maintenance}});
@@ -55,7 +73,7 @@ async function main() {
             if (route.endsWith("/host/discovery")) return json({available: true, candidates: []});
             if (route.endsWith("/targets")) return json({contract: "Wsprry-Control/1", schema: "targets", targets: []});
             if (route.endsWith("/host/readiness")) return json({contract: "Wsprry-Control/1", schema: "host-readiness",
-                device_id: "a".repeat(32), boot_id: "b".repeat(32), role: "transmitter", state: "ready", recovery_editable: false});
+                device_id: "a".repeat(32), boot_id: "b".repeat(32), role: "transmitter", state: recoveryOutput ? "configuration_recovery" : "ready", recovery_editable: !!recoveryOutput});
             if (route.endsWith("/host/local-output")) return json({local_requested: false, local_effective: false});
             const upstream = http.request({hostname: "127.0.0.1", port: phpPort, path: req.url, method: req.method, headers: req.headers}, reply => {
                 res.writeHead(reply.statusCode, reply.headers);
@@ -292,6 +310,90 @@ async function main() {
         assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), [{method:"PATCH",route:"/config"}, {method:"PATCH",route:"/config"}]);
         assert.deepEqual(exceptions, []);
         assert.equal(count("GET", "/index.php"), 3);
+        role = {role:"transmitter"};
+        for (const backend of ["rp1-gpclk", "si5351"]) {
+            config.Operation["Transmit Backend"] = backend;
+            config.Platform = {"Raspberry Pi Generation":5, "RP1 GPIO Operator Visible":true, "GPIO Clock Transmission Supported":false};
+            const before = count("PATCH","/config");
+            await client.send("Page.navigate", {url: origin + "/index.php?page=config"});
+            await until("window.SetupTargets?.localWritable && typeof transmitBackendForPersistence === 'function' && !configAutosaveSuspended && transmitBackendForPersistence() === " +
+                JSON.stringify(backend), "Ordinary Setup loads " + backend);
+            assert.equal(count("PATCH","/config"), before);
+            await run("document.getElementById('callsign').select()");
+            const call = backend === "si5351" ? "W1AW" : "K1ABC";
+            await client.send("Input.insertText", {text:call});
+            await h.waitFor(() => count("PATCH","/config") === before + 1 && config.WSPR["Call Sign"] === call, "Unrelated ordinary Setup edit");
+            assert.equal(config.Operation["Transmit Backend"], backend);
+            if (backend === "si5351") {
+                assert.equal(await run("window.WSPRRYPI_PLATFORM.si5351Detected"), false);
+                assert.equal(await run(`(() => {
+                    const field = document.getElementById('si5351_i2c_address');
+                    const prior = field.value;
+                    const other = prior === '0x61' ? '0x62' : '0x61';
+                    field.add(new Option(other,other));field.value = other;
+                    const valid = validateTransmitterHardwareFields();
+                    field.value = prior;return valid;
+                })()`), false, "An unverified replacement address cannot use the saved endpoint exemption");
+            }
+        }
+        configStatus = 409;
+        const cases = require("../../src/wtp_integration/contract/control-controller-vectors.json").cases;
+        const base = cases.find(c => c.valid && c.family === "configuration-recovery" && c.value.binding).value;
+        const backendField = `document.querySelector('[data-recovery-section="Operation"][data-recovery-key="Transmit Backend"]')`;
+        const writes = () => requests.filter(r => !["GET","HEAD"].includes(r.method)).length;
+        for (const [validation, output, backend, label, hint] of [
+            ["initialization","rp1-missing","rp1-gpclk","Raspberry Pi 5 GPIO (RP1)","provider is unavailable"],
+            ["invalid","rp1-inhibited","si5351","Si5351","inhibiting onboard output"],
+            ["initialization","gpio","gpio","Raspberry Pi GPIO",""],
+            ["invalid","rp1-unsupported","si5351","Si5351","no RP1 output support"]
+        ]) {
+            const before = writes();
+            config = structuredClone(base);
+            config.draft = structuredClone(cases.find(c => c.name === "P209 complete recovery save").value.configuration);
+            config.writable = true;
+            config.validation = validation;
+            config.defaulted_fields = [];
+            config.draft.Operation["Transmit Backend"] = backend;
+            recoveryOutput = output;
+            const page = validation === "initialization" ? "maintenance" : "config";
+            await client.send("Page.navigate", {url: origin + "/index.php?page=" + page});
+            await until(backendField + " !== null", "visible backend choices for " + output);
+            await run(`${backendField}.closest('details').open = true; ${backendField}.focus()`);
+            assert(await run(`document.activeElement === ${backendField}`));
+            const labels = await run(`Array.from(${backendField}.options).slice(1).map(o => o.textContent)`);
+            const expected = output.startsWith("rp1-") ? ["Raspberry Pi 5 GPIO (RP1)","Si5351"] : ["Raspberry Pi GPIO","Si5351"];
+            assert.deepEqual(labels, output === "rp1-unsupported" ? ["Si5351"] : expected);
+            assert.equal(await run(backendField + ".selectedOptions[0].textContent"), label);
+            assert((await run(backendField + ".parentElement.textContent")).includes(hint));
+            if (process.env.WSPRRYPI_SETUP_SCREENSHOTS && hint) {
+                for (const [size,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
+                    await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:size==="mobile"});
+                    await run(`${backendField}.scrollIntoView({block:'center',behavior:'instant'})`);
+                    await client.settleRendering();
+                    const shot=await client.send("Page.captureScreenshot",{format:"png"});
+                    fs.writeFileSync(path.join(process.env.WSPRRYPI_SETUP_SCREENSHOTS,size+"-"+output+".png"),shot.data,"base64");
+                }
+            }
+            assert.equal(writes(), before, "Rendering never writes settings");
+            if (output === "rp1-inhibited") {
+                const field = `document.querySelector('[data-recovery-section="CW"][data-recovery-key="Message"]')`;
+                await run(`${field}.value = 'KEEP DRAFT'; ${field}.dispatchEvent(new Event('input'))`);
+                await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-unconfirmed', 'yes')`);
+                assert((await run(backendField + ".parentElement.textContent")).includes("unconfirmed"));
+                assert.equal(await run(field + ".value"), "KEEP DRAFT");
+                assert.equal(await run(backendField + ".selectedOptions[0].textContent"), label);
+            }
+            submittedRecovery = undefined;
+            await run("document.getElementById('configurationRecoverySave').click()");
+            await h.waitFor(() => !!submittedRecovery, "Protected save submits the selected backend");
+            assert.equal(submittedRecovery.Operation["Transmit Backend"], backend);
+            if (output === "rp1-inhibited") {
+                assert.equal(submittedRecovery.CW.Message, "KEEP DRAFT");
+                await run(`ConfigurationRecovery.accept(${JSON.stringify({...config,writable:false})},'rp1-unconfirmed','yes')`);
+                assert(await run(backendField + ".disabled && document.getElementById('configurationRecoverySave').disabled"));
+            }
+        }
+        assert.deepEqual(exceptions, []);
         console.log("PASS: Setup startup, delayed settings, polling holds, draft recovery, autosave, and host replacement");
     } catch (error) {
         failure = error;

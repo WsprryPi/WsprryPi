@@ -2543,6 +2543,13 @@ $(BIN_DIR)/database_fresh_startup_test: tests/database_fresh_startup_test.cpp $(
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 database-fresh-startup-test: $(BIN_DIR)/database_fresh_startup_test
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json
+ifneq ($(filter rp1-gpclk,$(BACKEND_LIST)),)
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 4
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 20
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 4 pending
+else
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 4
+endif
 
 .PHONY: controller-retirement-storage-binding-test
 $(BIN_DIR)/controller_retirement_storage_binding_test: tests/controller_retirement_storage_binding_test.cpp $(SEMANTICS_TEST_DEPS)

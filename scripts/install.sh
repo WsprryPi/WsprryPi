@@ -2795,7 +2795,15 @@ prepare_rp1_gpclk_runtime_update() {
     if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
         exec_command "Prepare neutral RP1 runtime for application update" \
         python3 "$RP1_GPCLK_DKMS_HELPER" "${update_args[@]}" "$debug"; then
-        warn "RP1-GPIO-CLK-DKMS runtime update preparation failed closed; application files and services were not changed."
+        if [[ "$DRY_RUN" == "true" ]]; then
+            warn "RP1-GPIO-CLK-DKMS runtime update preparation dry run failed."
+            return 1
+        fi
+        local daemon_state
+        if ! daemon_state=$(systemctl show --property=ActiveState --value "${WSPR_SERVICE}.service" 2>/dev/null) || [[ -z "$daemon_state" ]]; then
+            daemon_state="unknown (systemd status unavailable)"
+        fi
+        warn "RP1-GPIO-CLK-DKMS runtime update preparation failed. Current ${WSPR_SERVICE}.service state: ${daemon_state}."
         return 1
     fi
     debug_end "$debug"

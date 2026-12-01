@@ -128,6 +128,39 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
         self.resolved = {"tag": "v2.1.0", "commit": "a" * 40, "manifest": self.manifest, "packagePath": str(self.package)}
         self.record = self.root / "record.json"
 
+    def test_update_refusal_reports_observed_daemon_state(self):
+        script = r'''
+source "$INSTALL_SCRIPT"
+ACTION=install DRY_RUN=false INSTALL_RP1_GPCLK_DKMS=true
+RP1_GPCLK_DKMS_STATE_DIR="$FIXTURE" RP1_GPCLK_DKMS_HELPER=fixture
+warn() { echo "$1"; }
+validate_rp1_gpclk_repository() { return 0; }
+exec_command() {
+    echo prepare >> "$FIXTURE/calls"
+    echo "$RESULT_STATE" > "$FIXTURE/daemon-state"
+    return 1
+}
+systemctl() {
+    local IFS=" "
+    echo "$*" >> "$FIXTURE/calls"
+    [[ "$*" == "show --property=ActiveState --value wsprrypi.service" && "$RESULT_STATE" != unavailable ]] || return 1
+    cat "$FIXTURE/daemon-state"
+}
+prepare_rp1_gpclk_runtime_update
+'''
+        for state in ("active", "inactive", "failed", "unavailable"):
+            with self.subTest(state=state):
+                (self.root / "calls").write_text("")
+                (self.root / "daemon-state").write_text("active")
+                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                    env={**os.environ, "INSTALL_SCRIPT": str(ROOT / "scripts/install.sh"),
+                         "FIXTURE": str(self.root), "RESULT_STATE": state})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                expected = "unknown (systemd status unavailable)" if state == "unavailable" else state
+                self.assertIn("wsprrypi.service state: " + expected, result.stdout)
+                self.assertEqual((self.root / "calls").read_text().splitlines(),
+                    ["prepare", "show --property=ActiveState --value wsprrypi.service"])
+
     def test_selected_shell_dry_run_never_invokes_python_or_resolution_tools(self):
         install_script = ROOT / "scripts" / "install.sh"
         shell = r'''

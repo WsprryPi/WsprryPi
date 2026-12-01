@@ -418,6 +418,9 @@ std::string configuration_input_signature(const std::string &);
 nlohmann::json initial_configuration_draft();
 // Current installed defaults, independent of an operator INI or stock file.
 nlohmann::json installed_configuration_draft();
+nlohmann::json installed_configuration_draft(bool rp1_onboard);
+// Only a recognized onboard alias is rewritten. Missing or invalid fields remain available for recovery.
+void canonicalize_pi_onboard_backend(nlohmann::json &settings);
 // One-time migration of saved startup policy, not live iteration counters.
 std::pair<bool,int> saved_ini_startup_policy(const std::string &bytes);
 namespace wsprrypi {struct PrivateConfiguration;}

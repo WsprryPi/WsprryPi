@@ -54,7 +54,7 @@ PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool au
         auto state=observe_();bool healthy=true;std::string revision;
         try{revision=owner_.store().recovery_revision();}catch(...){healthy=false;state=PiHostReadiness::StorageRecovery;}
         if(state==PiHostReadiness::Ready&&!owner_.admission_ready())state=PiHostReadiness::Starting;
-        const auto saved=owner_.draft();
+        auto saved=owner_.draft();
         const bool installing=healthy&&owner_.store().installation_pending();
         const bool editable=healthy&&(saved.has_value()||installing)&&state==PiHostReadiness::ConfigurationRecovery&&!owner_.configuration_validated();
         if(request.path=="/api/control/v1/host/readiness"){
@@ -67,8 +67,10 @@ PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool au
             // Initial publication may retire the parser's older file stamp.
             // A verified complete managed record still supplies known saved
             // values for a read-only output/startup hold, never safe defaults.
+            if (saved && editable && !installing) canonicalize_pi_onboard_backend(saved->source);
             Json known=installing?initial_configuration_draft():saved?saved->source:Json::object();
             if(installing){
+                canonicalize_pi_onboard_backend(known);
                 known["Operation"]["Web Port"]=config.web_port;
                 known["Operation"]["Socket Port"]=config.socket_port;
             }

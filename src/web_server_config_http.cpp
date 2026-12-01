@@ -5,6 +5,7 @@
 
 #include "web_server_config_http.hpp"
 
+#include "version.hpp"
 #include "config_handler.hpp"
 #include "config_handler_serialization.hpp"
 #include "json.hpp"
@@ -16,6 +17,19 @@
 
 namespace web_server_routes
 {
+const char *recovery_onboard_output() {
+    const int generation = pi_saved_settings_generation();
+    if (generation == 5) {
+        if (!pi_settings_use_rp1_gpio()) return "rp1-unsupported";
+        if (rp1_route_transaction_inhibited_state()) return "rp1-inhibited";
+        if (get_raspberry_pi_generation() == 5 && !platform_supports_gpio_clock_transmission()) return "rp1-missing";
+        return "rp1-unconfirmed";
+    }
+    if (generation >= 1 && generation <= 4 && transmit_backend_is_compiled(TransmitBackendKind::GPIO))
+        return "gpio";
+    return generation < 1 ? "unknown" : "unsupported";
+}
+
 RouteResponse build_config_response()
 {
     return {200, get_public_config_json().dump(4), "application/json", true};

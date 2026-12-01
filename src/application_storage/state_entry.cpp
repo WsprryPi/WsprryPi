@@ -115,6 +115,9 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
             configure_native_controller_identity();
             if(initialize)initialize_native_controller_identity(*directory);
         }
+        // Read only model/processor identity for new transmitter settings. All
+        // subsequent state inspection and validation retain probe suppression.
+        const bool rp1_seed = initialize && !controller && pi_settings_use_rp1_gpio();
         set_hardware_platform_detection_enabled(false);
         const auto identity=wtp_pi_device_id();const auto role=controller?StateRole::Controller:StateRole::Pi;
         if(route_state){
@@ -138,7 +141,10 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
                     throw std::runtime_error("Existing device-owned state requires migration or restore");
             }
             auto database=initialize_application_state(*directory,identity,role,
-                [&](const auto &name,const auto &installation){return initial_application_records(name,identity,role,installation);},validate_application_storage);
+                [&](const auto &name,const auto &installation){return initial_application_records(name,identity,role,installation,rp1_seed);},
+                validate_application_storage, {}, [&](const auto &name,const auto &installation){
+                    return initial_application_records(name,identity,role,installation,false);
+                });
             std::cout<<"Saved state initialized; operator setup and native output admission remain separate.\n";
         }else{
             const auto input=disk_path(*source);

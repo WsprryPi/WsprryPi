@@ -336,8 +336,7 @@ void apply_public_config_to_internal_json(
                     return static_cast<char>(std::tolower(c));
                 });
             internal_json["Operation"]["Transmit Backend"] =
-                get_raspberry_pi_generation() == 5 &&
-                        operator_exposes_rp1_gpio() &&
+                pi_settings_use_rp1_gpio() &&
                         normalized_backend == "gpio"
                     ? "rp1-gpclk"
                     : backend;
@@ -380,7 +379,7 @@ void apply_public_config_to_internal_json(
                 "use GPIO.Use System Clock Frequency Estimate.");
         }
         const bool rp1_gpio_hidden_from_operator =
-            get_raspberry_pi_generation() == 5 && !operator_exposes_rp1_gpio();
+            pi_saved_settings_generation() == 5 && !pi_settings_use_rp1_gpio();
         if (!rp1_gpio_hidden_from_operator)
             internal_json["GPIO"] = public_json.at("GPIO");
     }

@@ -28,11 +28,13 @@ nlohmann::json initial_application_selection_provenance(const nlohmann::json &);
 // Normal startup never creates a root, imports source, or resumes preparation.
 std::shared_ptr<SqliteStateStore> open_application_state(const std::string &root,
     const std::string &identity,StateRole);
+using ApplicationSeed = std::function<std::vector<StateChange>(const std::string &,const std::string &)>;
+nlohmann::json initial_image_description(const std::vector<StateChange> &, StateRole);
 // Explicit first-install operation. The deterministic role-specific seed is
 // bound to a persisted installation ID and final namespace before publication.
 std::shared_ptr<SqliteStateStore> initialize_application_state(const std::string &root,
     const std::string &identity,StateRole,
-    const std::function<std::vector<StateChange>(const std::string &final_namespace,const std::string &installation_id)> &seed,
+    const ApplicationSeed &seed,
     const std::function<void(std::shared_ptr<SqliteStateStore>)> &validate,
-    const std::function<void(StateMigrationPoint)> &checkpoint = {});
+    const std::function<void(StateMigrationPoint)> &checkpoint = {}, const ApplicationSeed &previous_seed = {});
 } // namespace wsprrypi

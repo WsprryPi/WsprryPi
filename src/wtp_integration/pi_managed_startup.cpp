@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "pi_managed_startup.hpp"
+#include "version.hpp"
+#include "application_recovery/restore_hold.hpp"
 #include "application_storage/application_state.hpp"
 #include "application_control/local_transport.hpp"
 #include "application_storage/sqlite_catalog.hpp"
@@ -140,6 +142,20 @@ void PiManagedStartup::prepare(){
         [state](const auto &internal){
             state->source(internal);
             if(!state->store.initialized()){require(state->phase==State::Phase::Bootstrapping);state->store.initialize(internal);}
+            else if (state->database && state->phase == State::Phase::Bootstrapping &&
+                     !state->validated && pi_settings_use_rp1_gpio()) {
+                const auto saved = database_configuration_input().settings;
+                auto candidate = saved.configuration;
+                auto &backend = candidate.at("Operation").at("Transmit Backend");
+                if (backend == "gpio") {
+                    state->store.validate_snapshot(saved.configuration);
+                    backend = "rp1-gpclk";
+                    require(!local_restore_output_held() && !restore_maintenance_active() &&
+                        candidate == config_handler_serialization::saved_configuration_from_internal_json(internal) &&
+                        is_supported_transmit_gpio(candidate.at("GPIO").at("Transmit Pin").get<int>()));
+                    state->store.persist(internal, []{});
+                }
+            }
             state->store.validate_snapshot(internal);state->validated=true;
         },
         [state](const auto &internal,const auto &bytes){

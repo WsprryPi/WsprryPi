@@ -12,6 +12,7 @@ let configAutosavePendingAfterFlight = false;
 let configAutosaveDirty = false;
 let configAutosaveNetworkPaused = false;
 let lastSavedConfigPayload = "";
+let savedPiSi5351Endpoint = null;
 let persistedStationIdentity = null;
 let currentWsprBandPreferences = {};
 let currentWsprBandPreferenceCatalog = null;
@@ -4060,12 +4061,33 @@ function normalizeIntegerInputValue(selector, fallback) {
     return Number.isInteger(parsed) ? parsed : fallback;
 }
 
+// Discovery admits a new endpoint. An unrelated edit may retain the exact
+// endpoint already confirmed by the Pi settings owner while transmission is off.
+function rememberPiSi5351Endpoint(settings) {
+    const generation = window.WSPRRYPI_PLATFORM?.raspberryPiGeneration;
+    savedPiSi5351Endpoint = generation >= 1 && generation <= 5 &&
+        settings.Operation?.["Transmit Backend"] === "si5351" ? settings.Si5351 : null;
+}
+
+function retainingPiSi5351Endpoint() {
+    const saved = savedPiSi5351Endpoint;
+    if (!saved || selectedTransmitBackend() !== "si5351" ||
+        (document.getElementById("transmit")?.checked ?? currentRuntimeConfigStatus.transmitEnabled)) return false;
+    const bus = document.getElementById("si5351_i2c_bus");
+    const address = document.getElementById("si5351_i2c_address")?.value;
+    return Number.isInteger(saved["I2C Bus"]) && saved["I2C Bus"] >= 0 &&
+        bus?.value === (saved["Adapter Identity"] || String(saved["I2C Bus"])) &&
+        (selectedAdapterIdentity() ? bus.numericBus : selectedI2cBusValue()) === saved["I2C Bus"] &&
+        /^0x6[0-9A-F]$/.test(address) && address === formatSi5351Address(saved["I2C Address"]);
+}
+
 function validateSi5351I2cAddress() {
     const fld = document.getElementById("si5351_i2c_address");
     if (!fld) return true;
 
     const address = formatSi5351Address(fld.value);
-    if (si5351AddressInventoryState.loading) {
+    const retain = retainingPiSi5351Endpoint();
+    if (si5351AddressInventoryState.loading && !retain) {
         fld.setCustomValidity("Wait for the selected address check to finish.");
         clearFieldValidationState(fld);
         return false;
@@ -4080,12 +4102,10 @@ function validateSi5351I2cAddress() {
         window.WSPRRYPI_PLATFORM.si5351Detected = valid;
         window.WSPRRYPI_PLATFORM.si5351DetectionError = si5351AddressInventoryState.error;
     }
-    fld.setCustomValidity(valid
-        ? ""
-        : "Select a detected Si5351 address on the selected adapter.");
-
-    setFieldValidationState(fld, valid);
-    return valid;
+    const validSetting = valid || retain;
+    fld.setCustomValidity(validSetting ? "" : "Select a detected Si5351 address on the selected adapter.");
+    setFieldValidationState(fld, validSetting);
+    return validSetting;
 }
 
 function nativeSi5351Transport() {
@@ -4296,7 +4316,7 @@ function validateTransmitterHardwareFields() {
         invalidCount++;
     }
 
-    const busValid = availableI2cBuses().some(bus => bus.Number === si5351Bus);
+    const busValid = availableI2cBuses().some(bus => bus.Number === si5351Bus) || retainingPiSi5351Endpoint();
     const si5351BusField = $("#si5351_i2c_bus").get(0);
     si5351BusField.setCustomValidity(busValid ? "" : "Select an available I2C bus.");
     setFieldValidationState(si5351BusField, !(backend === "si5351") || busValid);
@@ -4923,6 +4943,7 @@ function flushAutosave() {
             configAutosaveNetworkPaused = false;
             lastSaveTimestamp = Date.now();
             lastSavedConfigPayload = payloadJson;
+            rememberPiSi5351Endpoint(JSON.parse(payloadJson));
             lastFailedConfigPayload = "";
             lastFailedConfigMessage = "";
             pendingPersistedMode = "";

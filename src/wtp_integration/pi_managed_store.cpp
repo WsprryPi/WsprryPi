@@ -403,9 +403,13 @@ void PiManagedStore::prepare_installation(bool prior_output_history,
         require(revision.size()==64&&revision.find_first_not_of("0123456789abcdef")==std::string::npos&&
             digest.size()==64&&digest.find_first_not_of("0123456789abcdef")==std::string::npos&&
             bootstrap_["installation_id"]==revision.substr(0,32));
-        const auto defaults=decode_persistent_configuration(
-            encode_persistent_configuration(installed_configuration_draft(),{},StateRole::Pi),StateRole::Pi);
-        require(decode_persistent_configuration(ini->bytes,StateRole::Pi)==defaults);
+        // A pre-upgrade seed can still be awaiting its first Setup save. Match
+        // the exact deterministic image bound to this installation's nonce.
+        const auto saved = decode_persistent_configuration(ini->bytes,StateRole::Pi);
+        const bool rp1_seed = saved.configuration.at("Operation").at("Transmit Backend") == "rp1-gpclk";
+        const auto seed = initial_application_records(ini_,self_,StateRole::Pi,revision.substr(0,32),rp1_seed);
+        require(seed.front().bytes == ini->bytes &&
+            PiManagementJournal::digest(initial_image_description(seed,StateRole::Pi).dump()) == digest);
     } else if(ini){
         // An untouched installed template is an input to a new installation,
         // not evidence that this hardware has never been used. All prior

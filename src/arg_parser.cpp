@@ -1712,6 +1712,11 @@ bool validate_config_candidate(
 
     if (transmit_backend_uses_gpio_output(candidate.transmit_backend))
     {
+        if (candidate.transmit_backend == TransmitBackendKind::GPIO &&
+            get_raspberry_pi_generation() == 5 && !operator_exposes_rp1_gpio()) {
+            if (error_message) *error_message = "Onboard output on Raspberry Pi 5 requires an RP1-capable build.";
+            return false;
+        }
         const bool route_neutral_pi5_gpio_configuration =
             candidate.transmit_backend == TransmitBackendKind::GPIO &&
             get_raspberry_pi_generation() == 5 &&

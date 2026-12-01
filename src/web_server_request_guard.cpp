@@ -9,6 +9,8 @@
 #include "backend_http_guard.hpp"
 #include "httplib.hpp"
 #include "logging.hpp"
+#include "web_server_config_http.hpp"
+#include "config_types.hpp"
 #include "privileged_network_runtime.hpp"
 #include "wtp_runtime_bridge.hpp"
 #include "pico_usb_runtime_ownership.hpp"
@@ -129,6 +131,12 @@ void register_request_guard(
                     const auto result=(request.target==request.path||cache_buster)
                         ?wsprrypi::pi_managed_host_recovery({"GET","/api/control/v1/host/configuration-recovery",request.body},true)
                         :wsprrypi::controller_target_error(400,"invalid_shape");
+                    // Presentation metadata for the legacy local Setup response only.
+                    if (result.status == 200) {
+                        response.set_header("X-WsprryPi-Onboard-Output", recovery_onboard_output());
+                        response.set_header("X-WsprryPi-Si5351-Build",
+                            transmit_backend_is_compiled(TransmitBackendKind::SI5351) ? "yes" : "no");
+                    }
                     response.status=result.status==200?409:result.status;
                     response.set_header("Cache-Control","no-store");
                     response.set_content(result.body,"application/json");

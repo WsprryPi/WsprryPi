@@ -61,6 +61,7 @@ namespace
 {
     std::optional<int> g_pi_generation_override;
     bool g_hardware_platform_detection_enabled = true;
+    std::optional<int> g_saved_settings_generation;
     std::optional<bool> g_rp1_gpclk_provider_available_override;
 
     int generation_from_pi_model(const std::string &model)
@@ -500,8 +501,16 @@ int get_raspberry_pi_generation()
     return generation;
 }
 
-void set_hardware_platform_detection_enabled(bool enabled) noexcept
+int pi_saved_settings_generation()
 {
+    return g_saved_settings_generation ? *g_saved_settings_generation : get_raspberry_pi_generation();
+}
+
+void set_hardware_platform_detection_enabled(bool enabled, bool retain_settings_identity) noexcept
+{
+    // An installed transmitter running in simulation still owns the physical
+    // machine's settings. Capture only its model before disabling runtime probes.
+    g_saved_settings_generation = retain_settings_identity ? std::optional{get_raspberry_pi_generation()} : std::nullopt;
     g_hardware_platform_detection_enabled = enabled;
 }
 
@@ -530,6 +539,7 @@ bool platform_supports_gpio_clock_transmission(
             return true;
         }
 
+        if (!error_message) return false;
         std::string message = generation == 5
             ? "GPIO transmission on Raspberry Pi 5 requires the canonical RP1 GPCLK provider at /dev/rp1-gpclk."
             : "GPIO transmission mode is unsupported beyond Raspberry Pi 5.";
@@ -539,10 +549,7 @@ bool platform_supports_gpio_clock_transmission(
             message += " Detected platform: " + model + ".";
         }
 
-        if (error_message != nullptr)
-        {
-            *error_message = message;
-        }
+        *error_message = message;
         return false;
     }
 
@@ -567,7 +574,12 @@ bool platform_supports_gpio_clock_transmission(
 
 bool operator_exposes_rp1_gpio() noexcept
 {
-    return get_raspberry_pi_generation() == 5 && WSPRRYPI_BACKEND_RP1_GPCLK;
+    return WSPRRYPI_BACKEND_RP1_GPCLK && get_raspberry_pi_generation() == 5;
+}
+
+bool pi_settings_use_rp1_gpio() noexcept
+{
+    return WSPRRYPI_BACKEND_RP1_GPCLK && pi_saved_settings_generation() == 5;
 }
 
 void set_raspberry_pi_generation_override_for_test(int generation) noexcept

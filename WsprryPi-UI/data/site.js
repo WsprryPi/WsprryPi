@@ -2132,6 +2132,7 @@ function populateConfig(callback = null) {
                     if (typeof populateRp1GpioDrive === "function") {
                         populateRp1GpioDrive(rp1GpioDriveMa);
                     }
+                    rememberPiSi5351Endpoint(configJson);
                     populateI2cBuses(si5351I2cBus, configJson?.Si5351?.["Adapter Identity"] || "");
                     if (typeof populateSi5351Addresses === "function") {
                         populateSi5351Addresses(
@@ -2241,7 +2242,8 @@ function populateConfig(callback = null) {
         .fail(function (jqXHR, textStatus, errorThrown) {
             if (!hostCanApplyResponse()) return;
             invalidateLegacyDriveIdentity();
-            if (jqXHR.status === 409 && window.ConfigurationRecovery?.accept(jqXHR.responseJSON)) {
+            if (jqXHR.status === 409 && window.ConfigurationRecovery?.accept(jqXHR.responseJSON,
+                jqXHR.getResponseHeader?.("X-WsprryPi-Onboard-Output"), jqXHR.getResponseHeader?.("X-WsprryPi-Si5351-Build"))) {
                 backendCurrentlyConnected = true;
                 backendConnectedOnce = true;
                 clearPendingPopulateConfigRetry();clearConfigLoadFailureState();syncConnectionAlert();pageLoaded();

@@ -406,7 +406,7 @@ static int application_main(int argc, char *argv[])
     }
 
     if (simulated_backend || controller_only)
-        set_hardware_platform_detection_enabled(false);
+        set_hardware_platform_detection_enabled(false, simulated_backend && !controller_only && state_arguments.directory.has_value());
 
     // Sets up logger based on DEBUG flag: INFO or DEBUG
     initialize_logger();

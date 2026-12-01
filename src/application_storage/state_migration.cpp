@@ -319,29 +319,39 @@ std::shared_ptr<SqliteStateStore> migrate_application_state(const std::string &r
     return database;
 }
 
+nlohmann::json initial_image_description(const std::vector<StateChange> &records, StateRole role) {
+    std::set<StateRecord> kinds;
+    Json digests=Json::object();
+    for(const auto &record:records) {
+        require(record.kind!=StateRecord::Initialization&&record.bytes&&kinds.insert(record.kind).second&&
+            record.bytes->size()<=SqliteStateStore::maximum_record_bytes);
+        digests[name(record.kind)]=Journal::digest(*record.bytes);
+        if(record.kind==StateRecord::Configuration)(void)decode_persistent_configuration(*record.bytes,role);
+    }
+    require(kinds.contains(StateRecord::Configuration)&&kinds.contains(StateRecord::Catalog)&&
+        !kinds.contains(StateRecord::ManagedSettings)&&!kinds.contains(StateRecord::Operations)&&!kinds.contains(StateRecord::RecurrenceInitialization)&&!kinds.contains(StateRecord::RecurrenceRecovery));
+    require(role==StateRole::Pi?kinds.contains(StateRecord::RecurrenceAuthority):!kinds.contains(StateRecord::RecurrenceAuthority));
+    return Json{{"records",digests},{"originals",Json::object()},{"progress",nullptr},{"companions",Json::array()}};
+}
+
 std::shared_ptr<SqliteStateStore> initialize_application_state(const std::string &root,const std::string &identity,StateRole role,
-    const std::function<std::vector<StateChange>(const std::string &,const std::string &)> &seed,
+    const ApplicationSeed &seed,
     const std::function<void(std::shared_ptr<SqliteStateStore>)> &validate,
-    const std::function<void(StateMigrationPoint)> &checkpoint){
+    const std::function<void(StateMigrationPoint)> &checkpoint, const ApplicationSeed &previous_seed){
     require(bool(seed)&&bool(validate)&&identity.size()==32&&identity.find_first_not_of("0123456789abcdef")==std::string::npos&&
         absolute_path(root));
     const auto directory=normalized_root(root);
-    const auto make_image=[&](const std::string &nonce){
+    const auto make_image=[&](const std::string &nonce, const Json *expected = nullptr){
         require(hash(nonce));StateMigrationCapture image;
         image.source_namespace=directory+"/generation-1/configuration";
         image.source_revision=nonce;image.records=seed(image.source_namespace,nonce.substr(0,32));
-        std::set<StateRecord> kinds;
-        Json digests=Json::object();
-        for(const auto &record:image.records) {
-            require(record.kind!=StateRecord::Initialization&&record.bytes&&kinds.insert(record.kind).second&&
-                record.bytes->size()<=SqliteStateStore::maximum_record_bytes);
-            digests[name(record.kind)]=Journal::digest(*record.bytes);
-            if(record.kind==StateRecord::Configuration)(void)decode_persistent_configuration(*record.bytes,role);
+        auto images=initial_image_description(image.records,role);
+        if (expected && images != *expected && previous_seed) {
+            image.records=previous_seed(image.source_namespace,nonce.substr(0,32));
+            images=initial_image_description(image.records,role);
         }
-        require(kinds.contains(StateRecord::Configuration)&&kinds.contains(StateRecord::Catalog)&&
-            !kinds.contains(StateRecord::ManagedSettings)&&!kinds.contains(StateRecord::Operations)&&!kinds.contains(StateRecord::RecurrenceInitialization)&&!kinds.contains(StateRecord::RecurrenceRecovery));
-        require(role==StateRole::Pi?kinds.contains(StateRecord::RecurrenceAuthority):!kinds.contains(StateRecord::RecurrenceAuthority));
-        return std::pair{image,Json{{"records",digests},{"originals",Json::object()},{"progress",nullptr},{"companions",Json::array()}}};
+        require(!expected || images == *expected);
+        return std::pair{image,images};
     };
     if(!present(directory)) {
         unsigned char random[32];require(RAND_bytes(random,sizeof(random))==1);
@@ -353,7 +363,7 @@ std::shared_ptr<SqliteStateStore> initialize_application_state(const std::string
         // seed is rebuilt below from that admitted record, never a new event.
         (void)prepare_owned_state_directory(directory,[&]{return first.dump();},[&](const auto &bytes){
             const auto value=marker(bytes,identity,role);require(value["source"]=="fresh"&&value["state"]=="preparing");
-            require(value["images"]==make_image(value["source_revision"].template get<std::string>()).second);
+            (void)make_image(value["source_revision"].template get<std::string>(), &value.at("images"));
         });
     }
     const auto admission=std::make_shared<Admission>(directory);
@@ -363,8 +373,7 @@ std::shared_ptr<SqliteStateStore> initialize_application_state(const std::string
     auto selection=marker(observed->bytes,identity,role);require(selection["source"]=="fresh");
     if(selection["state"]=="ready")return selected_database(admission,selection,identity,role);
     require(selection["state"]=="preparing");
-    const auto [image,images]=make_image(selection["source_revision"].get<std::string>());
-    require(selection["images"]==images);
+    const auto image=make_image(selection["source_revision"].get<std::string>(), &selection.at("images")).first;
     const auto staging=directory+"/generation-1.prepare",final=directory+"/generation-1";
     if(!present(final)) {
         clear_unpublished_candidate(staging);make_directory(staging);

@@ -30,4 +30,6 @@ DatabaseConfigurationInput database_configuration_input();
 std::string database_configuration_after_image(const nlohmann::json &);
 std::vector<StateChange> initial_application_records(const std::string &configuration_namespace,
     const std::string &identity,StateRole,const std::string &installation_id);
+std::vector<StateChange> initial_application_records(const std::string &configuration_namespace,
+    const std::string &identity,StateRole,const std::string &installation_id, bool rp1_onboard);
 } // namespace wsprrypi

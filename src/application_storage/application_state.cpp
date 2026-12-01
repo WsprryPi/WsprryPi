@@ -6,6 +6,7 @@
 #endif
 #include "application_recovery/restore_hold.hpp"
 #include "config_handler.hpp"
+#include "version.hpp"
 #include "recurrence_authority.hpp"
 #include "wtp_integration/catalog.hpp"
 #include "wtp_integration/pi_management_journal.hpp"
@@ -103,8 +104,13 @@ std::string database_configuration_after_image(const nlohmann::json &internal){
 }
 std::vector<StateChange> initial_application_records(const std::string &configuration_namespace,
     const std::string &identity,StateRole role,const std::string &installation_id){
+    return initial_application_records(configuration_namespace,identity,role,installation_id,
+        role == StateRole::Pi && pi_settings_use_rp1_gpio());
+}
+std::vector<StateChange> initial_application_records(const std::string &configuration_namespace,
+    const std::string &identity,StateRole role,const std::string &installation_id,bool rp1_onboard){
     std::vector<StateChange> result{{StateRecord::Configuration,
-        encode_persistent_configuration(installed_configuration_draft(),{},role)},
+        encode_persistent_configuration(installed_configuration_draft(rp1_onboard),{},role)},
         {StateRecord::Catalog,WtpCatalog::initial_storage_image()}};
     if(role==StateRole::Pi)result.push_back({StateRecord::RecurrenceAuthority,
         recurrence_bootstrap_record(identity,PiManagementJournal::digest(configuration_namespace),installation_id).dump()});

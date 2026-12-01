@@ -1687,6 +1687,15 @@ namespace
             wsprrypi::pi_selector::check_allocation(*profile,wsprrypi::pi_selector::saved_ptt(input),candidate);
     }
 
+    void validate_saved_onboard_backend(TransmitBackendKind backend)
+    {
+        if (!transmit_backend_uses_gpio_output(backend)) return;
+        const int generation = pi_saved_settings_generation();
+        if ((generation == 5 && !pi_settings_use_rp1_gpio()) ||
+            (generation >= 1 && generation <= 4 && backend == TransmitBackendKind::RP1_GPCLK))
+            throw std::invalid_argument("The selected onboard output is unavailable for this Raspberry Pi and build.");
+    }
+
     bool build_candidate_from_database(
         const std::string &filename,
         const wsprrypi::PersistentConfiguration &saved,
@@ -1710,6 +1719,7 @@ namespace
             candidate_json["Meta"]["TX Iterations"]=saved.private_settings.startup_tx_iterations;
             candidate_json["Experimental"]["Allow Unqualified Frequency"]=saved.private_settings.allow_unqualified_frequency;
             candidate_json["Experimental"]["Allow Non-Amateur Frequency"]=saved.private_settings.allow_non_amateur_frequency;
+            if (observe_saved_draft) canonicalize_pi_onboard_backend(candidate_json);
             if(observe_saved_draft&&config_ini_draft_observer) {
                 ConfigIniDraftSnapshot draft{filename,config_file_stamp(filename),saved.configuration,{}};
                 draft.raw_source=saved.configuration;
@@ -1721,6 +1731,7 @@ namespace
                 config_ini_draft_observer(draft);
             }
             config_handler_deserialization::deserialize_json_to_runtime_config(candidate_json,candidate_config);
+            validate_saved_onboard_backend(candidate_config.transmit_backend);
             validate_selector_input(saved.private_settings.band_selector,candidate_json,candidate_config);
             candidate_config.enable_web=config.enable_web;
             candidate_config.rp1_development_confirmation_json=config.rp1_development_confirmation_json;
@@ -2111,9 +2122,24 @@ wsprrypi::IniMigrationConfiguration wsprrypi::decode_ini_migration_configuration
     return result;
 }
 
+void canonicalize_pi_onboard_backend(nlohmann::json &settings)
+{
+    const auto operation = settings.find("Operation");
+    if (operation == settings.end()) return;
+    const auto backend = operation->find("Transmit Backend");
+    if (backend != operation->end() && *backend == "gpio" && pi_settings_use_rp1_gpio())
+        *backend = "rp1-gpclk";
+}
+
 nlohmann::json installed_configuration_draft()
 {
+    return installed_configuration_draft(pi_settings_use_rp1_gpio());
+}
+
+nlohmann::json installed_configuration_draft(bool rp1_onboard)
+{
     auto draft=initial_configuration_draft();
+    if (rp1_onboard) draft["Operation"]["Transmit Backend"]="rp1-gpclk";
     // Installed stock values differ intentionally from direct-CLI defaults.
     draft["CW"]["Message"]="HELLO";
     draft["CW"]["Fade Shape"]="raised_cosine";
@@ -2630,6 +2656,8 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
     {
         config_handler_deserialization::deserialize_json_to_runtime_config(
             candidate_json, candidate_config);
+        if (wsprrypi::application_database_selected())
+            validate_saved_onboard_backend(candidate_config.transmit_backend);
         candidate_config.enable_web = config.enable_web;
         candidate_config.rp1_development_confirmation_json = config.rp1_development_confirmation_json;
         candidate_config.simulated_backend_override = config.simulated_backend_override;
@@ -2970,6 +2998,7 @@ void persist_stock_configuration(bool preserve_compatible_values)
         if(preserve_compatible_values) {
             defaults=before.settings.configuration;
             policy=before.settings.private_settings;
+            canonicalize_pi_onboard_backend(defaults);
         }
         const auto bytes=wsprrypi::encode_persistent_configuration(defaults,policy,wsprrypi::StateRole::Pi);
         const auto candidate=prepare_ini_after_image(filename,bytes);

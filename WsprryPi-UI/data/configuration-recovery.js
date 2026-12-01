@@ -40,6 +40,15 @@
         });
         node('configurationRecoveryPanel')?.setAttribute('aria-busy',String(busy));
     }
+    const onboardHints = {
+        'rp1-missing':'The RP1 provider is unavailable. You can save settings with transmission off.',
+        'rp1-inhibited':'Wsprry Pi is inhibiting onboard output. You can save settings with transmission off.',
+        'rp1-unconfirmed':'RP1 route readiness is unconfirmed during setup.',
+        'rp1-unsupported':'This Pi 5 build has no RP1 output support.',
+        unsupported:'This build has no onboard output for this Pi.',
+        unknown:'Onboard output support could not be verified.'
+    };
+    let onboard = 'unknown', si5351Built = false;
     function field(section,key,rule,value,parent,onChange) {
         const variants = rule.anyOf || [rule];
         const objectRule = variants.find(item => item.type === 'object');
@@ -70,12 +79,23 @@
         let choice = variants.find(item => item.type === typeof actual) || variants.find(item => item.type === 'string') ||
             variants.find(item => ['integer','number','boolean'].includes(item.type)) || rule;
         let labels = null;
-        if(client.current.validation === 'initialization') {
-            const options = section === 'Operation' && key === 'Transmit Backend'
-                ? {gpio:'Raspberry Pi GPIO','rp1-gpclk':'Raspberry Pi 5 GPIO (RP1)',si5351:'Si5351'}
-                : section === 'Operation' && key === 'Mode' ? {WSPR:'WSPR',QRSS:'QRSS',FSKCW:'FSKCW',DFCW:'DFCW',TONE:'Tone'}
-                : null;
-            if(options) {labels=options;choice={...choice,enum:Object.keys(options)};}
+        const backendField = section === 'Operation' && key === 'Transmit Backend';
+        let unavailableChoice;
+        if (backendField) {
+            labels = {};
+            if (onboard === 'gpio') labels.gpio = 'Raspberry Pi GPIO';
+            if (['rp1-missing','rp1-inhibited','rp1-unconfirmed'].includes(onboard))
+                labels['rp1-gpclk'] = 'Raspberry Pi 5 GPIO (RP1)';
+            if (si5351Built) labels.si5351 = 'Si5351';
+            if (typeof actual === 'string' && !Object.hasOwn(labels, actual)) {
+                unavailableChoice = actual;
+                const name = {gpio:'Raspberry Pi GPIO','rp1-gpclk':'Raspberry Pi 5 GPIO (RP1)',si5351:'Si5351'}[actual] || actual;
+                labels[actual] = name + ' (saved, unavailable)';
+            }
+            choice = {...choice,enum:Object.keys(labels)};
+        } else if (client.current.validation === 'initialization' && section === 'Operation' && key === 'Mode') {
+            labels = {WSPR:'WSPR',QRSS:'QRSS',FSKCW:'FSKCW',DFCW:'DFCW',TONE:'Tone'};
+            choice = {...choice,enum:Object.keys(labels)};
         }
         const row = element('div','mb-3'), id = 'recovery-field-' + (++serial), label = element('label','form-label',key);
         label.htmlFor = id;row.append(label);parent.append(row);
@@ -85,7 +105,7 @@
             input = element('select','form-select');
             const values = choice.enum || [true,false];
             const placeholder = element('option','',invalid || actual === undefined ? 'Choose a value' : 'Choose another value');placeholder.value = '';input.append(placeholder);
-            values.forEach((option,index) => {const item = element('option','',typeof option === 'boolean' ? option ? 'Yes' : 'No' : labels?.[option] || String(option));item.value = String(index);input.append(item);});
+            values.forEach((option,index) => {const item = element('option','',typeof option === 'boolean' ? option ? 'Yes' : 'No' : labels?.[option] || String(option));item.value = String(index);item.disabled = option === unavailableChoice;input.append(item);});
             input.value = values.findIndex(option => option === actual) < 0 ? '' : String(values.findIndex(option => option === actual));
             input.addEventListener('change',() => {if (input.value !== '') commit(values[Number(input.value)]);});
         } else {
@@ -105,6 +125,11 @@
         input.id = id;input.autocomplete = 'off';input.dataset.recoverySection = section;input.dataset.recoveryKey = key;
         row.insertBefore(input,row.children[1] || null);
         const message = element('div','form-text');message.id = id + '-feedback';input.setAttribute('aria-describedby',message.id + (original ? ' ' + original.id : ''));row.append(message);
+        if (backendField && onboardHints[onboard]) {
+            const hint = element('p','form-text',onboardHints[onboard]);
+            hint.id = id + '-onboard'; row.append(hint);
+            input.setAttribute('aria-describedby',input.getAttribute('aria-describedby') + ' ' + hint.id);
+        }
         if (invalid || actual === undefined) mark('Saved value unavailable. Enter or choose a value explicitly.');
         function mark(text) {message.textContent = text;input.setAttribute('aria-invalid','true');}
         function commit(next) {
@@ -187,11 +212,33 @@
             }
         } finally {busy = false;buttons();}
     }
-    function accept(value) {
+    function accept(value, onboardState, si5351Support) {
         if (!control.validControllerDocument(value,'configuration-recovery')) return false;
+        const oldOnboard = onboard, oldSi5351 = si5351Built;
+        try {client.accept(value);} catch (_) {
+            blocked = true;buttons();
+            feedback('Saved settings changed. Reload when you are ready to discard this draft.');
+            const reload = node('configurationRecoveryReturn');
+            if (reload) {reload.hidden = false;reload.textContent = 'Reload and discard this draft';}
+            return true;
+        }
+        onboard = onboardState === 'gpio' || Object.hasOwn(onboardHints, onboardState) ? onboardState : 'unknown';
+        si5351Built = si5351Support === 'yes';
         const installing = value.validation === 'initialization';
         active = true;
-        try {client.accept(value);} catch (_) {feedback('Saved settings changed. Your existing draft is retained.');}
+        if (built && (oldOnboard !== onboard || oldSi5351 !== si5351Built)) {
+            const section = 'Operation', key = 'Transmit Backend';
+            const previous = node('configurationRecoveryFields')?.querySelector('[data-recovery-key="Transmit Backend"]');
+            if (previous) {
+                const focused = previous === root.document.activeElement;
+                const holder = root.document.createElement('div');
+                field(section,key,control.controllerPiConfigurationField(section,key),client.draft[section][key],holder,
+                    next => {client.set(section,key,next);buttons();});
+                const replacement = holder.firstElementChild;
+                previous.parentElement.replaceWith(replacement);
+                if (focused) replacement.querySelector('select').focus();
+            }
+        }
         const notice = node('configurationRecoveryNotice');if (notice) notice.hidden = false;
         const panel = node('configurationRecoveryPanel');if (panel) panel.hidden = false;
         if(panel && notice?.querySelector('a')) notice.querySelector('a').setAttribute('href','#configurationRecoveryPanel');
