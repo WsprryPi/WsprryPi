@@ -3391,7 +3391,7 @@ function validateGpioConflictFields() {
 
     getBandGpioRows().each(function () {
         const $row = $(this);
-        if (!$row.find(".band-gpio-enabled").is(":checked")) {
+        if (window.LocalBandSelector?.nativeTableActive === false || !$row.find(".band-gpio-enabled").is(":checked")) {
             return;
         }
         const pin = parseInt($row.find(".band-gpio-input").val(), 10);
@@ -4437,10 +4437,11 @@ function buildConfigPayload(options = {}) {
     let led_pin = parseInt(getLEDPin()) || 18;
     let use_shutdown = parseBool($("#use_shutdown").is(":checked"));
     let shutdown_pin = parseInt(getShutdownPin()) || 19;
-    const use_amp = parseBool(getUseAmp());
+    const savedAmp = window.LocalBandSelector?.savedPtt;
+    const use_amp = savedAmp?.enabled ?? parseBool(getUseAmp());
     const amp_pin_value = getAmpPin();
-    const amp_pin = Number.isInteger(amp_pin_value) ? amp_pin_value : -1;
-    const amp_pin_active_high = parseBool($("#amp_active_high").is(":checked"));
+    const amp_pin = savedAmp?.pin ?? (Number.isInteger(amp_pin_value) ? amp_pin_value : -1);
+    const amp_pin_active_high = savedAmp?.active_high ?? parseBool($("#amp_active_high").is(":checked"));
     let band_gpio = collectBandGpioConfig();
     let transmit_backend = transmitBackendForPersistence();
     if (!["gpio", "rp1-gpclk", "si5351"].includes(transmit_backend)) {

@@ -77,6 +77,7 @@
         const recovery = root.ConfigurationRecovery?.active === true, locked = root.PicoFirmwareSafety?.locked === true;
         const hostBlocked = root.ControllerMode?.blocked === true;
         const pico = choice.startsWith('known:') || choice.startsWith('managed:'), pi = choice.startsWith('pi:'), own = choice === 'local' && (!root.ControllerMode || root.ControllerMode.transmitter);
+        root.LocalBandSelector?.refresh();
         const fleet = node('fleet-tab')?.classList.contains('active'), scheduling=node('scheduling-tab')?.classList.contains('active');
         const staleForm = choice === 'local' && localReady && !fleet && !scheduling && root.ControllerMode?.transmitterInterrupted;
         const showLocal = own || staleForm;

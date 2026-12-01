@@ -285,6 +285,24 @@ $(BIN_DIR)/sqlite_state_store_test: tests/sqlite_state_store_test.cpp tests/soft
 persistent-configuration-test: $(BIN_DIR)/persistent_configuration_test
 	$(Q)./$(BIN_DIR)/persistent_configuration_test wtp_integration/contract/control-controller-vectors.json
 
+ifeq ($(HOST_OS),Linux)
+.PHONY: linux-i2c-lease-test
+linux-i2c-lease-test: $(BIN_DIR)/linux_i2c_bus_lease_test
+	$(Q)$<
+$(BIN_DIR)/linux_i2c_bus_lease_test: tests/linux_i2c_bus_lease_test.cpp si5351_inventory_process.cpp WSPR-Transmitter/src/si5351_device.cpp WSPR-Transmitter/src/si5351_transport_linux.hpp WSPR-Transmitter/src/linux_i2c_bus.hpp
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -DWSPRRYPI_BACKEND_SI5351=1 -I. -IWSPR-Transmitter/src $(filter %.cpp,$^) -Wl,--wrap=fstat,--wrap=ioctl -o $@
+endif
+
+.PHONY: pi-band-selector-test
+pi-band-selector-test: $(BIN_DIR)/pi_band_selector_runtime_test
+	$(Q)$<
+
+
+$(BIN_DIR)/pi_band_selector_runtime_test: tests/pi_band_selector_runtime_test.cpp pi_band_selector_runtime.cpp pi_band_selector_runtime.hpp pi_band_selector_profile.hpp
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I. $(filter %.cpp,$^) -o $@
+
 $(BIN_DIR)/persistent_configuration_test: tests/persistent_configuration_test.cpp application_storage/persistent_configuration.cpp application_storage/persistent_configuration.hpp application_storage/sqlite_state_store.cpp application_storage/sqlite_state_store.hpp wtp_integration/controller_contract.cpp wtp_integration/control_contract.hpp wtp_integration/controller_contract.hpp wtp_integration/browser_api.cpp wtp_integration/browser_api.hpp wtp_integration/network_http.hpp json.hpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG $(SQLITE_CFLAGS) -I. tests/persistent_configuration_test.cpp application_storage/persistent_configuration.cpp application_storage/sqlite_state_store.cpp wtp_integration/controller_contract.cpp wtp_integration/browser_api.cpp $(SQLITE_LIBS) -o $@
@@ -340,7 +358,7 @@ LOCAL_CPP_SOURCES := $(shell find . -maxdepth 1 -type f -name '*.cpp' ! -name '.
 CONTROLLER_RUNTIME_ADAPTER_SOURCES := ./controller_local_hardware_unavailable.cpp ./transmitter_runtime_bridge_controller.cpp ./arg_parser_runtime_controller.cpp
 LOCAL_CPP_SOURCES := $(filter-out $(CONTROLLER_RUNTIME_ADAPTER_SOURCES),$(LOCAL_CPP_SOURCES))
 ifeq ($(BUILD_PROFILE),controller)
-LOCAL_CPP_SOURCES := $(filter-out ./transmitter_runtime_bridge.cpp ./arg_parser_runtime.cpp,$(LOCAL_CPP_SOURCES)) $(CONTROLLER_RUNTIME_ADAPTER_SOURCES)
+LOCAL_CPP_SOURCES := $(filter-out ./pi_band_selector_hardware.cpp ./transmitter_runtime_bridge.cpp ./arg_parser_runtime.cpp,$(LOCAL_CPP_SOURCES)) $(CONTROLLER_RUNTIME_ADAPTER_SOURCES)
 endif
 ANCILLARY_GPIO_REAL_CPP_SOURCES := \
 	./gpio_input.cpp \
@@ -1077,6 +1095,15 @@ $(STARTUP_QUIESCE_PARENT_TEST_OBJ): $(STARTUP_QUIESCE_PARENT_TEST_SRC)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -MF $(@:.o=.d) -c $< -o $@
 
+.PHONY: pi-band-selector-orchestration-test
+pi-band-selector-orchestration-test: $(BIN_DIR)/pi_band_selector_orchestration_test
+	$(Q)set -e; for scenario in missing direct managed scheduled managed-blocked scheduled-blocked tail-stop tail-shutdown switch-backend ini-reload metadata callback-replacement backend-prepare; do $< $$scenario; done
+
+
+$(BIN_DIR)/pi_band_selector_orchestration_test: tests/pi_band_selector_orchestration_test.cpp $(STARTUP_QUIESCE_PARENT_TEST_DEPS)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) $^ -o $@ $(LDFLAGS)
+
 $(BIN_DIR)/startup_quiesce_parent_test: $(STARTUP_QUIESCE_PARENT_TEST_OBJ) $(STARTUP_QUIESCE_PARENT_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) $^ -o $@ $(LDFLAGS)
@@ -1513,7 +1540,7 @@ test-oneshot: debug
 legacy-tone-frequency-test:
 	$(Q)$(MAKE) -C WSPR-Transmitter/src legacy-tone-frequency-test SUDO=
 
-semantics-test-full semantics-test-portable-profile: management-host-reference-test native-controller-owners-test recovery-context-busy-test legacy-tone-frequency-test sqlite-state-store-test persistent-configuration-test sqlite-catalog-test state-migration-test companion-files-test application-companion-capture-test sqlite-state-entry-test recovery-capture-backend-test recovery-age-unit-test recovery-archive-test recovery-publication-test restored-generation-test recovery-maintenance-test recovery-evidence-test recovery-destination-settings-test recovery-browser-admission-test recovery-jobs-test recovery-worker-process-test diagnostic-export-test browser-http-resource-test web-bootstrap-test local-control-transport-test local-event-feed-test database-configuration-runtime-test database-managed-startup-test database-fresh-startup-test controller-settings-test controller-retirement-storage-binding-test database-controller-runtime-test
+semantics-test-full semantics-test-portable-profile: pi-band-selector-test pi-band-selector-orchestration-test management-host-reference-test native-controller-owners-test recovery-context-busy-test legacy-tone-frequency-test sqlite-state-store-test persistent-configuration-test sqlite-catalog-test state-migration-test companion-files-test application-companion-capture-test sqlite-state-entry-test recovery-capture-backend-test recovery-age-unit-test recovery-archive-test recovery-publication-test restored-generation-test recovery-maintenance-test recovery-evidence-test recovery-destination-settings-test recovery-browser-admission-test recovery-jobs-test recovery-worker-process-test diagnostic-export-test browser-http-resource-test web-bootstrap-test local-control-transport-test local-event-feed-test database-configuration-runtime-test database-managed-startup-test database-fresh-startup-test controller-settings-test controller-retirement-storage-binding-test database-controller-runtime-test
 ifeq ($(HOST_OS),Linux)
 semantics-test-portable-profile: si5351-inventory-process-test
 endif
@@ -1535,7 +1562,7 @@ semantics-test:
 	$(Q)$(MAKE) --no-print-directory semantics-test-full \
 		BACKENDS=$(DEFAULT_BACKENDS) ANCILLARY_GPIO=1
 
-semantics-test-full: solar-clock-test recurrence-progress-test $(BIN_DIR)/native_recurrence_test $(BIN_DIR)/native_recurrence_main_fixture scheduled-launch-test recurrence-authority-record-test solar-geometry-test solar-policy-test linux-i2c-identity-test linux-i2c-identity-config-test wspr-plan-placement-test test-tone-lifecycle-test si5351-inventory-process-test si5351-inventory-isolation-test calibration-roundtrip-test i2c-bus-inventory-test i2c-bus-selection-test chipset-offsets-test mailbox-memory-flag-test legacy-gpio-clock-model-test gpio-frequency-correction-test rp1-web-backend-persistence-test websocket-lifecycle-test web-server-network-lifecycle-test $(BIN_DIR)/$(SEMANTICS_TEST_OUT) $(BIN_DIR)/$(CLEANUP_LIFECYCLE_TEST_OUT) $(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT) $(BIN_DIR)/$(GPIO_BAND_POLICY_TEST_OUT)
+semantics-test-full: solar-clock-test linux-i2c-lease-test recurrence-progress-test $(BIN_DIR)/native_recurrence_test $(BIN_DIR)/native_recurrence_main_fixture scheduled-launch-test recurrence-authority-record-test solar-geometry-test solar-policy-test linux-i2c-identity-test linux-i2c-identity-config-test wspr-plan-placement-test test-tone-lifecycle-test si5351-inventory-process-test si5351-inventory-isolation-test calibration-roundtrip-test i2c-bus-inventory-test i2c-bus-selection-test chipset-offsets-test mailbox-memory-flag-test legacy-gpio-clock-model-test gpio-frequency-correction-test rp1-web-backend-persistence-test websocket-lifecycle-test web-server-network-lifecycle-test $(BIN_DIR)/$(SEMANTICS_TEST_OUT) $(BIN_DIR)/$(CLEANUP_LIFECYCLE_TEST_OUT) $(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT) $(BIN_DIR)/$(GPIO_BAND_POLICY_TEST_OUT)
 	# Run deadline-sensitive launch checks after all parallel builds/tests finish.
 	$(Q)$(MAKE) --no-print-directory -j1 native-recurrence-test native-recurrence-main-test history-observation-test history-observation-wire-test history-observation-packaging-test
 	$(Q)echo "Running runtime semantics tests."

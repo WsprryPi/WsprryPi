@@ -36,6 +36,7 @@
 #include <functional>
 #include <exception>
 #include <memory>
+#include <utility>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -129,6 +130,21 @@ public:
 class WsprTransmitter : public IControllerBridge
 {
 public:
+    // Application-owned admission for one staged job. Each instance binds one
+    // immutable settings snapshot, deadline, and cancellation generation.
+    class OutputJob {
+    public:
+        virtual ~OutputJob() = default;
+        virtual void stage(const std::vector<double> &rf_frequencies) = 0;
+        virtual void prepare(std::optional<std::chrono::system_clock::time_point> start) = 0;
+        virtual bool admit() = 0;
+        virtual bool cleanupPending() const = 0;
+        virtual void cancel() noexcept = 0;
+        virtual bool finish(bool normal, bool output_inactive) = 0;
+    };
+    using OutputReservation = std::function<std::shared_ptr<OutputJob>(std::chrono::system_clock::time_point)>;
+    void setOutputReservation(OutputReservation reserve) { reserve_output_ = std::move(reserve); }
+
     struct RuntimeExecutionStatus
     {
         wsprrypi::TransmissionMode mode{wsprrypi::TransmissionMode::WSPR};
@@ -180,6 +196,8 @@ public:
         bool fail_cleanup = false;
         bool fail_startup_quiesce = false;
         std::shared_ptr<SimulatedLaunchClock> launch_clock;
+        // Typed simulator fixture. It may hold configure() while Stop is observed.
+        std::shared_ptr<std::function<void()>> configure_hook{};
 
         bool operator==(const SimulatedRuntimeConfig &) const = default;
     };
@@ -586,6 +604,7 @@ private:
         double value;
         TransmissionCallback callback;
         std::int64_t scheduled_start_ns;
+        std::uint64_t output_epoch;
     };
 
     void startFaultMonitoring();
@@ -814,6 +833,26 @@ private:
      *   internal timing scheduler and transmit thread.
      */
     TransmissionRequest current_request_{};
+    OutputReservation reserve_output_;
+    std::optional<wsprrypi::TransmissionRequest> repeat_request_;
+    void prepareCanonicalOutput(const wsprrypi::TransmissionRequest &request);
+    std::shared_ptr<OutputJob> output_job_;
+    std::atomic<bool> output_cleanup_failed_{false};
+    std::atomic<std::uint64_t> output_epoch_{};
+    void requireOutputReplaceable() const;
+    mutable std::mutex output_job_mutex_;
+    std::recursive_mutex output_configuration_mutex_;
+    std::shared_ptr<OutputJob> outputJob() const {
+        std::lock_guard lock(output_job_mutex_);
+        return output_job_;
+    }
+    std::shared_ptr<OutputJob> replaceOutputJob(std::shared_ptr<OutputJob> job) {
+        std::lock_guard lock(output_job_mutex_);
+        if (job) ++output_epoch_;
+        return std::exchange(output_job_,std::move(job));
+    }
+    bool finishOutputJob(bool normal, bool inactive);
+    wsprrypi::ExecutionResult executePreparedOutput();
     wsprrypi::ScheduledLaunch scheduled_launch_{};
     void refuseScheduledLaunch();
     wsprrypi::ExecutionPlan current_execution_plan_{};

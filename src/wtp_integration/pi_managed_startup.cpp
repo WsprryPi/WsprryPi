@@ -5,6 +5,7 @@
 #include "application_storage/sqlite_catalog.hpp"
 #include "recurrence_authority.hpp"
 #include "config_handler.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "config_handler_serialization.hpp"
 #include "wtp_pi_control.hpp"
 #include "wtp_settings_json.hpp"
@@ -167,6 +168,18 @@ void PiManagedStartup::prepare(){
             state->source(internal);bool entered=false;
             try{state->guarded([&]{entered=true;state->store.persist_advanced(internal,before,after);});}
             catch(...){if(!entered)throw LocalCommandRefused(LocalRefusal::Busy);throw;}
+        },
+        [state](const auto &internal, const std::string &before, const std::string &after) {
+            if (!state->store.initialized()) throw std::runtime_error("The Pi settings owner is unavailable.");
+            state->source(internal);
+            state->guarded([&] {
+                auto &domain = pi_selector::domain();
+                std::lock_guard lock(domain.mutex);
+                if (domain.output_owned()) throw std::runtime_error("output_busy");
+                // Keep the local gate closed from the first possibly durable write.
+                if (before != after) domain.restart.store(true);
+                state->store.persist_selector(internal,before,after);
+            });
         });
     // Recover committed images before the component or application reads INI.
     state->store.validate_initial_source();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "application_storage/persistent_configuration.hpp"
+#include "pi_band_selector_profile.hpp"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -60,6 +61,79 @@ void controller() {
     document["private"]["allow_unqualified_frequency"] = false;
     refuses([&] { decode_persistent_configuration(document.dump(), StateRole::Controller); });
 }
+void selector_profiles(const Json &configuration) {
+    using namespace pi_selector;
+    const Json ptt = saved_ptt(configuration);
+    auto profile = draft();
+    assert(decode(profile, ptt).preparation_ms() == 800);
+    PrivateConfiguration settings{};
+    const auto encoded = [&](const Json &candidate) {
+        settings.band_selector = candidate;
+        return encode_persistent_configuration(configuration, settings, StateRole::Pi);
+    };
+    assert(decode_persistent_configuration(encoded(profile), StateRole::Pi).private_settings.band_selector == profile);
+    profile["route"] = "i2c";
+    refuses([&]{ encoded(profile); });
+    profile["adapter"] = {{"bus",1}};
+    profile["speed"] = {{"adapter",profile.at("adapter")},{"source","declared"},{"hz",100000}};
+    profile["address"] = 32;
+    profile["idle"] = 0;
+    profile["inversion_mask"] = 0x55;
+    profile["binary"]["20m"] = 0;
+    profile["binary"]["30m"] = 0;
+    profile["release_ms"] = 1000;
+    profile["settle_ms"] = 300;
+    const std::array<double,2> frequencies{14097100,10140200};
+    for (auto board : {"logic","relay"}) {
+        profile["board"] = board;
+        profile["mode"] = "simple";
+        profile["confirmation"] = confirmation_for(profile, ptt);
+        for (int channel=0; channel<8; ++channel) {
+            profile["simple"]["20m"] = profile["simple"]["30m"] = channel;
+            const auto parsed = decode(profile, ptt);
+            assert(parsed.resolve(frequencies) == 1u << channel);
+            assert(parsed.port_byte(*parsed.resolve(frequencies)) == ((1u << channel) ^ 0x55));
+        }
+        profile["mode"] = "binary";
+        for (int pattern : {0,5,255}) {
+            profile["binary"]["20m"] = profile["binary"]["30m"] = pattern;
+            auto stored = Json::parse(encoded(profile));
+            assert(stored.at("configuration") == configuration);
+            auto parsed = decode(stored.at("private").at("band_selector"), ptt);
+            assert(parsed.resolve(frequencies) == pattern && parsed.preparation_ms() == 2000);
+            assert(!parsed.resolve({}));
+        }
+    }
+    for (auto bad : {Json(true), Json(1.5), Json(-1), Json(256), Json("0"), Json(UINT64_MAX)}) {
+        auto candidate = profile;
+        candidate["binary"]["30m"] = bad;
+        refuses([&]{ encoded(candidate); });
+    }
+    for (const auto &patch : {Json{{"chip","xl9535"}}, Json{{"address",56}}, Json{{"extra",0}},
+                              Json{{"settle_ms",301}}, Json{{"dwell_ms",1}}, Json{{"idle",nullptr}},
+                              Json{{"adapter",{{"bus",2}}}}, Json{{"confirmation",nullptr}}}) {
+        auto candidate = profile; candidate.update(patch);
+        refuses([&]{ encoded(candidate); });
+    }
+    auto missing = profile;
+    missing.erase("simple");
+    refuses([&]{ encoded(missing); });
+    profile["chip"]="pcf8574a"; profile["address"]=63;
+    profile["confirmation"] = confirmation_for(profile, ptt);
+    assert(!encoded(profile).empty());
+    profile["binary"]["20m"] = nullptr;
+    bool refused = false;
+    try { decode(profile, ptt).resolve(frequencies); } catch (const std::invalid_argument &) { refused = true; }
+    assert(refused);
+    profile["binary"]["20m"] = 0;
+    refused = false;
+    try { decode(profile, ptt).resolve(frequencies); } catch (const std::invalid_argument &) { refused = true; }
+    assert(refused);
+    auto stale = ptt;
+    stale["active_high"] = !ptt.at("active_high").get<bool>();
+    profile["confirmation"] = confirmation_for(profile, stale);
+    refuses([&]{ encoded(profile); });
+}
 void native_and_database(const char *path) {
     auto source = native_configuration(path);
     source["Si5351"]["Adapter Identity"] = "";
@@ -107,6 +181,7 @@ void native_and_database(const char *path) {
 int main(int argc, char **argv) {
     assert(argc == 2);
     controller();
+    selector_profiles(native_configuration(argv[1]));
     native_and_database(argv[1]);
     std::cout << "Persistent configuration: current closed fields, advanced/private values, role isolation and SQLite roundtrip passed\n";
 }

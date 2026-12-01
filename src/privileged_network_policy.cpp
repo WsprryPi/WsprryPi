@@ -175,6 +175,8 @@ PrivilegedOperationClass classify_privileged_http_operation(
     if (is_support_bundle_path(path)) {
         return PrivilegedOperationClass::protected_operation;
     }
+    if ((method == "GET" || method == "POST") && path == "/config/band-selector")
+        return PrivilegedOperationClass::protected_operation;
     if ((method == "PUT" || method == "PATCH") && path == "/config") {
         return PrivilegedOperationClass::protected_operation;
     }

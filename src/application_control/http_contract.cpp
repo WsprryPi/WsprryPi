@@ -16,6 +16,8 @@ std::optional<BrowserHttpOperation> browser_http_operation(std::string_view meth
         if(method=="PUT"||method=="PATCH")return BrowserHttpOperation{"configuration.write",1024*1024};
     }
     if(path=="/config/si5351-addresses"&&read)return BrowserHttpOperation{"configuration.addresses",32768};
+    if(path=="/config/band-selector"&&(read||method=="POST"))
+        return BrowserHttpOperation{read?"configuration.selector.read":"configuration.selector.write",32768};
     if(path=="/config/repair"&&method=="POST")return BrowserHttpOperation{"configuration.repair",1024*1024};
     if(path=="/control/stop"&&method=="POST")return BrowserHttpOperation{"control.stop",8192};
     if(path=="/api/network-safety"&&(read||method=="POST"))return BrowserHttpOperation{read?"network.read":"network.write",read?32768u:8192u};

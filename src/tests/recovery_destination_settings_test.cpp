@@ -29,6 +29,16 @@ int main(){try{
     check(recovery_destination_settings(source,destination,false)==source&&destination==before);
     const auto changes=recovery_configuration_changes(destination,moved);check(!changes.empty());
     for(const auto &item:changes)check(item["setting"]!="GPIO.Transmit Pin"&&item["setting"]!="Calibration.PPM"&&item["setting"]!="Si5351.Adapter Identity");
+    auto damaged=nlohmann::json::parse(encode_persistent_configuration(native,{},StateRole::Pi));
+    damaged["private"]["band_selector"]=false;
+    StateSnapshot snapshot;
+    snapshot.records[StateRecord::Configuration]=damaged.dump();
+    const auto preview=preview_recovery_settings(source,snapshot,false);
+    check(preview.proposed==source && preview.changes.back().at("before")==false &&
+          preview.changes.back().at("after").is_null());
+    bool move_refused=false;
+    try {(void)preview_recovery_settings(source,snapshot,true);} catch(const InvalidSavedBandSelector &) {move_refused=true;}
+    check(move_refused && snapshot.records.at(StateRecord::Configuration)==damaged.dump());
     auto controller=PersistentConfiguration{StateRole::Controller,{{"Operation",{{"Web Port",32003},{"Socket Port",32004}}}}, {}};
     bool refused=false;try{recovery_destination_settings(source,controller,true);}catch(const StateStorageError &){refused=true;}check(refused);
     auto old=controller;controller.private_settings.network_safety=SavedNetworkSafety::InsecureDisabled;

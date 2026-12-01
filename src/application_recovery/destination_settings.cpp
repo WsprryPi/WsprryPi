@@ -31,10 +31,39 @@ nlohmann::json recovery_configuration_changes(const PersistentConfiguration &bef
         const auto next=proposed.at("configuration").at(section).at(name);
         if(next!=value)changes.push_back({{"setting",section+"."+name},{"before",value},{"after",next}});
     }
-    for(const auto &[name,value]:old.at("private").items()){
-        const auto next=proposed.at("private").at(name);
-        if(next!=value)changes.push_back({{"setting","private."+name},{"before",value},{"after",next}});
+    // A backup can predate a private setting, in either direction.
+    auto keys = old.at("private");
+    keys.update(proposed.at("private"));
+    for (const auto &[name, unused] : keys.items()) {
+        const auto previous = old.at("private").value(name, nlohmann::json(nullptr));
+        const auto next = proposed.at("private").value(name, nlohmann::json(nullptr));
+        if (next != previous)
+            changes.push_back({{"setting","private."+name},{"before",previous},{"after",next}});
     }
     return changes;
+}
+RecoverySettingsPreview preview_recovery_settings(const PersistentConfiguration &source,
+    const StateSnapshot &snapshot, bool move) {
+    try {
+        const auto destination = configuration_from_snapshot(snapshot,source.role);
+        auto proposed = recovery_destination_settings(source,destination,move);
+        return {proposed,recovery_configuration_changes(destination,proposed)};
+    } catch (const InvalidSavedBandSelector &) {
+        // Only a same-device full restore replaces the circuit. The storage
+        // decoder has verified the envelope, public settings, and private
+        // siblings, including duplicate-key, depth, and size bounds.
+        if (move || source.role != StateRole::Pi) throw;
+        auto before = nlohmann::json::parse(snapshot.records.at(StateRecord::Configuration));
+        const auto damaged = before.at("private").at("band_selector");
+        before.at("private").erase("band_selector");
+        const auto comparison = decode_persistent_configuration(before.dump(),source.role);
+        auto changes = recovery_configuration_changes(comparison,source);
+        std::erase_if(changes.get_ref<nlohmann::json::array_t &>(),[](const auto &change) {
+            return change.at("setting") == "private.band_selector";
+        });
+        changes.push_back({{"setting","private.band_selector"},{"before",damaged},
+            {"after",source.private_settings.band_selector.value_or(nlohmann::json(nullptr))}});
+        return {source,std::move(changes)};
+    }
 }
 }
