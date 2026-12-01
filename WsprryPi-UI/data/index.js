@@ -4835,6 +4835,14 @@ function scheduleAutosave() {
 
     configAutosaveTimer = window.setTimeout(() => {
         configAutosaveTimer = null;
+        if (window.ControllerMode?.transmitterInterrupted) {
+            // Only a pending operator edit is eligible to resume. A refusal or
+            // host change consumes the listener without submitting the draft.
+            window.addEventListener("wsprry-host-status", () => {
+                if (window.SetupTargets?.localWritable && configAutosaveDirty) scheduleAutosave();
+            }, {once: true});
+            return;
+        }
         flushAutosave();
     }, CONFIG_AUTOSAVE_DELAY_MS);
 }

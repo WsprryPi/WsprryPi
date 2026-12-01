@@ -78,9 +78,12 @@
         const hostBlocked = root.ControllerMode?.blocked === true;
         const pico = choice.startsWith('known:') || choice.startsWith('managed:'), pi = choice.startsWith('pi:'), own = choice === 'local' && (!root.ControllerMode || root.ControllerMode.transmitter);
         const fleet = node('fleet-tab')?.classList.contains('active'), scheduling=node('scheduling-tab')?.classList.contains('active');
+        const staleForm = choice === 'local' && localReady && !fleet && !scheduling && root.ControllerMode?.transmitterInterrupted;
+        const showLocal = own || staleForm;
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
         node('setup-device').disabled = hostBlocked || recovery || locked || !root.WtpUi?.catalogReady && !managedPis.length && !managedProfiles.length;
-        node('wsprform').hidden = !own || scheduling;node('wsprform').inert = !own || !localReady || recovery || locked;
+        node('wsprform').hidden = !showLocal || !localReady || scheduling;
+        node('wsprform').inert = !own || !localReady || recovery || locked;
         node('setup-pico-workspace').hidden = !pico || fleet || recovery;
         node('setup-pico-workspace').inert = hostBlocked || locked || recovery;
         if(node('setup-pi-workspace')){node('setup-pi-workspace').hidden=!pi||scheduling||fleet||recovery;node('setup-pi-workspace').inert=hostBlocked||locked||recovery;}
@@ -95,7 +98,7 @@
             const pane = pi ? (i===1?'setup-scheduling':'setup-pi-workspace') : pico ? picoPanes[i] : localPanes[i];
             tab.setAttribute('data-bs-target','#'+pane);tab.setAttribute('aria-controls',pane);
             const unavailable = hostBlocked || recovery || !(own || pi || pico && state?.profile === current?.id);
-            tab.closest('li').hidden = !own && !pi && !pico;
+            tab.closest('li').hidden = !showLocal && !pi && !pico;
             tab.disabled = unavailable;tab.setAttribute('aria-disabled',String(unavailable));
             for (const id of [localPanes[i],picoPanes[i]]) {
                 const panel = node(id);if (!panel) continue;
@@ -126,7 +129,8 @@
             status.textContent = 'Identify and add this device in Fleet before managing settings. Selection does not enroll it.';
         } else {
             detail.textContent = '';
-            status.textContent = hostBlocked ? ''
+            status.textContent = staleForm ? 'Settings are read-only until this Pi’s connection is verified.'
+                : hostBlocked ? ''
                 : root.ControllerMode?.active ? 'Select a saved Pico or a paired Pi to manage it. Use Fleet to add a Pico.'
                 : localDraft ? 'Local draft retained. Review it and choose Save retained local draft to resume saving.'
                 : !localReady ? 'Reading this Pi’s saved settings. Editing remains unavailable until they load.' : '';

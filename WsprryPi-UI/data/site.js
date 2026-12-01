@@ -1664,8 +1664,16 @@ function populateConfig(callback = null) {
     const requestIdentityEpoch = legacyDriveIdentityEpoch;
     let refreshIdentity = false;
 
+    function hostCanApplyResponse() {
+        if (!isConfigView() || !window.ControllerMode || window.ControllerMode.transmitter) return true;
+        // The next verified connection must finish this requested settings read.
+        backendCurrentlyConnected = false;
+        return false;
+    }
+
     getJsonWithEndpointFallback(SETTINGS_ENDPOINT)
         .done(function (configJson, textStatus, xhr) {
+            if (!hostCanApplyResponse()) return;
             if (window.ConfigurationRecovery?.normalResponse()) {
                 invalidateLegacyDriveIdentity();
                 return;
@@ -2207,6 +2215,7 @@ function populateConfig(callback = null) {
             }
         })
         .fail(function (jqXHR, textStatus, errorThrown) {
+            if (!hostCanApplyResponse()) return;
             invalidateLegacyDriveIdentity();
             if (jqXHR.status === 409 && window.ConfigurationRecovery?.accept(jqXHR.responseJSON)) {
                 backendCurrentlyConnected = true;

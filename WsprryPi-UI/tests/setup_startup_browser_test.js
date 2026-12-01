@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+// Production Setup scripts and templates with loopback-only HTTP and WebSocket peers.
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const {WebSocketServer} = require("ws");
+const h = require("./browser_harness.js");
+
+async function main() {
+    const ui = path.resolve(__dirname, "..");
+    const requests = [], commands = [], exceptions = [], failedPolls = [];
+    const profile = h.createBrowserProfile();
+    let versionStatus = 503, role = {role: "transmitter"}, heldConfig;
+    let config = {Operation: {Mode: "WSPR", Transmit: false}, WSPR: {"Call Sign": "K1ABC", "Grid Square": "EM18", Frequency: "20m"},
+        GPIO: {"Transmit Pin": 4, "Power Level": 7}, CW: {}, Calibration: {}, Si5351: {"Power Level": 1}, "Band GPIO": {},
+        Platform: {"Raspberry Pi Generation": 4, "GPIO Clock Transmission Supported": true}};
+    let php, proxy, browser, client, failure, holdConfig = true;
+    const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
+    try {
+        const phpPort = await h.freePort();
+        php = h.spawnFixtureChild("php", ["-S", `127.0.0.1:${phpPort}`, "-t", "data", "tests/browser_fixture_router.php"], {cwd: ui});
+        await h.waitForSpawn(php);
+        await h.waitForPhp(php, `http://127.0.0.1:${phpPort}/index.php?page=config`);
+        proxy = http.createServer((req, res) => {
+            const route = new URL(req.url, "http://fixture").pathname;
+            requests.push({method: req.method, route});
+            const json = (value, status = 200) => {
+                res.writeHead(status, {"Content-Type": "application/json", "Cache-Control": "no-store"});
+                res.end(JSON.stringify(value));
+            };
+            if (route === "/version") {
+                if (versionStatus === 503) failedPolls.push(performance.now());
+                return json({host_status: role}, versionStatus);
+            }
+            if (route === "/config" && req.method === "GET") {
+                if (holdConfig) { heldConfig = () => json(config); return; }
+                return json(config);
+            }
+            if (route === "/config" && req.method === "PATCH") {
+                let body = "";
+                req.on("data", chunk => {body += chunk;});
+                req.on("end", () => { config = {...config, ...JSON.parse(body)}; json({}); });
+                return;
+            }
+            if (route.endsWith("/host/devices")) return json({scope: "wsprrypi-wtp-catalog/1", profiles: []});
+            if (route.endsWith("/host/fleet")) {
+                res.setHeader("ETag", '"1"');
+                return json({scope:"wsprrypi-wtp-fleet/1", maximum_outputs:32, controller_incarnation:"a".repeat(32),
+                    publication_revision:"1", now_ms:String(Date.now()), assignments:[], outputs:{}});
+            }
+            if (route.endsWith("/host/discovery")) return json({available: true, candidates: []});
+            if (route.endsWith("/targets")) return json({contract: "Wsprry-Control/1", schema: "targets", targets: []});
+            if (route.endsWith("/host/readiness")) return json({contract: "Wsprry-Control/1", schema: "host-readiness",
+                device_id: "a".repeat(32), boot_id: "b".repeat(32), role: "transmitter", state: "ready", recovery_editable: false});
+            if (route.endsWith("/host/local-output")) return json({local_requested: false, local_effective: false});
+            const upstream = http.request({hostname: "127.0.0.1", port: phpPort, path: req.url, method: req.method, headers: req.headers}, reply => {
+                res.writeHead(reply.statusCode, reply.headers);
+                reply.pipe(res);
+            });
+            upstream.on("error", () => { res.destroy(); });
+            req.pipe(upstream);
+        });
+        const sockets = new WebSocketServer({server: proxy, path: "/socket"});
+        sockets.on("connection", socket => socket.on("message", raw => {
+            const command = JSON.parse(raw).command;
+            commands.push(command);
+            if (command === "get_tx_state") socket.send(JSON.stringify({tx_state: "idle"}));
+        }));
+        await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve));
+        const origin = `http://127.0.0.1:${proxy.address().port}`;
+        ({browser, client} = await h.launchBrowser({profile, args: ["--headless", "--no-sandbox", "--disable-gpu"]}));
+        client.on("event", msg => {
+            if (msg.method === "Runtime.exceptionThrown") exceptions.push(msg.params.exceptionDetails.text);
+        });
+        await client.send("Runtime.enable");
+        const run = expression => client.evaluate(expression);
+        const until = (condition, description) => h.waitFor(() => run(condition), description, 20000);
+        const refresh = async code => { versionStatus = code; await run("ControllerMode.refresh()"); };
+        const formVisible = "document.getElementById('callsign').getClientRects().length > 0";
+        const selectorDisabled = "document.getElementById('setup-device').disabled";
+        const inert = "document.getElementById('wsprform').inert";
+        async function capture(state) {
+            const directory = process.env.WSPRRYPI_SETUP_SCREENSHOTS;
+            if (!directory) return;
+            fs.mkdirSync(directory, {recursive:true});
+            for (const [name,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
+                await client.send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:name === "mobile"});
+                await run("window.scrollTo({top:0,behavior:'instant'})");
+                await client.settleRendering();
+                assert(await run("document.documentElement.scrollWidth <= innerWidth"));
+                const shot = await client.send("Page.captureScreenshot", {format:"png"});
+                fs.writeFileSync(path.join(directory, name + "-" + state + ".png"), shot.data, "base64");
+            }
+        }
+        await client.send("Page.navigate", {url: origin + "/index.php?page=config"});
+        await until("document.getElementById('hostRoleRetry')?.hidden === false", "initial verification failed");
+        assert(await run(selectorDisabled));
+        assert.equal(await run(formVisible), false);
+        await refresh(200);
+        await h.waitFor(() => !!heldConfig, "initial settings read");
+        await until("!document.getElementById('setup-device').disabled", "catalog available independently of settings");
+        assert(await run(inert));
+        assert.equal(await run(formVisible), false, "Setup must not flash unpopulated settings while the first read is pending");
+        await refresh(503);
+        holdConfig = false;
+        heldConfig();
+        await until("!populateConfigRunning", "delayed settings response");
+        assert.equal(await run("SetupTargets.localWritable"), false);
+        assert.equal(await run(formVisible), false, "An unverified first read cannot reveal local settings");
+        await refresh(200);
+        await until("SetupTargets.localWritable && !document.getElementById('wsprform').inert && websocketCurrentlyConnected", "editable local settings");
+        assert(await run(formVisible));
+        const baselineReads = count("GET", "/config");
+        await run("document.getElementById('callsign').focus()");
+        await refresh(200);
+        assert.equal(await run("document.activeElement.id"), "callsign");
+        await run("document.getElementById('callsign').select()");
+        await client.send("Input.insertText", {text: "?"});
+        for (let cycle = 0; cycle < 2; cycle++) {
+            await refresh(503);
+            assert(await run(formVisible), "A transient background failure must keep the previously loaded local form visible");
+            assert(await run(inert));
+            assert(await run(selectorDisabled));
+            assert.equal(await run("SetupTargets.localWritable"), false);
+            if (cycle === 0) {
+                await until("configAutosaveTimer === null", "pending autosave expires during hold");
+                const polls = count("GET", "/version");
+                await h.waitFor(() => count("GET", "/version") >= polls + 2, "two scheduled failed polls", 14000);
+                assert(failedPolls.at(-1) - failedPolls.at(-2) >= 4500, "Retries respect the five-second polling interval");
+                assert(await run(formVisible));
+                assert(await run(inert));
+                assert.match(await run("document.getElementById('setup-device-state').textContent"), /read-only/);
+                await capture("interrupted");
+            }
+            versionStatus = 200;
+            await run("document.getElementById('hostRoleRetry').focus()");
+            await client.send("Input.dispatchKeyEvent", {type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+            await client.send("Input.dispatchKeyEvent", {type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+            await until("SetupTargets.localWritable", "verified after retry");
+            assert.equal(await run("document.getElementById('callsign').value"), "?");
+        }
+        assert.equal(count("GET", "/config"), baselineReads);
+        assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), []);
+        await run("document.getElementById('callsign').select()");
+        await client.send("Input.insertText", {text:"W1AW"});
+        await refresh(503);
+        await until("configAutosaveTimer === null", "valid edit held before dispatch");
+        assert.equal(count("PATCH", "/config"), 0);
+        await refresh(200);
+        await h.waitFor(() => config.WSPR["Call Sign"] === "W1AW", "operator edit saved to local fixture");
+        assert.equal((await h.getJson(origin + "/config")).WSPR["Call Sign"], "W1AW");
+        assert.equal(count("PATCH", "/config"), 1);
+        assert.equal(config.Operation.Transmit, false);
+        await until("document.getElementById('configSaveStatus').dataset.state === 'saved'", "visible save confirmation");
+        await capture("recovered");
+        await refresh(403);
+        assert.equal(await run(formVisible), false);
+        await refresh(503);
+        assert.equal(await run(formVisible), false, "An outage cannot restore a view after authorization was refused");
+        await refresh(200);
+        role = {role:"transmitter", unexpected:true};
+        await refresh(200);
+        assert.equal(await run(formVisible), false, "Malformed verification hides local settings");
+        role = {role:"transmitter"};
+        await refresh(200);
+        role = {role:"controller-only",controller_ready:true,device_id:"c".repeat(32),local_output:null,local_transmission_available:false};
+        await refresh(200);
+        assert.equal(await run(formVisible), false);
+        assert.equal(await run("ControllerMode.blocked"), true);
+        assert.deepEqual(commands.filter(c => !["get_tx_state","wspr_band_catalog","test_tone_status"].includes(c)), []);
+        assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), [{method:"PATCH",route:"/config"}]);
+        assert.deepEqual(exceptions, []);
+        assert.equal(count("GET", "/index.php"), 1);
+        console.log("PASS: Setup startup, delayed settings, polling holds, draft recovery, autosave, and host replacement");
+    } catch (error) {
+        failure = error;
+        if (client) console.error(await client.evaluate(`({
+            message: document.getElementById("configSaveStatus")?.textContent,
+            detail: document.getElementById("configSaveStatusDetail")?.textContent,
+            field: document.getElementById("callsign")?.value, focus: document.activeElement?.id,
+            invalid: [...document.querySelectorAll("#wsprform [aria-invalid=true]")].map(el => el.id),
+            writable: SetupTargets.localWritable, suspended: configAutosaveSuspended
+        })`).catch(() => "Setup diagnostics unavailable"));
+        console.error("Setup trace:", requests.filter(r => ["/version","/config","/index.php"].includes(r.route)), commands, exceptions);
+    } finally {
+        await h.finishFixture({failure, client, browser, php, profile, cleanups: proxy ? [() => h.closeServer(proxy)] : []});
+    }
+}
+main().catch(error => {console.error(error); process.exitCode = 1;});
