@@ -6,15 +6,15 @@ Use the companion [standalone installation guide](https://wsprrypico.readthedocs
 
 ## Pinned development firmware
 
-WsprryPi selects **`0.1.0-ci.46487614918.1`** for new development firmware plans in its USB adapter. An explicit version, stable release, other branch, local build, or saved bundle keeps its own selection. Existing plans and recovery transactions keep their original bundles. [Versioned release manifest](https://github.com/WsprryPi/WsprryPico/releases/download/v0.1.0-ci.46487614918.1/release-manifest.json)
+WsprryPi selects **`0.1.0-ci.46639651551.1`** for new development firmware plans in its USB adapter. An explicit version, stable release, other branch, local build, or saved bundle keeps its own selection. Existing plans and recovery transactions keep their original bundles. [Versioned release manifest](https://github.com/WsprryPi/WsprryPico/releases/download/v0.1.0-ci.46639651551.1/release-manifest.json)
 
 With the standalone launcher from the installation guide above, run this command to download and verify the same image in a new directory.
 
 ```sh
-bash install_usb.sh plan --branch devel --version 0.1.0-ci.46487614918.1 --output ./pico-0.1.0-ci.46487614918.1
+bash install_usb.sh plan --branch devel --version 0.1.0-ci.46639651551.1 --require-control-sha256 48146a928c022b5582bb7e8da5213de8e9e3b3576a717bbb803224a506f4224b --output ./pico-0.1.0-ci.46639651551.1
 ```
 
-The plan should report source `61dad03f53f8e1e07a131aa8c790f3aa8c07efc6` and UF2 SHA-256 `67bd9f0499f8ceb589e662c2bd205ccee4accbb04c5b48f183f6de53b606f3cd`. Use `--bundle ./pico-0.1.0-ci.46487614918.1` when following the standalone install or upgrade procedure to select those verified bytes.
+The plan should report source `3e9214640f3e551778f63d76a26618c5809d1d82` and UF2 SHA-256 `dbc58ddc4b3f4cb8a59ec287fad17c1ee1e9a1b3db73fd31cecd51ebaa70c39c`. Use `--bundle ./pico-0.1.0-ci.46639651551.1` when following the standalone install or upgrade procedure to select those verified bytes.
 
 ## Retained installer contract
 

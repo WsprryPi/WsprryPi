@@ -2,5 +2,5 @@
   "schema": "wsprrypi-pico-usb-policy/1",
   "contract": 1,
   "channel": "devel",
-  "development_manifest": "https://github.com/WsprryPi/WsprryPico/releases/download/v0.1.0-ci.46487614918.1/release-manifest.json"
+  "development_manifest": "https://github.com/WsprryPi/WsprryPico/releases/download/v0.1.0-ci.46639651551.1/release-manifest.json"
 }
