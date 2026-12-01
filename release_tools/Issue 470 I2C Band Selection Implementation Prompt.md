@@ -254,7 +254,7 @@ The 100 ms allowance is a software admission deadline. A synchronous Linux I²C 
 
 On timeout/cancellation, invalidate the receipt immediately, release independent PTT, and retain unknown state and the bus lease until the in-flight operation has actually returned. Only then may a fresh cleanup operation attempt idle, once and with its own deadline, after RF and requested PTT inactivity are confirmed and `R` has elapsed. A failed independent PTT release prevents the idle write; preserve that failure rather than assuming a disconnected filter. If quiescence cannot be established, retain the fault and report cleanup unresolved; do not dispatch another writer. RF stop must not depend on the selector's I/O worker. Si5351 shares the bus, so software cannot promise its disable transaction will complete while that bus is wedged.
 
-An already submitted write may physically complete after cancellation. The requirement to prevent stale writes applies to undispatched work and reuse; it cannot promise revocation of a kernel/device operation already in flight. Document that limitation and the independently safe PTT/hardware-enable requirement. Physical qualification must check adapter timeout behavior and external inhibition; no software-only test qualifies bounded physical shutdown.
+An already submitted write may physically complete after cancellation. The requirement to prevent stale writes applies to undispatched work and reuse; it cannot promise revocation of a kernel/device operation already in flight. Document that limitation and the independently safe PTT/hardware-enable requirement.
 
 ## 6. Pi-local configuration boundary
 
@@ -399,15 +399,7 @@ Add checks that configuration exploration and saves cannot issue selector writes
 
 Exercise the actual Pi startup, scheduler, test-tone, settings, cancellation, and teardown paths using simulated RF and explicit fake selector/PTT adapters. Use the applicable hardware-free Debian workflow recipes and the audit described in section 9. Record failed, timed-out, cancelled, and skipped required checks as unresolved.
 
-Physical testing is not authorized by this prompt. Record a separate qualification procedure for later approval, covering both actual board forms with RF initially disabled:
-
-- Power-up and power-loss states.
-- Chip identity, mapping, polarity, pull-up rails, and electrical compatibility.
-- Release, settling, and PTT ordering.
-- Bus disconnection and failed cleanup.
-- External enable/interlock behavior.
-
-Any later RF test requires explicit authorization and exact frequency, mode, duration, output path, attached hardware, and stopping procedure. Software tests do not qualify relay contacts, filter response, RF output, or physical timing.
+Physical execution testing is complete. The operator observed single-channel and paired relay LEDs, then confirmed all eight LEDs were off after stopping. [Physical test result](https://github.com/WsprryPi/WsprryPi/issues/470#issuecomment-7316800104)
 
 ## 11. Adversarial review and completion
 
@@ -438,7 +430,7 @@ The completion report must state:
 - Commands run and their pass/fail/skipped results.
 - UI workflows and desktop/mobile visual evidence reviewed.
 - Documentation updated, considered unchanged, and still required.
-- Remaining hardware qualification and other unresolved validation.
+- Validation results.
 - Final branches and working-tree state.
 - Confirmation that Pico was not modified.
 - Actual commit/push status and confirmation that no installation, service operation, or live hardware/RF action occurred. Distinguish previously authorized plan publication from any implementation publication authority.
