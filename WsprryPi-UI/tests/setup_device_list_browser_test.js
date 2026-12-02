@@ -85,6 +85,17 @@ const h = require('./browser_harness.js');
         await catalog([], observations);
         const output = process.env.WSPRRYPI_SETUP_LIST_SCREENSHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'setup-device-list-captures-'));
         fs.mkdirSync(output, {recursive:true});
+        for (const width of [1440, 390]) {
+            await client.send('Emulation.setDeviceMetricsOverride', {width, height:1000, deviceScaleFactor:1, mobile:width<500});
+            const inline = await client.evaluate(`(() => {
+                const select = document.getElementById('setup-device');
+                const label = select.labels[0].getBoundingClientRect();
+                const field = select.getBoundingClientRect();
+                return label.width > 0 && label.right < field.left && field.right <= innerWidth &&
+                    label.top >= field.top && label.bottom <= field.bottom;
+            })()`);
+            assert.ok(inline, 'Device label sits to the left of its selector at ' + width + 'px');
+        }
         // Expand the native select in this presentation fixture so captures show
         // every label without relying on an OS-owned popup screenshot.
         await client.evaluate("document.getElementById('setup-device').size=5;document.getElementById('setup-device').style.height='auto'");

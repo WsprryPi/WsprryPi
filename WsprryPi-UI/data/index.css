@@ -1397,8 +1397,8 @@ legend {
 
 /* Shared Setup context remains separate from tab and local-form submission. */
 .setup-tabs-row {display:flex;align-items:end;justify-content:space-between;gap:1rem;flex-wrap:wrap;}
-.setup-device-control {flex:0 1 24rem;min-width:12rem;max-width:100%;margin-bottom:.5rem;}
-.setup-device-control .form-label {margin-bottom:.25rem;}
+.setup-device-control {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.5rem;flex:0 1 24rem;min-width:12rem;max-width:100%;margin-bottom:.5rem;}
+.setup-device-control .form-label {margin-bottom:0;}
 .setup-device-control .form-select {width:100%;max-width:100%;}
 #setup-pico-workspace {padding:0;min-width:0;}
 #setup-pico-workspace .tab-pane {padding-top:1rem;}
