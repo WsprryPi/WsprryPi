@@ -103,16 +103,38 @@ async function main() {
         const inert = "document.getElementById('wsprform').inert";
         async function capture(state) {
             const directory = process.env.WSPRRYPI_SETUP_SCREENSHOTS;
-            if (!directory) return;
-            fs.mkdirSync(directory, {recursive:true});
+            const checkLayout = state === "operation-recovered";
+            if (!directory && !checkLayout) return;
+            if (directory) fs.mkdirSync(directory, {recursive:true});
             for (const [name,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
                 await client.send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:name === "mobile"});
                 await run("window.scrollTo({top:0,behavior:'instant'})");
                 await client.settleRendering();
                 assert(await run("document.documentElement.scrollWidth <= innerWidth"));
+                if (checkLayout) {
+                    const layout = await run(`(() => {
+                        const hero = document.querySelector("#operationLocalView .operation-hero");
+                        const summary = document.getElementById("operationRuntimeSummary");
+                        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+                        const style = getComputedStyle(summary);
+                        return {
+                            separation: (summary.getBoundingClientRect().top - hero.getBoundingClientRect().bottom) / rem,
+                            rowGap: parseFloat(style.rowGap) / rem,
+                            columnGap: parseFloat(style.columnGap) / rem,
+                            columns: style.gridTemplateColumns.split(" ").length
+                        };
+                    })()`);
+                    assert.ok(Math.abs(layout.separation - 1.6) < 0.002, name + " controls-to-summary gap");
+                    assert.ok(Math.abs(layout.rowGap - 1.05) < 0.002 && Math.abs(layout.columnGap - 1.05) < 0.002, name + " summary gaps");
+                    assert.equal(layout.columns, name === "mobile" ? 1 : 3);
+                    if (directory && name === "mobile")
+                        await run("window.scrollBy({top:document.getElementById('operationRuntimeSummary').getBoundingClientRect().top - innerHeight / 2,behavior:'instant'})");
+                }
+                if (!directory) continue;
                 const shot = await client.send("Page.captureScreenshot", {format:"png"});
                 fs.writeFileSync(path.join(directory, name + "-" + state + ".png"), shot.data, "base64");
             }
+            if (!directory) await client.send("Emulation.clearDeviceMetricsOverride");
         }
         // Exercise Operation on the same isolated peer, with its first real settings read pending.
         versionStatus = 200;

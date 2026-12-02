@@ -40,9 +40,11 @@ async function main() {
         assert.equal(await run("document.getElementById('operationDevice').value"), "", "full load defaults to controller");
         assert.equal(await run("document.getElementById('operationDevice').options.length"), 3);
         await waitFor(() => run("document.documentElement.dataset.hostRole === 'transmitter' && !document.getElementById('operationDevice').disabled"), "Verified host and enabled Fleet selector");
+        assert.equal(await run("document.getElementById('operationLocalView').getClientRects().length"), 1, "local panels are visible before remote selection");
         await run("document.getElementById('operationDevice').value='a'.repeat(32)+':'+ 'a'.repeat(32);document.getElementById('operationDevice').dispatchEvent(new Event('change'))");
         assert.equal(await run("FleetOperation.remote()"), true);
         assert.equal(await run("document.getElementById('operationLocalView').inert"), true);
+        assert.equal(await run("document.getElementById('operationLocalView').getClientRects().length"), 0, "remote selection hides the local panels");
         await run("patchTransmitControl();stopTransmission();patchRebootBehaviorControl()");
         assert.equal(await run("__posts.length"), 0, "hidden local handlers cannot retarget controller");
         assert.equal(await run("FleetOperation.model(__fleet.outputs['a'.repeat(32)],__fleet.assignments[0],14999n,true).state"), "Idle");
