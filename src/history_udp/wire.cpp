@@ -101,8 +101,41 @@ std::optional<CallParts> compound_call(const std::string& call) {
     return CallParts{right,left,extension,false};
 }
 
+std::optional<Json> rf_correction(std::string_view code) {
+    Json result = {{"backend",nullptr},{"source",nullptr},{"effective_ppb",nullptr},{"manual_ppb",nullptr}};
+    if (code == "u") return result;
+    if (code.empty()) return {};
+    const char mode = code.front();
+    const bool pps = mode == 'p' || mode == 'P';
+    const bool manual = mode == 'm' || mode == 'M';
+    if ((!pps && !manual && mode != 'e' && mode != 'E') || code.size() != (pps ? 11u : 6u))
+        return {};
+    const auto ppb = [](std::string_view word) -> std::optional<int> {
+        if (!lower_hex(word, 5)) return {};
+        const auto value = hex_number(word);
+        if (value > 200000) return {};
+        return static_cast<int>(value) - 100000;
+    };
+    const auto effective = ppb(code.substr(1,5));
+    if (!effective) return {};
+    result["backend"] = mode >= 'a' ? "direct" : "si5351";
+    result["effective_ppb"] = *effective;
+    if (manual) {
+        result["source"] = "manual";
+        result["manual_ppb"] = *effective;
+    } else if (pps) {
+        const auto trim = ppb(code.substr(6,5));
+        if (!trim) return {};
+        result["source"] = "pps";
+        result["manual_ppb"] = *trim;
+    }
+    return result;
+}
+
 Json wspr_completion(const Json& b) {
-    if (!tuple(b,15) || b[0] != "wspr" || !b[14].is_number_unsigned()) return nullptr;
+    if (!tuple(b,16) || b[0] != "wspr" || !b[14].is_number_unsigned()) return nullptr;
+    const auto correction = rf_correction(text(b[15]));
+    if (!correction) return nullptr;
     const auto selection = b[14].get<std::uint64_t>();
     if (selection > 6 && (selection < 256 || selection > 511)) return nullptr;
     const auto occ = text(b[1]), slot = text(b[2]), start = text(b[3]), end = text(b[4]);
@@ -154,7 +187,7 @@ Json wspr_completion(const Json& b) {
         selector = {{"state","selected"},{"filter_id",b[14]}};
     else if (selection >= 256)
         selector = {{"state","selected"},{"i2c_pattern",selection - 256}};
-    Json frame={{"selector",std::move(selector)},{"index",index},{"count",count},{"first_planned_utc_ns",std::to_string(planned-delta)},
+    Json frame={{"rf_correction",*correction},{"selector",std::move(selector)},{"index",index},{"count",count},{"first_planned_utc_ns",std::to_string(planned-delta)},
         {"period_ns","120000000000"},{"type",type},{"station_call",call},{"station_grid",grid},
         {"advertised_dbm",power},{"payload50",b[11]},{"encoded_call",type==3 ? Json(nullptr) : Json(call)},
         {"encoded_grid",type==2 ? Json(nullptr) : Json(type==1 ? grid.substr(0,4) : grid)},
@@ -271,10 +304,11 @@ static std::optional<Record> decode_record(std::string_view bytes, bool stored) 
     Kind kind;
     Json projection;
     if (j[1] == "completion") {
-        if (stored && tuple(j[9], 14) && j[9][0] == "wspr") {
+        if (stored && (tuple(j[9], 14) || tuple(j[9], 15)) && j[9][0] == "wspr") {
             // Project previously committed bytes without changing their digest or receipt identity.
             auto body = j[9];
-            body.push_back(0u);
+            if (body.size() == 14) body.push_back(0u);
+            body.push_back("u");
             projection = project_completion(body);
         } else {
             projection = project_completion(j[9]);

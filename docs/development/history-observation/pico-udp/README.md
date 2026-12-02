@@ -56,7 +56,7 @@ The selected authentication design uses HMAC-SHA-256 with a unique 32-byte rando
 
 | Type | Body and semantic checks |
 | --- | --- |
-| WSPR Completion | `["wspr", occurrence, slot, startOrNull, end, type, index, count, stationCall, stationGrid, dbm, payload50, dialHz, placementOrNull, selector]`. Occurrence and times are 16 lowercase hex digits. The payload is exactly 13 lowercase hex digits holding 50 bits. Placement is a 16-digit two’s-complement nHz delta when applied. Each frame binds its accepted station data, encoded payload, and nominal tuning to its own transmission slot. See the [compact wire specification](#compact-wspr-wire-encoding). |
+| WSPR Completion | `["wspr", occurrence, slot, startOrNull, end, type, index, count, stationCall, stationGrid, dbm, payload50, dialHz, placementOrNull, selector, rfCorrection]`. Occurrence and times are 16 lowercase hex digits. The payload is exactly 13 lowercase hex digits holding 50 bits. Placement is a 16-digit two’s-complement nHz delta when applied. Each frame binds its accepted station data, encoded payload, and nominal tuning to its own transmission slot. See the [compact wire specification](#compact-wspr-wire-encoding). |
 | Keyed Completion | `[job, occurrence, mode, plannedStartUtcNs, actualStartMonoNsOrNull, terminalEndMonoNs, nominalDurationNs, null]`. QRSS, FSKCW, and DFCW retain their native job binding and positive duration up to 3,600,000,000,000 ns. |
 | Gap | `[reason, firstCompletionSequenceOrNull, lastCompletionSequenceOrNull]`. A range is inclusive with positive ordered endpoints and expresses a contiguous set Pico discarded before seeing a valid ACK. Two null endpoints assert unknown coverage. Reasons distinguish overflow, lost capture, unavailable evidence, combined loss, and sequence exhaustion. Reject mixed null endpoints and reversed ranges. A gap carries no completion. |
 | Acknowledgment | `[acknowledgedType, unsignedRecordSha256]`. The target type is Completion or Gap. Compute SHA-256 over the original canonical array of elements 0 through 9. Require exact matching type, identity, generation and digest for a live pending record under the approved assignment, key epoch and Station path. |
@@ -65,7 +65,7 @@ The producer projection carries authenticated Pico/device cleanup trust, one fin
 
 ### Compact WSPR wire encoding
 
-The WSPR completion body has 15 elements, including the discriminator and the selector. The signed envelope supplies the Pico, Pi, assignment, and boot identities, boot generation, key epoch, and source sequence.
+The WSPR completion body has 16 elements, including the discriminator, selector, and RF correction. The signed envelope supplies the Pico, Pi, assignment, and boot identities, boot generation, key epoch, and source sequence.
 
 | Body fields | Canonical encoding and validation |
 | --- | --- |
@@ -74,11 +74,13 @@ The WSPR completion body has 15 elements, including the discriminator and the se
 | `stationCall`, `stationGrid`, `dbm`, `payload50` | Accepted Pico station token (up to 12 ASCII characters, including brackets or slash), four- or six-character uppercase grid, and legal WSPR dBm as a minimal JSON integer. Copy the frame's actual 50-bit encoder payload into exactly 13 quoted lowercase hex digits, first digit 0–3. Verify payload equality against the selected frame of the canonical encoder plan. Project the on-air locator only for Types 1 and 3, the Type 2 alternate spelling when defined, and the Type 3 15-bit hash and original hash-input call (strip the enclosing brackets for standalone hashed input). |
 | `dialHz`, `placementNhzOrNull` | Selected dial in whole Hz as a minimal JSON integer within the native range 6,503–159,998,496. Placement, when applied, is a signed 64-bit nHz delta encoded as exactly 16 quoted lowercase hex digits in two’s complement. Emit `null` on the current fixed-tone path. An explicitly applied zero is `"0000000000000000"`. Preserve that distinction in storage and publication. |
 
-The final integer records the selector at launch. Zero means unknown, 1 through 5 identify a selected GPIO filter, and 6 means unused. Values 256 through 511 encode a verified I²C logical pattern as 256 plus the byte, before output inversion.
+Body index 14 records the selector at launch. Zero means unknown, 1 through 5 identify a selected GPIO filter, and 6 means unused. Values 256 through 511 encode a verified I²C logical pattern as 256 plus the byte, before output inversion.
+
+Body index 15 is an ASCII string. Lowercase `m`, `p`, and `e` identify direct GPIO. Uppercase `M`, `P`, and `E` identify the Si5351. Each numeric word is five lowercase hexadecimal digits, most significant first, representing signed ppb plus 100,000 (inclusive range `00000`–`30d40`). Manual mode (`m/M`) carries one effective word, also the manual correction. PPS mode (`p/P`) carries effective then residual-manual words. Effective-only mode (`e/E`) carries one effective word with unknown provenance and trim. The one-character string `u` means all correction evidence is unavailable. Reject other values, lengths, or spellings. Positive ppb describes a fast oscillator and reduces the programmed carrier target. The Pi exposes these values at `completion.frame.rf_correction` as `backend` (direct/si5351), `source` (manual/pps), `effective_ppb`, and `manual_ppb`. Unknown fields are null. Existing stored UDP receipts replay with unavailable correction. Older public observations may omit this property.
 
 The native job ID is 16 lowercase `e` characters followed by the 16 hexadecimal digits of this frame’s UTC slot. The first UTC slot of a pair is this slot minus `(index − 1) × 120,000,000,000` ns. A WSPR-2 frame occupies 110,592,000,000 ns of its 120 s slot. Nominal center in nHz is `dialHz × 1,000,000,000 + 1,500,000,000,000 + placement`. Absent placement contributes zero to this calculation. Tone zero is 2,197,265,625 nHz below center and tone spacing is 1,464,843,750 nHz.
 
-At maximum field widths the signed envelope adds 300 bytes to a 166-byte body. The 466-byte datagram leaves 14 bytes within the 480-byte limit. A 120-byte retry entry stores the frame context for regeneration. All 128 entries occupy 15,360 bytes of the 16 KiB ring budget.
+At maximum field widths the signed envelope adds 300 bytes to a 180-byte body. The 480-byte datagram fills the limit. A 120-byte retry entry stores the frame context for regeneration. All 128 entries occupy 15,360 bytes of the 16 KiB ring budget.
 
 ## Route and durable receipt
 
@@ -111,7 +113,7 @@ The source-proof dispositions below describe the original decision point. The [v
 
 | Gate | Current disposition |
 | --- | --- |
-| Wire shape and canonical evidence | Three Draft 2020-12 schemas and 100 positive and negative vectors. The signed maxima are 464 bytes for WSPR, 457 for keyed modes, 363 for Gap, and 374 for ACK. |
+| Wire shape and canonical evidence | Three Draft 2020-12 schemas and 107 positive and negative vectors. The signed maxima are 480 bytes for WSPR, 457 for keyed modes, 363 for Gap, and 374 for ACK. |
 | Station delivery and AP-only buffering | Source proof only. Station underpins existing diagnostics. Verify production History ingress/reply, zero sends while AP-only and replay on LAN rejoin with the existing Pi binding, including Station/AP coexistence. Physical transition evidence remains pending. |
 | Enrollment and stale replay | Physical USB provisioning, per-assignment keys, persisted boot generation and bounded replay are approved design choices. The companion contract fixes the candidate operation, layout and rollback rules. Approve the proposed reservation and installer change, then verify production atomic writes and reset/restore. |
 | Durable ACK and downstream handoff | Dedicated backend-owned SQLite receipt storage and narrow worker IPC are selected. The companion contract fixes the IPC and initial no-eviction capacity, and identifies the remaining crash, filesystem and sustained handoff qualification. The disposable SQLite process-exit check provides a model of transaction ordering and uniqueness. |
@@ -121,4 +123,4 @@ The source-proof dispositions below describe the original decision point. The [v
 
 Validation used `../WsprryPico/docs/.venv/bin/python -B /private/tmp/wsprry-history-udp-source-proof-validate.py` from WsprryPi. The temporary script compiled all three metaschemas, evaluated the canonical, checked-decimal, HMAC and receipt vectors, and compared HMAC against local OpenSSL. Its SQLite WAL fixture terminated one process before commit and one after commit, reopened each state, and checked uniqueness and gap reconciliation. `git diff --check` and `git diff --cached --check` passed. These are contract/model checks. The acceptance matrix in the main plan governs future production network and USB suites, actual Station/AP History datagrams, real Linux peer credentials, firmware memory, and physical validation.
 
-For each completed WSPR frame, publish the selector state on major 1. The final selector integer distinguishes unknown, unused, a GPIO filter ID, and a verified I²C logical byte. Collector wiring maps the executor and selector to a physical path. Previously committed frame receipts without a selector replay with unknown selector evidence.
+For each completed WSPR frame, publish the selector state on major 1. The selector integer distinguishes unknown, unused, a GPIO filter ID, and a verified I²C logical byte. Collector wiring maps the executor and selector to a physical path. Previously committed frame receipts without a selector replay with unknown selector evidence.

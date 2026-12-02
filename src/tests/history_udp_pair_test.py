@@ -45,6 +45,7 @@ def pico(args):
             overflow = scenario == "--history-overflow"
             if overflow:
                 wait_for(lambda: (args.sync / "start-overflow").exists())
+            dropped_completion = None
             first_gap = None
             gap_attempts = 0
             with subprocess.Popen([args.binary, scenario, args.pi], stdin=subprocess.PIPE,
@@ -62,7 +63,11 @@ def pico(args):
                     if not overflow and index == 0:
                         (args.sync / "first-ack").touch()
                         wait_for(lambda: (args.sync / "reopened").exists())
-                        assert wait_for(lambda: exchange(packet)) == ack
+                        dropped_completion = packet, ack
+                        ack = b"drop"
+                    elif dropped_completion and wire[5] == "a"*32 and wire[8] == "1":
+                        assert (packet, ack) == dropped_completion
+                        dropped_completion = None
                     if overflow and wire[1] == "gap":
                         assert wire[8:10] == ["1", ["overflow", "1", "2"]]
                         gap_attempts += 1
@@ -82,6 +87,7 @@ def pico(args):
                 assert gap_attempts == 2
                 (args.sync / "overflow-acknowledged").touch()
             else:
+                assert dropped_completion is None
                 (args.sync / "acknowledged").touch()
 
 
@@ -173,6 +179,12 @@ def receiver(args):
             elif call in ("AA0NT/Q", "<AA0NT>"):
                 selector = {"state": "selected", "i2c_pattern": 0 if call == "AA0NT/Q" else 255}
             assert completed["frame"] == {
+                "rf_correction": dict(zip(("backend", "source", "effective_ppb", "manual_ppb"), {
+                    "a": ("direct", "pps", 21000, 1000),
+                    "b": ("direct", "manual", 1000, 1000),
+                    "c": ("si5351", "manual", -500, -500),
+                    "d": ("si5351", "pps", -20500, -500),
+                }[boot])),
                 "selector": selector,
                 "index": index, "count": count, "type": kind, "first_planned_utc_ns": str(FIRST_SLOT_NS),
                 "period_ns": "120000000000", "station_call": call, "station_grid": grid,

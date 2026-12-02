@@ -47,8 +47,8 @@
       "oneOf": [
         {
           "type": "array",
-          "minItems": 15,
-          "maxItems": 15,
+          "minItems": 16,
+          "maxItems": 16,
           "items": false,
           "prefixItems": [
             {
@@ -160,9 +160,21 @@
               "title": "Verified frame selector",
               "type": "integer",
               "oneOf": [
-                {"minimum": 0, "maximum": 6},
-                {"minimum": 256, "maximum": 511}
+                {
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                {
+                  "minimum": 256,
+                  "maximum": 511
+                }
               ]
+            },
+            {
+              "title": "Applied RF correction (biased signed ppb)",
+              "type": "string",
+              "pattern": "^(?:u|[eEmM](?:[012][0-9a-f]{4}|30(?:[0-c][0-9a-f]{2}|d(?:[0-3][0-9a-f]|40)))|[pP](?:[012][0-9a-f]{4}|30(?:[0-c][0-9a-f]{2}|d(?:[0-3][0-9a-f]|40)))(?:[012][0-9a-f]{4}|30(?:[0-c][0-9a-f]{2}|d(?:[0-3][0-9a-f]|40))))$",
+              "maxLength": 11
             }
           ],
           "oneOf": [

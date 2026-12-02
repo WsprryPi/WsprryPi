@@ -1785,6 +1785,11 @@
         },
         "dial_hz": {"type": "integer", "minimum": 6503, "maximum": 159998496},
         "placement_nhz": {"oneOf": [{"type": "string", "pattern": "^(?:0|-?[1-9][0-9]{0,18})$(?![\\s\\S])"}, {"type": "null"}]},
+        "rf_correction": {"oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["backend", "source", "effective_ppb", "manual_ppb"], "properties": {"backend": {"type": "null"}, "source": {"type": "null"}, "effective_ppb": {"type": "null"}, "manual_ppb": {"type": "null"}}},
+          {"type": "object", "additionalProperties": false, "required": ["backend", "source", "effective_ppb", "manual_ppb"], "properties": {"backend": {"enum": ["direct", "si5351"]}, "source": {"type": "null"}, "effective_ppb": {"type": "integer", "minimum": -100000, "maximum": 100000}, "manual_ppb": {"type": "null"}}},
+          {"type": "object", "additionalProperties": false, "required": ["backend", "source", "effective_ppb", "manual_ppb"], "properties": {"backend": {"enum": ["direct", "si5351"]}, "source": {"enum": ["manual", "pps"]}, "effective_ppb": {"type": "integer", "minimum": -100000, "maximum": 100000}, "manual_ppb": {"type": "integer", "minimum": -100000, "maximum": 100000}}}
+        ]},
         "nominal_center_nhz": {"$ref": "#/$defs/positiveU64"},
         "selector": {
           "oneOf": [

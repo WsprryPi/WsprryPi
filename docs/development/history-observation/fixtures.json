@@ -1639,6 +1639,7 @@
                   "hash_input": null,
                   "dial_hz": 144488000,
                   "placement_nhz": null,
+                  "rf_correction": {"backend": "direct", "source": "pps", "effective_ppb": 21000, "manual_ppb": 1000},
                   "nominal_center_nhz": "144489500000000000",
                   "selector": {"state": "selected", "filter_id": 2}
                 }
@@ -3865,6 +3866,7 @@
                   "hash_input": null,
                   "dial_hz": 144488000,
                   "placement_nhz": null,
+                  "rf_correction": {"backend": "direct", "source": "pps", "effective_ppb": 21000, "manual_ppb": 1000},
                   "nominal_center_nhz": "144489500000000000",
                   "selector": {"state": "selected", "filter_id": 2}
                 }

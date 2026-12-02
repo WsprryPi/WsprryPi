@@ -38,6 +38,10 @@ int main() {
         }
         if (expectation == "accept")
             largest = std::max(largest, item["datagram"].get_ref<const std::string&>().size());
+        if (item.contains("rf")) {
+            const auto& rf = packet->completion.at("frame").at("rf_correction");
+            assert(Json::array({rf.at("backend"),rf.at("source"),rf.at("effective_ppb"),rf.at("manual_ppb")}) == item.at("rf"));
+        }
         if (packet)
             assert(authenticate(*packet, key) == (expectation != "authentication"));
     }
@@ -50,7 +54,7 @@ int main() {
             example[9][14] = 256 + pattern;
             const auto bytes = signed_data(example, key);
             const auto decoded_pattern = decode(bytes);
-            assert(bytes.size() == 466 && bytes.size() <= datagram_limit);
+            assert(bytes.size() == 480 && bytes.size() <= datagram_limit);
             assert(decoded_pattern && authenticate(*decoded_pattern, key));
             const Json expected = {{"state", "selected"}, {"i2c_pattern", pattern}};
             assert(decoded_pattern->completion.at("frame").at("selector") == expected);
@@ -60,7 +64,15 @@ int main() {
             assert(!decode(signed_data(example, key)));
         }
     }
-    assert(largest == 464 && largest <= datagram_limit);
+    assert(largest == 478 && largest <= datagram_limit);
+    auto rf_example = Json::parse(fixture["cases"][0]["datagram"].get<std::string>());
+    for (const auto invalid : {"x","M186A0","e30d41","p186a0","m186a0186a0","u00000"}) {
+        rf_example[9][15] = invalid;
+        assert(!decode(signed_data(rf_example,key)));
+    }
+    rf_example[9][15] = "M1869f";
+    const auto tampered = decode(rf_example.dump());
+    assert(tampered && !authenticate(*tampered,key));
     const auto& cases = fixture["cases"];
     const auto completion = cases[0]["datagram"].get<std::string>();
     const auto decoded = decode(completion);
@@ -114,7 +126,7 @@ int main() {
         assert(Json::parse(store.observation(after_gap))["records"].size() == 1);
         assert(Json::parse(store.observation(origin))["records"][2] == page["records"][2]);
         auto conflict = Json::parse(completion);
-        conflict[9][14] = 5; // Same occurrence, contradictory selector.
+        conflict[9][15] = "M186a0"; // Same receipt and occurrence, contradictory correction.
         assert(!store.receive(signed_data(conflict, key), route));
         assert(!store.receive(signed_data(conflict, key), route));
         const auto paged = Json::parse(store.observation(origin));
@@ -167,6 +179,12 @@ int main() {
     auto prior = Json::parse(completion);
     prior[8] = "16";
     prior[9][1] = "0000000000000014";
+    prior[9].erase(15);
+    const auto prior_selector = signed_data(prior,key);
+    assert(!decode(prior_selector));
+    const auto stored_selector = decode_stored(prior_selector);
+    assert(stored_selector && authenticate(*stored_selector,key) &&
+           stored_selector->completion.at("frame").at("rf_correction").at("backend").is_null());
     prior[9].erase(14);
     const auto prior_bytes = signed_data(prior, key);
     assert(!decode(prior_bytes));
