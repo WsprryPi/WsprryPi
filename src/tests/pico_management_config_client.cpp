@@ -41,6 +41,12 @@ int main(int argc, char **argv) {
       exchanges.push_back({{"resource",path},{"method",verb},{"body",payload},{"revision",etag}});
       auto result=pico_http_request(tls,selection,credentials,[&]{return clock.now_ms();},path,verb,payload,etag);
       if (drop && verb!="GET") { drop=false; return PicoHttpResponse{503,R"({"error":{"code":"management_outcome_unknown"}})",{}}; }
+      if (path=="capabilities" && verb=="GET" && result.status==200 &&
+          corruption.is_object() && corruption.contains("advertised_engine")) {
+        auto caps=strict_browser_json(result.body);
+        caps.at("execution").at("engine")=corruption.at("advertised_engine");
+        result.body=caps.dump();
+      }
       if (corruption.is_object() && corruption.value("resource","") == path && result.status == 200 && verb == corruption.value("method","GET")) {
         auto value=strict_browser_json(result.body);
         value[nlohmann::json::json_pointer(corruption.at("pointer").get<std::string>())]=corruption.at("value");

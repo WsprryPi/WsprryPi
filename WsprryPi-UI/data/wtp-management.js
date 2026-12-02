@@ -359,7 +359,7 @@
             siEditor?.load(siObservation?.saved ?? null,h.saved?.i2c_pair);
             gpsEditor?.load(gpsObservation?.saved ?? null);
         }
-        if(siObservation) siEditor?.observation(siObservation);
+        if(siObservation) siEditor?.observation(siObservation,h.active);
         if(gpsObservation) gpsEditor?.observation(gpsObservation);
         const beacon = gpsEditor && member('beacon-controls')?.querySelector('[data-gps="daylight"]');
         if (beacon && gpsObservation) {
@@ -527,7 +527,7 @@
                         if(!root.WsprryControl?.supported('si5351',data.control_capabilities?.si5351)) throw failure('The current Si5351 descriptor is unavailable. No settings were changed.');
                         const observation=await root.fetch((root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1')+'/member/si5351',{method:'GET',cache:'no-store',signal:controller.signal});
                         const value=await observation.json();
-                        if(!observation.ok || observation.headers.get('ETag')!==etag || !root.WsprrySi5351.readback(value,data.target)) throw failure('Si5351 readback changed or is malformed. Load member resources again.');
+                        if(!observation.ok || observation.headers.get('ETag')!==etag || value?.execution_engine !== data.application.hardware?.execution_engine || !root.WsprrySi5351.readback(value,data.target)) throw failure('Si5351 readback changed or is malformed. Load member resources again.');
                         siObservation=value;
                     }
                     if(gpsEditor) {

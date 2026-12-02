@@ -101,6 +101,13 @@ struct Member {
       if (corrupt_application) corrupt_application(application);
       return {200, document(application), revision};
     }
+    if (path == "si5351") {
+      const auto saved = config.contains("si5351") ? config.at("si5351") : Json(nullptr);
+      return {200, document(Json{{"schema", "si5351"}, {"target", target}, {"saved", saved},
+          {"boot_active", nullptr}, {"pending_restart", false}, {"physically_qualified", false},
+          {"qualification", nullptr}, {"execution_engine", "test"}, {"runtime", nullptr},
+          {"storage_healthy", true}}), revision};
+    }
     CHECK(path == "config");
     if (race && reads > 3) revision = "\"r2\"";
     return {200, malformed.empty() ? document(Json{{"config", config}}) : malformed, revision};

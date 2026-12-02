@@ -415,6 +415,43 @@ void success(const PicoHttpResponse &r) {
     if (code == known) throw Rejected{r.status, known};
   throw Rejected{r.status >= 400 && r.status <= 599 ? r.status : 502U, "remote_configuration_rejected"};
 }
+void validate_si5351_readback(const Json &value, const Json &target, const Json &caps,
+                              const std::string &revision) {
+  require(fields(value,{"schema","target","saved","boot_active","pending_restart","physically_qualified","qualification","execution_engine","runtime","storage_healthy"}) &&
+      value["schema"]=="si5351" && value["target"]==target && etag(revision) &&
+      value["execution_engine"]==caps.at("execution").at("engine") &&
+      value["physically_qualified"].is_boolean() &&
+      value["pending_restart"].is_boolean() && value["storage_healthy"].is_boolean() &&
+      value["execution_engine"].is_string() && !value["execution_engine"].empty() && value["execution_engine"].get<std::string>().size()<=64,"invalid_remote_resource");
+  for (const auto key:{"saved","boot_active"}) require(value[key].is_null() || si_settings(value[key]),"invalid_remote_resource");
+  require(value["runtime"].is_null() || (!value["boot_active"].is_null() && si_runtime(value["runtime"])),"invalid_remote_resource");
+  const auto &p=caps.at("si5351").at("ordinary_profile");
+  const auto &evidence=caps.at("si5351").at("measurement_profile");
+  const auto &b=value["boot_active"], &q=value["qualification"];
+  const bool standard=value["execution_engine"]=="si5351";
+  const bool engineering=value["execution_engine"]=="si5351-engineering";
+  if (!standard && !engineering && value["execution_engine"]!="si5351-inhibited")
+    require(b.is_null() && value["runtime"].is_null(),"invalid_remote_resource");
+  if (standard || engineering)
+    require(!b.is_null() && (value["runtime"].is_null() ||
+        value["runtime"]["engineering_enabled"]==engineering),"invalid_remote_resource");
+  const bool wiring=!b.is_null() && b["address"]==p["address"] && b["transmit_output"]==p["transmit_output"] &&
+      b["rf_gate_gp"]==p["rf_gate_gp"] && (b["loopback_output"].is_null() ||
+      (b["loopback_output"]==p["loopback_output"] && b["loopback_input_gp"]==p["loopback_input_gp"]));
+  require(!standard || wiring,"invalid_remote_resource");
+  const bool measured=wiring && b["reference_hz"]==evidence["reference_hz"] &&
+      b["reference_source"]==evidence["reference_source"];
+  if (value["physically_qualified"]==true) {
+    require((standard || engineering) && measured && fields(q,{"profile_id","system_clock_hz","i2c_pair"}) &&
+        q["profile_id"]==evidence["id"] && q["system_clock_hz"].is_number_integer() &&
+        q["system_clock_hz"]==p["system_clock_hz"] && q["i2c_pair"].is_number_integer() &&
+        q["i2c_pair"]==p["i2c_pair"],"invalid_remote_resource");
+  } else require(q.is_null() && !(standard && measured),"invalid_remote_resource");
+  if (!value["runtime"].is_null() && !value["runtime"]["reference_measurement"].is_null())
+    require(!value["boot_active"]["loopback_output"].is_null() &&
+        value["runtime"]["reference_measurement"]["reference_use"]==value["boot_active"]["reference_use"],"invalid_remote_resource");
+  require(value["storage_healthy"]==true || value["saved"].is_null(),"invalid_remote_resource");
+}
 } // namespace
 bool pico_management_capabilities_valid(const nlohmann::json &document,const std::string &carrier) {
   try {
@@ -533,6 +570,18 @@ PicoHttpResponse pico_configuration_request(const PicoManagementExchange &exchan
       }
       if (!expected_config_pins.is_null()) proposed["pins"]=expected_config_pins;
       require(proposed.dump().size() <= config_limit, "configuration_too_large", 413);
+      if (patch.contains("si5351") || (patch.contains("pins") && proposed.at("pins").at("engine")=="i2c")) {
+        const auto readback=read("si5351");
+        const auto observed=parsed(readback);
+        validate_si5351_readback(observed,target,caps,readback.etag);
+        require(readback.etag==original.etag,"revision_conflict",412);
+        const auto &hardware=application.at("hardware");
+        require(observed.at("execution_engine")==hardware.at("execution_engine") &&
+            observed.at("storage_healthy")==hardware.at("storage_healthy") &&
+            observed.at("pending_restart")==hardware.at("pending_restart") &&
+            observed.at("saved")==((config.is_object() && config.contains("si5351")) ? config.at("si5351") : Json(nullptr)),
+            "invalid_remote_resource");
+      }
       if (proposed.contains("gps") || proposed.contains("si5351") || (proposed.contains("pins") && proposed["pins"].value("engine","")=="i2c")) {
         const auto filters=filter_selector_request(exchange,device,boot,"GET",{}, {},carrier,generation);
         success(filters);
@@ -1412,32 +1461,7 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
         }
         return result;
       }
-      require(fields(value,{"schema","target","saved","boot_active","pending_restart","physically_qualified","qualification","execution_engine","runtime","storage_healthy"}) &&
-          value["schema"]=="si5351" && value["target"]==target && etag(result.etag) &&
-          value["physically_qualified"].is_boolean() &&
-          value["pending_restart"].is_boolean() && value["storage_healthy"].is_boolean() &&
-          value["execution_engine"].is_string() && !value["execution_engine"].empty() && value["execution_engine"].get<std::string>().size()<=64,"invalid_remote_resource");
-      for (const auto key:{"saved","boot_active"}) require(value[key].is_null() || si_settings(value[key]),"invalid_remote_resource");
-      require(value["runtime"].is_null() || (!value["boot_active"].is_null() && si_runtime(value["runtime"])),"invalid_remote_resource");
-      if (value["physically_qualified"]==true) {
-        const auto &p=caps["si5351"]["ordinary_profile"], &q=value["qualification"], &b=value["boot_active"];
-        require(p["qualified"]==true && fields(q,{"profile_id","system_clock_hz","i2c_pair"}) &&
-            q["profile_id"]==p["id"] && q["system_clock_hz"].is_number_integer() &&
-            q["system_clock_hz"]==p["system_clock_hz"] && q["i2c_pair"].is_number_integer() &&
-            q["i2c_pair"]==p["i2c_pair"] && !b.is_null(),"invalid_remote_resource");
-        for (const auto key:{"reference_hz","reference_source","crystal_load_pf","address","transmit_output","rf_gate_gp"})
-          require(b[key]==p[key],"invalid_remote_resource");
-        const auto &drives=p["drive_ma"];
-        require(std::find(drives.begin(),drives.end(),b["drive_ma"])!=drives.end(),"invalid_remote_resource");
-        require(b["loopback_output"].is_null() ? p["allow_none"]==true :
-            b["loopback_output"]==p["loopback_output"] && b["loopback_input_gp"]==p["loopback_input_gp"],"invalid_remote_resource");
-        require((value["execution_engine"]=="si5351" || value["execution_engine"]=="si5351-engineering") &&
-            (value["runtime"].is_null() || value["runtime"]["engineering_enabled"]==(value["execution_engine"]=="si5351-engineering")),"invalid_remote_resource");
-      } else require(value["qualification"].is_null() && value["execution_engine"]!="si5351","invalid_remote_resource");
-      if (!value["runtime"].is_null() && !value["runtime"]["reference_measurement"].is_null())
-        require(!value["boot_active"]["loopback_output"].is_null() &&
-            value["runtime"]["reference_measurement"]["reference_use"]==value["boot_active"]["reference_use"],"invalid_remote_resource");
-      require(value["storage_healthy"]==true || value["saved"].is_null(),"invalid_remote_resource");
+      validate_si5351_readback(value,target,caps,result.etag);
       return result;
     } catch (const Rejected &e) {
       return {e.status,Json{{"error",{{"code",e.code}}},{"mutation_attempted",false}}.dump(),{}};

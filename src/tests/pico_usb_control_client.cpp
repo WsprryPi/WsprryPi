@@ -65,6 +65,12 @@ int main(int argc,char **argv) {
     const auto resource=path.starts_with("/api/control/v1/")?path.substr(16):path;
     exchanges.push_back({{"resource",resource},{"method",method}});
     auto result=client.request(path.starts_with("/")?path:"/api/control/v1/"+path,method,body,revision);
+    if (resource=="capabilities" && method=="GET" && result.status==200 &&
+        corruption.is_object() && corruption.contains("advertised_engine")) {
+      auto caps=strict_browser_json(result.body);
+      caps.at("execution").at("engine")=corruption.at("advertised_engine");
+      result.body=caps.dump();
+    }
     if(corruption.is_object() && corruption.value("resource","")==resource && method=="GET" && result.status==200) {
       auto value=strict_browser_json(result.body);
       value[Json::json_pointer(corruption.at("pointer").get<std::string>())]=corruption.at("value");

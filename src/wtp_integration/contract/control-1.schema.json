@@ -6048,7 +6048,8 @@
                         "frequency_minimum_nhz",
                         "frequency_maximum_nhz",
                         "transmit_strategies",
-                        "vhf_pll_family"
+                        "vhf_pll_family",
+                        "measurement_profile"
                     ],
                     "properties": {
                         "schema": {
@@ -6143,7 +6144,7 @@
                             "const": true
                         },
                         "execution_gate": {
-                            "const": "qualified_profile_or_engineering_build"
+                            "const": "ordinary_allocation_or_engineering_build"
                         },
                         "maximum_tones": {
                             "const": 4
@@ -6182,6 +6183,66 @@
                             "const": "8000000"
                         },
                         "ordinary_profile": {
+                            "const": {
+                                "system_clock_hz": 138000000,
+                                "i2c_pair": 1,
+                                "address": 96,
+                                "transmit_output": 0,
+                                "drive_ma": [
+                                    2,
+                                    4,
+                                    6,
+                                    8
+                                ],
+                                "loopback_output": 2,
+                                "loopback_input_gp": 7,
+                                "allow_none": true,
+                                "rf_gate_gp": null,
+                                "reference_hz": [
+                                    25000000,
+                                    27000000
+                                ],
+                                "reference_load_pf": {
+                                    "external_xa": [
+                                        null
+                                    ],
+                                    "crystal": [
+                                        6,
+                                        8,
+                                        10
+                                    ]
+                                }
+                            }
+                        },
+                        "trusted_epoch_sources": {
+                            "const": [
+                                "ntp",
+                                "browser",
+                                "gps"
+                            ]
+                        },
+                        "frequency_minimum_nhz": {
+                            "const": "8000000000000"
+                        },
+                        "frequency_maximum_nhz": {
+                            "const": "160000000000000000"
+                        },
+                        "transmit_strategies": {
+                            "const": [
+                                "fixed_pll_multisynth",
+                                "fixed_integer_multisynth_pll"
+                            ]
+                        },
+                        "vhf_pll_family": {
+                            "const": {
+                                "denominator_minimum": 983040,
+                                "denominator_maximum": 1048575,
+                                "denominator_span_maximum": 4095,
+                                "common_p1": true,
+                                "maximum_candidate_evaluations": 32768
+                            }
+                        },
+                        "measurement_profile": {
                             "const": {
                                 "id": "qrp-labs-rev6-25mhz-clk0",
                                 "qualified": true,
@@ -6232,34 +6293,6 @@
                                     70400000,
                                     144490500
                                 ]
-                            }
-                        },
-                        "trusted_epoch_sources": {
-                            "const": [
-                                "ntp",
-                                "browser",
-                                "gps"
-                            ]
-                        },
-                        "frequency_minimum_nhz": {
-                            "const": "8000000000000"
-                        },
-                        "frequency_maximum_nhz": {
-                            "const": "160000000000000000"
-                        },
-                        "transmit_strategies": {
-                            "const": [
-                                "fixed_pll_multisynth",
-                                "fixed_integer_multisynth_pll"
-                            ]
-                        },
-                        "vhf_pll_family": {
-                            "const": {
-                                "denominator_minimum": 983040,
-                                "denominator_maximum": 1048575,
-                                "denominator_span_maximum": 4095,
-                                "common_p1": true,
-                                "maximum_candidate_evaluations": 32768
                             }
                         }
                     }
@@ -8454,11 +8487,6 @@
                         "properties": {
                             "qualification": {
                                 "type": "null"
-                            },
-                            "execution_engine": {
-                                "not": {
-                                    "const": "si5351"
-                                }
                             }
                         }
                     }
@@ -8466,9 +8494,6 @@
                 {
                     "if": {
                         "properties": {
-                            "physically_qualified": {
-                                "const": true
-                            },
                             "execution_engine": {
                                 "const": "si5351"
                             }
@@ -8490,6 +8515,40 @@
                                         }
                                     }
                                 ]
+                            },
+                            "boot_active": {
+                                "type": "object",
+                                "properties": {
+                                    "address": {
+                                        "const": 96
+                                    },
+                                    "transmit_output": {
+                                        "const": 0
+                                    },
+                                    "drive_ma": {
+                                        "enum": [
+                                            2,
+                                            4,
+                                            6,
+                                            8
+                                        ]
+                                    },
+                                    "rf_gate_gp": {
+                                        "const": null
+                                    },
+                                    "loopback_output": {
+                                        "enum": [
+                                            null,
+                                            2
+                                        ]
+                                    },
+                                    "loopback_input_gp": {
+                                        "enum": [
+                                            null,
+                                            7
+                                        ]
+                                    }
+                                }
                             }
                         }
                     }
@@ -8497,9 +8556,6 @@
                 {
                     "if": {
                         "properties": {
-                            "physically_qualified": {
-                                "const": true
-                            },
                             "execution_engine": {
                                 "const": "si5351-engineering"
                             }
@@ -8521,6 +8577,61 @@
                                         }
                                     }
                                 ]
+                            },
+                            "boot_active": {
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "execution_engine": {
+                                "const": "si5351"
+                            },
+                            "boot_active": {
+                                "type": "object",
+                                "properties": {
+                                    "reference_hz": {
+                                        "const": 25000000
+                                    },
+                                    "reference_source": {
+                                        "const": "external_xa"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "physically_qualified": {
+                                "const": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "execution_engine": {
+                                "not": {
+                                    "enum": [
+                                        "si5351",
+                                        "si5351-engineering",
+                                        "si5351-inhibited"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "boot_active": {
+                                "type": "null"
+                            },
+                            "runtime": {
+                                "type": "null"
                             }
                         }
                     }
@@ -15853,7 +15964,9 @@
                 "transmit_output",
                 "reference_hz",
                 "profile_id",
-                "minimum_duration_ms"
+                "minimum_duration_ms",
+                "reference_source",
+                "crystal_load_pf"
             ],
             "properties": {
                 "contract": {
@@ -16054,6 +16167,21 @@
                         1,
                         10
                     ]
+                },
+                "reference_source": {
+                    "enum": [
+                        null,
+                        "external_xa",
+                        "crystal"
+                    ]
+                },
+                "crystal_load_pf": {
+                    "enum": [
+                        null,
+                        6,
+                        8,
+                        10
+                    ]
                 }
             },
             "oneOf": [
@@ -16089,6 +16217,12 @@
                                     ]
                                 }
                             }
+                        },
+                        "reference_source": {
+                            "const": null
+                        },
+                        "crystal_load_pf": {
+                            "const": null
                         }
                     }
                 },
@@ -16115,6 +16249,114 @@
                                 },
                                 "increment": {
                                     "type": "null"
+                                }
+                            }
+                        },
+                        "reference_hz": {
+                            "enum": [
+                                25000000,
+                                27000000
+                            ]
+                        },
+                        "reference_source": {
+                            "enum": [
+                                "external_xa",
+                                "crystal"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "profile_id": {
+                                "const": "qrp-labs-rev6-25mhz-clk0"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "engine": {
+                                "const": "si5351"
+                            },
+                            "reference_hz": {
+                                "const": 25000000
+                            },
+                            "transmit_output": {
+                                "const": 0
+                            },
+                            "reference_source": {
+                                "const": "external_xa"
+                            },
+                            "execution_engine": {
+                                "enum": [
+                                    "si5351",
+                                    "si5351-engineering"
+                                ]
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "reference_source": {
+                                "const": "crystal"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "crystal_load_pf": {
+                                "enum": [
+                                    6,
+                                    8,
+                                    10
+                                ]
+                            }
+                        }
+                    },
+                    "else": {
+                        "properties": {
+                            "crystal_load_pf": {
+                                "const": null
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "execution_engine": {
+                                "const": "si5351"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "engine": {
+                                "const": "si5351"
+                            },
+                            "transmit_output": {
+                                "const": 0
+                            }
+                        },
+                        "if": {
+                            "properties": {
+                                "reference_hz": {
+                                    "const": 25000000
+                                },
+                                "reference_source": {
+                                    "const": "external_xa"
+                                }
+                            }
+                        },
+                        "then": {
+                            "properties": {
+                                "profile_id": {
+                                    "const": "qrp-labs-rev6-25mhz-clk0"
                                 }
                             }
                         }
@@ -16153,7 +16395,9 @@
                 "reference_hz",
                 "profile_id",
                 "synthesis_readback",
-                "inactivity_basis"
+                "inactivity_basis",
+                "reference_source",
+                "crystal_load_pf"
             ],
             "properties": {
                 "request_id": {
@@ -16546,6 +16790,21 @@
                         "native_gpio_shutdown",
                         "si5351_register_shutdown"
                     ]
+                },
+                "reference_source": {
+                    "enum": [
+                        null,
+                        "external_xa",
+                        "crystal"
+                    ]
+                },
+                "crystal_load_pf": {
+                    "enum": [
+                        null,
+                        6,
+                        8,
+                        10
+                    ]
                 }
             },
             "oneOf": [
@@ -16660,6 +16919,12 @@
                                     ]
                                 }
                             }
+                        },
+                        "reference_source": {
+                            "const": null
+                        },
+                        "crystal_load_pf": {
+                            "const": null
                         }
                     }
                 },
@@ -16794,6 +17059,108 @@
                                 },
                                 "increment": {
                                     "type": "null"
+                                }
+                            }
+                        },
+                        "reference_source": {
+                            "enum": [
+                                "external_xa",
+                                "crystal"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "profile_id": {
+                                "const": "qrp-labs-rev6-25mhz-clk0"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "engine": {
+                                "const": "si5351"
+                            },
+                            "reference_hz": {
+                                "const": 25000000
+                            },
+                            "transmit_output": {
+                                "const": 0
+                            },
+                            "reference_source": {
+                                "const": "external_xa"
+                            },
+                            "execution_engine": {
+                                "enum": [
+                                    "si5351",
+                                    "si5351-engineering"
+                                ]
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "reference_source": {
+                                "const": "crystal"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "crystal_load_pf": {
+                                "enum": [
+                                    6,
+                                    8,
+                                    10
+                                ]
+                            }
+                        }
+                    },
+                    "else": {
+                        "properties": {
+                            "crystal_load_pf": {
+                                "const": null
+                            }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "execution_engine": {
+                                "const": "si5351"
+                            }
+                        }
+                    },
+                    "then": {
+                        "properties": {
+                            "engine": {
+                                "const": "si5351"
+                            },
+                            "transmit_output": {
+                                "const": 0
+                            }
+                        },
+                        "if": {
+                            "properties": {
+                                "reference_hz": {
+                                    "const": 25000000
+                                },
+                                "reference_source": {
+                                    "const": "external_xa"
+                                }
+                            }
+                        },
+                        "then": {
+                            "properties": {
+                                "profile_id": {
+                                    "const": "qrp-labs-rev6-25mhz-clk0"
                                 }
                             }
                         }
@@ -17746,7 +18113,7 @@
             "default_reference_use": "measurement_only",
             "automatic_calibration": true,
             "gps": true,
-            "execution_gate": "qualified_profile_or_engineering_build",
+            "execution_gate": "ordinary_allocation_or_engineering_build",
             "maximum_tones": 4,
             "maximum_events": 512,
             "minimum_transition_ns": "10000000",
@@ -17759,7 +18126,25 @@
             "frequency_disagreement": "inhibit_utc_admission",
             "i2c_hz": 100000,
             "completion_control_timeout_ns": "8000000",
-            "ordinary_profile": {
+            "trusted_epoch_sources": [
+                "ntp",
+                "browser",
+                "gps"
+            ],
+            "frequency_minimum_nhz": "8000000000000",
+            "frequency_maximum_nhz": "160000000000000000",
+            "transmit_strategies": [
+                "fixed_pll_multisynth",
+                "fixed_integer_multisynth_pll"
+            ],
+            "vhf_pll_family": {
+                "denominator_minimum": 983040,
+                "denominator_maximum": 1048575,
+                "denominator_span_maximum": 4095,
+                "common_p1": true,
+                "maximum_candidate_evaluations": 32768
+            },
+            "measurement_profile": {
                 "id": "qrp-labs-rev6-25mhz-clk0",
                 "qualified": true,
                 "system_clock_hz": 138000000,
@@ -17810,23 +18195,35 @@
                     144490500
                 ]
             },
-            "trusted_epoch_sources": [
-                "ntp",
-                "browser",
-                "gps"
-            ],
-            "frequency_minimum_nhz": "8000000000000",
-            "frequency_maximum_nhz": "160000000000000000",
-            "transmit_strategies": [
-                "fixed_pll_multisynth",
-                "fixed_integer_multisynth_pll"
-            ],
-            "vhf_pll_family": {
-                "denominator_minimum": 983040,
-                "denominator_maximum": 1048575,
-                "denominator_span_maximum": 4095,
-                "common_p1": true,
-                "maximum_candidate_evaluations": 32768
+            "ordinary_profile": {
+                "system_clock_hz": 138000000,
+                "i2c_pair": 1,
+                "address": 96,
+                "transmit_output": 0,
+                "drive_ma": [
+                    2,
+                    4,
+                    6,
+                    8
+                ],
+                "loopback_output": 2,
+                "loopback_input_gp": 7,
+                "allow_none": true,
+                "rf_gate_gp": null,
+                "reference_hz": [
+                    25000000,
+                    27000000
+                ],
+                "reference_load_pf": {
+                    "external_xa": [
+                        null
+                    ],
+                    "crystal": [
+                        6,
+                        8,
+                        10
+                    ]
+                }
             }
         },
         "gps": {

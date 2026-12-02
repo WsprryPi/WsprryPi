@@ -60,22 +60,28 @@
   }
   function qualified(value) {
     const q = value.qualification;
-    if (value.physically_qualified === false) return q === null && value.execution_engine !== 'si5351';
-    const p = root.WsprryControl?.descriptors?.si5351?.ordinary_profile;
-    const b = value.boot_active;
-    return value.physically_qualified === true && p?.qualified === true &&
-        keys(q,'profile_id,system_clock_hz,i2c_pair') && q.profile_id === p.id &&
-        q.system_clock_hz === p.system_clock_hz && q.i2c_pair === p.i2c_pair && valid(b) &&
-        b.reference_hz === p.reference_hz && b.reference_source === p.reference_source &&
-        b.crystal_load_pf === p.crystal_load_pf && b.address === p.address &&
-        b.transmit_output === p.transmit_output && p.drive_ma.includes(b.drive_ma) &&
-        b.rf_gate_gp === p.rf_gate_gp && (b.loopback_output === null ? p.allow_none :
-          b.loopback_output === p.loopback_output && b.loopback_input_gp === p.loopback_input_gp) &&
-        ['si5351','si5351-engineering'].includes(value.execution_engine) &&
-        (value.runtime === null || value.runtime.engineering_enabled === (value.execution_engine === 'si5351-engineering'));
+    const descriptor = root.WsprryControl?.descriptors?.si5351;
+    const p = descriptor?.ordinary_profile, evidence = descriptor?.measurement_profile;
+    const engine = value.execution_engine, boot = value.boot_active;
+    const ordinary = engine === 'si5351', engineering = engine === 'si5351-engineering';
+    if (!ordinary && !engineering && engine !== 'si5351-inhibited' && (boot !== null || value.runtime !== null)) return false;
+    if ((ordinary || engineering) && (!valid(boot) || (value.runtime !== null &&
+        value.runtime?.engineering_enabled !== engineering))) return false;
+    const wiring = valid(boot) && p && boot.address === p.address &&
+        boot.transmit_output === p.transmit_output && p.drive_ma.includes(boot.drive_ma) &&
+        boot.rf_gate_gp === p.rf_gate_gp && (boot.loopback_output === null ? p.allow_none :
+          boot.loopback_output === p.loopback_output && boot.loopback_input_gp === p.loopback_input_gp);
+    if (ordinary && !wiring) return false;
+    const measuredReference = wiring && boot.reference_hz === evidence.reference_hz &&
+        boot.reference_source === evidence.reference_source;
+    if (value.physically_qualified === false)
+      return q === null && !(ordinary && measuredReference);
+    return value.physically_qualified === true && (ordinary || engineering) && measuredReference &&
+        keys(q,'profile_id,system_clock_hz,i2c_pair') && q.profile_id === evidence.id &&
+        q.system_clock_hz === evidence.system_clock_hz && q.i2c_pair === evidence.i2c_pair;
   }
   function readback(v,target) {
-    if (!object(v) || !keys(target,'scope,device_id,boot_id')) return false;
+    if (!object(v) || !keys(target,'scope,device_id,boot_id') || target.scope !== 'member') return false;
     const value = {...v};
     if (Object.hasOwn(value,'contract')) {
       if (value.contract !== 'Wsprry-Control/1') return false;
@@ -92,24 +98,34 @@
             value.runtime.reference_measurement.reference_use === value.boot_active.reference_use)) &&
         typeof value.storage_healthy === 'boolean' && (value.storage_healthy || value.saved === null);
   }
-  function executionDescription(value) {
-    if (value?.physically_qualified === true)
-      return value.runtime?.engineering_enabled ? 'Qualified hardware profile; engineering firmware.' : 'Qualified hardware profile; ordinary firmware.';
-    return value?.runtime?.engineering_enabled ? 'Engineering execution enabled for this unqualified hardware profile.' :
-      'This configuration requires an engineering build. Match the qualified setup or use engineering firmware.';
+  function executionDescription(value, pins) {
+    if (value?.pending_restart) return 'Restart required to apply saved hardware settings.';
+    const engine = value?.execution_engine;
+    if (engine === 'si5351' || engine === 'si5351-engineering')
+      return (engine === 'si5351' ? 'Standard firmware.' : 'Engineering firmware.') +
+          (value.physically_qualified ? ' Boot settings match the recorded QRP Labs setup.' :
+          ' No historical measurement profile matches this allocation.');
+    if (engine === 'si5351-inhibited') {
+      const boot = value.boot_active;
+      if (pins && pins.i2c_pair !== 1) return 'Si5351 inhibited. Standard firmware requires SDA GP4 and SCL GP5.';
+      if (boot && boot.transmit_output !== 0) return 'Si5351 inhibited. Standard firmware transmits on CLK0.';
+      if (boot?.rf_gate_gp != null) return 'Si5351 inhibited. The independent RF gate requires engineering firmware.';
+      if (boot?.loopback_output != null && (boot.loopback_output !== 2 || boot.loopback_input_gp !== 7))
+        return 'Si5351 inhibited. Standard feedback uses CLK2 wired to GP7.';
+      return 'Si5351 execution inhibited by the active firmware or boot allocation.';
+    }
+    return 'Si5351 is inactive.';
   }
   function profileDescription(profile) {
     if (profile?.qualified !== true) return '';
     const pair = pairs[profile.i2c_pair];
-    return `Qualified setup: QRP Labs Rev. 6 with a ${profile.reference_hz/1e6} MHz TCXO into XA; SDA GP${pair[0]} / SCL GP${pair[1]}; CLK${profile.transmit_output} at ${profile.drive_ma.join('/')} mA. Loopback: None or CLK${profile.loopback_output} to GP${profile.loopback_input_gp}. Independent RF gate: None wired. Pico clock: ${profile.system_clock_hz/1e6} MHz.`;
+    return `Tested example: QRP Labs Rev. 6 with a ${profile.reference_hz/1e6} MHz TCXO into XA; SDA GP${pair[0]} / SCL GP${pair[1]}; CLK${profile.transmit_output} at ${profile.drive_ma.join('/')} mA. Loopback: None or CLK${profile.loopback_output} to GP${profile.loopback_input_gp}. Independent RF gate: None wired. Pico clock: ${profile.system_clock_hz/1e6} MHz.`;
   }
   function create(container, {changed = ()=>{}, bootstrap = false, compact = false} = {}) {
-    const profile = root.WsprryControl?.descriptors?.si5351?.ordinary_profile;
-    const ordinary = profile?.qualified === true;
-    const introduction = ordinary ? 'Ordinary firmware supports the qualified setup below. Other configurations require an engineering build.' :
-      'Si5351 transmission requires an engineering build while physical qualification is incomplete.';
+    const profile = root.WsprryControl?.descriptors?.si5351?.measurement_profile;
+    const introduction = 'Standard firmware supports a 25 or 27 MHz external clock into XA or a passive crystal across XA/XB.';
     container.innerHTML = `${compact ? '<h3 data-si-heading>Si5351 I²C setup</h3>' : ''}
-      ${compact ? '' : `<p>${introduction} Saving settings does not enable an output.</p>${ordinary ? `<p data-si-profile>${profileDescription(profile)}</p>` : ''}`}
+      <p>${introduction}</p><p data-si-profile>${profileDescription(profile)}</p>
       <div class="fields">
       <label>I²C SDA/SCL pair<select data-si="pair" required><option value="">Choose a pair</option>${pairs.map((p,i)=>`<option value="${i}">I²C${i<6?0:1}: GP${p[0]} / GP${p[1]}</option>`).join('')}</select></label>
       <label>Device address<select data-si="address"><option value="96">0x60 (supported address)</option></select></label>
@@ -150,6 +166,7 @@
     let active = false, enabled = true;
     function sync() {
       if(input('loopback_output').value==='' && input('reference_use').value==='trusted_local') input('reference_use').value='measurement_only';
+      if (input('reference_source').value === 'external_xa') input('crystal_load_pf').value = '';
       const groups = {crystal:input('reference_source').value==='crystal',loopback:input('loopback_output').value!=='',trusted:input('reference_use').value==='trusted_local',gate:input('rf_gate_gp').value!==''};
       for (const [name,shown] of Object.entries(groups)) {
         const group = container.querySelector(`[data-si-group="${name}"]`);
@@ -198,12 +215,15 @@
       }
       return {settings:value,pair:Number(input('pair').value)};
     }
-    function observation(v) {
+    function observation(v,pins) {
       const status = container.querySelector('[data-si-status]');
       const r = v?.runtime, m = r?.reference_measurement;
       status.textContent = !r ? (compact ? 'Runtime observation unavailable.' : 'Runtime observation unavailable. Saving settings does not prove hardware is connected or RF is inactive.') :
-          `Transmit ${r.transmit.replaceAll('_',' ')}; reference clock ${r.reference_output.replaceAll('_',' ')}. ${r.inhibited ? 'Output inhibited for this boot. ' : ''}Clock reference: ${{none:'no trusted rate input',selected:'trusted local rate selected',quality:'existing clock-rate estimate has lower uncertainty',disagreement:'frequency disagreement; UTC admission blocked',expired:'capture lost or stale; learned timer rate retained with growing uncertainty',awaiting_utc:'rate input ready; an accepted UTC source is still required'}[r.clock_reference_state]}. ${r.clock_reference_state!=='none' ? 'Last reference rate sample '+(Number(r.clock_reference_age_ns)/1e9).toFixed(1)+' s ago. ' : ''}${executionDescription(v)} `+
+          `Transmit ${r.transmit.replaceAll('_',' ')}; reference clock ${r.reference_output.replaceAll('_',' ')}. ${r.inhibited ? 'Output inhibited for this boot. ' : ''}Clock reference: ${{none:'no trusted rate input',selected:'trusted local rate selected',quality:'existing clock-rate estimate has lower uncertainty',disagreement:'frequency disagreement; UTC admission blocked',expired:'capture lost or stale; learned timer rate retained with growing uncertainty',awaiting_utc:'rate input ready; an accepted UTC source is still required'}[r.clock_reference_state]}. ${r.clock_reference_state!=='none' ? 'Last reference rate sample '+(Number(r.clock_reference_age_ns)/1e9).toFixed(1)+' s ago. ' : ''}${executionDescription(v,pins)} `+
           (m ? `Loopback ratio error ${m.ratio_error_ppb} ppb, uncertainty ≤${m.uncertainty_ppb} ppb; ${(Number(m.duration_ns)/1e9).toFixed(1)} s window, ${(Number(m.age_ns)/1e9).toFixed(1)} s old. ${m.reference_use==='measurement_only' ? 'Measurement only.' : 'Local rate estimate; no UTC epoch or absolute RF calibration.'}` : `No current loopback measurement${r.measurement_error ? ': '+r.measurement_error.replaceAll('_',' ') : ''}.`);
+      const reference = settings => settings ? `${settings.reference_hz / 1e6} MHz ${settings.reference_source === 'crystal' ? 'crystal, ' + settings.crystal_load_pf + ' pF' : 'external XA'}` : 'none';
+      if (v) status.textContent += ` Saved reference: ${reference(v.saved)}. Boot reference: ${reference(v.boot_active)}.`;
+      if (v && !r) status.textContent += ' ' + executionDescription(v,pins);
     }
     show(false);
     return {show,load,read,observation,
