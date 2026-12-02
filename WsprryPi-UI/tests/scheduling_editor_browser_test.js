@@ -63,7 +63,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert.equal(calls.filter(call=>call.method!=='GET').length,0,'Selection and reads never save');
   await run("document.getElementById('scheduling-tab').click()");
   await waitFor(()=>run("window.SchedulingEditor?.state&&!SchedulingEditor.state.paused&&document.querySelector('#schedule-fields fieldset')&&!document.getElementById('setup-scheduling').hidden"),'Scheduling read');
-  assert.deepEqual(await run("[...document.querySelectorAll('#configTabs [role=tab]')].map(n=>n.textContent.trim())"),['Signal Setup','Scheduling','Transmitter','Device I/O','Fleet']);
+  assert.deepEqual(await run("[...document.querySelectorAll('#configTabs [role=tab]')].map(n=>n.textContent.trim())"),['Signal Setup','Scheduling','Transmitter','Device I/O','Fleet','Insights']);
   assert.equal(await run("document.getElementById('setup-device').closest('form,[role=tablist]')"),null);
   const writeCount=()=>calls.filter(v=>v.method!=='GET').length;
   assert.equal(await run("document.querySelector('#schedule-fields fieldset').disabled"),true);
