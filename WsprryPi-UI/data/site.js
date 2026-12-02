@@ -3268,35 +3268,23 @@ function renderGpioFrequencyCorrection(status) {
         return;
     }
 
-    const formatProvenance = (label, value) => {
-        if (!value?.available) {
-            return `${label}: unavailable`;
-        }
-        const usesEstimate = ["qualified_estimate_plus_residual", "stale_estimate_plus_residual"].includes(value.correctionMode);
-        const source = usesEstimate
-            ? value.providerSourceSignature || value.providerName || "estimate"
-            : value.correctionMode === "fixed_manual" ? "manual" : "no correction";
-        const identity = value.executionIdentity ? ` · ${value.executionIdentity}` : "";
-        const active = value.active ? " · active" : "";
-        const residual = !usesEstimate
-            ? `${value.conductedResidualPpm.toFixed(3)} residual configured, not applied`
-            : `${value.conductedResidualPpm.toFixed(3)} residual`;
-        const snapshot = usesEstimate && value.providerSnapshotTime ? ` · sampled ${value.providerSnapshotTime}` : "";
-        return `${label}: ${value.correctionPpm.toFixed(3)} PPM correction · ` +
-            `${value.selectedComponentPpm.toFixed(3)} selected · ${residual} · ` +
-            `${source}${snapshot}${identity}${active}`;
+    const displayPpm = correction => {
+        if (!correction.available) return null;
+        const rounded = correction.correctionPpm.toFixed(3);
+        return rounded === "-0.000" ? "0.000" : rounded;
     };
+    const transmitting = status.txState === "transmitting";
+    const ready = displayPpm(status.gpioCorrectionCandidate);
+    const inUse = status.gpioCorrectionCommitted.active ? displayPpm(status.gpioCorrectionCommitted) : null;
+    const primary = transmitting ? inUse : ready;
+    const label = transmitting ? "Correction in use" : "Correction ready";
+    const summary = label + ": " + (primary === null ? "unavailable" : primary + " ppm");
+    if (valueNode.textContent !== summary) valueNode.textContent = summary;
 
-    valueNode.textContent = formatProvenance(
-        "Candidate", status.gpioCorrectionCandidate);
-    detailNode.textContent =
-        `${formatProvenance("Committed", status.gpioCorrectionCommitted)}. ` +
-        "Candidate refreshes do not alter a committed transmission. " +
-        `Estimate: ${status.frequencyEstimateQualification}` +
-        (status.frequencyEstimateReason ? ` (${status.frequencyEstimateReason})` : "") +
-        (status.frequencyEstimateAgeSeconds === null
-            ? " · age unknown."
-            : ` · age ${status.frequencyEstimateAgeSeconds.toFixed(0)} s.`);
+    const showEstimate = transmitting && inUse !== null && ready !== null && ready !== inUse;
+    detailNode.hidden = !showEstimate;
+    const detail = showEstimate ? "Latest estimate: " + ready + " ppm" : "";
+    if (detailNode.textContent !== detail) detailNode.textContent = detail;
 }
 
 function applyRuntimeStatus(msg) {

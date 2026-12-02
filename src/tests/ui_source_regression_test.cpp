@@ -695,7 +695,7 @@ int main()
             site_source.find("function renderGpioFrequencyCorrection(status)") != std::string::npos &&
             site_source.find("gpioCorrectionCandidate") != std::string::npos &&
             site_source.find("gpioCorrectionCommitted") != std::string::npos &&
-            site_source.find("Candidate refreshes do not alter a committed transmission.") != std::string::npos &&
+            site_source.find("Latest estimate") != std::string::npos &&
             websocket_source.find("reply[\"gpio_correction_candidate\"]") != std::string::npos &&
             websocket_source.find("reply[\"gpio_correction_committed\"]") != std::string::npos &&
             scheduling_source.find("j[\"gpio_correction_candidate\"]") != std::string::npos &&

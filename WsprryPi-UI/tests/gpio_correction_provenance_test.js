@@ -14,39 +14,43 @@ const provenance = {
     correction_mode: 'qualified_estimate_plus_residual',
     provider_source_signature: '<source>', provider_snapshot_time: '2026-08-30T20:00:00Z'
 };
-function render(candidate = provenance, backend = 'rp1-gpclk') {
+function render(state, candidate, committed, backend = 'rp1-gpclk') {
     context.renderGpioFrequencyCorrection(context.normalizeRuntimeStatus({
-        transmit_backend: backend, gpio_correction_candidate: candidate,
-        frequency_estimate_qualification: 'qualified', frequency_estimate_age_seconds: 2
+        tx_state: state, transmit_backend: backend,
+        gpio_correction_candidate: candidate, gpio_correction_committed: committed
     }));
 }
-render();
-assert.match(nodes.gpio_frequency_correction_value.textContent, /11.250 PPM correction/);
-assert.doesNotMatch(nodes.gpio_frequency_correction_value.textContent, /intrinsic|final|46\.245|34\.995|PLL_SYS/);
-assert.match(nodes.gpio_frequency_correction_value.textContent, /1.250 residual ·/);
-assert.match(nodes.gpio_frequency_correction_value.textContent, /sampled 2026/);
-assert.match(nodes.gpio_frequency_correction_detail.textContent, /Committed: unavailable/);
-assert.match(nodes.gpio_frequency_correction_detail.textContent, /Estimate: qualified · age 2 s/);
-for (const age of [null, undefined, NaN, Infinity, -1, "5", false]) {
-    context.renderGpioFrequencyCorrection(context.normalizeRuntimeStatus({
-        transmit_backend: 'rp1-gpclk', frequency_estimate_qualification: 'unavailable',
-        frequency_estimate_age_seconds: age
-    }));
-    assert.match(nodes.gpio_frequency_correction_detail.textContent, /age unknown/);
-    assert.doesNotMatch(nodes.gpio_frequency_correction_detail.textContent, /age 0 s/);
+const correction = (ppm, active = false) => ({...provenance, correction_ppm: ppm, active});
+function expectText(primary, estimate = '') {
+    assert.equal(nodes.gpio_frequency_correction_value.textContent, primary);
+    assert.equal(nodes.gpio_frequency_correction_detail.textContent, estimate);
+    assert.equal(nodes.gpio_frequency_correction_detail.hidden, estimate === '');
 }
-context.renderGpioFrequencyCorrection(context.normalizeRuntimeStatus({
-    transmit_backend: 'rp1-gpclk', frequency_estimate_age_seconds: 0
-}));
-assert.match(nodes.gpio_frequency_correction_detail.textContent, /age 0 s/);
-render({...provenance, correction_mode: 'fixed_manual'});
-assert.match(nodes.gpio_frequency_correction_value.textContent, /residual configured, not applied/);
-render({...provenance, correction_ppm: null});
-assert.equal(nodes.gpio_frequency_correction_value.textContent, 'Candidate: unavailable');
-render({...provenance, correction_ppm: 0, selected_component_ppm: 0,
-    correction_mode: 'uncalibrated'});
-assert.match(nodes.gpio_frequency_correction_value.textContent, /0.000 PPM correction/);
-assert.doesNotMatch(nodes.gpio_frequency_correction_value.textContent, /46\.245|34\.995/);
-render(provenance, 'si5351');
+const active = correction(-1.127, true);
+render('idle', active, correction(10, true));
+expectText('Correction ready: -1.127 ppm');
+render('transmitting', correction(-1.1266), active);
+expectText('Correction in use: -1.127 ppm');
+render('transmitting', correction(-1.1264), active);
+expectText('Correction in use: -1.127 ppm', 'Latest estimate: -1.126 ppm');
+render('transmitting', correction(-0.0002), correction(0.0002, true));
+expectText('Correction in use: 0.000 ppm');
+for (const invalid of [undefined, correction(null), correction(NaN), correction("1"), correction(Infinity)]) {
+    render('transmitting', invalid, active);
+    expectText('Correction in use: -1.127 ppm');
+    render('transmitting', active, invalid);
+    expectText('Correction in use: unavailable');
+    render('idle', invalid, active);
+    expectText('Correction ready: unavailable');
+}
+render('transmitting', active, correction(-1.0));
+expectText('Correction in use: unavailable');
+render('transmitting', correction(0), active);
+expectText('Correction in use: -1.127 ppm', 'Latest estimate: 0.000 ppm');
+render('waiting', correction(0), active);
+expectText('Correction ready: 0.000 ppm');
+render('idle', active, undefined, 'si5351');
 assert.equal(nodes.gpio_frequency_correction_panel.hidden, true);
+render('idle', active);
+assert.equal(nodes.gpio_frequency_correction_panel.hidden, false);
 console.log('GPIO correction provenance UI tests passed');
