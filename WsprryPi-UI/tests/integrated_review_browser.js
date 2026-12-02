@@ -276,7 +276,7 @@ async function reviewIntegratedUi(client, origin, evidence) {
                             values: Array.from(node.children, item => item.textContent)};
                     })()`);
                     assert.equal(result.primary, name === "frequency" || name === "skip" ? "USB dial" : "Next USB dial", name);
-                    assert.equal(result.secondary, expected === null ? null : "Random placement", name);
+                    assert.equal(result.secondary, expected === null ? null : "Randomization", name);
                     assert.ok(result.aligned, name + " placement must align with its label");
                     assert.deepEqual(result.values, expected === null ? ["(Skip)"] :
                         [name === "no-dial" || name === "no-status" ? "Not available" : name === "frequency_gpio" ? "14.0956 MHz @ GPIO7L" : "14.0956 MHz", expected], name);

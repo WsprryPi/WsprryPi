@@ -3491,7 +3491,7 @@ function renderRuntimeFrequencyPane(node, currentMode, status) {
         node.classList.add("operation-panel__stack--split");
         if (secondaryLabelNode) {
             secondaryLabelNode.hidden = false;
-            secondaryLabelNode.textContent = currentMode === "WSPR" ? "Random placement" : "Positive shift";
+            secondaryLabelNode.textContent = currentMode === "WSPR" ? "Randomization" : "Positive shift";
         }
     }
 

@@ -182,7 +182,7 @@ async function main() {
             assert.match(saved, /Transmit paused/);
             assert.match(saved, /WSPR/);
             assert.match(saved, /14\.0956 MHz/);
-            assert.match(saved, /Random placement Transmissions disabled/, "disabled schedule takes precedence over the fixture offset in the last observation");
+            assert.match(saved, /Randomization Transmissions disabled/, "disabled schedule takes precedence over the fixture offset in the last observation");
             assert.match(saved, /\d{1,2}:\d{2}/);
             await run("patchRebootBehaviorControl();requestTransmitEnabledChange(false);stopTransmission();openConfirmModal('reboot',{});");
             if (!i) await capture("operation-interrupted");
