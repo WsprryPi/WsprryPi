@@ -140,7 +140,7 @@ def install_archive(choice, installed):
 
 
 # setup-enable runs from the standalone installed helper, outside the source checkout.
-OBSERVATION_SCHEMA_SHA256 = "0d49a5ec82d30161c7e15a41dbb03c0f51832614cbbcf63532b14356f581bec2"
+OBSERVATION_SCHEMA_SHA256 = "a25efe0cf99e5e9badd0793cc60214507c77a28d327d358d4ef32b723c0a31c2"
 
 
 def check_station_contract():
