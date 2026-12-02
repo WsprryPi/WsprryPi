@@ -2167,6 +2167,7 @@ $(BIN_DIR)/pico_management_target_test: tests/pico_management_target_test.cpp $(
 .PHONY: paired-insights-browser-test
 paired-insights-browser-test: $(BIN_DIR)/pi_pair_browser_fixture
 	$(Q)node ../WsprryPi-UI/tests/pairing_actual_browser_test.js "$(abspath $<)" --insights
+	$(Q)node ../WsprryPi-UI/tests/pairing_actual_browser_test.js "$(abspath $<)" --insights-local
 
 $(BIN_DIR)/pi_pair_browser_fixture: tests/pi_pair_browser_fixture.cpp tests/pi_pair_seeded_history.hpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)

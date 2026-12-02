@@ -41,6 +41,7 @@ void PiPairRemoteController::authority_source(AuthoritySource source){std::lock_
 void PiPairRemoteController::receipt_eviction_observer(std::function<void()> retire){std::lock_guard lock(observer_mutex_);retire_contexts_=std::move(retire);}
 bool PiPairRemoteController::maintain(const std::string &selector,const std::function<bool()> &cancelled){
     if(restored_remote_authority_held())return false;
+    if(probe_insights_if_due(selector,cancelled))return true;
     AuthoritySource source;{std::lock_guard lock(observer_mutex_);source=authority_source_;}
     if(!source)return observe(selector,cancelled);
     try{

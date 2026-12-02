@@ -89,6 +89,9 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             Fleet
                         </button>
                     </li>
+                    <li class="nav-item" role="presentation" hidden>
+                        <button class="nav-link" id="insights-tab" disabled data-bs-toggle="tab" data-bs-target="#insights-pane" type="button" role="tab" aria-controls="insights-pane" aria-selected="false">Insights</button>
+                    </li>
                 </ul>
                     <div class="setup-device-control">
                         <label class="form-label" for="setup-device">Device</label>
@@ -108,7 +111,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
             <div class="card-body">
                 <?php require __DIR__ . '/configuration-recovery.php'; ?>
-                <?php require __DIR__ . '/insights.php'; ?>
 
                 <form id="wsprform" hidden inert class="needs-validation config-setup-form" novalidate>
                     <div class="tab-content config-tabs-content" id="configTabsContent">
@@ -1297,6 +1299,9 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <p class="mb-0">Manage saved devices and review earlier schedule assignments.</p>
                             </div>
                             <?php require __DIR__ . '/wtp-controls.php'; ?>
+                        </div>
+                        <div class="tab-pane fade" id="insights-pane" role="tabpanel" aria-labelledby="insights-tab" tabindex="0">
+                            <?php require __DIR__ . '/insights.php'; ?>
                         </div>
                 </div>
 

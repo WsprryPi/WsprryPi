@@ -17,6 +17,10 @@ inline bool fields(const Json &v, std::initializer_list<const char *> names) {
     return v.is_object() && v.size() == names.size() &&
         std::all_of(names.begin(), names.end(), [&](auto name) { return v.contains(name); });
 }
+inline bool presence(const Json &value, const std::string &device) {
+    return fields(value, {"device_id", "package"}) && value["device_id"] == device &&
+        (value["package"] == "installed" || value["package"] == "missing" || value["package"] == "unknown");
+}
 inline bool hex(const Json &v, size_t n) {
     return v.is_string() && v.get_ref<const std::string &>().size() == n &&
         v.get_ref<const std::string &>().find_first_not_of("0123456789abcdef") == std::string::npos;

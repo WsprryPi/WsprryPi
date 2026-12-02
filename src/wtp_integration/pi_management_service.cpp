@@ -216,6 +216,22 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
     const auto prefix="/api/control/v1/targets/"+self_+"/";
     if(!request.path.starts_with(prefix))return refuse(404,"target_mismatch");
     const auto resource=request.path.substr(prefix.size());
+    if (resource=="insights-presence") {
+        if (request.method!="GET") return refuse(404,"unsupported_resource");
+        // Discovery cannot reset readbacks, acquire configuration, or reserve output.
+        std::unique_lock lock(presence_mutex_,std::try_to_lock);
+        if (!lock.owns_lock()) return refuse(409,"capacity");
+        if (std::chrono::steady_clock::now() >= presence_expires_) {
+            try {
+                cached_presence_=insights_control_({"presence",self_});
+                if (!insights::presence(cached_presence_,self_)) throw std::runtime_error("invalid_presence");
+            } catch (...) {
+                cached_presence_={{"device_id",self_},{"package","unknown"}};
+            }
+            presence_expires_=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        }
+        return {200,cached_presence_.dump(),{}};
+    }
     std::unique_lock operation_lock(mutex_,std::try_to_lock);
     if(!operation_lock.owns_lock())return refuse(409,"capacity");
     std::unique_lock tone(test_tone_lifecycle_mutex(),std::try_to_lock);

@@ -43,7 +43,7 @@ bool route(const PiPairPrincipal &principal,const httplib::Request &request){
     if(resource.starts_with("pico/"))return controller_pico_route(resource.substr(5),request.method);
     if(resource.starts_with("operations/"))return (request.method=="GET"&&id(resource.substr(11)))||
         (request.method=="POST"&&resource.size()==50&&resource.ends_with("/review")&&id(resource.substr(11,32)));
-    if(request.method=="GET")return resource=="context"||resource=="settings"||resource=="status"||resource=="migration"||resource=="insights";
+    if(request.method=="GET")return resource=="context"||resource=="settings"||resource=="status"||resource=="migration"||resource=="insights"||resource=="insights-presence";
     if(request.method=="PUT")return resource=="settings"||resource=="insights";
     return request.method=="POST"&&(resource=="enable"||resource=="disable"||resource=="stop"||resource=="migration"||resource=="migration/rollback");
 }

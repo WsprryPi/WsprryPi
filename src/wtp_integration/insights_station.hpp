@@ -22,13 +22,15 @@ inline Json station(const StationRequest &request) {
         if (action=="enable" || action=="reassign")
             args.insert(args.end(),{request.collector,request.revision,request.ticket});
         if (action=="restart") args.push_back(request.restart_target.value()?"on":"off");
-        const auto timeout=std::chrono::seconds(action=="restart"?8:action=="status"?24:90);
+        const auto timeout=std::chrono::seconds(action=="presence"?2:action=="restart"?8:action=="status"?24:90);
         auto result=strict_browser_json(runRp1ProviderProcess(args,timeout),8);
+        if (action=="presence" && presence(result,request.device)) return result;
         if (action=="restart" && fields(result,{"restart"}) && (result["restart"]=="deferred"||result["restart"]=="queued"||result["restart"]=="current")) return result;
         if (action=="restart" || !state(result)) throw std::runtime_error("invalid_station_control_response");
         return result;
     }
 #endif
+    if (action=="presence") return {{"device_id",request.device},{"package","unknown"}};
     if (action!="status") throw std::runtime_error("station_control_unavailable");
     return unavailable("unavailable");
 }

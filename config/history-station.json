@@ -1,14 +1,14 @@
 {
   "filename": "wsprry-history-station-0.1.0.pyz",
   "version": "0.1.0",
-  "insights_revision": "5333c6a57fce2ac8e5b7c9dbfc0386ac468bd2e4",
+  "insights_revision": "faca5b9e4f18fc13c4ac8bd61fef8a165cdc7db1",
   "source": "https://github.com/WsprryPi/Wsprry-Insights",
-  "build": "python3 packaging/build.py --revision 5333c6a57fce2ac8e5b7c9dbfc0386ac468bd2e4 --output /tmp/insights-packages",
-  "sha256": "b24582f8382e2c6c8e7a341b5867a3c723d91408ef2ccd54db7326b0cddb26bd",
+  "build": "python3 packaging/build.py --revision faca5b9e4f18fc13c4ac8bd61fef8a165cdc7db1 --output /tmp/insights-packages",
+  "sha256": "adccb03aad0ca0607dbb17423b18777ef0cfc799354d6e544500418730040423",
   "producer_revision": "938c0ac0176a26dd247eff04d820e3305b744bfa",
   "previous_station": {
     "version": "0.1.0",
-    "insights_revision": "510279362a151be32cbf624ce231077f10600f2d",
-    "sha256": "a587a8a5de50748a9e55e26ee12f3212169b6df6cba4718297545ea2256a53a1"
+    "insights_revision": "5333c6a57fce2ac8e5b7c9dbfc0386ac468bd2e4",
+    "sha256": "b24582f8382e2c6c8e7a341b5867a3c723d91408ef2ccd54db7326b0cddb26bd"
   }
 }

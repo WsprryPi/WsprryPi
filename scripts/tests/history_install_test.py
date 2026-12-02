@@ -1,5 +1,6 @@
 """Review the backend command independently of a running transmitter."""
 
+import fcntl
 import hashlib
 import json
 import sys
@@ -15,6 +16,35 @@ BASE = "/usr/local/bin/wsprrypi -J --state-directory /var/lib/custom --no-web"
 
 
 class HistoryCommand(unittest.TestCase):
+    def test_station_presence_without_service_or_collector_reads(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            state, lock, live = root / "etc", root / "lock", root / "live"
+            revision = "a" * 40
+            release = root / ("station-" + revision)
+            # Stand in for the root-owned directory checks in this user-owned fixture.
+            with patch.object(history, "STATE", state), patch.object(history, "safe", side_effect=lambda p, **kw: p.lstat()), patch.object(history, "output", side_effect=AssertionError):
+                def presence():
+                    return history.package_presence(lock, live, root)
+                self.assertEqual(presence(), "missing")
+                state.mkdir()
+                pending = state / "station-pending.hold"
+                pending.touch()
+                self.assertEqual(presence(), "unknown")
+                pending.unlink()
+                record = state / "station-install.json"
+                record.write_text("{}")
+                self.assertEqual(presence(), "unknown")
+                record.write_text(json.dumps(dict(role="station", units={}, commit=revision)))
+                release.mkdir()
+                live.symlink_to(release)
+                self.assertEqual(presence(), "unknown")
+                (release / ".complete").write_text(revision)
+                self.assertEqual(presence(), "installed")
+                with lock.open("wb") as installing:
+                    fcntl.flock(installing, fcntl.LOCK_EX)
+                    self.assertEqual(presence(), "unknown")
+
     def test_producer_support_requires_supported_arm64_os_and_backend_capability(self):
         for arch, codename, supported in (("arm64", "bookworm", True), ("arm64", "trixie", True),
                                           ("armhf", "trixie", False), ("amd64", "bookworm", False),

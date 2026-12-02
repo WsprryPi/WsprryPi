@@ -54,7 +54,7 @@ struct Device {
         self=id(identity);catalog=std::make_unique<WtpCatalog>(directory+"/catalog.json");
         const auto selected=http.bind_to_any_port("127.0.0.1");require(selected>0);port=selected;
     }
-    void start(){
+    void start(PiLocalManagementService *native=nullptr){
         require(service&&service->begin());
         http.Post("/api/control/v1/host/management-session",[this](const auto &request,auto &response){
             const auto origin=request.has_header("Origin")?std::optional(request.get_header_value("Origin")):std::nullopt;
@@ -63,8 +63,19 @@ struct Device {
             response.set_content(R"({"contract":"Wsprry-Control/1","schema":"controller-browser-session"})","application/json");
         });
         web_server_routes::register_pairing(http,[this]{return service;},[this]{return guard;});
-        http.Get("/api/control/v1/host/readiness",[this](const auto &,auto &response){response.set_content(Json{{"contract","Wsprry-Control/1"},{"schema","host-readiness"},{"device_id",self},{"boot_id",id('d')},{"role","controller-only"},{"state","ready"},{"recovery_editable",false}}.dump(),"application/json");});
-        const auto remote=[this](const auto &request,auto &response){
+        http.Get("/api/control/v1/host/readiness",[this,native](const auto &,auto &response){response.set_content(Json{{"contract","Wsprry-Control/1"},{"schema","host-readiness"},{"device_id",self},{"boot_id",id('d')},{"role",native?"transmitter":"controller-only"},{"state","ready"},{"recovery_editable",false}}.dump(),"application/json");});
+        const auto remote=[this,native](const auto &request,auto &response){
+            if(native && (request.path=="/api/control/v1/targets" || request.path.starts_with("/api/control/v1/targets/"+self+"/"))){
+                PicoHttpResponse reply;
+                const auto parsed=wtp_browser_http_request(request);
+                if(!parsed)reply=controller_target_error(400,"invalid_shape");
+                else if(request.path=="/api/control/v1/targets" && request.method=="GET")
+                    reply={200,Json{{"contract","Wsprry-Control/1"},{"schema","targets"},{"targets",Json::array({native->target()})}}.dump(),{}};
+                else if(request.method=="GET")reply=native->handle(*parsed,true);
+                else if(const auto principal=sessions.authorize_local_mutation(request,guard))reply=native->handle(*parsed,*principal,history.get());
+                else reply=controller_target_error(403,"csrf_failed");
+                response.status=reply.status;response.set_content(reply.body,"application/json");return;
+            }
             const auto reply=service->remote(request,guard);
             if(!reply){response.status=404;response.set_content(controller_target_error(404,"unsupported_resource").body,"application/json");return;}
             response.status=reply->payload.status;response.set_header("Cache-Control","no-store");
@@ -99,7 +110,7 @@ int main(int argc,char **argv){try{
     iniFile.set_file_writer([&](const auto &path,const auto &image){require(path==ini);native_store.write_committed_ini(image);});
     struct Clear{~Clear(){iniFile.set_file_writer({});set_config_persistence_owner({},{},{});}} clear;
     Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;wsprrypico::wtp::JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);
-    std::atomic_uint destination_writes{0};
+    std::atomic_uint destination_writes{0}, presence_reads{0};
     Json station{{"package","installed"},{"enrollment","ready"},{"requested",false},{"workers","stopped"},
         {"producer",false},{"startup",false},{"collector","https://old.example"},{"pending",nullptr},
         {"revision",std::string(64,'1')},{"upload",false},{"remote",nullptr},{"ack",nullptr},{"ack_origin",nullptr},{"reassignment",true}};
@@ -108,6 +119,7 @@ int main(int argc,char **argv){try{
         return PiManagementObservation{id('a'),state.first,state.second,[&]{return authority.begin_configuration();},[&]{authority.end_configuration();},{},{},{}};
     },[&](const insights::StationRequest &request){
         require(request.device==id('a'));
+        if(request.action=="presence"){++presence_reads;return Json{{"device_id",request.device},{"package","installed"}};}
         if(request.action=="reassign"){
             require(request.collector=="https://replacement.example"&&request.revision==station.at("revision").get<std::string>()&&request.ticket.size()==32);
             // A station may take longer than the initial eight-second TLS I/O window.
@@ -130,7 +142,7 @@ int main(int argc,char **argv){try{
     PiPairServer tls(target.admission,[&](const auto &identity){return target.history->management_credential(identity);},
         [&](const auto &principal){return target.history->accept_finished(principal,&target.sessions)!=PiPairHistory::ManagementAccess::Denied;},
         [&](const auto &principal,const auto &request,auto &connection,const auto &cancelled){return machine.handle(principal,request,connection,cancelled);},PiPairServer::Access::LoopbackTest);
-    target.start();require(tls.start());
+    target.start(paired?&native:nullptr);require(tls.start());
     const auto start_controller=[&](Device &device,char identity){
         device.discovery.available(true);
         require(device.discovery.resolved({1,"Fixture target Pi"},"local","wsprry-management-"+id('a')+".local.",31418,pi_pair_discovery_txt(id('a'),id('c'),target.port)));
@@ -144,6 +156,7 @@ int main(int argc,char **argv){try{
     std::cout<<Json{{"target_port",target.port},{"controller_port",controller.port},{"replacement_port",replacement.port}}.dump()<<std::endl;
     std::string command;while(std::getline(std::cin,command)){
         if(command=="STOP_OLD"){controller.stop();std::cout<<"ACK"<<std::endl;}
+        else if(command=="PRESENCE_READS")std::cout<<presence_reads.load()<<std::endl;
         else if(command=="INSIGHTS_WRITES")std::cout<<destination_writes.load()<<std::endl;
         else if(command=="ADVANCE_NATIVE"){native.advance_migration();std::cout<<"ACK"<<std::endl;}
         else if(command=="QUIT")break;

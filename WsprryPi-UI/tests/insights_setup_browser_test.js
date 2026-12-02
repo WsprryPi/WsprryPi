@@ -23,6 +23,7 @@ const stations = new Map([a,b].map(id => [id, {
     let php, proxy, browser, client, profile, failure;
     let offline = false, loseReply = false, local = false, arrived, release;
     const writes = [];
+    let pairedPresence="installed";
     let busyRead = true;
     function context(id) {
         const value = sample(local && id === a ? 'Pi closed target context' : 'paired Pi context');
@@ -53,6 +54,8 @@ const stations = new Map([a,b].map(id => [id, {
                 return reply({...value,device_id:local ? a : host,role:local?'transmitter':'controller-only',
                     state:'ready',recovery_editable:false});
             }
+            if (url.endsWith('/host/pairing/insights-presence')) return reply({device_id:local ? a : host,package:pairedPresence});
+            if (url.endsWith('/'+a+'/insights-presence')) return reply({device_id:a,package:stations.get(a).package});
             if (url.endsWith('/targets')) return reply({contract:'Wsprry-Control/1',schema:'targets',
                 targets:[a,b].map(id => context(id).target)});
             if (url.endsWith('/host/management-session')) return reply({contract:'Wsprry-Control/1',
@@ -102,7 +105,8 @@ const stations = new Map([a,b].map(id => [id, {
         const open = async () => {
             await client.send('Page.navigate',{url});
             await h.waitFor(() => js("document.querySelectorAll('#insights-stations input').length===2 && !ControllerMode.blocked"),'verified inventory');
-            await js("window.el = name => document.getElementById('insights-'+name);el('setup').open=true;el('stations').querySelector('input').click()");
+            await h.waitFor(() => js("!document.getElementById('insights-tab').disabled"),'independent package discovery');
+            await js("window.el = name => document.getElementById('insights-'+name);el('tab').click();el('stations').querySelector('input').click()");
         };
         const click = id => js("el('"+id+"').click()");
         const confirm = () => h.waitFor(() => js("!el('confirmation').hidden"),'confirmation');
@@ -111,7 +115,19 @@ const stations = new Map([a,b].map(id => [id, {
             await click('read');
             await h.waitFor(() => js("el('message').textContent.includes('Status read finished') && !el('read').disabled"),'status read');
         };
+        // A deep link cannot reveal Insights during initial discovery.
+        pairedPresence='unknown';
+        await client.send('Page.navigate',{url:url+'&setup_tab=%23insights-pane'});
+        await h.waitFor(() => js("document.readyState==='complete' && !ControllerMode.blocked"),'Setup loaded');
+        assert.equal(await js("document.getElementById('insights-tab').closest('[hidden]') !== null && !document.getElementById('insights-pane').classList.contains('active')"),true);
+        await h.waitFor(() => js("!document.getElementById('insights-tab').disabled"),'unknown becomes visible at the first deadline',9000);
+        assert.equal(await js("document.getElementById('insights-tab').getAttribute('aria-selected')"),'false');
+        pairedPresence='missing';
+        await h.waitFor(() => js("document.getElementById('insights-tab').disabled"),'confirmed empty controller hides Insights',10000);
+        pairedPresence='installed';
         await open();
+        assert.equal(await js("el('tab').closest('li').previousElementSibling.querySelector('button').id"), 'fleet-tab');
+        assert.equal(await js("el('pane').classList.contains('active') && document.getElementById('configPageTitle').textContent === 'Insights'"), true);
         await click('enable');
         assert.equal(await js("el('address').getAttribute('aria-invalid')"),'true');
         await js("el('address').value="+JSON.stringify(collector)+";el('address').dispatchEvent(new Event('input'))");
@@ -161,6 +177,10 @@ const stations = new Map([a,b].map(id => [id, {
         const missing = Object.fromEntries(Object.keys(stations.get(a)).map(key => [key,null]));
         stations.set(a,{...missing,package:'missing',reassignment:false});
         await read(); assert.match(await js("el('stations').firstChild.textContent"),/package missing/i);
+        pairedPresence='missing';
+        await h.waitFor(() => js("el('tab').disabled && el('tab').parentElement.hidden && document.getElementById('fleet-tab').classList.contains('active')"),'all missing hides active tab and returns to Fleet',12000);
+        pairedPresence='unknown';
+        await h.waitFor(() => js("!el('tab').disabled && !el('pane').classList.contains('active')"),'offline peer reveals tab without selecting it',12000);
         console.log('PASS fleet preview, protected apply, target switch, lost response, offline peer, local status, unsupported enrollment, and desktop/mobile captures in '+captures);
     } catch (error) {
         failure=error;

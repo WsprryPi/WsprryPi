@@ -79,18 +79,20 @@
         const pico = choice.startsWith('known:') || choice.startsWith('managed:'), pi = choice.startsWith('pi:'), own = choice === 'local' && (!root.ControllerMode || root.ControllerMode.transmitter);
         root.LocalBandSelector?.refresh();
         const fleet = node('fleet-tab')?.classList.contains('active'), scheduling=node('scheduling-tab')?.classList.contains('active');
-        const staleForm = choice === 'local' && localReady && !fleet && !scheduling && root.ControllerMode?.transmitterInterrupted;
+        const insights = node('insights-tab')?.classList.contains('active');
+        const sharedTab = fleet || insights;
+        const staleForm = choice === 'local' && localReady && !sharedTab && !scheduling && root.ControllerMode?.transmitterInterrupted;
         const showLocal = own || staleForm;
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
         node('setup-device').disabled = hostBlocked || recovery || locked || !root.WtpUi?.catalogReady && !managedPis.length && !managedProfiles.length;
-        node('wsprform').hidden = !showLocal || !localReady || scheduling;
+        node('wsprform').hidden = !showLocal || !localReady || scheduling || insights;
         node('wsprform').inert = !own || !localReady || recovery || locked;
-        node('setup-pico-workspace').hidden = !pico || fleet || recovery;
+        node('setup-pico-workspace').hidden = !pico || sharedTab || recovery;
         node('setup-pico-workspace').inert = hostBlocked || locked || recovery;
-        if(node('setup-pi-workspace')){node('setup-pi-workspace').hidden=!pi||scheduling||fleet||recovery;node('setup-pi-workspace').inert=hostBlocked||locked||recovery;}
+        if(node('setup-pi-workspace')){node('setup-pi-workspace').hidden=!pi||scheduling||sharedTab||recovery;node('setup-pi-workspace').inert=hostBlocked||locked||recovery;}
         if (node('setup-local-output')) {node('setup-local-output').hidden = !own;node('setup-local-output').inert = !own || locked || recovery;}
         if (node('setup-controller-output-fields')) node('setup-controller-output-fields').inert = !own || !localReady || locked || recovery;
-        node('setup-local-draft').hidden = !own || !localDraft || scheduling || recovery;
+        node('setup-local-draft').hidden = !own || !localDraft || scheduling || insights || recovery;
         node('setup-local-resume').disabled = locked || recovery;
         node('setup-device-reconnect').hidden = !(pico || pi) || loading || !!state && !state.paused;
         node('setup-device-reconnect').disabled = locked || recovery || !!state?.pending || !(pi?managedPis.some(item=>item.device_id===current?.device_id):availableProfiles().some(item => item.id === current?.id && Boolean(item.managed) === Boolean(current?.managed)));
@@ -103,11 +105,11 @@
             tab.disabled = unavailable;tab.setAttribute('aria-disabled',String(unavailable));
             for (const id of [localPanes[i],picoPanes[i]]) {
                 const panel = node(id);if (!panel) continue;
-                const visible = !fleet && (pico ? id === picoPanes[i] : id === localPanes[i]) && !pi && tab.classList.contains('active');
+                const visible = !sharedTab && (pico ? id === picoPanes[i] : id === localPanes[i]) && !pi && tab.classList.contains('active');
                 panel.classList.toggle('active',visible);panel.classList.toggle('show',visible);
             }
         }
-        if (root.ControllerMode?.active && !pi && !pico && !fleet) {
+        if (root.ControllerMode?.active && !pi && !pico && !sharedTab) {
             root.bootstrap.Tab.getOrCreateInstance(node('fleet-tab')).show();
         }
         const catalog = root.document.querySelector('.fleet-catalog');
@@ -151,10 +153,10 @@
             }
         }
         const title = node('configPageTitle');
-        if (title && !recovery) title.textContent = fleet ? 'Fleet' : (node(activeTab())?.textContent.trim() || 'Setup');
+        if (title && !recovery) title.textContent = insights ? 'Insights' : fleet ? 'Fleet' : (node(activeTab())?.textContent.trim() || 'Setup');
         for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail']) {
             const item = node(id);if (!item || recovery) continue;
-            if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || fleet || (id === 'configSaveStatusHint' && !localReady);
+            if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || sharedTab || (id === 'configSaveStatusHint' && !localReady);
             if (id === 'configSaveStatusHint' && own) item.textContent = localDraft
                 ? 'Autosave is paused. Review the retained local draft before saving it.'
                 : 'Changes save automatically. Invalid entries stay in this browser until corrected.';
@@ -277,7 +279,7 @@
             if (choice !== 'local' || root.ControllerMode?.active || root.ConfigurationRecovery?.active || root.PicoFirmwareSafety?.locked) return;
             localDraft = false;root.suspendConfigAutosave?.(false);render();root.flushAutosave?.();
         });
-        for (const id of [...tabs,'fleet-tab']) node(id)?.addEventListener('shown.bs.tab',() => {if (id !== 'fleet-tab') lastTab = id;render();});
+        for (const id of [...tabs,'fleet-tab','insights-tab']) node(id)?.addEventListener('shown.bs.tab',() => {if (tabs.includes(id)) lastTab = id;render();});
         if (root.WtpUi?.catalogReady) root.SetupTargets.catalogChanged(root.WtpUi.savedProfiles,root.WtpUi.nearbyDevices);
         root.addEventListener('pagehide',()=>{closed=true;root.clearTimeout(inventoryTimer);});
         root.addEventListener('pageshow',()=>{if(closed){closed=false;void readLocalIdentity();}});

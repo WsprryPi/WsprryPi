@@ -1,5 +1,4 @@
-<details class="mb-3 border rounded p-3" id="insights-setup" data-verified-host inert>
-    <summary class="fw-semibold">Wsprry Insights</summary>
+<div class="mb-3" id="insights-setup" data-verified-host inert>
     <p class="form-text mt-2">Each selected Pi forwards its own observations and receipts from its assigned Picos.</p>
     <form id="insights-form">
         <label for="insights-address" class="form-label">Collector HTTPS address</label>
@@ -23,4 +22,4 @@
         </div>
         <p id="insights-message" class="form-text mb-0" role="status" aria-live="polite"></p>
     </form>
-</details>
+</div>

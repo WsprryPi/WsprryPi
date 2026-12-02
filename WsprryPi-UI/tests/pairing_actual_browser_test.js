@@ -9,7 +9,8 @@ const {waitForExit}=require('./browser_fixture_process.js');
  const binary=process.argv[2];assert(binary&&path.isAbsolute(binary),'Explicit compiled private-state pairing fixture required');
  const ui=path.resolve(__dirname,'..'),phpPort=await freePort(),id=c=>c.repeat(32);
  let actor,php,proxy,browser,client,profile,failure,selected,drop=false,dropSave=false,dropMigration=false,dropEnable=false,withhold=false;
- const insights = process.argv[3] === '--insights';
+ const localInsights = process.argv[3] === '--insights-local';
+ const insights = localInsights || process.argv[3] === '--insights';
  const requests=[], insightResponses=[];
  try{
   actor=spawnFixtureChild(binary,insights?['--insights']:[],{stdio:['pipe','pipe','inherit']});await waitForSpawn(actor);
@@ -22,7 +23,7 @@ const {waitForExit}=require('./browser_fixture_process.js');
    const route=new URL(request.url,'http://fixture').pathname;
    if(insights&&route==='/version'){
     response.writeHead(200,{'Content-Type':'application/json'});
-    response.end(JSON.stringify({host_status:{role:'controller-only',controller_ready:true,device_id:id('b'),local_output:null,local_transmission_available:false}}));
+    response.end(JSON.stringify({host_status:localInsights?{role:'transmitter'}:{role:'controller-only',controller_ready:true,device_id:id('b'),local_output:null,local_transmission_available:false}}));
     return;
    }
    if(route==='/api/control/v1/status'){
@@ -65,9 +66,21 @@ const {waitForExit}=require('./browser_fixture_process.js');
    await run(`document.getElementById('pairingDevice').selectedIndex=1;document.getElementById('pairingDevice').dispatchEvent(new Event('change'));document.getElementById('pairingInput').value=${JSON.stringify(code)};document.getElementById('pairingConnect').click()`);
   };
   if(insights){
-   selected=ports.controller_port;
+   selected=localInsights?ports.target_port:ports.controller_port;
    await client.send('Page.navigate',{url:origin+'/index.php?page=config'});
-   await require('./paired_insights_workflow.js')({run,waitFor,device:id('a'),writes:async()=>{
+   await require('./paired_insights_workflow.js')({run,waitFor,device:id('a'),probeDuringReview:async()=>{
+    const count=async()=>{actor.stdin.write('PRESENCE_READS\n');return Number(await line());};
+    const initial=await count(), observerProfile=createBrowserProfile();
+    let observer,observerClient;
+    try{
+     ({browser:observer,client:observerClient}=await launchBrowser({profile:observerProfile,args:['--headless','--no-sandbox','--disable-gpu']}));
+     await observerClient.send('Page.navigate',{url:origin+'/index.php?page=config'});
+     await waitFor(async()=>await count()>initial,'separate browser triggers station package read',25000);
+     const presencePath='/api/control/v1/'+(localInsights?'targets/'+id('a'):'host/pairing')+'/insights-presence';
+     await waitFor(()=>observerClient.evaluate(`fetch(${JSON.stringify(presencePath)}).then(r=>r.json()).then(reply=>reply.package==='installed')`),'installed package confirmed by the production read path',12000);
+     assert.equal(await observerClient.evaluate("document.getElementById('insights-tab').classList.contains('active')"),false);
+    }finally{await finishFixture({client:observerClient,browser:observer,profile:observerProfile});}
+   },writes:async()=>{
     actor.stdin.write('INSIGHTS_WRITES\n');
     return Number(await line());
    }});

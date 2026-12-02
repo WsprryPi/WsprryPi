@@ -372,9 +372,55 @@ def producer_state():
     return active, loaded_observation()
 
 
+def package_presence(lock_path=Path("/run/wsprry-history-install.lock"), live=Path("/opt/wsprry-history"),
+                     releases=Path("/opt/wsprry-history-releases")):
+    """Inspect the installer's records without probing workers or enrollment."""
+    def inspect():
+        try:
+            safe(STATE, directory=True)
+        except FileNotFoundError:
+            return "missing"
+        for name in ("station-pending.json", "station-pending.hold"):
+            try:
+                (STATE / name).lstat()
+                return "unknown"
+            except FileNotFoundError:
+                pass
+        record = STATE / "station-install.json"
+        try:
+            safe(record)
+        except FileNotFoundError:
+            return "missing"
+        if record.stat().st_size > 65536:
+            return "unknown"
+        meta = json.loads(record.read_bytes())
+        if not isinstance(meta, dict) or meta.get("role") != "station" or not isinstance(meta.get("units"), dict):
+            return "unknown"
+        revision = meta.get("commit")
+        if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision):
+            return "unknown"
+        expected = releases / ("station-" + revision)
+        return "installed" if live.resolve(strict=True) == expected and (expected / ".complete").read_text() == revision else "unknown"
+
+    try:
+        # The installer holds this lock across publication and rollback.
+        try:
+            lock = lock_path.open("rb")
+        except FileNotFoundError:
+            result = inspect()
+            return result if not lock_path.exists() else "unknown"
+        with lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return inspect()
+    except (OSError, ValueError, RuntimeError):
+        return "unknown"
+
+
 def setup(action, device, collector=None, revision=None, ticket=None):
     if not re.fullmatch("[0-9a-f]{32}", device):
         raise ValueError("invalid station identity")
+    if action == "presence":
+        return {"device_id": device, "package": package_presence()}
     if action == "status":
         try:
             return station_snapshot(device)
@@ -429,7 +475,7 @@ def setup(action, device, collector=None, revision=None, ticket=None):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("operation", choices=("on", "off", "preserve", "loaded", "running", "base-policy", "setup-status", "setup-enable", "setup-disable", "setup-reassign", "setup-restart"))
+    cli.add_argument("operation", choices=("on", "off", "preserve", "loaded", "running", "base-policy", "setup-presence", "setup-status", "setup-enable", "setup-disable", "setup-reassign", "setup-restart"))
     cli.add_argument("command", nargs="?")
     cli.add_argument("collector", nargs="?")
     cli.add_argument("revision", nargs="?")

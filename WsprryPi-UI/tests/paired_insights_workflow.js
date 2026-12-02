@@ -2,11 +2,12 @@
 'use strict';
 const assert = require('node:assert/strict');
 
-module.exports = async function pairedInsights({run, waitFor, device, writes}) {
+module.exports = async function pairedInsights({run, waitFor, device, writes, probeDuringReview}) {
     const replacement = 'https://replacement.example';
     await waitFor(() => run("document.querySelectorAll('#insights-stations input').length===1 && !ControllerMode.blocked"), 'paired station inventory');
     assert.match(await run("document.getElementById('insights-stations').textContent"), new RegExp(device));
-    await run("document.getElementById('insights-setup').open=true; document.querySelector('#insights-stations input').click()");
+    await waitFor(() => run("!document.getElementById('insights-tab').disabled"), 'Insights discovery without opening tab', 12000);
+    await run("document.getElementById('insights-tab').click(); document.querySelector('#insights-stations input').click()");
     const click = name => run("document.getElementById('insights-"+name+"').click()");
     const status = () => run("document.querySelector('#insights-stations p').textContent");
     const read = async () => {
@@ -20,6 +21,8 @@ module.exports = async function pairedInsights({run, waitFor, device, writes}) {
     await waitFor(() => run("!document.getElementById('insights-confirmation').hidden"), 'destination review');
     assert.match(await run("document.getElementById('insights-review').textContent"),/replacement\.example.*from https:\/\/old\.example/);
     assert.equal(await writes(),0,'Reading and preview must leave the station untouched');
+    await probeDuringReview();
+    assert.equal(await writes(),0,'Background discovery preserves the open review');
     await click('confirm');
     await waitFor(() => run("!document.getElementById('insights-read').disabled"), 'confirmed change',25000);
     assert.match(await status(),/Destination saved\. Enrollment pending\./);
@@ -43,5 +46,5 @@ module.exports = async function pairedInsights({run, waitFor, device, writes}) {
     assert.deepEqual(negative,[200,200,device,[[403,'csrf_failed'],[403,'csrf_failed']]]);
     assert.match(await read(), /Awaiting enrollment at https:\/\/replacement\.example/);
     assert.equal(await writes(),1,'Rejected PUTs and refresh must preserve the confirmed station state');
-    console.log('PASS shipped Setup, protected GET and PUT, session and CSRF refusal, paired TLS, one confirmed station change, and read-only refresh');
+    console.log('PASS shipped Setup, concurrent discovery with pending confirmation, protected GET and PUT, CSRF refusal, and exactly one confirmed station change');
 };

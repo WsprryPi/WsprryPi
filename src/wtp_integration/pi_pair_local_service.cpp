@@ -139,6 +139,8 @@ std::optional<PicoHttpResponse> PiPairLocalService::handle(const httplib::Reques
     if(request.method=="GET"&&local_pairing_read_path(request.path)){
         const auto principal=authorize_local_pairing_read(request,guard);
         if(!principal)return refused(request,403,"unauthorized");
+        if(request.path==std::string(local)+"/insights-presence")
+            return remote_ ? remote_->insights_presence() : controller_target_error(503,"authority_pending");
         if(request.path==local)return window_.state(*parsed,*principal);
         if(local_pairing_operation_id(request.path))return history_->local_pairing_receipt(*parsed,*principal);
         return PicoHttpResponse{200,discovery_.snapshot().dump(),{}};

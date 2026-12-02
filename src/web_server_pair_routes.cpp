@@ -21,6 +21,7 @@ void register_pairing(httplib::Server &server,
         response.set_content(result.body,"application/json");
     };
     server.Get("/api/control/v1/host/pairing",handler);
+    server.Get("/api/control/v1/host/pairing/insights-presence",handler);
     server.Get("/api/control/v1/host/pairing/discovery",handler);
     server.Get(R"(/api/control/v1/host/pairing/operations/[0-9a-f]{32})",handler);
     for(const auto *path:{"/api/control/v1/host/pairing/window","/api/control/v1/host/pairing/remove","/api/control/v1/host/pairing/connect"})server.Post(path,handler);

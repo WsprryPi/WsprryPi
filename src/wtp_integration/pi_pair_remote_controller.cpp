@@ -141,6 +141,72 @@ bool PiPairRemoteController::observe(const std::string &profile,const std::funct
         selected->targets=document["targets"];selected->observed=std::chrono::steady_clock::now();withdrawal.published=true;return true;
     }catch(...){return false;}
 }
+// A browser reads only saved membership and cached observations. The existing
+// bounded maintenance worker performs one authenticated probe on a due turn.
+PicoHttpResponse PiPairRemoteController::insights_presence() {
+    try {
+        const auto history=history_();
+        require(bool(history));
+        const auto snapshot=history->snapshot();
+        require(snapshot.peers.has_value());
+        const auto peers=parse_pi_pair_peers(snapshot.peers->bytes,self_);
+        const auto now=std::chrono::steady_clock::now();
+        std::set<std::string> active;
+        std::string aggregate="missing";
+        std::lock_guard lock(presence_mutex_);
+        for (const auto &peer:peers["profiles"]) {
+            if (peer["stage"]!="active") continue;
+            const auto profile=peer["profile_id"].get<std::string>();
+            active.insert(profile);
+            auto &item=presence_[profile];
+            item.requested=now;
+            const auto &s=item.selection;
+            const bool current=s && peer["target_id"]==s->target && peer["profile_generation"]==s->generation &&
+                peer["pair"]["pair_id"]==s->identity.pair_id &&
+                peer["pair"]["authorization_generation"]==s->identity.authorization_generation &&
+                peer["pair"]["current"]["epoch"]==s->identity.epoch && now-item.checked<std::chrono::seconds(15);
+            const auto state=current?item.package:"unknown";
+            if (state=="installed" || (aggregate=="missing" && state=="unknown")) aggregate=state;
+        }
+        std::erase_if(presence_,[&](const auto &item){return !active.contains(item.first);});
+        return {200,Json{{"device_id",self_},{"package",aggregate}}.dump(),{}};
+    } catch (...) {return controller_target_error(503,"authority_pending");}
+}
+
+bool PiPairRemoteController::probe_insights_if_due(const std::string &profile,const std::function<bool()> &cancelled) {
+    const auto now=std::chrono::steady_clock::now();
+    {
+        std::lock_guard lock(presence_mutex_);
+        const auto it=presence_.find(profile);
+        if(it==presence_.end() || now-it->second.requested>std::chrono::seconds(15) ||
+            now-it->second.attempted<std::chrono::seconds(8))return false;
+        it->second.attempted=now;
+    }
+    try {
+        const auto history=history_();
+        require(bool(history));
+        const auto selected=select(*history,profile);
+        const auto stop=[&]{return cancelled() || std::chrono::steady_clock::now()-now>=std::chrono::seconds(3);};
+        const auto result=exchange(*history,selected,"/api/control/v1/targets/"+selected.target+"/insights-presence",stop);
+        require(!stop() && result.principal && result.reply && result.reply->payload.status==200 &&
+            select(*history,profile)==selected);
+        const auto response=strict_browser_json(result.reply->payload.body,4);
+        require(insights::presence(response,selected.target));
+        std::lock_guard lock(presence_mutex_);
+        const auto it=presence_.find(profile);
+        if(it!=presence_.end() && it->second.attempted==now){
+            it->second.checked=std::chrono::steady_clock::now();
+            it->second.selection=selected;
+            it->second.package=response["package"].get<std::string>();
+        }
+    } catch (...) {
+        std::lock_guard lock(presence_mutex_);
+        const auto it=presence_.find(profile);
+        if (it!=presence_.end() && it->second.attempted==now) it->second.selection.reset();
+    }
+    return true;
+}
+
 PicoHttpResponse PiPairRemoteController::targets(){
     try{
         const auto history=history_();require(bool(history)&&enforced());std::map<std::string,std::shared_ptr<Entry>> entries;

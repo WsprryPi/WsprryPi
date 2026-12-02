@@ -62,6 +62,9 @@ private:
     std::function<void()> release_insights_restart_;
     std::chrono::steady_clock::time_point insights_restart_retry_{};
     void advance_insights_restart();
+    std::mutex presence_mutex_;
+    nlohmann::json cached_presence_;
+    std::chrono::steady_clock::time_point presence_expires_{};
     std::recursive_mutex mutex_;
     std::mutex remote_worker_;
     std::string remote_transition_;

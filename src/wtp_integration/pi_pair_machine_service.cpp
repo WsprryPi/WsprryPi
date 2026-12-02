@@ -9,7 +9,7 @@ namespace wsprrypi {
 namespace {
 bool identity(std::string_view value){return value.size()==32&&value.find_first_not_of("0123456789abcdef")==std::string_view::npos;}
 bool native_route(std::string_view resource,std::string_view method){
-    if(method=="GET")return resource=="context"||resource=="settings"||resource=="status"||resource=="migration"||resource=="insights";
+    if(method=="GET")return resource=="context"||resource=="settings"||resource=="status"||resource=="migration"||resource=="insights"||resource=="insights-presence";
     if(method=="PUT")return resource=="settings"||resource=="insights";
     return method=="POST"&&(resource=="enable"||resource=="disable"||resource=="stop"||resource=="migration"||resource=="migration/rollback");
 }

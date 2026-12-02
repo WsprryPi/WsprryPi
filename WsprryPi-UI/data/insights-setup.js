@@ -57,9 +57,88 @@
         node('address').disabled = busy || !!review;
         node('empty').hidden = rows.size > 0;
         for (const row of rows.values()) row.check.disabled = busy || !!review;
+        if (!busy && !review && !dueVisible) displayAvailability(false);
+    }
+    // Discovery never calls the ticket-producing station status resource.
+    let firstDeadline, refreshTimer, cycle = 0, parked = false, initial = true, dueVisible = false;
+    let inventoryHost = null;
+    function displayAvailability(visible) {
+        dueVisible = visible;
+        const tab = node('tab'), item = tab.parentElement;
+        if (!visible && (busy || review)) return;
+        if (!visible && tab.classList.contains('active')) {
+            const fleet = document.getElementById('fleet-tab');
+            const moveFocus = document.activeElement === tab || node('pane').contains(document.activeElement);
+            root.bootstrap.Tab.getOrCreateInstance(fleet).show();
+            if (moveFocus) fleet.focus();
+        }
+        tab.disabled = !visible;
+        item.hidden = !visible;
+    }
+    async function packageRead(path, host, signal) {
+        const base = root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1';
+        const response = await root.fetch(base + path, {credentials:'same-origin', cache:'no-store', redirect:'error', signal});
+        if (!response.ok) return 'unknown';
+        const value = await response.json();
+        return fields(value,['device_id','package']) && value.device_id === host &&
+            ['installed','missing'].includes(value.package) ? value.package : 'unknown';
+    }
+    async function refreshAvailability() {
+        clearTimeout(refreshTimer);
+        const generation = ++cycle;
+        if (parked) return;
+        let host = root.ControllerMode?.deviceId || inventoryHost;
+        const local = root.ControllerMode?.transmitter;
+        let station = local ? 'unknown' : 'missing', paired = 'unknown';
+        const signal = AbortSignal.timeout(5000);
+        const update = () => {
+            if (generation !== cycle) return;
+            if (station === 'installed' || paired === 'installed') displayAvailability(true);
+            else if (station === 'missing' && paired === 'missing') displayAvailability(false);
+            else if (!initial) displayAvailability(true);
+        };
+        const read = async (path, accept) => {
+            let state = 'unknown';
+            try { state = await packageRead(path,host,signal); } catch (_) {}
+            accept(state);
+            if (state === 'installed') update();
+        };
+        const jobs = [];
+        if (!host && local) {
+            // A failure to enumerate live targets must not suppress the local Pi check.
+            try {
+                const base = root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1';
+                const response = await root.fetch(base+'/host/readiness',{cache:'no-store',credentials:'same-origin',redirect:'error',signal});
+                const value = await response.json();
+                if (response.ok && root.WsprryControl.validControllerDocument(value,'host-readiness') && value.role === 'transmitter') host = value.device_id;
+            } catch (_) {}
+            if (generation !== cycle) return;
+        }
+        if (host && !root.ControllerMode?.blocked) {
+            jobs.push(read('/host/pairing/insights-presence', state => paired = state));
+            if (local) jobs.push(read('/targets/'+host+'/insights-presence', state => station = state));
+        }
+        Promise.all(jobs).then(() => {
+            if (generation !== cycle) return;
+            update();
+            if ((station === 'missing' && paired === 'missing') || station === 'installed' || paired === 'installed') {
+                clearTimeout(firstDeadline);
+                initial = false;
+            }
+            refreshTimer = setTimeout(refreshAvailability, 3000);
+        });
+    }
+    function startAvailability() {
+        initial = true;
+        firstDeadline = setTimeout(() => { initial = false; displayAvailability(true); }, 5000);
+        refreshAvailability();
     }
     function inventory(local, remote, host) {
         if (!node('setup')) return;
+        if (host !== inventoryHost) {
+            inventoryHost = host;
+            refreshAvailability();
+        }
         if (host && host !== controllerId) {
             controllerId = host;
             try { node('address').value = origin(localStorage.getItem('wsprrypi.insights.'+host)) || ''; } catch (_) {}
@@ -204,6 +283,10 @@
     root.InsightsSetup = {inventory,validReading};
     function init() {
         if (!node('setup')) return;
+        startAvailability();
+        root.addEventListener('wsprry-host-status',refreshAvailability);
+        root.addEventListener('pagehide',() => {parked=true; ++cycle; clearTimeout(firstDeadline); clearTimeout(refreshTimer);});
+        root.addEventListener('pageshow',event => {if(event.persisted){parked=false; startAvailability();}});
         node('address').addEventListener('input',() => {
             node('address').removeAttribute('aria-invalid');
             node('address-error').hidden = true; node('address-error').textContent = '';

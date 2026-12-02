@@ -26,6 +26,7 @@ public:
     void receipt_eviction_observer(std::function<void()>);
     bool maintain(const std::string &profile,const std::function<bool()> &cancelled=[] {return false;});
     bool observe(const std::string &profile,const std::function<bool()> &cancelled=[] {return false;});
+    PicoHttpResponse insights_presence();
     PicoHttpResponse targets();
     using AuthorizationObserver=std::function<void(const std::string &,const PiPairPrincipal &,const nlohmann::json &)>;
     // Runtime-owned observer sees only strictly validated authenticated contexts.
@@ -67,6 +68,14 @@ private:
         ContextLease(std::shared_ptr<Entry>,std::string);
         ~ContextLease();
     };
+    struct Presence {
+        std::optional<Selection> selection;
+        std::string package="unknown";
+        std::chrono::steady_clock::time_point requested{}, attempted{}, checked{};
+    };
+    std::mutex presence_mutex_;
+    std::map<std::string,Presence> presence_;
+    bool probe_insights_if_due(const std::string &,const std::function<bool()> &);
     Selection select(PiPairHistory &,const std::string &);
     void validate_inventory(PiPairHistory &,const std::string &profile,const nlohmann::json &targets);
     std::shared_ptr<Entry> entry(const std::string &);

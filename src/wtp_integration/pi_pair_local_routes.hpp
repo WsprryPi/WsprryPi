@@ -13,7 +13,7 @@ inline std::optional<std::string_view> local_pairing_operation_id(std::string_vi
     return id;
 }
 inline bool local_pairing_read_path(std::string_view path){
-    return path=="/api/control/v1/host/pairing"||path=="/api/control/v1/host/pairing/discovery"||local_pairing_operation_id(path).has_value();
+    return path=="/api/control/v1/host/pairing"||path=="/api/control/v1/host/pairing/discovery"||path=="/api/control/v1/host/pairing/insights-presence"||local_pairing_operation_id(path).has_value();
 }
 inline bool local_pairing_mutation_path(std::string_view path){
     return path=="/api/control/v1/host/pairing/window"||path=="/api/control/v1/host/pairing/remove"||path=="/api/control/v1/host/pairing/connect";
