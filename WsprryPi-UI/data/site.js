@@ -439,7 +439,7 @@ let retainingTestToneStartContextForResponse = false;
 let currentRuntimeStatus = null;
 let currentRuntimeConfigStatus = {
     mode: "",
-    transmitEnabled: false
+    transmitEnabled: null
 };
 let currentTestToneConfigContext = {
     mode: "",
@@ -1810,7 +1810,7 @@ function populateConfig(callback = null) {
                     operation,
                     "Operation",
                     "Transmit",
-                    false
+                    isOperationView() ? null : false
                 );
                 let transmitBackend = String(
                     getConfigValue(
@@ -2397,9 +2397,7 @@ function normalizeRuntimeStatus(msg) {
         frequencyHz: Number.isFinite(Number(msg.frequency_hz))
             ? Number(msg.frequency_hz)
             : 0,
-        offsetHz: Number.isFinite(Number(msg.offset_hz))
-            ? Number(msg.offset_hz)
-            : 0,
+        offsetHz: Number.isFinite(msg.offset_hz) ? msg.offset_hz : null,
         frequencyIsSkip: msg.frequency_is_skip === true,
         selectorGpioEnabled: msg.selector_gpio_enabled === true,
         selectorGpio: Number.isInteger(Number(msg.selector_gpio))
@@ -3323,8 +3321,8 @@ function updateRuntimeControlConfigStatus(mode, transmitEnabled) {
         currentRuntimeConfigStatus.mode = mode;
     }
 
-    if (transmitEnabled !== undefined && transmitEnabled !== null) {
-        currentRuntimeConfigStatus.transmitEnabled = !!transmitEnabled;
+    if (transmitEnabled !== undefined) {
+        currentRuntimeConfigStatus.transmitEnabled = transmitEnabled;
     }
 
     renderRuntimeControlStatus();
@@ -3557,12 +3555,18 @@ function buildRuntimeFrequencyItems(currentMode, status) {
     );
 
     if (normalizedMode === "WSPR") {
-        if (frequencyValue === "Not available") return [];
         const items = [{ label: "", value: frequencyValue }];
-        if (!isSkipWindow && status && Number.isFinite(status.offsetHz)) {
-            const placement = status.offsetHz;
-            items.push({ label: "", value: `${placement > 0 ? "+" : ""}${placement.toLocaleString(undefined, {maximumFractionDigits: 4})} Hz` });
+        if (isSkipWindow) return items;
+
+        let placement = "Not available";
+        if (currentRuntimeConfigStatus.transmitEnabled === false) {
+            placement = "Transmissions disabled";
+        } else if (status?.runtimeMode === "WSPR" && status.planType &&
+            status.frequencyHz > 0 && Number.isFinite(status.offsetHz)) {
+            const offset = status.offsetHz;
+            placement = `${offset > 0 ? "+" : ""}${offset.toLocaleString(undefined, {maximumFractionDigits: 4})} Hz`;
         }
+        items.push({ label: "", value: placement });
         return items;
     }
     if (normalizedMode === "QRSS") {
@@ -8031,7 +8035,7 @@ function installWsprryPiTestHooks() {
         ws = null;
         websocketCurrentlyConnected = false;
         currentRuntimeStatus = null;
-        currentRuntimeConfigStatus = { mode: "", transmitEnabled: false };
+        currentRuntimeConfigStatus = { mode: "", transmitEnabled: null };
         currentTestToneConfigContext = {
             mode: "",
             configuredFrequencyHz: 0,

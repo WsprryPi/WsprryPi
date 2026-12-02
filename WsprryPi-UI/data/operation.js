@@ -76,6 +76,7 @@ function syncOperationVerification() {
         waitingForVerifiedRuntime ||= !!lastLocalObservation || operationSnapshotLoaded;
         lastLocalObservation = null;
         currentRuntimeStatus = null;
+        currentRuntimeConfigStatus.transmitEnabled = null;
         settingsObservedAt = runtimeObservedAt = null;
         if (operationSnapshotLoaded && !window.ControllerMode.active) backendCurrentlyConnected = false;
         operationSnapshotLoaded = false;
@@ -444,7 +445,7 @@ function setTransmitFromBackend(enabled) {
     if (typeof updateRuntimeControlConfigStatus === "function") {
         updateRuntimeControlConfigStatus(
             operationSnapshot.mode || currentRuntimeConfigStatus.mode || "",
-            !!enabled
+            enabled
         );
     }
 }
@@ -735,6 +736,7 @@ function handleOperationConfigSnapshot(snapshot = {}) {
     };
     setRebootBehaviorFromBackend(operationSnapshot.enableOnBoot);
     settingsObservedAt = new Date();
+    renderRuntimeControlStatus();
     updateOperationStatusSummary(currentRuntimeStatus);
     rememberLocalObservation();
 }
@@ -998,7 +1000,7 @@ function handleRuntimeStatusUpdate(status) {
 }
 
 function setOfflineDefaults() {
-    setTransmitFromBackend(false);
+    setTransmitFromBackend(null);
     setRuntimeUiDisabled(true);
     updateOperationStatusSummary(null);
 }

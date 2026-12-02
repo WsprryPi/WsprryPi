@@ -221,16 +221,56 @@ async function reviewIntegratedUi(client, origin, evidence) {
             console.log(await evaluate(`(${runtimeContractBehavior.toString()})()`));
         }
         if (view === "operation") {
-            for (const [name, state] of [['frequency',{frequencyHz:14095600,offsetHz:0,txState:'transmitting'}],['frequency_gpio',{frequencyHz:14095600,offsetHz:-37,txState:'idle',selectorGpioEnabled:true,selectorGpio:7,selectorGpioActiveHigh:false}]]) {
-                await client.send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
-                await evaluate(`applyThemePreference('light');renderRuntimeFrequencyPane(document.getElementById('runtime_frequency_value'),'WSPR',${JSON.stringify(state)});`);
-                await settled();
-                assert.match(await evaluate("document.getElementById('runtime_frequency_secondary_label').textContent"), /Random placement/);
-                if (state.offsetHz < 0) assert.match(await evaluate("document.getElementById('runtime_frequency_value').textContent"), /-37 Hz/);
-                const clip=await evaluate("(()=>{const b=document.getElementById('runtime_frequency_value').closest('article').getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height,scale:1};})()");
-                const shot=await client.send('Page.captureScreenshot',{format:'png',clip});
-                fs.writeFileSync(path.join(evidence,'docs-'+name+'.png'),Buffer.from(shot.data,'base64'));
+            const prior = await evaluate("({status: currentRuntimeStatus, config: currentRuntimeConfigStatus, snapshot: operationSnapshot})");
+            await evaluate("operationSnapshot = {...operationSnapshot, wsprFrequencyHz: 0}");
+            const plan = {runtime_mode: "WSPR", tx_state: "waiting", plan_type: "Type1", frequency_hz: 14095600, offset_hz: 37};
+            const cleared = {...plan, tx_state: "idle", plan_type: "", offset_hz: 0};
+            const cases = [
+                ["disabled", false, cleared, "Transmissions disabled"],
+                ["unknown", null, cleared, "Not available"],
+                ["waiting", true, plan, "+37 Hz"],
+                ["confirmed-stop", false, plan, "Transmissions disabled"],
+                ["no-status", null, null, "Not available"],
+                ["frequency_gpio", true, {...plan, offset_hz: -37, selector_gpio_enabled: true, selector_gpio: 7}, "-37 Hz"],
+                ["frequency", true, {...plan, tx_state: "transmitting", offset_hz: 0}, "0 Hz"],
+                ["missing", true, {...plan, offset_hz: undefined}, "Not available"],
+                ["null", true, {...plan, offset_hz: null}, "Not available"],
+                ["blank", true, {...plan, offset_hz: ""}, "Not available"],
+                ["other-mode", true, {...plan, runtime_mode: "FSKCW"}, "Not available"],
+                ["no-dial", true, {...plan, frequency_hz: 0}, "Not available"],
+                ["skip", true, {...plan, state: "skipped", frequency_is_skip: true}, null],
+            ];
+            for (const width of [1440, 390]) {
+                await client.send("Emulation.setDeviceMetricsOverride", {width, height: width === 390 ? 844 : 1000, deviceScaleFactor: 1, mobile: width === 390});
+                for (const [name, enabled, message, expected] of cases) {
+                    const result = await evaluate(`(() => {
+                        applyThemePreference("light");
+                        currentRuntimeStatus = normalizeRuntimeStatus(${JSON.stringify(message)});
+                        updateRuntimeControlConfigStatus("WSPR", ${enabled});
+                        const node = document.getElementById("runtime_frequency_value");
+                        const secondary = document.getElementById("runtime_frequency_secondary_label");
+                        window.scrollTo({top: 0, behavior: "instant"});
+                        return {primary: document.getElementById("runtime_frequency_primary_label").textContent,
+                            secondary: secondary.hidden ? null : secondary.textContent,
+                            aligned: secondary.hidden || Math.abs(secondary.getBoundingClientRect().left - node.children[1].getBoundingClientRect().left) < 1,
+                            values: Array.from(node.children, item => item.textContent)};
+                    })()`);
+                    assert.equal(result.primary, name === "frequency" || name === "skip" ? "USB dial" : "Next USB dial", name);
+                    assert.equal(result.secondary, expected === null ? null : "Random placement", name);
+                    assert.ok(result.aligned, name + " placement must align with its label");
+                    assert.deepEqual(result.values, expected === null ? ["(Skip)"] :
+                        [name === "no-dial" || name === "no-status" ? "Not available" : name === "frequency_gpio" ? "14.0956 MHz @ GPIO7L" : "14.0956 MHz", expected], name);
+                    await settled();
+                    const clip = await evaluate(`(() => {
+                        const box = document.getElementById("runtime_frequency_value").closest("article").getBoundingClientRect();
+                        return {x: box.x + scrollX, y: box.y + scrollY, width: box.width, height: box.height, scale: 1};
+                    })()`);
+                    const shot = await client.send("Page.captureScreenshot", {format: "png", clip, captureBeyondViewport: true});
+                    const prefix = width === 1440 ? "docs-" : "mobile-";
+                    fs.writeFileSync(path.join(evidence, prefix + name + ".png"), Buffer.from(shot.data, "base64"));
+                }
             }
+            await evaluate(`currentRuntimeStatus = ${JSON.stringify(prior.status)}; currentRuntimeConfigStatus = ${JSON.stringify(prior.config)}; operationSnapshot = ${JSON.stringify(prior.snapshot)}; renderRuntimeControlStatus();`);
         }
         if (view === "spots") console.log(await evaluate(`(${spotsRequestBehavior.toString()})()`));
         if (view === "logs") {

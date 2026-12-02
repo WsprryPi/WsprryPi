@@ -255,12 +255,6 @@
     overflow-wrap: anywhere;
 }
 
-@media (max-width: 575.98px) {
-    .operation-panel__stack--split {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
-
 .operation-control-hint,
 .operation-backend-status {
     margin: 0;
