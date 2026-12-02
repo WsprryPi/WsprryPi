@@ -47,7 +47,7 @@
       "oneOf": [
         {
           "type": "array",
-          "minItems": 16,
+          "minItems": 15,
           "maxItems": 16,
           "items": false,
           "prefixItems": [

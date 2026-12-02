@@ -79,6 +79,7 @@ struct WsprContext {
 };
 
 enum class CorrectionMode { FixedManual, QualifiedEstimate, StaleEstimate, Uncalibrated };
+enum class CorrectionSource { Unknown, Manual, HostClock, DirectRp1Pps, Uncalibrated };
 enum class ClockParent { PllD, Oscillator, PllSys };
 struct GpioCorrection {
     double intrinsic_ppm;
@@ -90,6 +91,7 @@ struct GpioCorrection {
     Field<ClockParent> parent;
     Field<std::uint64_t> nominal_parent_hz;
     Field<std::uint64_t> reference_observed_utc_s;
+    CorrectionSource source = CorrectionSource::Unknown;
     bool operator==(const GpioCorrection &) const = default;
 };
 struct Correction {

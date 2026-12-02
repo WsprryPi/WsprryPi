@@ -410,6 +410,13 @@ jobs:
       - name: Build the production Pi Fleet driver
         if: matrix.suite == 'interop'
         run: make -C src wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+      - name: Replay signed History vectors from the selected Pico
+        if: matrix.suite == 'interop'
+        working-directory: src
+        run: |
+          python3 build/network-reference/pico/engineering/protocol/fixtures/history_rf_correction.py > "$RUNNER_TEMP/history-rf.json"
+          make history-udp-test SUDO=
+          build/bin/history_udp_test "$RUNNER_TEMP/history-rf.json"
       - name: Prebuild paired network test fixtures
         if: matrix.suite == 'interop'
         working-directory: src

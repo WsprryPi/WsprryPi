@@ -418,7 +418,13 @@
                             "reference_observed_utc_s"
                           ],
                           "additionalProperties": false,
+                          "allOf": [
+                            {"if": {"properties": {"mode": {"const": "fixed_manual"}}}, "then": {"properties": {"source": {"const": "manual"}}}},
+                            {"if": {"properties": {"mode": {"const": "uncalibrated"}}}, "then": {"properties": {"source": {"const": "uncalibrated"}}}},
+                            {"if": {"properties": {"mode": {"enum": ["qualified_estimate_plus_residual", "stale_estimate_plus_residual"]}}}, "then": {"properties": {"source": {"enum": ["host_clock", "direct_rp1_pps", "unknown"]}}}}
+                          ],
                           "properties": {
+                            "source": {"enum": ["unknown", "manual", "host_clock", "direct_rp1_pps", "uncalibrated"]},
                             "intrinsic_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
                             "additional_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
                             "effective_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},

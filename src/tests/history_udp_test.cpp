@@ -10,6 +10,7 @@
 #include <iostream>
 #include "history_fixture_signing.hpp"
 #include <sqlite3.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace wsprrypi::history_udp;
@@ -17,7 +18,7 @@ using namespace wsprrypi::history_udp;
 using wsprrypi::history_udp::fixture::signed_data;
 
 
-int main() {
+int main(int argc, char **argv) {
     std::ifstream input("../docs/development/history-observation/pico-udp/fixtures.json");
     const auto fixture = Json::parse(input);
     Key key{};
@@ -97,6 +98,54 @@ int main() {
     const Route route{1, {192, 0, 2, 1}, {192, 0, 2, 2}, 514};
     const Candidate current{decoded->pico, decoded->pi, decoded->assignment, std::string(32, 'e'),
                             decoded->epoch, key, route, "field", "Station"};
+    if (argc == 2) {
+        std::ifstream source(argv[1]);
+        const auto vectors = Json::parse(source);
+        assert(vectors.at("public_key") == key_text);
+        auto cases = vectors.at("vectors");
+        auto legacy = Json::parse(cases.at(0).at("signed").get<std::string>());
+        legacy[9].erase(15);
+        const auto bytes = signed_data(legacy,key);
+        cases.push_back({{"code","legacy"},{"signed",bytes},{"expected","legacy"},
+                         {"ack",acknowledgment(*decode(bytes),key)}});
+        for (std::size_t index = 0; index < cases.size(); ++index) {
+            const auto &item = cases.at(index);
+            // Use an ordinal because upper- and lowercase codes may share a filesystem name.
+            const auto path = cleanup.directory + "/" + std::to_string(index);
+            assert(::mkdir(path.c_str(),0700) == 0);
+            const auto &packet = item.at("signed").get_ref<const std::string&>();
+            std::string origin;
+            Json committed;
+            {
+                Receipts owner(path,current.pi,incarnation,Receipts::Open::Initialize);
+                assert(owner.prepare(current) && owner.activate(current,decoded->boot,decoded->generation));
+                const auto before = owner.observation(std::nullopt);
+                origin = Json::parse(before).at("origin");
+                const auto ack = owner.receive(packet,route);
+                if (item.at("expected") == "reject") {
+                    assert(!ack && owner.observation(std::nullopt) == before);
+                    continue;
+                }
+                assert(ack && *ack == item.at("ack").get<std::string>());
+                committed = Json::parse(owner.observation(origin));
+                const auto &row = committed.at("records").back();
+                const auto &frame = row.at("completion").at("frame");
+                assert(row.at("kind") == "completion" && row.at("sequence") == "17");
+                if (item.at("expected") == "legacy") {
+                    assert(!frame.contains("rf_correction"));
+                } else {
+                    const auto &rf = frame.at("rf_correction");
+                    assert(Json::array({rf.at("backend"),rf.at("source"),rf.at("effective_ppb"),rf.at("manual_ppb")})
+                           == item.at("expected"));
+                }
+            }
+            Receipts reopened(path,current.pi,incarnation,Receipts::Open::Existing);
+            assert(Json::parse(reopened.observation(origin)) == committed);
+            assert(reopened.receive(packet,route) == item.at("ack").get<std::string>());
+            assert(Json::parse(reopened.observation(origin)) == committed);
+            std::cout << committed.at("records").back().dump() << '\n';
+        }
+    }
     {
         Receipts store(cleanup.directory, current.pi, incarnation, Receipts::Open::Initialize);
         assert(store.prepare(current));
@@ -181,7 +230,7 @@ int main() {
     prior[9][1] = "0000000000000014";
     prior[9].erase(15);
     const auto prior_selector = signed_data(prior,key);
-    assert(!decode(prior_selector));
+    assert(decode(prior_selector) && authenticate(*decode(prior_selector),key));
     const auto stored_selector = decode_stored(prior_selector);
     assert(stored_selector && authenticate(*stored_selector,key) &&
            !stored_selector->completion.at("frame").contains("rf_correction"));

@@ -83,6 +83,90 @@ std::vector<Record> terminals(Store &store)
     return records;
 }
 
+// Drive the selector and publish each captured execution through the production read path.
+void verify_correction_sources(std::ostream *samples)
+{
+    Store store(executor);
+    const auto saved = config;
+    config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
+    config.gpio_frequency_residual_ppm = 0.25;
+    set_scheduler_execution_suppressed_for_test(true);
+    ::TransmissionRequest legacy;
+    legacy.hardware_profile = HardwareProfile::RP1_GPCLK;
+    legacy.actual_rf_frequency_hz = 14097100;
+    legacy.dial_frequency_hz = 14095600;
+    auto &payload = legacy.payload;
+    payload.plan_type = "Type1Single";
+    payload.frame_callsign = payload.callsign_normalized = "AA0NT";
+    payload.frame_locator = "EM18";
+    payload.locator_normalized = "EM18IG";
+    payload.frames.emplace_back().payload50 = 0x115d9ff30c465ULL;
+    SystemClockFrequencyEstimate estimate;
+    using Q = FrequencyEstimateQualification;
+    unsigned count = 0;
+    auto frame = [&](const char *provider, Q qualification, bool automatic, double manual, const char *source) {
+        estimate.provider_name = provider;
+        estimate.qualification = qualification;
+        estimate.frequency_ppm = qualification == Q::Unavailable ? std::nullopt : std::optional(2.0);
+        set_current_frequency_estimate_for_test(estimate);
+        config.use_system_clock_frequency_estimate = automatic;
+        config.gpio_manual_ppm = manual;
+        // With no attached reference, configured direct PPS must select its real fallback.
+        config.gpio_use_direct_pps_calibration = automatic && qualification == Q::Unavailable;
+        const auto selected = gpio_frequency_correction_for_request(config);
+        assert(selected.valid);
+        const auto slot = std::chrono::system_clock::time_point{std::chrono::seconds(1795881600 + 120 * count)};
+        commit_execution_request(legacy, slot);
+        auto committed = current_tx_runtime_status_snapshot().gpio_correction_committed;
+        assert(committed.available);
+        const auto context = capture_context(*current_controller_request_for_test(),
+            current_transmission_request_for_test(), {}, &committed);
+        assert(context);
+        const auto id = store.admit(*context);
+        committed.provider_name = "changed after admission";
+        store.started(id);
+        store.terminal(id, complete, true);
+        wait_head(store, ++count * 3);
+        const auto descriptor = nlohmann::json::parse(wire::dispatch(store,
+            R"({"contract":"wsprrypi.history-observation","major":1,"op":"describe"})"));
+        nlohmann::json read{{"contract","wsprrypi.history-observation"},{"major",1},{"op","read"},
+            {"position",descriptor.at("window").at("oldest_start")}};
+        bool found = false;
+        nlohmann::json page;
+        do {
+            page = nlohmann::json::parse(wire::dispatch(store,read.dump()));
+            for (const auto &row : page.at("records")) {
+                if (!row.contains("terminal")) continue;
+                const auto &ctx = row.at("terminal").at("context");
+                const auto &gpio = ctx.at("correction").at("value").at("committed_gpio").at("value");
+                if (ctx.at("key").at("run") == std::to_string(id)) {
+                    found = true;
+                    if (samples) *samples << row.dump() << '\n';
+                    assert(gpio.at("source") == source && gpio.at("mode") == committed.correction_mode);
+                    assert(gpio.at("effective_ppm") == selected.effective_ppm);
+                } else if (ctx.at("key").at("run") == "1") {
+                    assert(gpio.at("source") == "host_clock");
+                }
+            }
+            read["position"] = page.at("next");
+        } while (page.at("more").get<bool>());
+        assert(found && terminals(store).size() == count);
+    };
+    frame("chrony", Q::Qualified, true, 1, "host_clock");
+    frame("RP1 PPS", Q::Qualified, true, 1, "direct_rp1_pps");
+    frame("RP1 PPS", Q::Unavailable, true, 1, "manual");
+    frame("RP1 PPS", Q::Stale, true, 1, "direct_rp1_pps");
+    frame("chrony", Q::Qualified, false, 0, "manual");
+    frame("RP1 PPS", Q::Unavailable, true, 0, "uncalibrated");
+    frame("unidentified", Q::Qualified, true, 0, "unknown");
+    assert(!capture_context(*current_controller_request_for_test(),legacy,{},nullptr)->correction.value->gpio.value);
+    set_scheduler_execution_suppressed_for_test(false);
+    set_current_frequency_estimate_for_test({});
+    reset_current_transmission_request_for_test();
+    reset_current_controller_request_for_test();
+    config = saved;
+}
+
 void verify_store()
 {
     Store store(executor);
@@ -660,8 +744,13 @@ void verify_simulator_failure(WsprTransmitter::SimulatedRuntimeConfig injected, 
 #endif
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--correction-records") {
+        verify_correction_sources(&std::cout);
+        return 0;
+    }
+    verify_correction_sources(nullptr);
     verify_store();
     verify_frame_selectors();
     verify_replay_bounds();

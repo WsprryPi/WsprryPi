@@ -105,7 +105,7 @@ The isolated ARM64 Debian 13 container (`wsprrypi-479-recovery-trixie:local`) pa
 
 The macOS portable semantics suite, standalone controller debug build and transmitter-boundary test, packaged opt-in override fixture, and actual CLI help and argument-refusal checks passed. A current production-main fixture on macOS reported `unsupported_platform` for the enabled flag and completed the explicit simulated transmission. The macOS builds selected the local pinned pairing provider with `PAIRING_PROVIDER_ROOT`. The selected Pico revision and generated shared-control contract parity checks passed.
 
-The initial runs used the simulated-only profile. Slice 4 results below add full Linux semantics, both production carrier suites, resource measurements, and the [consumer handoff](consumer-handoff.md). Physical RF, installed services, and Wsprry Insights ingestion require separate qualification. The [producer closeout](#slice-4-producer-closeout) records the subsequent bench and software checks for Pico completion delivery.
+The initial runs used the simulated-only profile. Slice 4 results below add full Linux semantics, both production carrier suites, resource measurements, and the [consumer handoff](consumer-contract.md). Physical RF, installed services, and Wsprry Insights ingestion require separate qualification. The [producer closeout](#slice-4-producer-closeout) records the subsequent bench and software checks for Pico completion delivery.
 
 ## Slice 4 integrated evidence
 

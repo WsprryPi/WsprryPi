@@ -280,7 +280,8 @@ Json correction(const Correction &value)
     return {{"input_ppm", ppm(value.input_ppm)}, {"committed_gpio", field(value.gpio, [](const GpioCorrection &gpio) {
         static constexpr std::array modes{"fixed_manual", "qualified_estimate_plus_residual",
                                           "stale_estimate_plus_residual", "uncalibrated"};
-        return Json{{"intrinsic_ppm", ppm(gpio.intrinsic_ppm)}, {"additional_ppm", ppm(gpio.additional_ppm)},
+        static constexpr std::array sources{"unknown", "manual", "host_clock", "direct_rp1_pps", "uncalibrated"};
+        return Json{{"source", name(gpio.source, sources)}, {"intrinsic_ppm", ppm(gpio.intrinsic_ppm)}, {"additional_ppm", ppm(gpio.additional_ppm)},
             {"effective_ppm", ppm(gpio.effective_ppm)}, {"selected_component_ppm", ppm(gpio.selected_component_ppm)},
             {"residual_ppm", ppm(gpio.residual_ppm)}, {"mode", name(gpio.mode, modes)},
             {"parent", field(gpio.parent, [](auto parent) { return name(parent, clock_parents); }, {Missing::NotCaptured})},

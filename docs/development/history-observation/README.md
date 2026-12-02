@@ -2,7 +2,7 @@
 
 The opted-in Linux transmitter backend publishes native observations and signed receipts from enrolled Picos through a restricted, read-only Unix-domain socket. Both lanes replay independently from the protected History database across process restarts. A native-only Pi uses the same explicit store initialization. [Candidate validation](validation.md#item-2-candidate-qualification)
 
-[Contract schema](contract-1.schema.json) defines the closed major-1 request, response, descriptor, context, terminal, snapshot, loss, and position shapes. [Wire and semantic examples](fixtures.json) are input/output witnesses. This guide defines checks that need framing, token, state, or source information beyond JSON Schema. The [Wsprry Insights consumer handoff](consumer-handoff.md) describes collection and checkpoint responsibilities, and the [validation manifest](validation.md) records evidence and outstanding gates.
+[Contract schema](contract-1.schema.json) defines the closed major-1 request, response, descriptor, context, terminal, snapshot, loss, and position shapes. [Wire and semantic examples](fixtures.json) are input/output witnesses. This guide defines checks that need framing, token, state, or source information beyond JSON Schema. The [Wsprry Insights consumer handoff](consumer-contract.md) describes collection and checkpoint responsibilities, and the [validation manifest](validation.md) records evidence and outstanding gates.
 
 ## Source eligibility
 

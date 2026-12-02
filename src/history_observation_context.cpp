@@ -174,6 +174,12 @@ Field<GpioCorrection> committed_gpio(
     else if (source->correction_mode == "uncalibrated") mode = CorrectionMode::Uncalibrated;
     else return {};
 
+    CorrectionSource applied = CorrectionSource::Unknown;
+    if (mode == CorrectionMode::FixedManual) applied = CorrectionSource::Manual;
+    else if (mode == CorrectionMode::Uncalibrated) applied = CorrectionSource::Uncalibrated;
+    else if (source->provider_name == "chrony") applied = CorrectionSource::HostClock;
+    else if (source->provider_name == "RP1 PPS") applied = CorrectionSource::DirectRp1Pps;
+
     Field<ClockParent> parent;
     if (source->selected_parent == "PLLD") parent = known(ClockParent::PllD);
     else if (source->selected_parent == "oscillator") parent = known(ClockParent::Oscillator);
@@ -187,7 +193,7 @@ Field<GpioCorrection> committed_gpio(
         rate = unavailable<std::uint64_t>(Unavailable::OutOfRange);
     return known(GpioCorrection{source->intrinsic_ppm, source->additional_ppm, source->final_ppm,
         source->selected_component_ppm, source->conducted_residual_ppm, mode, parent, rate,
-        utc_seconds(source->provider_snapshot_time)});
+        utc_seconds(source->provider_snapshot_time), applied});
 }
 } // namespace
 

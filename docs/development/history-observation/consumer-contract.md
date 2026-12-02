@@ -1,4 +1,4 @@
-# Wsprry Insights consumer handoff
+# Wsprry Insights consumer contract
 
 This handoff describes the WsprryPi producer of `wsprrypi.history-observation` major 1. The authoritative inputs are the [closed schema](contract-1.schema.json), [positive, negative, and framing fixtures](fixtures.json), [producer engineering guide](README.md), and [validation manifest](validation.md). Use the validation manifest to distinguish delivered behavior from local follow-up.
 
@@ -42,3 +42,7 @@ For spot matching, use the frame’s planned UTC slot, nominal center in nHz, ad
 A successful socket read leaves producer storage unchanged. Quiesce capture and drain queued deliveries to the compatible collector before the coordinated upgrade. Preserve ID, bytes, digest, and checkpoint until durable central acknowledgment. Count missing publications by ordinal. The missed transmission count remains unknown.
 
 Read per-frame selector evidence from native `terminal.selector` or Pico `completion.frame.selector`. A successful native assertion identifies GPIO and electrical level. A verified Pico selection supplies either a GPIO `filter_id` from 1 through 5 or the logical byte `i2c_pattern` from 0 through 255. Keep an unused selector distinct from unknown, including frames retained before selector capture. Resolve antenna names against the applicable collector wiring revision.
+
+Read native applied correction from `terminal.context.correction.value.committed_gpio.value`. The `source` is `host_clock` for the accepted system-clock estimate, `direct_rp1_pps` for direct RP1 PPS, `manual` for fixed manual correction including manual fallback, `uncalibrated` for that execution mode, and `unknown` for an unidentified estimate. The existing mode distinguishes qualified from stale estimates. An absent source on a retained record means unknown. The component and effective values are in ppm. Pico WSPR frames expose `completion.frame.rf_correction` with backend, source, signed effective ppb, and manual correction or residual trim in ppb. A null field or an absent correction object means that evidence is unavailable. Zero is a known value.
+
+[Completed-frame examples](correction-examples.json) contain hardware-free records from the native read fixture and the durable Pico reader. The native records show equal additional correction with host-clock and direct-PPS sources, followed by manual fallback. The two Pico records exercise independent stores seeded with the same fixture identity, one with signed PPS correction and one with a legacy completion. Use the examples independently.

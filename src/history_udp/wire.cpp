@@ -304,7 +304,7 @@ static std::optional<Record> decode_record(std::string_view bytes, bool stored) 
     Kind kind;
     Json projection;
     if (j[1] == "completion") {
-        if (stored && (tuple(j[9], 14) || tuple(j[9], 15)) && j[9][0] == "wspr") {
+        if ((tuple(j[9], 15) || (stored && tuple(j[9], 14))) && j[9][0] == "wspr") {
             // Project previously committed bytes without changing their digest or receipt identity.
             auto body = j[9];
             if (body.size() == 14) body.push_back(0u);

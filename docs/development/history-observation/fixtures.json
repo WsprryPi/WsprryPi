@@ -711,6 +711,7 @@
                         "intrinsic_ppm": -0.125,
                         "additional_ppm": 2.5,
                         "effective_ppm": 2.375,
+                        "source": "host_clock",
                         "selected_component_ppm": 2.25,
                         "residual_ppm": 0.25,
                         "mode": "qualified_estimate_plus_residual",
@@ -1651,6 +1652,204 @@
     }
   ],
   "invalid_documents": [
+    {
+      "case": "Qualified GPIO estimate with manual source",
+      "document": {
+        "contract": "wsprrypi.history-observation",
+        "major": 1,
+        "stream": {
+          "executor_id": "33333333333333333333333333333333",
+          "incarnation": "11111111111111111111111111111111",
+          "stream_epoch": "2222222222222222",
+          "policy": 2
+        },
+        "kind": "page",
+        "window": {
+          "oldest_start": "01.00000002.11111111111111111111111111111111.2222222222222222.0000000000000001",
+          "head": "01.00000002.11111111111111111111111111111111.2222222222222222.0000000000000002"
+        },
+        "coverage": {
+          "state": "continuous",
+          "loss_epoch": "0"
+        },
+        "next": "01.00000002.11111111111111111111111111111111.2222222222222222.0000000000000002",
+        "more": false,
+        "records": [
+          {
+            "kind": "terminal",
+            "process_boot": "11111111111111111111111111111111",
+            "seq": "2",
+            "terminal": {
+              "context": {
+                "source": "native_pi",
+                "executor_id": "33333333333333333333333333333333",
+                "key": {
+                  "run": "9007199254740993",
+                  "frame": 1
+                },
+                "lifecycle": "finite_frame",
+                "mode": "wspr",
+                "backend": "rpi_gpio",
+                "trust": "local_execution_owner",
+                "profile": {
+                  "state": "known",
+                  "value": "bcm2711"
+                },
+                "accepted_observed": {
+                  "realtime": {
+                    "state": "known",
+                    "value": {
+                      "ns": "1795881590000000001",
+                      "resolution_ns": "1"
+                    }
+                  },
+                  "monotonic": {
+                    "state": "known",
+                    "value": {
+                      "ns": "999",
+                      "resolution_ns": "1"
+                    }
+                  }
+                },
+                "planned_start_utc_ns": {
+                  "state": "known",
+                  "value": "1795881600000000000"
+                },
+                "frequency": {
+                  "state": "known",
+                  "value": {
+                    "meaning": "wspr_nominal_center",
+                    "nhz": "14097150000000000"
+                  }
+                },
+                "wspr": {
+                  "state": "known",
+                  "value": {
+                    "plan": "type2_type3_paired",
+                    "frame_count": 2,
+                    "callsign": {
+                      "state": "known",
+                      "value": "K1ABC/P"
+                    },
+                    "locator": {
+                      "state": "known",
+                      "value": "FN20AB"
+                    },
+                    "frame_callsign": {
+                      "state": "known",
+                      "value": "K1ABC/P"
+                    },
+                    "frame_locator": {
+                      "state": "unavailable",
+                      "reason": "not_encoded"
+                    },
+                    "advertised_dbm": {
+                      "state": "known",
+                      "value": 23
+                    },
+                    "nominal_dial_nhz": {
+                      "state": "known",
+                      "value": "14095600000000000"
+                    },
+                    "placement_offset_nhz": {
+                      "state": "known",
+                      "value": 50000000000
+                    },
+                    "payload50": {
+                      "state": "known",
+                      "value": "3dc308e353cd9"
+                    },
+                    "alternate_call": {
+                      "state": "unavailable",
+                      "reason": "not_applicable"
+                    },
+                    "call_hash": {
+                      "state": "unavailable",
+                      "reason": "not_applicable"
+                    }
+                  }
+                },
+                "correction": {
+                  "state": "known",
+                  "value": {
+                    "input_ppm": 2.5,
+                    "committed_gpio": {
+                      "state": "known",
+                      "value": {
+                        "intrinsic_ppm": -0.125,
+                        "additional_ppm": 2.5,
+                        "effective_ppm": 2.375,
+                        "source": "manual",
+                        "selected_component_ppm": 2.25,
+                        "residual_ppm": 0.25,
+                        "mode": "qualified_estimate_plus_residual",
+                        "parent": {
+                          "state": "known",
+                          "value": "plld"
+                        },
+                        "nominal_parent_hz": {
+                          "state": "known",
+                          "value": "500000000"
+                        },
+                        "reference_observed_utc_s": {
+                          "state": "known",
+                          "value": "1795881580"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "outcome": "complete",
+              "source_outcome": "complete",
+              "reason": "confirmed",
+              "cleanup": "confirmed",
+              "start_observed": {
+                "realtime": {
+                  "state": "known",
+                  "value": {
+                    "ns": "1795881600000000070",
+                    "resolution_ns": "1"
+                  }
+                },
+                "monotonic": {
+                  "state": "known",
+                  "value": {
+                    "ns": "10000004070",
+                    "resolution_ns": "1"
+                  }
+                }
+              },
+              "terminal_observed": {
+                "realtime": {
+                  "state": "known",
+                  "value": {
+                    "ns": "1795881710600000100",
+                    "resolution_ns": "1"
+                  }
+                },
+                "monotonic": {
+                  "state": "known",
+                  "value": {
+                    "ns": "120600004100",
+                    "resolution_ns": "1"
+                  }
+                }
+              },
+              "selector": {
+                "state": "unknown"
+              }
+            }
+          }
+        ]
+      },
+      "request": {
+        "contract": "wsprrypi.history-observation",
+        "major": 1,
+        "op": "read",
+        "position": "01.00000002.11111111111111111111111111111111.2222222222222222.0000000000000001"
+      }
+    },
     {
       "case": "Distinct issued Pico positions cannot share an ordinal",
       "document": {
