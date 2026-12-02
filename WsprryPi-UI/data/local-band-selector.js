@@ -11,7 +11,25 @@
     const eligible = () => recoveryEditor || (window.SetupTargets?.localWritable === true &&
         !window.PicoFirmwareSafety?.locked && !window.ConfigurationRecovery?.active);
     let saved, draft, pending = false, reading = false;
-    const inputs = root.querySelectorAll("input,select,button:not(#selector-reload)");
+    const notice = field("save-notice");
+    const dismissalKey = "wsprrypi.bandSelector.saveNoticeDismissed";
+    if (notice) {
+        try {
+            notice.hidden = window.localStorage.getItem(dismissalKey) === "true";
+        } catch {
+            notice.hidden = false;
+        }
+        field("dismiss-notice").addEventListener("click", () => {
+            notice.hidden = true;
+            try {
+                window.localStorage.setItem(dismissalKey, "true");
+            } catch { /* The dismissal still applies to this page. */ }
+            const route = field("route");
+            const next = route.matches(":disabled") ? root.querySelector("legend") : route;
+            next.focus({preventScroll:true});
+        });
+    }
+    const inputs = root.querySelectorAll("input,select,button:not(#selector-reload, #selector-dismiss-notice)");
     const lockInputs = locked => { for (const input of inputs) input.disabled = locked; };
     lockInputs(true);
     const value = key => field(key).value;

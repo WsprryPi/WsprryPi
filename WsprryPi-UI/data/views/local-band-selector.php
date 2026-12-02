@@ -1,6 +1,10 @@
 <fieldset class="config-panel" id="local-band-selector">
-    <legend>Band selection</legend>
+    <legend tabindex="-1">Band selection</legend>
     <p class="config-panel__summary">Choose how this Pi selects a filter before transmitting. Save the complete configuration here, then restart WsprryPi to activate it.</p>
+    <aside id="selector-save-notice" class="alert alert-info col-lg-6" aria-label="How band selection is saved" hidden>
+        <p>The selection route, filter assignments, and timing work together, so this section saves them as a group. When you’ve finished editing, choose <strong>Save band selection</strong>. Restart WsprryPi to activate the saved settings.</p>
+        <button type="button" id="selector-dismiss-notice" class="btn btn-link text-body-emphasis ps-0">Got it</button>
+    </aside>
     <div class="row g-3">
         <div class="col-md-6"><label for="selector-route" class="form-label">Selection route</label>
             <select id="selector-route" class="form-select" disabled>

@@ -1,6 +1,6 @@
 "use strict";
 
-const { waitForPhp, createBrowserProfile, freePort, waitFor, launchBrowser, finishFixture, spawnFixtureChild, waitForSpawn } = require("./browser_harness.js");
+const { waitForPhp, createBrowserProfile, freePort, waitFor, launchBrowser, finishFixture, spawnFixtureChild, waitForSpawn, reloadDocument } = require("./browser_harness.js");
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -22,6 +22,10 @@ async function main() {
         if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
         return result.result.value;
     }
+    async function reloadConfig() {
+        await reloadDocument(client);
+        await waitFor(()=>evaluate('document.readyState==="complete" && !!window.LocalBandSelector'), "fresh configuration page");
+    }
     try {
         php = spawnFixtureChild("php", ["-S", `127.0.0.1:${phpPort}`, "-t", "data", "tests/browser_fixture_router.php"], {cwd:UI_ROOT});
         await waitForSpawn(php);
@@ -38,6 +42,23 @@ async function main() {
         `});
         await client.send('Page.navigate',{url:`http://127.0.0.1:${phpPort}/index.php?page=config`});
         await waitFor(()=>evaluate('document.readyState==="complete" && !!window.LocalBandSelector'),'configuration UI');
+        const noticeHidden = 'document.getElementById("selector-save-notice").hidden';
+        assert.equal(await evaluate(noticeHidden), false);
+        await reloadConfig();
+        assert.equal(await evaluate(noticeHidden), false);
+        const dismissNotice = 'document.getElementById("selector-dismiss-notice").click()';
+        await evaluate(dismissNotice);
+        await reloadConfig();
+        assert.equal(await evaluate(noticeHidden), true);
+        const storageBlock = await client.send("Page.addScriptToEvaluateOnNewDocument", {source:`Object.defineProperty(window, "localStorage", {get() { throw new DOMException("Storage unavailable", "SecurityError"); }});`});
+        await reloadConfig();
+        assert.equal(await evaluate(noticeHidden), false);
+        await evaluate(dismissNotice);
+        assert.equal(await evaluate(noticeHidden), true);
+        await client.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:storageBlock.identifier});
+        await reloadConfig();
+        await evaluate('localStorage.removeItem("wsprrypi.bandSelector.saveNoticeDismissed")');
+        await reloadConfig();
         await waitFor(()=>evaluate('ControllerMode.transmitter && !PicoFirmwareSafety.locked && !ConfigurationRecovery.active'),"host and maintenance guards");
         await evaluate(`
             // A local HTTP fixture supplies draft and fault state. Only selector
@@ -73,6 +94,7 @@ async function main() {
         `);
         await waitFor(()=>evaluate('!firstSelectorRead'),"first read pending");
         assert.equal(await evaluate('sel("chip").disabled && sel("save").disabled'),true);
+        assert.equal(await evaluate('sel("dismiss-notice").matches(":disabled")'), false);
         await evaluate('releaseRead()');
         await waitFor(()=>evaluate('sel("route").value==="i2c"'),"selector loaded");
         await evaluate(`
@@ -119,8 +141,10 @@ async function main() {
                 await evaluate(`(async()=>{document.documentElement.setAttribute("data-bs-theme",${JSON.stringify(theme)});
                     document.getElementById("local-band-selector").scrollIntoView({block:"start",behavior:"instant"});
                     window.scrollBy(0,-document.querySelector("nav").getBoundingClientRect().height-32);sel("route").focus({preventScroll:true});
-                    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));})()`);
+                    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                    await Promise.all(sel("dismiss-notice").getAnimations().map(animation=>animation.finished));})()`);
                 assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+                assert.equal(await evaluate('sel("dismiss-notice").checkVisibility() && sel("dismiss-notice").getBoundingClientRect().bottom < innerHeight'), true);
                 if(evidence) {
                     const shot=await client.send("Page.captureScreenshot",{format:"png"});
                     fs.writeFileSync(path.join(evidence,device+"-"+theme+".png"),shot.data,"base64");
@@ -130,6 +154,12 @@ async function main() {
                 }
             }
         }
+        await evaluate('sel("dismiss-notice").focus()');
+        assert.equal(await evaluate('document.activeElement === sel("dismiss-notice")'), true);
+        await client.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13,text:"\r"});
+        await client.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+        assert.equal(await evaluate(noticeHidden), true);
+        assert.equal(await evaluate('document.activeElement === sel("route") && sel("lead_ms").value === "801" && selectorPosts.length === 1'), true);
         const outputRecovery = {...cases.find(v=>v.valid && v.family==="configuration-recovery" && v.value.binding).value,
             writable:false,validation:"unvalidated"};
         await evaluate(`window.refuseRead=false; ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)})`);
@@ -144,7 +174,8 @@ async function main() {
                 fs.writeFileSync(path.join(evidence,device+"-output-recovery.png"),shot.data,"base64");
             }
         }
-        console.log("PASS: Pi-only selector draft, zero, shared PTT save, stale conflict, confirmation, and responsive states.");
+        assert.equal(await evaluate(noticeHidden), true);
+        console.log("PASS: Pi-only selector draft, dismissal, storage fallback, shared PTT save, stale conflict, confirmation, and responsive states.");
     } catch (error) { failure = error; } finally {
         await finishFixture({failure: failure, client, browser: chromium, php, profile: profileDir});
     }
