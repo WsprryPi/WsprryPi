@@ -920,7 +920,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                                 <input class="form-check-input" type="checkbox" role="switch" id="use_system_clock_frequency_estimate" aria-describedby="system-clock-estimate-hint" />
                                             </div>
                                             <div id="system-clock-estimate-hint" class="form-text mt-2">
-                                                Apply the frequency-error estimate from a supported system time service. WsprryPi currently supports chrony; time-service setup remains outside WsprryPi.
+                                                Apply the frequency-error estimate from the system time service.
                                             </div>
                                         </div>
                                     </div>
