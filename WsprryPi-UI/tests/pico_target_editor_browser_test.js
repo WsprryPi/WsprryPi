@@ -63,7 +63,7 @@ module.exports=async function exercise({backendOrigin,socketPort,profiles,failA,
   assert.equal(await run("document.getElementById('gpio-drive-select').closest('[role=tabpanel]').id"),'setup-pico-transmitter');
   assert.equal(await run("document.getElementById('pi-hardware-tab').textContent.trim()"),'Device I/O');
   assert.equal(await run("document.getElementById('fleet-pane').contains(document.getElementById('wtp-management'))"),false);
-  assert.equal(await run("document.querySelectorAll('#configTabs [role=tab]').length"),5,'Scheduling joins the existing Setup tabs');
+  assert.equal(await run("document.querySelectorAll('#configTabs #scheduling-tab[role=tab]').length"),1,'Scheduling is available in Setup for the selected Pico');
 
   assert.equal(await run("document.getElementById('setup-pico-scheduling').textContent.includes('Keyed-message')"),true);
   assert.equal(await run("document.getElementById('wtp-gray-line-controls').closest('[role=tabpanel]').id"),'setup-pico-scheduling');
