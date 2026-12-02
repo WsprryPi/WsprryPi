@@ -310,6 +310,8 @@ static std::optional<Record> decode_record(std::string_view bytes, bool stored) 
             if (body.size() == 14) body.push_back(0u);
             body.push_back("u");
             projection = project_completion(body);
+            // Previously forwarded pages must replay with their original evidence bytes.
+            if (!projection.is_null()) projection.at("frame").erase("rf_correction");
         } else {
             projection = project_completion(j[9]);
         }

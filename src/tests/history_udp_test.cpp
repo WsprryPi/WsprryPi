@@ -184,7 +184,7 @@ int main() {
     assert(!decode(prior_selector));
     const auto stored_selector = decode_stored(prior_selector);
     assert(stored_selector && authenticate(*stored_selector,key) &&
-           stored_selector->completion.at("frame").at("rf_correction").at("backend").is_null());
+           !stored_selector->completion.at("frame").contains("rf_correction"));
     prior[9].erase(14);
     const auto prior_bytes = signed_data(prior, key);
     assert(!decode(prior_bytes));
