@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/WsprryPi/WsprryPico",
-  "source_base_revision": "911dd124bbaf19df480f238e6bc14a4d49a1b9a9",
+  "source_base_revision": "9e595b9b035ea87b0f2e6c1623f24b774773fb85",
   "source_uncommitted": false,
   "upstream": "engineering/protocol/control-1.schema.json",
   "sha256": "bc941c3cc08b0576b06d23a03c8167bdb279aad48b4441f1e66a0ffe8acfefeb",
