@@ -112,6 +112,11 @@ function runtimeContractBehavior() {
         ajax: ajaxWithEndpointFallback, refresh: getTxState, socket: ws, online: Object.getOwnPropertyDescriptor(navigator, "onLine")};
     Object.defineProperty(navigator, "onLine", {configurable: true, get: () => true});
     try {
+        for (const [value, expected] of [[true, true], [false, false], ["true", true], ["false", false],
+            [1, true], ["1", true], [0, false], ["0", false], ["invalid", null]]) {
+            ok(getConfigBoolValue({Transmit: value}, "Operation", "Transmit", null) === expected,
+                "preserve transmit readback for " + JSON.stringify(value));
+        }
         for (const mode of ["QRSS", "FSKCW", "DFCW"]) {
             currentRuntimeConfigStatus = {mode, transmitEnabled: true};
             currentRuntimeStatus = normalizeRuntimeStatus({runtime_mode: mode, tx_state: "transmitting", frequency_hz: 14097100,
@@ -154,7 +159,22 @@ function runtimeContractBehavior() {
             ok(JSON.stringify(requests.at(-1)) === JSON.stringify({Operation: {"Enable on Boot": expected}}), "actual reboot radio emits " + expected);
             pending.resolve({});
         }
-        const before = refreshes; requestTransmitEnabledChange(false, true); pending.resolve({});
+        currentRuntimeStatus = normalizeRuntimeStatus({runtime_mode: "WSPR", frequency_hz: 14095600});
+        updateRuntimeControlConfigStatus("WSPR", null);
+        Object.defineProperty(navigator, "onLine", {configurable: true, get: () => false});
+        field("transmit").checked = true;
+        patchTransmitControl();
+        ok(!field("transmit").checked && field("runtime_frequency_value").textContent.includes("Not available") &&
+            currentRuntimeConfigStatus.transmitEnabled === null, "failed enable preserves unknown placement");
+        Object.defineProperty(navigator, "onLine", {configurable: true, get: () => true});
+        setTransmitFromBackend(true);
+        field("transmit").checked = false;
+        patchTransmitControl();
+        setTransmitFromBackend(false);
+        pending.reject({}, "error");
+        ok(!field("transmit").checked && field("runtime_frequency_value").textContent.includes("Transmissions disabled"),
+            "late failure preserves the newer confirmed disabled reading");
+        const before = refreshes; requestTransmitEnabledChange(false); pending.resolve({});
         ok(JSON.stringify(requests.at(-1)) === JSON.stringify({Operation: {Transmit: false}}), "transmit uses canonical Operation field");
         ok(refreshes === before + 1, "successful transmit setting refreshes runtime immediately");
     } finally {

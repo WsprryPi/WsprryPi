@@ -182,15 +182,15 @@ async function main() {
             assert.match(saved, /Transmit paused/);
             assert.match(saved, /WSPR/);
             assert.match(saved, /14\.0956 MHz/);
-            assert.match(saved, /Random placement -37 Hz/);
+            assert.match(saved, /Random placement Transmissions disabled/, "disabled schedule takes precedence over the fixture offset in the last observation");
             assert.match(saved, /\d{1,2}:\d{2}/);
-            await run("patchRebootBehaviorControl();requestTransmitEnabledChange(false,true);stopTransmission();openConfirmModal('reboot',{});");
+            await run("patchRebootBehaviorControl();requestTransmitEnabledChange(false);stopTransmission();openConfirmModal('reboot',{});");
             if (!i) await capture("operation-interrupted");
             assert.equal(await run(history + ".innerText"), saved);
             holdRuntime = true;
             await refresh(200);
             assert(await run(history + ".getClientRects().length > 0"), "Host verification alone cannot refresh a runtime observation");
-            await run("LocalOutput.enable(); requestTransmitEnabledChange(true,false)");
+            await run("LocalOutput.enable(); requestTransmitEnabledChange(true)");
             assert.equal(count("POST", "/api/control/v1/host/local-output/enable"), 0);
             holdRuntime = false;
             await until(history + ".hidden", "fresh runtime read restores live status");
@@ -204,7 +204,7 @@ async function main() {
         await until("PicoFirmwareSafety.locked", "confirmed maintenance");
         await refresh(200);
         assert(await run("PicoFirmwareSafety.locked"));
-        await run("requestTransmitEnabledChange(false,true); stopTransmission()");
+        await run("requestTransmitEnabledChange(false); stopTransmission()");
         await refresh(403);
         for (const socket of sockets.clients) socket.send(JSON.stringify({tx_state:"transmitting"}));
         await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");

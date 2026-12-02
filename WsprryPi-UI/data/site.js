@@ -1398,7 +1398,7 @@ function getConfigBoolValue(section, sectionName, key, fallback) {
         rawValue === 1 ||
         rawValue === 0
     ) {
-        return parseBool(rawValue);
+        return rawValue === true || rawValue === "true" || rawValue === 1 || rawValue === "1";
     }
 
     logConfigWarningOnce(

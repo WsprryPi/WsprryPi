@@ -511,14 +511,18 @@ function syncTransmitAvailabilityUi() {
     }
 }
 
-function requestTransmitEnabledChange(enabled, previousEnabled) {
+function requestTransmitEnabledChange(enabled) {
     if (localOperationBlocked()) return;
     const $transmit = $("#transmit");
+
+    const restoreTransmitCheckbox = () => {
+        $transmit.prop("checked", currentRuntimeConfigStatus.transmitEnabled === true);
+    };
 
     if (enabled) {
         const unavailableMessage = currentTransmitUnavailableMessage();
         if (unavailableMessage) {
-            setTransmitFromBackend(previousEnabled);
+            restoreTransmitCheckbox();
             if (isGpioUnsupportedReason(unavailableMessage)) {
                 clearBackendStatus("runtime");
                 showGpioBackendUnavailableModal({ force: true });
@@ -533,7 +537,7 @@ function requestTransmitEnabledChange(enabled, previousEnabled) {
 
     if (navigator.onLine === false) {
         const message = runtimeConnectionUnavailableMessage();
-        setTransmitFromBackend(previousEnabled);
+        restoreTransmitCheckbox();
         showBackendStatus(message, "warning", "runtime");
         return null;
     }
@@ -561,13 +565,13 @@ function requestTransmitEnabledChange(enabled, previousEnabled) {
             }
         })
         .fail(function (xhr, textStatus) {
-            if (textStatus === "declined") { setTransmitFromBackend(previousEnabled); return; }
+            if (textStatus === "declined") { restoreTransmitCheckbox(); return; }
             let message = "Failed to update transmit state.";
 
             if (isTransientNetworkFailure(xhr, textStatus)) {
                 message = transientRuntimeActionMessage(textStatus);
                 showBackendStatus(message, "warning", "runtime");
-                setTransmitFromBackend(previousEnabled);
+                restoreTransmitCheckbox();
                 return;
             }
 
@@ -576,7 +580,7 @@ function requestTransmitEnabledChange(enabled, previousEnabled) {
                 message = xhr.responseJSON.message.trim();
             }
 
-            setTransmitFromBackend(previousEnabled);
+            restoreTransmitCheckbox();
             showBackendStatus(message, "danger", "runtime");
         })
         .always(function () {
@@ -593,7 +597,7 @@ function patchTransmitControl() {
     }
 
     const enabled = $("#transmit").is(":checked");
-    requestTransmitEnabledChange(enabled, !enabled);
+    requestTransmitEnabledChange(enabled);
 }
 
 function patchRebootBehaviorControl() {
