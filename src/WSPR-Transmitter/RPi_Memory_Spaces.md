@@ -1,6 +1,6 @@
 # Memory Spaces in the Raspberry Pi
 
-This document explains the three distinct address spaces used in the Raspberry Pi and describes how these address spaces are leveraged when accessing peripherals and using the DMA engine.
+The Raspberry Pi uses physical, virtual, and bus addresses. Accessing a peripheral or programming the DMA engine requires an address in the correct space.
 
 ---
 
@@ -52,14 +52,11 @@ The Raspberry Pi uses **three** different address spaces:
 
 When using the DMA engine to move data between memory areas, a few additional steps are required:
 
-1. **Determine Physical Addresses**:
-   Find the physical addresses corresponding to the virtual memory locations where data resides.
+1. **Determine Physical Addresses**: Find the physical addresses corresponding to the virtual memory locations where data resides.
 
-2. **Convert to Bus Addresses**:
-   Translate these physical addresses into bus addresses. The DMA engine operates using these bus addresses (typically those starting with `0xC` for direct, uncached access).
+2. **Convert to Bus Addresses**: Translate these physical addresses into bus addresses. The DMA engine operates using these bus addresses (typically those starting with `0xC` for direct, uncached access).
 
-3. **Program the DMA Engine**:
-   With the proper bus addresses, configure the DMA engine to perform memory transfers.
+3. **Program the DMA Engine**: With the proper bus addresses, configure the DMA engine to perform memory transfers.
 
 ---
 

@@ -14,7 +14,7 @@ New bus numbers submitted through the web configuration API, including changes t
 
 ## Hardware-free validation
 
-From `src`, run `make i2c-bus-inventory-test SUDO=` for temporary filesystem fixtures. The `i2c-bus-selection-test` target exercises rejection of a forged inventory and nonexistent selection without changing configuration. The `si5351-inventory-process-test` target covers Linux subprocess deadlines, reply limits, busy admission and cleanup. `si5351-inventory-isolation-test` covers hardware-free snapshots, fresh selection validation and competing revisions. The original inventory/selection targets and isolation test are included in the full and portable semantics profiles. Choose the host's profile as documented in `AGENTS.md`.
+From `src`, run `make i2c-bus-inventory-test SUDO=` for temporary filesystem fixtures. The `i2c-bus-selection-test` target exercises rejection of a forged inventory and nonexistent selection without changing configuration. The `si5351-inventory-process-test` target covers Linux subprocess deadlines, reply limits, busy admission, and cleanup. `si5351-inventory-isolation-test` covers hardware-free snapshots, fresh selection validation, and competing revisions. The original inventory/selection targets and isolation test are included in the full and portable semantics profiles. Choose the host's profile as documented in `AGENTS.md`.
 
 From `WsprryPi-UI`, run `npm test` and `node tests/conditional_transmit_gpio_integration_test.js`. The browser suite checks available, missing, empty, failed, and absent inventory states; explicit replacement; preservation in payloads; dependent address loading, empty, failure, and stale states; removal of the old fallback; and backend-toggle behavior.
 

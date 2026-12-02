@@ -12,7 +12,7 @@ sudo ./scripts/install.sh --binary-source build
 
 To use an existing executable, select `--binary-source local`. Only the executable is required; no sidecar, source fingerprint, or matching Git commit is needed.
 
-Run from the intended application checkout to select its supporting files. Outside a checkout, including `curl | sudo bash`, supporting files come from a private temporary checkout of the selected branch. The same entry point supports fresh installation, identical reinstall and upgrade. Temporary sources are removed when the installer exits. An existing `~/WsprryPi` checkout is preserved and does not select the streamed installer's supporting files.
+Run from the intended application checkout to select its supporting files. Outside a checkout, including `curl | sudo bash`, supporting files come from a private temporary checkout of the selected branch. The same entry point supports fresh installation, identical reinstall, and upgrade. Temporary sources are removed when the installer exits. An existing `~/WsprryPi` checkout is preserved and does not select the streamed installer's supporting files.
 
 ```sh
 rm -f ~/finished
@@ -31,9 +31,9 @@ The initial notices identify the selected release and make clear when the execut
 
 ## Dependencies and resource use
 
-Runtime packages are separate from application build packages. Precompiled mode installs runtime libraries and inspection tools, omits application compilers and development headers, and skips application compilation, build-resource reporting and temporary build-swap preparation, including when the RP1 driver is selected. A compatible installed picotool is reused; otherwise the installer downloads the matching prebuilt picotool package, verifies its checksum and file inventory, and installs its executable and support files. Picotool installation never invokes a compiler or falls back to building from source. Existing development packages are not removed. Pi 5-family RP1 driver preparation retains its separate build requirements.
+Runtime packages are separate from application build packages. Precompiled mode installs runtime libraries and inspection tools, omits application compilers and development headers, and skips application compilation, build-resource reporting, and temporary build-swap preparation, including when the RP1 driver is selected. A compatible installed picotool is reused; otherwise the installer downloads the matching prebuilt picotool package, verifies its checksum and file inventory, and installs its executable and support files. Picotool installation never invokes a compiler or falls back to building from source. Existing development packages are not removed. Pi 5-family RP1 driver preparation retains its separate build requirements.
 
-The normal APT handler installs Git, runtime packages and inspection tools before RP1 planning or artifact preparation. After artifact inspection identifies additional runtime packages, the same handler installs those packages without repeating the index refresh or dependency-repair transaction. Invalid artifacts can therefore be rejected after baseline dependencies have been installed; the installed executable remains unchanged.
+The normal APT handler installs Git, runtime packages, and inspection tools before RP1 planning or artifact preparation. After artifact inspection identifies additional runtime packages, the same handler installs those packages without repeating the index refresh or dependency-repair transaction. Invalid artifacts can therefore be rejected after baseline dependencies have been installed; the installed executable remains unchanged.
 
 Executables built with DNS-SD support use the Avahi runtime libraries `libavahi-client3` and `libavahi-common3`. The installer includes `libavahi-client3`; its package dependencies provide `libavahi-common3`. Avahi development headers are needed only when building from source.
 
@@ -68,4 +68,4 @@ The installer downloads one asset named `wsprrypi-<cpu>-<release>` from the sele
 
 Automatic selection resolves the release before build-resource estimates and package selection. A selected executable skips application compilation, its time/parallelism estimates, and application build dependencies. Optional RP1 provider preparation remains separate. Dry runs do not query release metadata or download executables; they report that release availability and any source-build fallback remain unresolved.
 
-Successful full uninstall removes the default installer log and attributable application/provider state after native removal succeeds. Operator checkouts, custom log paths, modified or unknown files, and shared dependencies remain outside that removal. Shared picotool is installed under `/usr/local/lib/picotool`; a verified legacy copy is relocated there before application cleanup.
+Successful full uninstall removes the default installer log and attributable application/provider state after native removal succeeds. Operator checkouts, custom log paths, modified, or unknown files, and shared dependencies remain outside that removal. Shared picotool is installed under `/usr/local/lib/picotool`; a verified legacy copy is relocated there before application cleanup.

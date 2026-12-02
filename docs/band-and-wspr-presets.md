@@ -56,9 +56,9 @@ Web band-selected Test Tone and CLI `--test-tone 20m` target one steady carrier 
 
 An admitted numeric CLI Test Tone outside the amateur-band catalog uses the requested RF target and leaves the band selector inactive unless the frequency has an explicit `@GPIO[H|L]` suffix. The existing backend, frequency, and GPIO policies still apply. GPIO output at 13,560,000 Hz on BCM2711 requires both `--allow-unqualified-frequency` and `--allow-non-amateur-frequency`. The application does not infer a filter for this frequency. A requested RF target does not establish the selected hardware's filtering, output, or frequency accuracy.
 
-CW controls are numeric: QRSS carrier, FSKCW space with mark = space + positive shift, and DFCW dot with dash = dot + positive shift. Band aliases are rejected. Band correlation still applies to filter selection, frequency policy and output limits. QRSS/DFCW gaps have RF off; FSKCW retains space. Frequency labels do not alter timing or saved values.
+CW controls are numeric: QRSS carrier, FSKCW space with mark = space + positive shift, and DFCW dot with dash = dot + positive shift. Band aliases are rejected. Band correlation still applies to filter selection, frequency policy, and output limits. QRSS/DFCW gaps have RF off; FSKCW retains space. Frequency labels do not alter timing or saved values.
 
-An internal compiled occurrence uses absolute RF targets. The same `14097100` Hz RF center yields the four tones above without another dial conversion. Native execution does not add 1,500 Hz or apply host calibration a second time. Each device plans and executes its own schedule. Requested targets, backend realization and independent measured RF are separate evidence.
+An internal compiled occurrence uses absolute RF targets. The same `14097100` Hz RF center yields the four tones above without another dial conversion. Native execution does not add 1,500 Hz or apply host calibration a second time. Each device plans and executes its own schedule. Requested targets, backend realization, and independent measured RF are separate evidence.
 
 ## WSPR preset identity
 
@@ -125,9 +125,6 @@ All other bare bands retain their existing/common preset under both profiles. Th
 
 ## Frequency references
 
-- WSPRnet, current "Frequencies" list:
-  <https://www.wsprnet.org/drupal/WSPRnet/map>
-- WSPRnet, "WSPR Frequencies" retained QRG reference:
-  <https://www.wsprnet.org/drupal/sites/wsprnet.org/files/wspr-qrg.pdf>
-- IARU Region 1, WRC-15 5 MHz allocation context:
-  <https://www.iaru-r1.org/about-us/committees-and-working-groups/hf-committee-c4/news/cept-licenses-do-not-allow-operation-at-60-meters-in-portugal/>
+- WSPRnet, current "Frequencies" list: <https://www.wsprnet.org/drupal/WSPRnet/map>
+- WSPRnet, "WSPR Frequencies" retained QRG reference: <https://www.wsprnet.org/drupal/sites/wsprnet.org/files/wspr-qrg.pdf>
+- IARU Region 1, WRC-15 5 MHz allocation context: <https://www.iaru-r1.org/about-us/committees-and-working-groups/hf-committee-c4/news/cept-licenses-do-not-allow-operation-at-60-meters-in-portugal/>

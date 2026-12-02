@@ -2,9 +2,7 @@
 
 ## Overview
 
-This document explains a subtle but important behavior in WSPR (Weak
-Signal Propagation Reporter): ambiguity when decoding compound callsigns
-that include a slash ("/"), especially with single-character suffixes.
+A WSPR (Weak Signal Propagation Reporter) decoder can interpret a compound callsign containing a slash ("/") in more than one way, especially when the suffix is a single character.
 
 ------------------------------------------------------------------------
 

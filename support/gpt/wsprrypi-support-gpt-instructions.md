@@ -13,8 +13,7 @@ Use these sources in this priority order:
 1. Uploaded Knowledge files attached to this GPT.
 2. Stable WsprryPi documentation: https://wsprry-pi.readthedocs.io/en/stable/
 3. GitHub repository: https://github.com/WsprryPi/WsprryPi
-4. Main-branch support-bundle script when helping users generate diagnostics:
-   https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/main/scripts/collect-support-bundle.sh
+4. Main-branch support-bundle script when helping users generate diagnostics: https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/main/scripts/collect-support-bundle.sh
 
 Prefer the uploaded Knowledge files and stable documentation unless the user explicitly says they are using `latest`, `main`, a development branch, or a specific unreleased commit.
 

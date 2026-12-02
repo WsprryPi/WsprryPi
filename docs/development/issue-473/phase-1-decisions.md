@@ -177,7 +177,7 @@ Pi state variables: S schedule-enabled; P solar-enabled; T effective Transmit pe
 | P=false and all prior guards pass | Existing recurrence planning | No added solar location/date/health prerequisite |
 | P=true and missing location/UTC readiness/date | Hold | Never ordinary-policy fallback or implicit GPS fallback |
 | P=true and policy says skip | Normal waiting | Keep ownership; no selector prep; no cursor advance for policy refusal |
-| Eligible policy, valid frozen complete intent and commit generations | Reserve durable occurrence, then admit | Complete occurrence may finish through a solar boundary or S disable |
+| Eligible policy, valid frozen complete intent, and commit generations | Reserve durable occurrence, then admit | Complete occurrence may finish through a solar boundary or S disable |
 
 Boot behavior (Cartesian product with the admission table): Never sets T=false; Follow uses saved T; Always requests T=true. Existing startup-idle overrides and quiescence inhibition take precedence. All leave S/P unchanged. S=false survives all three boot choices, so Always cannot resurrect disabled recurrence. A saved S=true/T=false remains stopped. Migration of missing settings uses S=true/P=false only to preserve existing valid local behavior; Fleet rows are never converted. A native migration still needs A before any new enable, including direct API/INI. Unmigrated existing local recurrence stays on its current path and guards; the new authority gate is not an automatic upgrade-time shutdown or a bypass allowing new settings to activate on that old path. At explicit handover, retire that legacy local recurrence owner as well as any controller assignments.
 
@@ -290,10 +290,10 @@ The final acceptance checks and repeated adversarial assessments qualify phase 1
 | Prompt requirement | Closing design evidence | Disposition |
 | --- | --- | --- |
 | 1: current behavior inventory | Owning-source map and four-target capability matrix; revisions and dirty-state qualifications | Satisfied by source inspection |
-| 2: exact management contract | Closed envelopes and canonical configuration projection; supplement fixes identity/channel, type/bounds, schema IDs, errors, concurrency and receipts | Satisfied; production code is later work |
+| 2: exact management contract | Closed envelopes and canonical configuration projection; supplement fixes identity/channel, type/bounds, schema IDs, errors, concurrency, and receipts | Satisfied; production code is later work |
 | 3: remote security/reachability | Approved automatic pairing, exact auth/rotation messages, device-only storage, origin/CSRF, bounded routing, revocation/recovery | Satisfied as design; no security qualification claimed |
 | 4: complete state tables | Ordered admission, boot Cartesian product, event table, separate Pico controls, and D07 transition table | Satisfied |
-| 5: durable progress | Reservation versus acceptance, successor cursors, watermark, independent/inherited rotation, skips/pairs, write bounds and recovery | Satisfied |
+| 5: durable progress | Reservation versus acceptance, successor cursors, watermark, independent/inherited rotation, skips/pairs, write bounds, and recovery | Satisfied |
 | 6: time/location | Target locator baseline, native GPS excluded, bounded Linux UTC/holdover/steps/suspend, Pico provider distinction | Satisfied |
 | 7: legacy interlock/handover | Approved known-authority retirement; offline/unknown pending; target-local admission, atomic journals, clean proof, crash/rollback; unchanged WTP | Satisfied as design |
 | 8: honest Pico mapping | Separate WSPR/message states and unsupported parity; current prerelease policy; explicit companion edit authority | Satisfied |

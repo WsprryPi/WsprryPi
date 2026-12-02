@@ -2,9 +2,7 @@
 
 ## Overview
 
-This document provides a structured map of the WsprryPi codebase to help
-quickly locate functionality, understand architectural boundaries, and
-debug issues efficiently.
+This document provides a structured map of the WsprryPi codebase to help quickly locate functionality, understand architectural boundaries, and debug issues efficiently.
 
 ------------------------------------------------------------------------
 
@@ -131,8 +129,7 @@ Key concept:
 
 ## Source Composition
 
-The parent repository tracks ten coherent component directories as ordinary
-content:
+The parent repository tracks ten coherent component directories as ordinary content:
 
 - `WsprryPi-UI`
 - `src/INI-Handler`
@@ -145,13 +142,7 @@ content:
 - `src/WSPR-Transmitter`
 - `src/WSPR-Reference`
 
-The source components participate in the parent build while retaining their
-named roots, source hierarchies, documentation, and standalone build or test
-entry points where provided. `src/LCBLog` remains independently reusable and
-extractable without WsprryPi-internal dependencies. `src/WSPR-Reference`
-retains its standalone CMake project, `wspr_ref_lib` API, tools, examples,
-vectors, and tests. Maintenance and licensing boundaries are documented in
-`docs/components/README.md`.
+The source components participate in the parent build while retaining their named roots, source hierarchies, documentation, and standalone build or test entry points where provided. `src/LCBLog` remains independently reusable and extractable without WsprryPi-internal dependencies. `src/WSPR-Reference` retains its standalone CMake project, `wspr_ref_lib` API, tools, examples, vectors, and tests. Maintenance and licensing boundaries are documented in `docs/components/README.md`.
 
 ------------------------------------------------------------------------
 

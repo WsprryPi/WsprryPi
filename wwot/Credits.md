@@ -1,10 +1,10 @@
 # Credits
 
-While the curent version of Wsprry Pi is a complete re-write and contains no original code, it was absolutely inspired by all who came before. I found it through TAPR and Bruce Raymond provided the inspiraiton and guidance to be whhile I developed the first version published here.
+Wsprry Pi is a complete rewrite that draws on the work of earlier contributors. I found the project through TAPR. Bruce Raymond provided inspiration and guidance while I developed the first version published here.
 
-My first versiion focused on useability, specifically installaiton and configuration scripts, extending what looked to be Guido's (PE1NNZ <pe1nnz@amsat.org>) work.  His repo is no longer on GitHub.
+My first version focused on making installation and configuration easier through scripts. It extended what appeared to be Guido's (PE1NNZ <pe1nnz@amsat.org>) work. His repository is no longer on GitHub.
 
-The folowing is an intreesting history that's at least notionally close to the development the forks and merges had taken in the past, obtained from James Peroulas's <james@peroulas.com> [GitHub repo](https://github.com/JamesP6000/WsprryPi/blob/master/README):
+The following account of the project's forks and merges comes from James Peroulas's <james@peroulas.com> [GitHub repo](https://github.com/JamesP6000/WsprryPi/blob/master/README):
 
 > Credits goes to Oliver Mattos and Oskar Weigl who implemented PiFM based on the idea of exploiting RPi DPLL as FM transmitter. [^1]
 >

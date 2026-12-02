@@ -6,25 +6,25 @@ Wsprry Pi (pronounced “Whispery Pi”) transmits WSPR, QRSS, FSKCW, and DFCW u
 
 ## Transmitters and operation
 
-Local output uses the supported Raspberry Pi GPIO backend or a Si5351 clock generator. Pi 5-family GPIO output uses the separately maintained RP1-GPIO-CLK-DKMS provider. Available modes and frequencies depend on the selected backend and its admission policy. Software support does not establish RF power, frequency accuracy, spectral performance or suitability of a physical setup. Use suitable filtering, attenuation, and a load for the selected output path.
+Local output uses the supported Raspberry Pi GPIO backend or a Si5351 clock generator. Pi 5-family GPIO output uses the separately maintained RP1-GPIO-CLK-DKMS provider. Available modes and frequencies depend on the selected backend and its admission policy. Software support does not establish RF power, frequency accuracy, spectral performance, or suitability of a physical setup. Use suitable filtering, attenuation, and a load for the selected output path.
 
-WsprryPico connects over USB or a supported network connection. Complete jobs execute on the transmitter, so symbol timing does not depend on continuous host delivery. Supporting Pico firmware also provides settings management, independent station-field saves, firmware installation and retained recovery. Firmware erase is a separate explicit action. Saving settings and applying saved station progress remain separate from transmit readiness.
+WsprryPico connects over USB or a supported network connection. Complete jobs execute on the transmitter, so symbol timing does not depend on continuous host delivery. Supporting Pico firmware also provides settings management, independent station-field saves, firmware installation, and retained recovery. Firmware erase is a separate explicit action. Saving settings and applying saved station progress remain separate from transmit readiness.
 
-A Pi can also serve as a network transmitter while running its own schedule. The controller supports up to 32 independent remote output schedules. Select Fleet in Setup to manage remote transmitters. Ownership, output capabilities and recovery state govern whether a job can start.
+A Pi can also serve as a network transmitter while running its own schedule. The controller supports up to 32 independent remote output schedules. Select Fleet in Setup to manage remote transmitters. Ownership, output capabilities, and recovery state govern whether a job can start.
 
 ## Installation and use
 
 The [operator manual](https://wsprry-pi.readthedocs.io/en/stable/) covers background, installation, configuration, and operation.
 
-The installation entry point is:
+Run the installer on the Raspberry Pi:
 
 ```sh
 curl -L installwspr.aa0nt.net | sudo bash
 ```
 
-RP1 installation establishes neutral runtime administration. Selecting GPIO4 or GPIO20 is a later explicit action; installation and route selection do not enable output. Uninstallation preserves a pre-existing, changed, or ambiguously owned RP1 provider. `REMOVE_RP1_GPCLK_DKMS=false` also retains a proven WsprryPi-owned provider.
+After installing the RP1 provider, select GPIO4 or GPIO20 in Setup. Installing the provider and selecting a pin do not enable output. Uninstallation preserves a pre-existing, changed, or ambiguously owned RP1 provider. `REMOVE_RP1_GPCLK_DKMS=false` also retains a proven WsprryPi-owned provider.
 
-Local settings and coordinated application state use backend-owned SQLite. HTTP and browser WebSockets run in a separate WsprryPi process behind the existing web hosting. The existing Maintenance page and local maintenance command provide encrypted backup, download, and reviewed restore; advanced saved settings use the validated local settings command. See the [storage and process contract](docs/development/sqlite-storage-contract.md), [local commands](src/application_control/README.md), and [recovery guide](src/application_recovery/README.md) for ownership, migration, recovery holds, and current qualification limits.
+Local settings and coordinated application state use backend-owned SQLite. HTTP and browser WebSockets run in a separate WsprryPi process behind the existing web hosting. Use the Maintenance page or the local maintenance command to create an encrypted backup, download it, or review it for restoration. Use the local settings command to validate changes to advanced settings. See the [storage and process contract](docs/development/sqlite-storage-contract.md), [local commands](src/application_control/README.md), and [recovery guide](src/application_recovery/README.md) for ownership, migration, recovery holds, and current qualification limits.
 
 ## Development and testing
 
