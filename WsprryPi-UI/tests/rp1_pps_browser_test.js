@@ -51,15 +51,22 @@ async function main() {
    await client.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
    await client.send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
    assert.equal(await evaluate('document.getElementById("use_direct_pps_calibration").checked'),pass===1,'keyboard switch preserves native behavior');
+   assert.equal(await evaluate('document.getElementById("use_direct_pps_calibration").matches(".is-valid, .is-invalid")'), false, 'both conflict-free switch positions use ordinary styling');
   }
   await evaluate("setLEDPin(17);document.getElementById('use_led').checked=true;validateTransmitterHardwareFields()");
   assert.equal(await evaluate('document.getElementById("direct-pps-error").hidden'),false,'PPS pin conflict feedback stays beside its control');
   assert.equal(await evaluate('document.getElementById("use_direct_pps_calibration").checkValidity()'),false,'conflict blocks saving without discarding the opt-in draft');
+  assert.equal(await evaluate('document.querySelector("#use_direct_pps_calibration.is-invalid")?.getAttribute("aria-invalid")'), 'true', 'GPIO17 conflict has the error styling and accessible invalid state');
+  assert.equal(await evaluate(`(() => {
+   const pps = document.getElementById('use_direct_pps_calibration');
+   return getComputedStyle(pps).backgroundColor === getComputedStyle(document.getElementById('direct-pps-error')).color;
+  })()`), true, 'checked conflict uses the error color');
   await evaluate("document.getElementById('use_led').checked=false;validateTransmitterHardwareFields()");
   assert.equal(await evaluate('document.getElementById("direct-pps-error").hidden'),true,'repair clears the local conflict');
   await evaluate(`globalThis.draft=buildConfigPayload();sessionStorage.setItem(CONFIG_DRAFT_STORAGE_KEY,JSON.stringify({payload:draft}));document.getElementById('use_direct_pps_calibration').checked=false;suppressNextConfigDraftRestore=false;lastSavedConfigPayload='{}';restorePersistedConfigDraft();`);
   assert.equal(await evaluate('document.getElementById("use_direct_pps_calibration").checked'),true,'draft restores direct PPS');
   assert.equal(await evaluate('document.getElementById("use_system_clock_frequency_estimate").checked'),false,'draft preserves independent host preference');
+  await evaluate("document.getElementById('use_system_clock_frequency_estimate').checked=true");
   for(const [device,width,height] of [['desktop',1440,1000],['mobile',390,844]]) {
    await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:device==='mobile'});
    for(const theme of ['light','dark']) for(const [state,reason] of [
@@ -69,6 +76,12 @@ async function main() {
     await evaluate(`document.documentElement.setAttribute('data-bs-theme',${JSON.stringify(theme)});renderGpioFrequencyCorrection(normalizeRuntimeStatus({transmit_backend:'rp1-gpclk',frequency_estimate_provider:'RP1 PPS',frequency_estimate_qualification:${JSON.stringify(state)},frequency_estimate_reason:${JSON.stringify(reason)},frequency_estimate_age_seconds:2}));document.getElementById('gpio-calibration-heading').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-90)`);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,`${device} page overflow`);
     assert.match(await evaluate('document.getElementById("direct-pps-status").textContent'),new RegExp(state));
+    assert.equal(await evaluate(`(() => {
+     const pps = document.getElementById('use_direct_pps_calibration');
+     const system = document.getElementById('use_system_clock_frequency_estimate');
+     return pps.checked && pps.checkValidity() && !pps.matches('.is-valid, .is-invalid, [aria-invalid="true"]') &&
+      getComputedStyle(pps).backgroundColor === getComputedStyle(system).backgroundColor;
+    })()`), true, `${device} ${theme} ${state}: repaired PPS switch matches the normal checked switch`);
     if(evidence) {
      const shot=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
      fs.writeFileSync(path.join(evidence,`${device}-${theme}-${state}.png`),shot.data,'base64');
@@ -78,7 +91,7 @@ async function main() {
     }
    }
   }
-  await evaluate(`document.getElementById('use_direct_pps_calibration').checked=false;document.getElementById('use_direct_pps_calibration').dispatchEvent(new Event('change',{bubbles:true}));`);
+  await evaluate(`document.getElementById('use_system_clock_frequency_estimate').checked=false;document.getElementById('use_direct_pps_calibration').checked=false;document.getElementById('use_direct_pps_calibration').dispatchEvent(new Event('change',{bubbles:true}));`);
   assert.equal(await evaluate('document.getElementById("gpio_frequency_residual_ppm").disabled'),true,'manual-only source does not apply residual');
   await evaluate("window.WSPRRYPI_PLATFORM.raspberryPiGeneration=4;syncCalibrationControls()");
   assert.equal(await evaluate('document.getElementById("use_direct_pps_calibration").disabled'),true,'unsupported boards cannot opt in through the UI');

@@ -4264,7 +4264,11 @@ function validateTransmitterHardwareFields() {
             ? "GPIO17 is already assigned to Pi I/O. Free that assignment before enabling direct PPS."
             : "";
         ppsField.setCustomValidity(message);
-        setFieldValidationState(ppsField, !conflict);
+        if (conflict) {
+            setFieldValidationState(ppsField, false);
+        } else {
+            clearFieldValidationState(ppsField);
+        }
         if (ppsError) {
             ppsError.textContent = message;
             ppsError.hidden = !conflict;
