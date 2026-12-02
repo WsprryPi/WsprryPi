@@ -10,6 +10,7 @@
 #include "pico_management_journal.hpp"
 #include "pi_managed_records.hpp"
 #include <set>
+#include <thread>
 #include <openssl/rand.h>
 namespace wsprrypi {
 namespace {
@@ -419,10 +420,20 @@ PiPairHttpReply PiPairRemoteController::write(const BrowserRequest &request,cons
                     if(!recorded)recorded=history->record_outgoing_finished(profile,principal);
                     return recorded&&bool(history->outgoing_credential(profile,principal.identity()));
                 },request.method,request.path,request.body,{},cancelled,[&](const auto &principal){
-                    auto guard=history->admit_outgoing_mutation(profile,selection.generation,principal,!checkpoint);
-                    checkpoint=guard.has_value();
-                    if(cancelled()||!enrolled())return std::optional<PiPairMutationGuard>{};
-                    return guard;
+                    // Concurrent inventory reads can briefly own the history mutex.
+                    // Wait only for local admission, before the first TLS write.
+                    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(150);
+                    do {
+                        if(cancelled()||!enrolled()) break;
+                        auto guard=history->admit_outgoing_mutation(profile,selection.generation,principal,!checkpoint);
+                        if(guard){
+                            checkpoint=true;
+                            if(!cancelled()&&enrolled()) return guard;
+                            break;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    } while(std::chrono::steady_clock::now()<deadline);
+                    return std::optional<PiPairMutationGuard>{};
                 });
             if(!result.reply||!result.principal||cancelled()||!(select(*history,profile)==selection))
                 return failure(503,"transport_unavailable");

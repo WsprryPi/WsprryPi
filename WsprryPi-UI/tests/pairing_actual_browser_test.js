@@ -38,6 +38,11 @@ const {waitForExit}=require('./browser_fixture_process.js');
    const port=pairing||management?selected:phpPort;
    const outgoing=http.request({hostname:'127.0.0.1',port,path:request.url,method:request.method,headers:request.headers},incoming=>{
     if(insights && (management || pairing)) insightResponses.push([request.method,route,incoming.statusCode]);
+    if(insights && request.method==='PUT' && route.endsWith('/insights') && incoming.statusCode>=400 && incoming.statusCode!==403){
+     let body='';
+     incoming.on('data',chunk=>{body+=chunk;});
+     incoming.on('end',()=>{try{console.error('Station PUT refused',incoming.statusCode,JSON.parse(body).error.code);}catch{}});
+    }
     if(drop&&route.endsWith('/pairing/connect')&&[200,202].includes(incoming.statusCode)){
      drop=false;incoming.resume();incoming.once('end',()=>response.destroy());return;
     }
