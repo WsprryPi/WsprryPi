@@ -248,7 +248,9 @@ def receiver(args):
         for record in all_records:
             assert (record["pi"], record["pico"], record["assignment"], record["epoch"]) == (
                 args.pi, "1"*32, "3"*32, "1")
-        single_frame = records[2]["completion"]["frame"]
+        single_frame = dict(records[2]["completion"]["frame"], rf_correction={
+            "backend": None, "source": None, "effective_ppb": None, "manual_ppb": None,
+        })
         for sequence, record in enumerate(new_records[3:], start=3):
             assert record["boot"] == gap["boot"] and record["boot_generation"] == gap["boot_generation"]
             assert record["sequence"] == record["completion"]["occurrence"] == str(sequence)
