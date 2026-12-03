@@ -88,6 +88,35 @@ class RecoveryRuntimeInstallTest(unittest.TestCase):
             subject.install_checkout(self.binary, repo, self.destination)
         self.assertFalse(self.destination.exists())
 
+    def test_shared_source_directory_verifies_members_with_private_modes(self):
+        repo, source = self.checkout()
+        source.chmod(0o775)
+        member = source / 'jobs.py'
+        member.chmod(0o644)
+        subject.install_checkout(self.binary, repo, self.destination)
+        member.write_text('uncommitted')
+        with self.assertRaises(ValueError):
+            subject.install_checkout(self.binary, repo, self.destination)
+        self.assertEqual((self.destination / 'recovery/jobs.py').read_text(), '# synthetic jobs.py\n')
+
+    def test_unsafe_installed_notice_preserves_earlier_members(self):
+        subject.install(self.binary, self.source, self.destination)
+        member = self.source / 'jobs.py'
+        member.write_text('updated')
+        (self.destination / 'recovery/THIRD_PARTY_NOTICES.txt').chmod(0o666)
+        with self.assertRaises(ValueError):
+            subject.install(self.binary, self.source, self.destination)
+        self.assertEqual((self.destination / 'recovery/jobs.py').read_text(), '# synthetic jobs.py\n')
+
+    def test_unsafe_ancestor_refuses_before_creating_destination(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            subject.install(self.binary, self.source, alias / 'new-runtime')
+        self.assertFalse((outside / 'new-runtime').exists())
+
     def test_export_failure_preserves_installed_package(self):
         subject.install(self.binary, self.source, self.destination)
         self.binary.write_text('#!/bin/sh\nexit 2\n')

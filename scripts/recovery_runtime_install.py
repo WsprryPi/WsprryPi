@@ -17,11 +17,12 @@ MODULES = ('__init__.py', 'archive.py', 'durable.py', 'evidence.py', 'jobs.py', 
 
 
 def directory(path):
-    if path.is_symlink():
-        raise ValueError('unsafe runtime directory')
-    path.mkdir(mode=0o755, parents=True, exist_ok=True)
-    for current in (path, *path.parents):
-        info = current.lstat()
+    for current in (*reversed(path.parents), path):
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            current.mkdir(mode=0o755, exist_ok=True)
+            info = current.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid()) or (info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)):
             raise ValueError('unsafe runtime parent')
 
@@ -54,6 +55,13 @@ def install_checkout(binary, checkout, destination):
     tree = subprocess.check_output(
         ['git', '--no-replace-objects', '-C', checkout, 'ls-tree', '-z',
          'HEAD:src/application_recovery', '--', *members])
+    source = checkout / 'src/application_recovery'
+    shared_directory = False
+    for directory_path in (checkout, source.parent, source):
+        mode = directory_path.lstat().st_mode
+        if not stat.S_ISDIR(mode) or mode & stat.S_IWOTH:
+            raise ValueError('unsafe maintenance source directory')
+        shared_directory = shared_directory or bool(mode & stat.S_IWGRP)
     entries = {}
     for record in tree.split(b'\0'):
         if record:
@@ -65,13 +73,13 @@ def install_checkout(binary, checkout, destination):
     with tempfile.TemporaryDirectory(prefix='wsprrypi-maintenance-source-') as temporary:
         staged = Path(temporary)
         for name in members:
-            data, mode = read_member(checkout / 'src/application_recovery' / name, allow_group_write=True)
-            if mode & stat.S_IWGRP:
+            data, mode = read_member(source / name, allow_group_write=True)
+            if shared_directory or mode & stat.S_IWGRP:
                 oid = entries.get(name, '')
                 algorithm = {40: 'sha1', 64: 'sha256'}.get(len(oid))
                 header = f'blob {len(data)}\0'.encode('ascii')
                 if not algorithm or hashlib.new(algorithm, header + data).hexdigest() != oid:
-                    raise ValueError(f'group-writable maintenance source differs from selected commit: {name}')
+                    raise ValueError(f'shared maintenance source differs from selected commit: {name}')
             target = staged / name
             with target.open('xb') as stream:
                 os.fchmod(stream.fileno(), 0o600)
@@ -79,13 +87,17 @@ def install_checkout(binary, checkout, destination):
         install(binary, staged, destination)
 
 
-def publish(path, data, mode):
+def check_installed_member(path):
     if path.exists() or path.is_symlink():
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o022:
             raise ValueError('unsafe installed runtime member')
-        if path.read_bytes() == data and stat.S_IMODE(info.st_mode) == mode:
-            return
+
+
+def publish(path, data, mode):
+    check_installed_member(path)
+    if path.exists() and stat.S_IMODE(path.stat().st_mode) == mode and path.read_bytes() == data:
+        return
     descriptor, temporary = tempfile.mkstemp(prefix='.maintenance-install-', dir=path.parent)
     try:
         with os.fdopen(descriptor, 'wb') as stream:
@@ -117,6 +129,10 @@ def install(binary, source, destination):
             raise ValueError('recovery helper export unavailable')
         output.seek(0)
         helper = output.read()
+    # Reject an unsafe existing member before replacing any part of the package.
+    check_installed_member(destination / 'recovery-age')
+    for name in (*modules, 'THIRD_PARTY_NOTICES.txt'):
+        check_installed_member(package / name)
     publish(destination / 'recovery-age', helper, 0o755)
     for name, data in modules.items():
         publish(package / name, data, 0o644)
