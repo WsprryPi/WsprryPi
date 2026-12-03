@@ -3,6 +3,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -19,7 +20,9 @@ class RecoveryRuntimeInstallTest(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.source = self.root / 'source';self.source.mkdir()
         for name in (*subject.MODULES, 'THIRD_PARTY_NOTICES.txt'):
-            (self.source / name).write_text('# synthetic ' + name + '\n')
+            member = self.source / name
+            member.write_text('# synthetic ' + name + '\n')
+            member.chmod(0o644)
         self.binary = self.root / 'binary'
         self.binary.write_text('#!/bin/sh\n[ "$1" = "--export-recovery-age-helper" ] || exit 2\nprintf synthetic-helper\n')
         self.binary.chmod(0o755)
@@ -37,6 +40,54 @@ class RecoveryRuntimeInstallTest(unittest.TestCase):
         self.assertEqual(before, {path.name: path.stat().st_mtime_ns for path in members})
         self.assertTrue(all(path.stat().st_mode & 0o777 == 0o644 for path in members))
 
+    def checkout(self):
+        repo = self.root / 'repo'
+        source = repo / 'src/application_recovery'
+        source.parent.mkdir(parents=True)
+        self.source.rename(source)
+        subprocess.run(['git', 'init', '-q', repo], check=True)
+        subprocess.run(['git', '-C', repo, 'add', '.'], check=True)
+        subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture'], check=True)
+        for member in source.iterdir():
+            member.chmod(0o664)
+        return repo, source
+
+    def test_group_writable_checkout_uses_exact_committed_bytes_and_preserves_modes(self):
+        repo, source = self.checkout()
+        with self.assertRaises(ValueError):
+            subject.install(self.binary, source, self.destination)
+        subject.install_checkout(self.binary, repo, self.destination)
+        for original in source.iterdir():
+            installed = self.destination / 'recovery' / original.name
+            self.assertEqual(installed.read_bytes(), original.read_bytes())
+            self.assertEqual(original.stat().st_mode & 0o777, 0o664)
+            self.assertEqual(installed.stat().st_mode & 0o777, 0o644)
+
+        member = source / 'jobs.py'
+        member.write_text('modified after checkout')
+        subprocess.run(['git', '-C', repo, 'add', '.'], check=True)
+        with self.assertRaises(ValueError):
+            subject.install_checkout(self.binary, repo, self.destination)
+        self.assertEqual((self.destination / 'recovery/jobs.py').read_text(), '# synthetic jobs.py\n')
+
+    def test_checkout_refuses_unsafe_members_even_with_matching_content(self):
+        repo, source = self.checkout()
+        member = source / 'jobs.py'
+        member.chmod(0o666)
+        with self.assertRaises(ValueError):
+            subject.install_checkout(self.binary, repo, self.destination)
+        member.chmod(0o664)
+        other = self.root / 'alias'
+        os.link(member, other)
+        with self.assertRaises(ValueError):
+            subject.install_checkout(self.binary, repo, self.destination)
+        member.unlink()
+        member.symlink_to(other)
+        with self.assertRaises(OSError):
+            subject.install_checkout(self.binary, repo, self.destination)
+        self.assertFalse(self.destination.exists())
+
     def test_export_failure_preserves_installed_package(self):
         subject.install(self.binary, self.source, self.destination)
         self.binary.write_text('#!/bin/sh\nexit 2\n')
@@ -48,7 +99,7 @@ class RecoveryRuntimeInstallTest(unittest.TestCase):
         source = self.source / 'jobs.py';source.unlink();source.symlink_to(self.source / 'worker.py')
         with self.assertRaises(OSError):
             subject.install(self.binary, self.source, self.destination)
-        source.unlink();source.write_text('# synthetic jobs\n')
+        source.unlink();source.write_text('# synthetic jobs\n');source.chmod(0o644)
         subject.install(self.binary, self.source, self.destination)
         member = self.destination / 'recovery/jobs.py';member.unlink();member.symlink_to(self.root / 'outside')
         with self.assertRaises(ValueError):

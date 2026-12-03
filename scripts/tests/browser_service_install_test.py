@@ -64,7 +64,7 @@ resolve_wsprrypi_maintenance_role() { printf '%s\n' "${ROLE:-pi}"; }
         result = self.shell('manage_maintenance_service\n', NO_WEB='true', ROLE='controller')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = (self.root / 'calls').read_text()
-        self.assertIn('recovery_runtime_install.py', calls)
+        self.assertIn(f'recovery_runtime_install.py --binary /usr/local/bin/wsprrypi --checkout {ROOT}', calls)
         self.assertIn('--maintenance-worker --role controller', calls)
         self.assertIn('systemctl restart wsprrypi-maintenance.service', calls)
         self.assertNotIn('systemctl restart wsprrypi.service', calls)

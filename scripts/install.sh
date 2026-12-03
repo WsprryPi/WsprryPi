@@ -8707,7 +8707,7 @@ manage_maintenance_service() {
     role=$(resolve_wsprrypi_maintenance_role) || return 1
     [[ "$role" == pi || "$role" == controller ]] || return 1
     exec_command "Package the fixed maintenance runtime" python3 "$LOCAL_REPO_DIR/scripts/recovery_runtime_install.py" \
-        --binary "$BINARY_INSTALL_DIR/$WSPR_EXE" --source "$LOCAL_REPO_DIR/src/application_recovery" "$debug" || return 1
+        --binary "$BINARY_INSTALL_DIR/$WSPR_EXE" --checkout "$LOCAL_REPO_DIR" "$debug" || return 1
     repair_systemd_service_mask "$unit" "$service_path" "$runtime_path" "/dev/null" "$debug" || return 1
     install_systemd_service_unit "$LOCAL_SYSTEMD_DIR/maintenance.service" "$service_path" "$runtime_path" \
         "$unit" "$SEM_VER" "wsprrypi-maintenance" "/usr/local/bin/$WSPR_EXE --maintenance-worker --role $role" "wsprrypi-maintenance" "/dev/null" "$debug" || return 1

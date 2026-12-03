@@ -6,6 +6,7 @@ The installer stops the independent worker before invoking this helper. No
 service, database, application identity, archive, or hardware is operated here.
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import stat
@@ -25,20 +26,57 @@ def directory(path):
             raise ValueError('unsafe runtime parent')
 
 
-def source_bytes(path):
+def read_member(path, *, allow_group_write=False):
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         before = os.fstat(descriptor)
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_mode & 0o022 or before.st_size > 1024 * 1024:
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_mode & (0o002 if allow_group_write else 0o022) or before.st_size > 1024 * 1024:
             raise ValueError('unsafe packaged source')
         with os.fdopen(os.dup(descriptor), 'rb') as stream:
             data = stream.read(1024 * 1024 + 1)
         after = os.fstat(descriptor)
         if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) or len(data) != before.st_size:
             raise ValueError('packaged source changed')
-        return data
+        return data, before.st_mode
     finally:
         os.close(descriptor)
+
+
+def source_bytes(path):
+    data, _ = read_member(path)
+    return data
+
+
+def install_checkout(binary, checkout, destination):
+    # Resolve the fixed module list against one tree, independently of the index
+    # and worktree. A group-writable file may supply only those exact Git bytes.
+    members = (*MODULES, 'THIRD_PARTY_NOTICES.txt')
+    tree = subprocess.check_output(
+        ['git', '--no-replace-objects', '-C', checkout, 'ls-tree', '-z',
+         'HEAD:src/application_recovery', '--', *members])
+    entries = {}
+    for record in tree.split(b'\0'):
+        if record:
+            metadata, name = record.split(b'\t', 1)
+            mode, kind, oid = metadata.decode('ascii').split()
+            if mode == '100644' and kind == 'blob':
+                entries[name.decode('ascii')] = oid
+
+    with tempfile.TemporaryDirectory(prefix='wsprrypi-maintenance-source-') as temporary:
+        staged = Path(temporary)
+        for name in members:
+            data, mode = read_member(checkout / 'src/application_recovery' / name, allow_group_write=True)
+            if mode & stat.S_IWGRP:
+                oid = entries.get(name, '')
+                algorithm = {40: 'sha1', 64: 'sha256'}.get(len(oid))
+                header = f'blob {len(data)}\0'.encode('ascii')
+                if not algorithm or hashlib.new(algorithm, header + data).hexdigest() != oid:
+                    raise ValueError(f'group-writable maintenance source differs from selected commit: {name}')
+            target = staged / name
+            with target.open('xb') as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(data)
+        install(binary, staged, destination)
 
 
 def publish(path, data, mode):
@@ -88,10 +126,15 @@ def install(binary, source, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
-    parser.add_argument('--source', type=Path, required=True)
+    sources = parser.add_mutually_exclusive_group(required=True)
+    sources.add_argument('--source', type=Path)
+    sources.add_argument('--checkout', type=Path)
     parser.add_argument('--destination', type=Path, default=Path('/usr/local/lib/wsprrypi'))
     args = parser.parse_args()
-    install(args.binary, args.source, args.destination)
+    if args.checkout:
+        install_checkout(args.binary, args.checkout, args.destination)
+    else:
+        install(args.binary, args.source, args.destination)
 
 
 if __name__ == '__main__':
