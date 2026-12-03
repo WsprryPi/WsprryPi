@@ -127,15 +127,36 @@ const { freePort, spawnFixtureChild, waitForPhp, createBrowserProfile, launchBro
         assert(await run("document.getElementById('recoveryActionFeedback').textContent.includes('1,024') && document.activeElement.id==='restorePassphrase'"));
         assert.equal(mutations.filter(item => item.endsWith('/validate')).length, beforeValidation);
         await run("document.getElementById('restorePassphrase').value='wrong phrase';document.getElementById('restoreValidate').click()"); await settled();
-        await waitFor(() => run("document.getElementById('recoveryStatus').textContent.includes('passphrase')"), 'Wrong phrase recovery', 15000);
-        await run(`document.getElementById('restorePassphrase').value=${JSON.stringify(phrase)};document.getElementById('restoreValidate').click()`); await settled();
-        await waitFor(async () => {
-            if (observedJob?.attempt === 2) {
-                const failed = observedJob.jobs.find(job => job.kind === 'restore' && job.state === 'failed' && job.error !== null);
-                if (failed) throw Error(`Correct-passphrase validation rejected: ${failed.error}; job=${failed.job_id}; attempt=2`);
-            }
-            return run("!document.getElementById('restorePreview').hidden");
-        }, 'Actual owner preview', 25000);
+        const restoreId = await waitFor(async () => {
+            if (observedJob?.attempt !== 1) return false;
+            const failed = observedJob.jobs.find(job => job.kind === 'restore' && job.state === 'failed' && job.error === 'archive_invalid');
+            return failed && await run("document.getElementById('recoveryStatus').textContent.includes('could not be validated')") && failed.job_id;
+        }, 'Wrong passphrase refused for the uploaded job', 15000);
+        assert.match(restoreId, /^[a-f0-9]{32}$/);
+        for (let attempt = 2; attempt <= 6; ++attempt) {
+            await run(`document.getElementById('restorePassphrase').value=${JSON.stringify(phrase)};document.getElementById('restoreValidate').click()`);
+            await settled();
+            const outcome = await waitFor(async () => {
+                if (observedJob?.attempt !== attempt) return false;
+                const job = observedJob.jobs.find(item => item.job_id === restoreId);
+                if (job?.state === 'failed') return job;
+                if (job?.state === 'preview' && await run("!document.getElementById('restorePreview').hidden")) return job;
+                return false;
+            }, 'Actual owner validation result', 25000);
+            if (outcome.state === 'preview') break;
+            // As in the CLI fixture, another explicit click requires the owner's
+            // terminal pre-effect busy proof for this job. Unknown outcomes fail.
+            assert.equal(outcome.error, 'validation_failed');
+            const proofPath = path.join(directory, 'identity.maintenance', 'jobs', restoreId, 'validation-result.json');
+            const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+            assert.equal(proof.schema, 'recovery-validation-result/1');
+            assert.equal(proof.job_id, restoreId);
+            assert.equal(proof.state, 'failed');
+            assert.equal(proof.error, 'busy');
+            assert.equal(proof.preview_digest, null);
+            assert(attempt < 6, 'Owner remained busy after five correct-passphrase validations');
+            await waitFor(() => run("!document.getElementById('restoreValidate').disabled && document.getElementById('recoveryStatus').textContent.includes('could not be accepted')"), 'Explicit validation available after refusal');
+        }
         assert.equal(await run('document.activeElement.id'), 'restorePreviewTitle', 'Explicit validation hands focus to its preview');
         assert(await run("document.getElementById('restoreConfirm').disabled"), 'Exact review consent required');
         failReadback = true;
