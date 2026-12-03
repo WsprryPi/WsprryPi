@@ -2,12 +2,12 @@
 #include "pi_managed_host_runtime.hpp"
 #include "pi_band_selector_domain.hpp"
 #include "arg_parser.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/runtime.hpp"
 #include "config_handler.hpp"
 #include "controller_runtime.hpp"
 #include "scheduling.hpp"
-#include "wtp_pi_control.hpp"
-#include "wtp_endpoint/identity.hpp"
+#include "pi_output_control.hpp"
+#include "local_output/identity.hpp"
 #include "config_handler_serialization.hpp"
 #include "web_server.hpp"
 #include "web_server_routes.hpp"
@@ -34,7 +34,7 @@ namespace {
 void check(bool value,const char *message){if(!value)throw std::runtime_error(message);}
 template<class F>void refuses(F action){bool refused=false;try{action();}catch(...){refused=true;}check(refused,"Expected protected runtime refusal");}
 void fixture(const std::string &ini){
-    testing::set_wtp_pi_private_state_path(ini+".ledger");
+    testing::set_pi_private_state_path(ini+".ledger");
     init_default_config();set_scheduler_execution_suppressed_for_test(true);set_patch_all_from_web_runtime_apply_suppressed_for_test(true);
     config.use_ini=true;config.ini_filename=ini;config.transmit=false;config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
     config.callsign="AA0NT";config.grid_square="EM18";config.power_dbm=20;config.frequencies="20m";
@@ -125,7 +125,7 @@ void gateway(const nlohmann::json &valid,int port){
     check(nlohmann::json::parse(chunked.substr(body+4))["error"]["code"]=="payload_too_large",
         "Chunked recovery refuses at the body bound before configuration handling");
     auto doc=nlohmann::json::parse(current->body);auto configuration=config_handler_serialization::saved_configuration_from_internal_json(valid);
-    check(!configuration.contains("WTP")&&!configuration.contains("WTP Server"),"Recovery uses the current settings projection");
+    check(!configuration.contains("Unknown Section")&&!configuration.contains("Unknown Server"),"Recovery uses the current settings projection");
     const nlohmann::json command{{"contract","Wsprry-Control/1"},{"schema","configuration-recovery-save"},{"binding",doc["binding"]},
         {"capability_revision",doc["capability_revision"]},{"expected_revision",doc["revision"]},{"operation_id",std::string(32,'e')},{"configuration",configuration}};
     httplib::Headers headers{{"Origin","http://127.0.0.1:"+std::to_string(port)},{"X-WsprryPico-Request","1"},
@@ -137,7 +137,7 @@ void gateway(const nlohmann::json &valid,int port){
     headers.erase("Cookie");headers.emplace("Cookie",session->get_header_value("Set-Cookie").substr(0,session->get_header_value("Set-Cookie").find(';')));
     headers.emplace("X-WsprryPi-CSRF",session->get_header_value("X-WsprryPi-CSRF"));
     response=client.Put("/api/control/v1/host/configuration-recovery",headers,command.dump(),"application/json");
-    check(response&&response->status==200&&!wtp_pi_management_ready(),"Protected production save persists without enabling output");
+    check(response&&response->status==200&&!pi_management_ready(),"Protected production save persists without enabling output");
     auto replay=client.Put("/api/control/v1/host/configuration-recovery",headers,command.dump(),"application/json");
     const auto replay_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
     while(replay&&replay->status==409&&nlohmann::json::parse(replay->body)["error"]["code"]=="capacity"&&
@@ -168,7 +168,7 @@ int main(int argc,char **argv){
     if(invalid_http){auto invalid=jConfig;invalid["CW"]["Fade Shape"]="invalid";std::ofstream output(valid);output<<serialize_config_ini_projection_for_management(invalid);}
     const bool missing=std::string(argv[1])=="--unavailable-path";
     auto host=prepare_pi_managed_host(missing?root+"/missing/native.ini":valid);
-    check(pi_managed_host_selected()&&!wtp_pi_management_ready()&&!controller_only_mode(),"Selection closes admission independently of role and backend");
+    check(pi_managed_host_selected()&&!pi_management_ready()&&!controller_only_mode(),"Selection closes admission independently of role and backend");
     check(pi_managed_host_held(),"All selected unready owners enforce the route hold");
     for(const auto *path:{"/api/control/v1/host/readiness","/api/control/v1/host/configuration-recovery","/config","/version"})
         check(pi_managed_host_http_allowed("GET",path),"Recovery reads remain available");
@@ -181,7 +181,7 @@ int main(int argc,char **argv){
         pi_managed_host_http_allowed("PUT","/api/control/v1/host/configuration-recovery")&&
         pi_managed_host_http_allowed("POST","/api/control/v1/host/configuration-recovery"),"Only the approved protected recovery writer remains routable");
     const auto readiness=[](){const auto result=pi_managed_host_recovery({"GET","/api/control/v1/host/readiness"},true);check(result.status==200,"Closed protected readiness document");return nlohmann::json::parse(result.body);};
-    check(readiness()["device_id"]==wtp_pi_device_id()&&readiness()["role"]=="transmitter", "Automatic production identity is used without a fixture identity or role fallback");
+    check(readiness()["device_id"]==pi_device_id()&&readiness()["role"]=="transmitter", "Automatic production identity is used without a fixture identity or role fallback");
     refuses([&]{prepare_pi_managed_host(valid);});
     if(missing){
         check(!host&&pi_managed_host_state()==PiHostReadiness::StorageRecovery,"Unavailable owning directory remains read-only");
@@ -207,10 +207,10 @@ int main(int argc,char **argv){
             check(resumed&&recovery.owns_http()&&recovery.owns_websocket()&&webServer.isListening()&&
                 config.web_port!=listening_port&&host->ready_for_native_startup(),
                 "Accepted HTTP save automatically resumes validated startup while retaining the original browser listeners");
-            check(active_privileged_network_mode()==PrivilegedNetworkMode::enforced&&!wtp_pi_management_ready(),
+            check(active_privileged_network_mode()==PrivilegedNetworkMode::enforced&&!pi_management_ready(),
                 "Recovery enforces protection and restores the actual saved private policy before native readiness");
         }
-        check(pi_managed_host()==host&&pi_managed_host_state()==PiHostReadiness::Starting&&!wtp_pi_management_ready(),"Saved validation alone does not qualify native startup");
+        check(pi_managed_host()==host&&pi_managed_host_state()==PiHostReadiness::Starting&&!pi_management_ready(),"Saved validation alone does not qualify native startup");
         check(pi_managed_host_target_path("/api/control/v1/targets/"+host->device_id()+"/context"),"Local target routing uses server identity");
         if(!invalid_http){
             // Exercise the final handler without its earlier admission guard:
@@ -236,7 +236,7 @@ int main(int argc,char **argv){
             check(pi_managed_host_http_allowed("GET","/config/band-selector") &&
                 !pi_managed_host_http_allowed("POST","/control/stop"),"Corrected route retains readback without reopening unrelated controls");
         }
-        host.reset();check(!pi_managed_host()&&readiness()["state"]=="storage_recovery"&&!wtp_pi_management_ready(),"An expired owner cannot reopen ordinary admission");
+        host.reset();check(!pi_managed_host()&&readiness()["state"]=="storage_recovery"&&!pi_management_ready(),"An expired owner cannot reopen ordinary admission");
     }
     check(pi_managed_host_recovery({"GET","/api/control/v1/host/readiness"},false).status==403&&!config.transmit,"Unauthorized reads do not expose state or enable output");
     return 0;

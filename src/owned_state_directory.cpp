@@ -2,7 +2,7 @@
 #include "owned_state_directory.hpp"
 #ifndef _WIN32
 #include "native_private_acl.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>

@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-VENDOR = ROOT / 'src/wtp_integration/contract'
+VENDOR = ROOT / 'src/device_management/contract'
 FILES = {
     'engineering/protocol/network-diagnostics.schema.json': VENDOR / 'network-diagnostics.schema.json',
     'engineering/protocol/control-controller-vectors.json': VENDOR / 'control-controller-vectors.json',

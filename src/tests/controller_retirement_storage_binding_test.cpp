@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/controller_retirement.hpp"
+#include "device_management/controller_retirement.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,7 +16,7 @@ int main(){
         char pattern[]="/tmp/retirement-storage-binding-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary,"Private fixture root");
         const auto root=std::filesystem::canonical(temporary).string();
         struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}}remove{root};
-        const auto old_source=root+"/old.ini.wtp-assignments.json",new_source=root+"/configuration.wtp-assignments.json",directory=root+"/authority";
+        const auto old_source=root+"/old.ini.assignments.json",new_source=root+"/configuration.assignments.json",directory=root+"/authority";
         const std::string self(32,'a');const auto rows=nlohmann::json::array();
         const auto body=nlohmann::json{{"version",1},{"assignments",rows},{"removals",rows}}.dump();
         put(old_source,body);

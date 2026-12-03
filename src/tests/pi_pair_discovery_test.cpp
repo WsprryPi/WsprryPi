@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_discovery.hpp"
-#include "wtp_integration/pi_pair_discovery_avahi.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/pi_pair_discovery.hpp"
+#include "device_management/pi_pair_discovery_avahi.hpp"
+#include "device_management/controller_contract.hpp"
 #include <iomanip>
 #include <iostream>
 #include <sstream>

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/pi_pair_catalog_store.hpp"
-#include "wtp_integration/pi_pair_history_record.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/pi_pair_catalog_store.hpp"
+#include "device_management/pi_pair_history_record.hpp"
+#include "device_management/pi_pair_operations.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>

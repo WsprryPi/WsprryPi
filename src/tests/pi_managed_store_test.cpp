@@ -5,17 +5,17 @@
 #include "scheduling.hpp"
 #include "version.hpp"
 #include "recurrence_authority.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_managed_store.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_managed_store.hpp"
 #include "application_storage/sqlite_catalog.hpp"
-#include "wtp_integration/pi_managed_records.hpp"
-#include "wtp_integration/pi_pair_history.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/pi_pair_history_record.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/pi_managed_records.hpp"
+#include "device_management/pi_pair_history.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/pi_pair_history_record.hpp"
+#include "device_management/controller_contract.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -50,7 +50,7 @@ int main(int argc,char **argv){
   }
   if(argc==5&&std::string(argv[1])=="--pair-init-crash"){
       const std::string initial=argv[2],pair_root=argv[3],self(32,'a');const int selected=std::stoi(argv[4]);
-      WtpCatalog catalog(initial+".wtp-devices.json");PiManagedStore store(initial,self,catalog.pi_management_anchor(self,{}));
+      DeviceCatalog catalog(initial+".devices.json");PiManagedStore store(initial,self,catalog.pi_management_anchor(self,{}));
       store.recover();store.prepare_installation(false,[&](PiPairInitializationProof proof){
           (void)PiPairHistory::initialize(pair_root,std::move(proof),[&](bool space,auto point){
               if((space?5:0)+static_cast<int>(point)==selected)_exit(73);
@@ -58,14 +58,14 @@ int main(int argc,char **argv){
       });return 3;
   }
   if(argc==3&&std::string(argv[1])=="--recover-initial"){
-      const std::string ini=argv[2],self(32,'a');WtpCatalog catalog(ini+".wtp-devices.json");
+      const std::string ini=argv[2],self(32,'a');DeviceCatalog catalog(ini+".devices.json");
       PiManagedStore store(ini,self,catalog.pi_management_anchor(self,{}));store.recover();
       check(!store.initialized()&&!store.recovery_revision().empty(),"Cold initial rollback remains verifiable and uninitialized");return 0;
   }
   if(argc!=2)return 2;
   char pattern[]="/tmp/pi-managed-store-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary,"Temporary fixture");const std::string root=std::filesystem::canonical(temporary).string();
   struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{root};
-  const auto ini=root+"/settings.ini";const std::string self(32,'a');WtpCatalog catalog(ini+".wtp-devices.json");
+  const auto ini=root+"/settings.ini";const std::string self(32,'a');DeviceCatalog catalog(ini+".devices.json");
   init_default_config();set_scheduler_execution_suppressed_for_test(true);set_patch_all_from_web_runtime_apply_suppressed_for_test(true);
   config.use_ini=true;config.ini_filename=ini;config.transmit=false;config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
   config.callsign="AA0NT";config.grid_square="EM18";config.power_dbm=20;config.frequencies="20m";resolve_backend_specific_config(config);config_to_json();
@@ -90,7 +90,7 @@ int main(int argc,char **argv){
   std::ifstream vectors_file(argv[1]);nlohmann::json vectors,request;vectors_file>>vectors;
   for(const auto &entry:vectors["cases"])if(entry["name"]=="Pi closed structural save")request=entry["value"];
   request["binding"]["device_id"]=self;request["expected_revision"]=legacy["revision"];
-  request["candidate"]={{"configuration",legacy["configuration"]},{"scheduling",legacy["scheduling"]}};
+  request["candidate"]={{"configuration",legacy["configuration"]},{"scheduling",{{"solar",legacy.at("scheduling").at("solar")}}}};
   request["candidate"]["configuration"]["CW"]["Message"]="MANAGED";
   request["candidate"]["scheduling"]["solar"]["morning"]["lower_mdeg"]=-7101;
   const PiManagedStore::Operation operation{self,"1","/api/control/v1/targets/"+self+"/settings",request};
@@ -184,9 +184,9 @@ int main(int argc,char **argv){
   PiManagedStore missing(ini,self,catalog.pi_management_anchor(self,{}));refuses([&]{missing.recover();});
   // Deleting all sidecars and the catalog cannot turn an initialized private
   // transaction directory into a new-install authority.
-  check(!unlink((ini+".management-operations.json").c_str())&&!unlink((ini+".wtp-devices.json").c_str()),"History deletion fixture");
+  check(!unlink((ini+".management-operations.json").c_str())&&!unlink((ini+".devices.json").c_str()),"History deletion fixture");
   PiManagedStore erased(ini,self,catalog.pi_management_anchor(self,{}));refuses([&]{erased.recover();});
-  const auto first_ini=root+"/first.ini";WtpCatalog first_catalog(first_ini+".wtp-devices.json");
+  const auto first_ini=root+"/first.ini";DeviceCatalog first_catalog(first_ini+".devices.json");
   PiManagedStore first_write(first_ini,self,first_catalog.pi_management_anchor(self,{}));first_write.recover();
   auto first_internal=jConfig;first_internal["Meta"]["INI Filename"]=first_ini;first_internal["CW"]["Message"]="FIRST RECOVERED";
   refuses([&]{first_write.initialize_persisted(first_internal,[]{throw std::runtime_error("initial commit interrupted before INI write");});});
@@ -198,14 +198,14 @@ int main(int argc,char **argv){
       const auto unsafe=root+"/"+kind+".ini";
       if(std::string(kind)=="fifo")check(!mkfifo(unsafe.c_str(),0600),"Owned software FIFO fixture");
       else check(!symlink(first_ini.c_str(),unsafe.c_str()),"Owned symlink fixture");
-      WtpCatalog unsafe_catalog(unsafe+".wtp-devices.json");PiManagedStore unsafe_store(unsafe,self,unsafe_catalog.pi_management_anchor(self,{}));
+      DeviceCatalog unsafe_catalog(unsafe+".devices.json");PiManagedStore unsafe_store(unsafe,self,unsafe_catalog.pi_management_anchor(self,{}));
       refuses([&]{unsafe_store.recover();});
-      check(!std::filesystem::exists(unsafe+".wtp-devices.json")&&!std::filesystem::exists(unsafe+".managed-settings.json"),
+      check(!std::filesystem::exists(unsafe+".devices.json")&&!std::filesystem::exists(unsafe+".managed-settings.json"),
           "Unsafe existing INI refuses before parsing, catalog initialization, or writes");
   }
   // Recovery uses its own closed command and strong fixed-file precondition;
   // the first save must retain its receipt even if the initial reply is lost.
-  const auto recovery_ini=root+"/recovery.ini";WtpCatalog recovery_catalog(recovery_ini+".wtp-devices.json");
+  const auto recovery_ini=root+"/recovery.ini";DeviceCatalog recovery_catalog(recovery_ini+".devices.json");
   PiManagedStore recovery_store(recovery_ini,self,recovery_catalog.pi_management_anchor(self,{}));recovery_store.recover();
   nlohmann::json recovery_request;
   for(const auto &entry:vectors["cases"])if(entry["name"]=="P209 complete recovery save")recovery_request=entry["value"];
@@ -247,7 +247,7 @@ int main(int argc,char **argv){
       recovery_restarted.settings()["scheduling"]==recovery_settings["scheduling"],
       "Explicit stock recovery action retains scheduling and commits its receipt atomically");
   const auto replace_ini=root+"/replace.ini";put(replace_ini,recovery_before);
-  WtpCatalog replace_catalog(replace_ini+".wtp-devices.json");PiManagedStore replace_store(replace_ini,self,replace_catalog.pi_management_anchor(self,{}));replace_store.recover();
+  DeviceCatalog replace_catalog(replace_ini+".devices.json");PiManagedStore replace_store(replace_ini,self,replace_catalog.pi_management_anchor(self,{}));replace_store.recover();
   auto replace_operation=recovery_operation;replace_operation.request["expected_revision"]=replace_store.recovery_revision();
   put(replace_ini+".replacement",recovery_before);check(!rename((replace_ini+".replacement").c_str(),replace_ini.c_str()),"Initial equal-byte replacement");
   check(replace_store.recovery_revision()!=replace_operation.request["expected_revision"].get<std::string>(),"Recovery precondition detects equal-byte replacement before first history");
@@ -256,11 +256,11 @@ int main(int argc,char **argv){
       "Initial replacement refuses before receipt, settings, catalog, or INI writes");
   for(const auto *fault:{"none","commit-interrupted","missing-proof","corrupt-proof","missing-image","replaced-input","replaced-catalog"}){
       const auto initial=root+"/initial-"+fault+".ini";put(initial,recovery_before);
-      WtpCatalog initial_catalog(initial+".wtp-devices.json");(void)initial_catalog.snapshot({});
-      const auto authority_before=bytes(initial+".wtp-devices.json");auto authority_after=nlohmann::json::parse(authority_before);
+      DeviceCatalog initial_catalog(initial+".devices.json");(void)initial_catalog.snapshot({});
+      const auto authority_before=bytes(initial+".devices.json");auto authority_after=nlohmann::json::parse(authority_before);
       authority_after["pi_management_history"]={{"device_id",self},{"history_id",std::string(32,'b')}};
       PiManagementJournal prepared(initial+".pi-management",self,{{"ini",initial},{"settings",initial+".managed-settings.json"},
-          {"operations",initial+".management-operations.json"},{"authority",initial+".wtp-devices.json"}});
+          {"operations",initial+".management-operations.json"},{"authority",initial+".devices.json"}});
       prepared.prepare({{"ini",PiManagementJournal::digest(recovery_before),"uncommitted first INI"},{"settings",{},"uncommitted first settings"},
           {"operations",{},"uncommitted first operations"},{"authority",PiManagementJournal::digest(authority_before),authority_after.dump()}});
       const auto original_proof=*prepared.decision();
@@ -268,7 +268,7 @@ int main(int argc,char **argv){
           const auto child=fork();check(child>=0,"Fork cold first-initialization recovery");
           if(!child){execl(argv[0],argv[0],"--recover-initial",initial.c_str(),nullptr);_exit(127);}
           int status{};check(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0,"Repeated cold recovery preserves initial proof");
-          check(prepared.decision()==original_proof&&bytes(initial)==recovery_before&&bytes(initial+".wtp-devices.json")==authority_before,
+          check(prepared.decision()==original_proof&&bytes(initial)==recovery_before&&bytes(initial+".devices.json")==authority_before,
               "Every uncommitted first rollback preserves original input, catalog, and durable proof");
       }
       PiManagedStore retry(initial,self,initial_catalog.pi_management_anchor(self,{}));retry.recover();
@@ -283,7 +283,7 @@ int main(int argc,char **argv){
           PiManagedStore cold(initial,self,initial_catalog.pi_management_anchor(self,{}));refuses([&]{cold.recover();});
           check(bytes(initial)==recovery_before&&!std::filesystem::exists(initial+".managed-settings.json"),"Missing/corrupt proof cannot initialize or rewrite input");
       }else if(mode=="replaced-input"||mode=="replaced-catalog"){
-          const auto file=mode=="replaced-input"?initial:initial+".wtp-devices.json";
+          const auto file=mode=="replaced-input"?initial:initial+".devices.json";
           put(file+".replacement",bytes(file));check(!rename((file+".replacement").c_str(),file.c_str()),"Replace retained-proof source");
           refuses([&]{retry.recovery_revision();});refuses([&]{retry.initialize_stock(retry_internal,recovery_before);});
           check(prepared.decision()==original_proof&&!std::filesystem::exists(initial+".managed-settings.json"),"Source replacement refuses before proof replacement or writes");
@@ -301,7 +301,7 @@ int main(int argc,char **argv){
   }
   // Protected-file recovery also rejects a structurally current future policy.
   const auto future=root+"/future.ini";put(future,original_ini);
-  WtpCatalog future_catalog(future+".wtp-devices.json");
+  DeviceCatalog future_catalog(future+".devices.json");
   PiManagedStore future_store(future,self,future_catalog.pi_management_anchor(self,{}));future_store.recover();future_store.initialize(jConfig);
   auto future_candidate=future_store.settings();future_candidate["scheduling"]["solar"]["enabled"]=true;
   const auto future_record=pi_managed_settings_record(self,"2",{{"configuration",future_candidate["configuration"]},
@@ -316,7 +316,7 @@ int main(int argc,char **argv){
       const unsigned copies=stage==PiPairCatalogWritePoint::Committed?5:1;
       for(unsigned prefix=0;prefix<copies;++prefix){
           const auto initial=root+"/four-image-"+std::to_string(static_cast<int>(stage))+"-"+std::to_string(prefix)+".ini",pair_root=initial+".pairs";
-          WtpCatalog catalog(initial+".wtp-devices.json");PiManagedStore first(initial,self,catalog.pi_management_anchor(self,{}));
+          DeviceCatalog catalog(initial+".devices.json");PiManagedStore first(initial,self,catalog.pi_management_anchor(self,{}));
           std::unique_ptr<PiPairHistory> history;
           first.recover();first.prepare_installation(false,[&](PiPairInitializationProof proof){history=PiPairHistory::initialize(pair_root,std::move(proof));});
           check(history&&history->available(),"Trusted complete four-image fixture");history.reset();
@@ -352,14 +352,14 @@ int main(int argc,char **argv){
       const auto child=fork();check(child>=0,"Fork pairing initialization crash");
       if(!child){const auto selected=std::to_string(point);execl(argv[0],argv[0],"--pair-init-crash",initial.c_str(),pair_root.c_str(),selected.c_str(),nullptr);_exit(127);}
       int status{};check(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==73,"Reached exact first-initialization publication boundary");
-      WtpCatalog catalog(initial+".wtp-devices.json");PiManagedStore restarted(initial,self,catalog.pi_management_anchor(self,{}));
+      DeviceCatalog catalog(initial+".devices.json");PiManagedStore restarted(initial,self,catalog.pi_management_anchor(self,{}));
       std::unique_ptr<PiPairHistory> history;unsigned attempts=0;
       restarted.recover();restarted.prepare_installation(false,[&](PiPairInitializationProof proof){++attempts;history=PiPairHistory::initialize(pair_root,std::move(proof));});
       check(attempts==1&&history&&history->available()&&restarted.installation_pending(),"Actual trusted positive boundary retries interrupted empty history without changing recurrence or granting a manager");
       check(Json::parse(history->snapshot().catalog.bytes)["active"].is_null(),"Interrupted initialization never grants a manager");
   }
   {
-      const auto previous=root+"/prior-output.ini";WtpCatalog prior_catalog(previous+".wtp-devices.json");
+      const auto previous=root+"/prior-output.ini";DeviceCatalog prior_catalog(previous+".devices.json");
       PiManagedStore prior(previous,self,prior_catalog.pi_management_anchor(self,{}));unsigned proofs=0;
       prior.recover();prior.prepare_installation(true,[&](PiPairInitializationProof){++proofs;});
       check(proofs==0&&!prior.installation_pending(),"Prior output evidence cannot issue fresh pairing provenance from absent pairing files");
@@ -372,7 +372,7 @@ int main(int argc,char **argv){
           const auto stock=serialize_config_ini_projection_for_management(internal);
           put(initial,stock);put(initial+".stock",stock);
       }
-      WtpCatalog catalog(initial+".wtp-devices.json");PiManagedStore first(initial,self,catalog.pi_management_anchor(self,{}));
+      DeviceCatalog catalog(initial+".devices.json");PiManagedStore first(initial,self,catalog.pi_management_anchor(self,{}));
       unsigned proofs=0;bool proof_valid=false;std::string pairing_installation;
       const auto pair_root=root+"/pair-history-"+kind;std::unique_ptr<PiPairHistory> pair_history;
       const auto pairing=[&](PiPairInitializationProof proof){
@@ -467,7 +467,7 @@ int main(int argc,char **argv){
           const auto destination=root+"/sqlite-"+kind;check(!mkdir(destination.c_str(),0700),"Private database destination");
           auto database=std::make_shared<SqliteStateStore>(destination,self,StateRole::Pi,StateOpen::CreateNew);
           database->commit("0",image.records);
-          WtpCatalog database_catalog(sqlite_catalog_storage(database));
+          DeviceCatalog database_catalog(sqlite_catalog_storage(database));
           PiManagedStore selected(database,database_catalog.pi_management_anchor(self,{}));selected.recover();
           check(selected.settings()["configuration"]==cold.settings()["configuration"]&&selected.replay(setup)==cold.replay(setup),
               "Database import preserves current configuration and exact historical operation receipts");

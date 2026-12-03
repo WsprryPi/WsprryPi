@@ -30,12 +30,12 @@
 #include "privileged_network_managed_ini.hpp"
 #include "controller_runtime.hpp"
 #include "pi_managed_host_runtime.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/runtime.hpp"
 
 #include "web_server_routes.hpp"
-#include "wtp_integration/pi_pair_guarded_http.hpp"
-#include "wtp_integration/pi_pair_runtime.hpp"
-#include "wtp_integration/pi_pair_machine_backend.hpp"
+#include "device_management/pi_pair_guarded_http.hpp"
+#include "device_management/pi_pair_runtime.hpp"
+#include "device_management/pi_pair_machine_backend.hpp"
 
 #include "config_handler.hpp"
 #include "application_storage/application_state.hpp"

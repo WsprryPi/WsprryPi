@@ -105,8 +105,8 @@ std::string companion_relative_path(const CompanionFile &file){
     (void)label(file.kind);
     require(file.kind==CompanionKind::TargetManagement?hex(file.target,32):file.target.empty());
     switch(file.kind){
-        case CompanionKind::FleetAssignments:return "configuration.wtp-assignments.json";
-        case CompanionKind::FleetContexts:return "configuration.wtp-fleet-contexts.json";
+        case CompanionKind::FleetAssignments:return "configuration.assignments.json";
+        case CompanionKind::FleetContexts:return "configuration.fleet-contexts.json";
         case CompanionKind::UdpLogging:return "configuration.udp-logs.json";
         case CompanionKind::UsbLogging:return "configuration.usb-logs.json";
         case CompanionKind::TargetManagement:return "configuration.management/"+file.target+".json";

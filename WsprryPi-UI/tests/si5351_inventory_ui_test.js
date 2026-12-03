@@ -64,7 +64,7 @@ requests.length = 0;
 context.setTransmitBackendSelection("si5351", true);
 assert.equal(requests.length, 1, "operator backend selection still refreshes inventory");
 requests.length = 0;
-for (backend of ["gpio", "wtp", "rp1-gpclk"]) context.refreshSi5351Addresses(1);
+for (backend of ["gpio", "rp1-gpclk"]) context.refreshSi5351Addresses(1);
 assert.equal(requests.length, 0, "inactive Si5351 never scans during configuration population");
 assert.equal(field.value, "0x61", "inactive saved address is preserved");
 backend = "si5351";

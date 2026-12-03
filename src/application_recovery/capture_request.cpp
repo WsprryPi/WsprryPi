@@ -6,8 +6,8 @@
 #include "application_control/local_transport.hpp"
 #include "application_storage/application_state.hpp"
 #include "application_storage/companion_files.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/browser_api.hpp"
 #include <filesystem>
 #include <mutex>
 #ifdef _WIN32

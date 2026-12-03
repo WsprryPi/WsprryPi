@@ -114,15 +114,15 @@ add_executable(native_windows_usb_metadata_test ../usb_cdc_windows_metadata_test
 target_include_directories(native_windows_usb_metadata_test PRIVATE ../..)
 target_compile_features(native_windows_usb_metadata_test PRIVATE cxx_std_20)
 add_test(NAME usb_metadata COMMAND native_windows_usb_metadata_test)
-add_executable(native_windows_usb_inventory_test ../native_windows_usb_inventory_test.cpp ../../wtp_integration/usb_cdc_windows.cpp)
+add_executable(native_windows_usb_inventory_test ../native_windows_usb_inventory_test.cpp ../../device_management/usb_cdc_windows.cpp)
 target_include_directories(native_windows_usb_inventory_test PRIVATE ../..)
 target_compile_features(native_windows_usb_inventory_test PRIVATE cxx_std_20)
 target_link_libraries(native_windows_usb_inventory_test PRIVATE setupapi cfgmgr32 advapi32)
 add_test(NAME usb_inventory COMMAND native_windows_usb_inventory_test)
 set_tests_properties(usb_metadata usb_inventory PROPERTIES TIMEOUT 30)
 add_executable(native_windows_usb_admission_test ../native_windows_usb_admission_test.cpp
-    ../../wtp_integration/usb_cdc.cpp ../../wtp_integration/usb_cdc_native.cpp
-    ../../wtp_integration/usb_cdc_windows.cpp ../../wtp_integration/usb_cdc_windows_io.cpp)
+    ../../device_management/usb_cdc.cpp ../../device_management/usb_cdc_native.cpp
+    ../../device_management/usb_cdc_windows.cpp ../../device_management/usb_cdc_windows_io.cpp)
 target_include_directories(native_windows_usb_admission_test PRIVATE ../..)
 target_compile_features(native_windows_usb_admission_test PRIVATE cxx_std_20)
 target_link_libraries(native_windows_usb_admission_test PRIVATE setupapi cfgmgr32 advapi32)
@@ -173,7 +173,7 @@ if(WSPRRYPI_BOTAN_ROOT AND WSPRRYPI_OPENSSL_ROOT)
     find_path(NATIVE_OPENSSL_INCLUDE openssl/crypto.h PATHS "${WSPRRYPI_OPENSSL_ROOT}/include" NO_DEFAULT_PATH REQUIRED)
     find_library(NATIVE_OPENSSL_CRYPTO NAMES crypto libcrypto libcrypto_static PATHS "${WSPRRYPI_OPENSSL_ROOT}" "${WSPRRYPI_OPENSSL_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
     find_library(NATIVE_OPENSSL_SSL NAMES ssl libssl libssl_static PATHS "${WSPRRYPI_OPENSSL_ROOT}" "${WSPRRYPI_OPENSSL_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
-    add_library(wsprrypi_recovery_native SHARED ../../application_recovery/native_windows/file_api.cpp ../../wtp_integration/pi_management_journal.cpp ../../application_control/local_transport.cpp)
+    add_library(wsprrypi_recovery_native SHARED ../../application_recovery/native_windows/file_api.cpp ../../device_management/pi_management_journal.cpp ../../application_control/local_transport.cpp)
     set_target_properties(wsprrypi_recovery_native PROPERTIES PREFIX "" OUTPUT_NAME "wsprrypi-recovery-native")
     target_compile_definitions(wsprrypi_recovery_native PRIVATE WSPRRYPI_RECOVERY_NATIVE_BUILD=1)
     target_include_directories(wsprrypi_recovery_native PRIVATE ../.. "${NATIVE_OPENSSL_INCLUDE}")
@@ -213,7 +213,7 @@ if(WSPRRYPI_BOTAN_ROOT AND WSPRRYPI_OPENSSL_ROOT)
 
     if(WSPRRYPI_SQLITE_ROOT)
         add_executable(native_windows_catalog_test ../sqlite_catalog_test.cpp ../../application_storage/sqlite_catalog.cpp
-            ../../application_storage/sqlite_state_store.cpp ../../wtp_integration/catalog.cpp ../../wtp_integration/pi_management_journal.cpp)
+            ../../application_storage/sqlite_state_store.cpp ../../device_management/catalog.cpp ../../device_management/pi_management_journal.cpp)
         target_include_directories(native_windows_catalog_test PRIVATE ../.. .. "${NATIVE_OPENSSL_INCLUDE}" "${NATIVE_SQLITE_INCLUDE}")
         target_compile_features(native_windows_catalog_test PRIVATE cxx_std_20)
         target_link_libraries(native_windows_catalog_test PRIVATE "${NATIVE_OPENSSL_CRYPTO}" "${NATIVE_SQLITE_LIBRARY}" advapi32 bcrypt crypt32 ws2_32)
@@ -223,7 +223,7 @@ if(WSPRRYPI_BOTAN_ROOT AND WSPRRYPI_OPENSSL_ROOT)
             ../../application_storage/state_migration.cpp ../../application_storage/generation_selection.cpp
             ../../application_storage/companion_files.cpp ../../application_storage/sqlite_state_store.cpp
             ../../application_storage/persistent_configuration.cpp ../../owned_state_directory_windows.cpp
-            ../../wtp_integration/pi_management_journal.cpp ../../wtp_integration/controller_contract.cpp ../../wtp_integration/browser_api.cpp)
+            ../../device_management/pi_management_journal.cpp ../../device_management/controller_contract.cpp ../../device_management/browser_api.cpp)
         target_include_directories(native_windows_generation_test PRIVATE ../.. .. "${NATIVE_OPENSSL_INCLUDE}" "${NATIVE_SQLITE_INCLUDE}")
         target_compile_features(native_windows_generation_test PRIVATE cxx_std_20)
         target_link_libraries(native_windows_generation_test PRIVATE "${NATIVE_OPENSSL_CRYPTO}" "${NATIVE_SQLITE_LIBRARY}" advapi32 bcrypt crypt32 ws2_32)
@@ -236,30 +236,30 @@ if(WSPRRYPI_BOTAN_ROOT AND WSPRRYPI_OPENSSL_ROOT)
         add_test(NAME companion_files COMMAND native_windows_companion_test)
         set_tests_properties(companion_files PROPERTIES TIMEOUT 40)
     endif()
-    add_executable(native_windows_journal_test ../native_windows_journal_test.cpp ../../wtp_integration/pi_management_journal.cpp ../../application_control/web_bootstrap.cpp
-        ../../wtp_integration/pico_management_journal.cpp ../../wtp_integration/controller_contract.cpp ../../wtp_integration/browser_api.cpp
-        ../native_windows_pair_catalog_test.cpp ../../wtp_integration/pi_pair_catalog_store.cpp ../../wtp_integration/pi_pair_records.cpp
-        ../../wtp_integration/pi_pair_operations.cpp ../../wtp_integration/pi_pair_history_record.cpp ../../wtp_integration/pi_pair_peers.cpp
-        ../../wtp_integration/pi_pair_crypto.cpp ../../wtp_integration/pi_pair_rotation.cpp ../../wtp_integration/pi_pair_contract.cpp
-        ../../wtp_integration/management_resolver.cpp ../../wtp_integration/tls.cpp ../../native_windows_network.cpp ../../privileged_network_policy.cpp
-        ../native_windows_logging_policy_test.cpp ../../wtp_integration/usb_logging.cpp ../../wtp_integration/usb_discovery.cpp
-        ../../wtp_integration/usb_cdc.cpp ../../wtp_integration/usb_cdc_native.cpp ../../wtp_integration/usb_cdc_windows.cpp
-        ../../wtp_integration/usb_cdc_windows_io.cpp ../../wtp_integration/catalog.cpp ../../wtp_endpoint/identity.cpp ../../WTP-Server/src/sha256.cpp)
-    target_include_directories(native_windows_journal_test PRIVATE ../.. .. ../../WTP-Client/include ../../WTP-Server/include "${NATIVE_OPENSSL_INCLUDE}" "${NATIVE_BOTAN_INCLUDE}")
+    add_executable(native_windows_journal_test ../native_windows_journal_test.cpp ../../device_management/pi_management_journal.cpp ../../application_control/web_bootstrap.cpp
+        ../../device_management/pico_management_journal.cpp ../../device_management/controller_contract.cpp ../../device_management/browser_api.cpp
+        ../native_windows_pair_catalog_test.cpp ../../device_management/pi_pair_catalog_store.cpp ../../device_management/pi_pair_records.cpp
+        ../../device_management/pi_pair_operations.cpp ../../device_management/pi_pair_history_record.cpp ../../device_management/pi_pair_peers.cpp
+        ../../device_management/pi_pair_crypto.cpp ../../device_management/pi_pair_rotation.cpp ../../device_management/pi_pair_contract.cpp
+        ../../device_management/management_resolver.cpp ../../device_management/tls.cpp ../../native_windows_network.cpp ../../privileged_network_policy.cpp
+        ../native_windows_logging_policy_test.cpp ../../device_management/usb_logging.cpp ../../device_management/usb_discovery.cpp
+        ../../device_management/usb_cdc.cpp ../../device_management/usb_cdc_native.cpp ../../device_management/usb_cdc_windows.cpp
+        ../../device_management/usb_cdc_windows_io.cpp ../../device_management/catalog.cpp ../../local_output/identity.cpp ../../NativeExecution/src/sha256.cpp)
+    target_include_directories(native_windows_journal_test PRIVATE ../.. .. ../../ByteStream/include ../../NativeExecution/include "${NATIVE_OPENSSL_INCLUDE}" "${NATIVE_BOTAN_INCLUDE}")
     target_compile_features(native_windows_journal_test PRIVATE cxx_std_20)
     target_link_libraries(native_windows_journal_test PRIVATE "${NATIVE_BOTAN_LIBRARY}" "${NATIVE_OPENSSL_SSL}" "${NATIVE_OPENSSL_CRYPTO}" advapi32 bcrypt crypt32 ws2_32 psapi iphlpapi setupapi cfgmgr32)
     add_test(NAME management_journal COMMAND native_windows_journal_test)
     set_tests_properties(management_journal PROPERTIES TIMEOUT 60)
     add_executable(native_windows_backup_artifact_test ../native_windows_backup_artifact_test.cpp
         ../../application_recovery/backup_artifact.cpp ../../application_control/wire_bytes.cpp ../../application_control/local_transport.cpp
-        ../../wtp_integration/pi_management_journal.cpp ../../wtp_integration/browser_api.cpp ../../wtp_integration/controller_contract.cpp)
+        ../../device_management/pi_management_journal.cpp ../../device_management/browser_api.cpp ../../device_management/controller_contract.cpp)
     target_include_directories(native_windows_backup_artifact_test PRIVATE ../.. .. "${NATIVE_OPENSSL_INCLUDE}")
     target_compile_features(native_windows_backup_artifact_test PRIVATE cxx_std_20)
     target_link_libraries(native_windows_backup_artifact_test PRIVATE "${NATIVE_OPENSSL_CRYPTO}" advapi32 bcrypt crypt32 ws2_32)
     add_test(NAME encrypted_backup_artifact COMMAND native_windows_backup_artifact_test)
     set_tests_properties(encrypted_backup_artifact PROPERTIES TIMEOUT 60)
     add_executable(native_windows_evidence_test ../native_windows_evidence_test.cpp ../../application_recovery/evidence.cpp
-        ../../wtp_integration/pi_management_journal.cpp)
+        ../../device_management/pi_management_journal.cpp)
     target_include_directories(native_windows_evidence_test PRIVATE ../.. .. "${NATIVE_OPENSSL_INCLUDE}")
     target_compile_features(native_windows_evidence_test PRIVATE cxx_std_20)
     target_link_libraries(native_windows_evidence_test PRIVATE "${NATIVE_OPENSSL_CRYPTO}" advapi32 bcrypt crypt32 ws2_32)
@@ -281,20 +281,20 @@ if(WSPRRYPI_BOTAN_ROOT AND WSPRRYPI_OPENSSL_ROOT)
     add_library(native_windows_maintenance_cli_build OBJECT ../../application_recovery/maintenance_cli.cpp)
     target_include_directories(native_windows_maintenance_cli_build PRIVATE ../.. .. "${NATIVE_OPENSSL_INCLUDE}")
     target_compile_features(native_windows_maintenance_cli_build PRIVATE cxx_std_20)
-    add_library(native_windows_dnssd_build OBJECT ../../wtp_integration/pi_pair_discovery_browser.cpp ../../wtp_integration/pi_pair_discovery_publisher.cpp)
+    add_library(native_windows_dnssd_build OBJECT ../../device_management/pi_pair_discovery_browser.cpp ../../device_management/pi_pair_discovery_publisher.cpp)
     target_include_directories(native_windows_dnssd_build PRIVATE ../.. .. "${NATIVE_OPENSSL_INCLUDE}")
     target_compile_features(native_windows_dnssd_build PRIVATE cxx_std_20)
     add_executable(native_windows_dnssd_test ../native_windows_dnssd_test.cpp ../../native_windows_network.cpp ../../privileged_network_policy.cpp
-        ../../wtp_integration/pi_pair_discovery.cpp ../../wtp_integration/controller_contract.cpp ../../wtp_integration/browser_api.cpp)
+        ../../device_management/pi_pair_discovery.cpp ../../device_management/controller_contract.cpp ../../device_management/browser_api.cpp)
     target_include_directories(native_windows_dnssd_test PRIVATE ../.. .. "${NATIVE_OPENSSL_INCLUDE}")
     target_compile_features(native_windows_dnssd_test PRIVATE cxx_std_20)
     target_link_libraries(native_windows_dnssd_test PRIVATE "${NATIVE_OPENSSL_CRYPTO}" dnsapi iphlpapi ws2_32 advapi32 crypt32 bcrypt)
     add_test(NAME native_dnssd_lifetime COMMAND native_windows_dnssd_test)
     set_tests_properties(native_dnssd_lifetime PROPERTIES TIMEOUT 20)
     add_executable(native_windows_pair_crypto_test ../pi_pair_crypto_test.cpp
-        ../../wtp_integration/pi_pair_crypto.cpp ../../wtp_integration/pi_pair_contract.cpp
-        ../../wtp_integration/pi_management_journal.cpp ../../wtp_integration/controller_contract.cpp
-        ../../wtp_integration/browser_api.cpp)
+        ../../device_management/pi_pair_crypto.cpp ../../device_management/pi_pair_contract.cpp
+        ../../device_management/pi_management_journal.cpp ../../device_management/controller_contract.cpp
+        ../../device_management/browser_api.cpp)
     target_include_directories(native_windows_pair_crypto_test PRIVATE ../.. .. "${NATIVE_BOTAN_INCLUDE}" "${NATIVE_OPENSSL_INCLUDE}")
     target_compile_features(native_windows_pair_crypto_test PRIVATE cxx_std_20)
     target_link_libraries(native_windows_pair_crypto_test PRIVATE "${NATIVE_BOTAN_LIBRARY}" "${NATIVE_OPENSSL_CRYPTO}" bcrypt psapi advapi32 crypt32 ws2_32)

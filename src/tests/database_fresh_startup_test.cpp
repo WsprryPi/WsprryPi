@@ -5,15 +5,15 @@
 #include "config_handler.hpp"
 #include "application_storage/state_entry.hpp"
 #include "application_storage/migration_source.hpp"
-#include "wtp_endpoint/identity.hpp"
+#include "local_output/identity.hpp"
 #include "version.hpp"
 #include "web_server_config_http.hpp"
-#include "wtp_integration/pi_recovery_service.hpp"
+#include "device_management/pi_recovery_service.hpp"
 #include "config_handler_serialization.hpp"
 #include "recurrence_authority.hpp"
 #include "scheduling.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_integration/pi_managed_startup.hpp"
+#include "local_output/runtime.hpp"
+#include "device_management/pi_managed_startup.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -50,8 +50,8 @@ int main(int argc,char **argv){
         const auto root=std::filesystem::canonical(temporary).string();
         struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}}remove{root};
         const std::string self(32,'a');
-        testing::select_wtp_pi_device_identity(self);
-        testing::set_wtp_pi_private_state_path(root+"/never-used-output");
+        testing::select_pi_device_identity(self);
+        testing::set_pi_private_state_path(root+"/never-used-output");
         init_default_config();set_scheduler_execution_suppressed_for_test(true);set_patch_all_from_web_runtime_apply_suppressed_for_test(true);
         std::string directory = root + "/state";
         char exe[]="wsprrypi", initialize[]="--initialize-state", directory_option[]="--state-directory";
@@ -65,7 +65,7 @@ int main(int argc,char **argv){
                 validate_application_storage);
             const auto wrong=encode_persistent_configuration(installed_configuration_draft(false),{},StateRole::Pi);
             altered->commit(altered->snapshot().revision,{{StateRecord::Configuration,wrong}});
-            WtpCatalog catalog(sqlite_catalog_storage(altered));
+            DeviceCatalog catalog(sqlite_catalog_storage(altered));
             PiManagedStore unverified(altered,catalog.pi_management_anchor(self,{}));
             unverified.bind_recurrence_storage({},true);unverified.recover();
             refuses([&]{unverified.prepare_installation();});

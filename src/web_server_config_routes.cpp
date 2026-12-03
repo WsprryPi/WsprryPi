@@ -6,11 +6,11 @@
 #include "web_server_routes.hpp"
 
 #include "httplib.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/browser_api.hpp"
 #include "config_handler.hpp"
 #include "web_server_config_http.hpp"
 #include "pi_managed_host_runtime.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/controller_contract.hpp"
 
 #include <utility>
 

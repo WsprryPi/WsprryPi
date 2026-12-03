@@ -5,7 +5,7 @@ const controlRequest=require('./control_pair_request.js');
 const assert=require('node:assert/strict'), path=require('node:path');
 const crypto=require('node:crypto'), readline=require('node:readline');
 const {spawnFixtureChild:spawn,finishChildren}=require('./browser_fixture_process.js');
-const {browser,response}=require('./wtp_management_fixture.js');
+const {browser,response}=require('./pico_management_fixture.js');
 const [build]=process.argv.slice(2);
 function lines(process) {
   const queued=[], waiting=[];
@@ -37,9 +37,9 @@ function lines(process) {
     assert.equal(original.config.wspr_dial_frequency_hz,3568600);
     // Discovery must read current resources without mutating saved settings.
     const resourcesBrowser=browser(exchange);
-    await resourcesBrowser.click('wtp-member-load');
+    await resourcesBrowser.click('pico-member-load');
     const resources=calls.at(-1).result;
-    await resourcesBrowser.click('wtp-usb-progress-load');
+    await resourcesBrowser.click('pico-usb-progress-load');
     const progressSupport=calls.at(-1).result;
     assert.equal(progressSupport.status,200,JSON.stringify(progressSupport));
     assert.equal(resources.status,200,JSON.stringify(resources));assert.equal(resources.body.application.schema,'application');
@@ -47,19 +47,19 @@ function lines(process) {
     assert.deepEqual(await dump(),original,'resource discovery must not mutate the member');
     assert.equal(resources.status,200,JSON.stringify(resources));
     assert.equal(resources.body.schema,'member-resources');
-    assert.match(resourcesBrowser.element('wtp-member-recurrence').textContent,/WSPR dial 3568600 Hz/);
+    assert.match(resourcesBrowser.element('pico-member-recurrence').textContent,/WSPR dial 3568600 Hz/);
     assert.equal(resources.body.application.recurrence.schedule_dial_frequency_nhz,'3568600000000000');
     assert.equal(resources.body.application.hardware.saved.rf_gp,28);
     assert.equal(resources.body.application.hardware.active.rf_gp,28);
-    assert(!resourcesBrowser.element('wtp-member-station-save').disabled);
-    assert(resourcesBrowser.element('wtp-member-hardware-save').disabled,'preview is required before save');
+    assert(!resourcesBrowser.element('pico-member-station-save').disabled);
+    assert(resourcesBrowser.element('pico-member-hardware-save').disabled,'preview is required before save');
     const b=browser(exchange);
-    await b.click('wtp-remote-load');
+    await b.click('pico-remote-load');
     const context=calls.at(-1).result; assert.equal(context.status,200,JSON.stringify(context.body));
     assert.equal(context.body.update_strategy,'merge');
     const loaded=structuredClone(context.body.config);
-    b.element('wtp-remote-callsign').value='W1AW';
-    await b.click('wtp-remote-save');
+    b.element('pico-remote-callsign').value='W1AW';
+    await b.click('pico-remote-save');
     const saved=calls.at(-1).result; assert.equal(saved.status,200);
     const mutations=saved.exchanges.filter(e=>e.method!=='GET'); assert.equal(mutations.length,1);
     const wire=mutations[0], payload=JSON.parse(wire.body);
@@ -72,27 +72,27 @@ function lines(process) {
     assert.deepEqual(persisted.config.pins,original.config.pins);
     assert.equal(loaded.pins.amplifier_active_high,true);
     // Schedule-only writes preserve unrelated operator drafts and settings.
-    b.element('wtp-remote-password').value='explicit-new-password';
-    b.element('wtp-remote-ssid').value='draft-network';
-    b.element('wtp-remote-schedules').value='240 0';
-    await b.click('wtp-schedules-save'); assert.equal(calls.at(-1).result.status,200);
+    b.element('pico-remote-password').value='explicit-new-password';
+    b.element('pico-remote-ssid').value='draft-network';
+    b.element('pico-remote-schedules').value='240 0';
+    await b.click('pico-schedules-save'); assert.equal(calls.at(-1).result.status,200);
     const scheduleWrite=calls.at(-1).result.exchanges.filter(e=>e.method!=='GET')[0];
     assert.equal(scheduleWrite.resource,'config/update');assert.deepEqual(JSON.parse(scheduleWrite.body).config,{schedules:[{period_s:240,phase_s:0}]});
-    assert.equal(b.element('wtp-remote-password').value,'explicit-new-password');
+    assert.equal(b.element('pico-remote-password').value,'explicit-new-password');
     persisted=await dump(); assert.equal(persisted.config.wifi.ssid,original.config.wifi.ssid);
     assert.deepEqual(persisted.config.schedules,[{period_s:240,phase_s:0}]);
     // Explicit credential/Wi-Fi/expiry changes are one compatible save.
-    b.element('wtp-remote-expiry').value='1900000000';
-    await b.click('wtp-remote-save'); assert.equal(calls.at(-1).result.status,200);
-    assert.equal(b.element('wtp-remote-password').value,'');
+    b.element('pico-remote-expiry').value='1900000000';
+    await b.click('pico-remote-save'); assert.equal(calls.at(-1).result.status,200);
+    assert.equal(b.element('pico-remote-password').value,'');
     persisted=await dump(); assert.equal(persisted.config.wifi.ssid,'draft-network');
     assert.equal(persisted.config.expires_utc_s,1900000000);
     assert.equal(persisted.password_sha256,crypto.createHash('sha256').update('explicit-new-password').digest('hex'));
     // Ordinary enable/time-server edits and explicit reset preserve other fields.
     for (const enabled of [true,false]) {
-      b.element('wtp-remote-enabled').checked=enabled;
-      b.element('wtp-remote-ntp').value=enabled?'192.0.2.2':loaded.wifi.ntp_ipv4;
-      await b.click('wtp-remote-save');
+      b.element('pico-remote-enabled').checked=enabled;
+      b.element('pico-remote-ntp').value=enabled?'192.0.2.2':loaded.wifi.ntp_ipv4;
+      await b.click('pico-remote-save');
       const edited=calls.at(-1).result; assert.equal(edited.status,200,JSON.stringify(edited));
       assert.equal((await dump()).config.wspr_dial_frequency_hz,3568600,'ordinary saves preserve independent standalone WSPR dial');
       assert.equal(edited.exchanges.filter(e=>e.method!=='GET').length,1);
@@ -126,23 +126,23 @@ function lines(process) {
       assert.equal(aba.status,412); assert.equal(aba.exchanges.filter(e=>e.method!=='GET').length,0);
     }
     // Actual Pico commit followed by a deliberately discarded client reply.
-    await b.click('wtp-remote-load'); b.element('wtp-remote-callsign').value='K2ABC';
-    b.element('wtp-remote-password').value='retained-password-draft';
+    await b.click('pico-remote-load'); b.element('pico-remote-callsign').value='K2ABC';
+    b.element('pico-remote-password').value='retained-password-draft';
     await call({control:'drop_mutation_reply'});
-    await b.click('wtp-remote-save');
+    await b.click('pico-remote-save');
     assert.notEqual(calls.at(-1).result.status,200);
     assert.equal(calls.at(-1).result.exchanges.filter(e=>e.method!=='GET').length,1);
-    assert(b.element('wtp-remote-save').disabled);
-    assert.equal(b.element('wtp-remote-password').value,'retained-password-draft');
+    assert(b.element('pico-remote-save').disabled);
+    assert.equal(b.element('pico-remote-password').value,'retained-password-draft');
     assert.equal((await dump()).config.station.callsign,'K2ABC');
-    const count=calls.length; await b.click('wtp-remote-save'); assert.equal(calls.length,count);
-    await b.click('wtp-remote-load'); assert.equal(b.element('wtp-remote-callsign').value,'K2ABC');
-    assert.equal(b.element('wtp-remote-password').value,'retained-password-draft');
-    assert.match(b.element('wtp-management-feedback').textContent,/draft and password entry are preserved/);
+    const count=calls.length; await b.click('pico-remote-save'); assert.equal(calls.length,count);
+    await b.click('pico-remote-load'); assert.equal(b.element('pico-remote-callsign').value,'K2ABC');
+    assert.equal(b.element('pico-remote-password').value,'retained-password-draft');
+    assert.match(b.element('pico-management-feedback').textContent,/draft and password entry are preserved/);
     // Physical flash is replaced only by this test's deterministic RAM adapter.
     assert.equal(await control('FAIL'),'ACK');
-    const before=await dump(); b.element('wtp-remote-callsign').value='K3ABC';
-    await b.click('wtp-remote-save'); assert.equal(calls.at(-1).result.status,503);
+    const before=await dump(); b.element('pico-remote-callsign').value='K3ABC';
+    await b.click('pico-remote-save'); assert.equal(calls.at(-1).result.status,503);
     const after=await dump(); assert.deepEqual(after.config,before.config); assert.equal(after.cursor,before.cursor);
     console.log(`Current sources: actual UI/protected routing/runtime/HTTPS/Pico resources and journal preservation, resets, revisions and ambiguous saves passed`);
   } catch(error){primary=error;} finally {await finishChildren({failure:primary,children:[client,server]});}

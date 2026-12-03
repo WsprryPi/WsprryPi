@@ -16,7 +16,7 @@
 #include "scheduling.hpp"
 #include "system_clock_frequency_estimate.hpp"
 #include "wspr_transmit.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "output_runtime_bridge.hpp"
 #include "application_simulation_fixture.hpp"
 
 #include <iomanip>

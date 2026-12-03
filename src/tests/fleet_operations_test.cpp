@@ -1,14 +1,14 @@
-#include "wtp_integration/fleet_store.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/pi_pair_contract.hpp"
-#include "wtp_integration/fleet_limits.hpp"
-#include "wtp_integration/fleet_schedule.hpp"
-#include "wtp_integration/fleet_runtime.hpp"
-#include "wtp_integration/fleet_test.hpp"
-#include "wtp_integration/fleet_observation_age.hpp"
-#include "wtp_integration/management_identity.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/fleet_store.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/pi_pair_contract.hpp"
+#include "device_management/fleet_limits.hpp"
+#include "device_management/fleet_schedule.hpp"
+#include "device_management/fleet_runtime.hpp"
+#include "device_management/fleet_test.hpp"
+#include "device_management/fleet_observation_age.hpp"
+#include "device_management/management_identity.hpp"
+#include "device_connection_json.hpp"
 #include "WSPR-Transmitter/src/execution_plan_compiler.hpp"
 #include <cmath>
 #include <filesystem>
@@ -26,25 +26,25 @@ using Json=nlohmann::json;
 void check(bool yes,const char* why){if(!yes)throw std::runtime_error(why);}
 template<class F> void rejects(F f,const char* why){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}check(rejected,why);}
 Json assignment(char id) {
-    WtpSettings settings;settings.transport="network_plain";settings.hostname="wspr4.local";
+    DeviceConnectionSettings settings;settings.transport="network_plain";settings.hostname="wspr4.local";
     settings.tcp_port=31417;settings.device_id=std::string(32,id);settings.allow_frequency_adjustment=true;
-    return {{"device_id",settings.device_id},{"name",std::string("Output ")+id},{"settings",wtp_settings_json(settings)},
+    return {{"device_id",settings.device_id},{"name",std::string("Output ")+id},{"settings",device_connection_settings_json(settings)},
         {"product","WsprryPi"},{"revocation_generation","7"},{"management_port",31415},
         {"enabled",true},{"last_start_ns","0"},{"in_flight",false},
         {"schedule",{{"mode","tone"},{"frequency_hz",14097100},{"duration_ms",1000},{"period_seconds",60},{"phase_seconds",0}}}};
 }
 void concurrent_pause_publication(const std::string& ini,const std::string& self) {
     auto a=assignment('a'),b=assignment('b');a["in_flight"]=true;b["in_flight"]=true;
-    WtpFleetStore disk(ini+".wtp-assignments.json",self);
+    FleetStore disk(ini+".assignments.json",self);
     const auto saved=disk.update({},[&](Json& data){data["assignments"]=Json::array({a,b});});
-    std::atomic<unsigned> contacts{0},writes{0};WtpFleetTestHooks hooks;
+    std::atomic<unsigned> contacts{0},writes{0};FleetTestHooks hooks;
     hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
 
     hooks.before_persist=[&]{++writes;};
-    start_wtp_fleet_for_test(ini,self,hooks);struct Stop{~Stop(){stop_wtp_fleet();}}stop;
-    const auto read=wtp_fleet_api("GET","","");const auto data=Json::parse(read.body);
+    start_fleet_for_test(ini,self,hooks);struct Stop{~Stop(){device_stop_fleet();}}stop;
+    const auto read=fleet_api("GET","","");const auto data=Json::parse(read.body);
     for(const auto op:{"assign","enable","pause","schedule","recover","remove"}) {
-        const auto result=wtp_fleet_api("POST",Json{{"operation",op},{"device_id",std::string(32,'a')}}.dump(),read.etag);
+        const auto result=fleet_api("POST",Json{{"operation",op},{"device_id",std::string(32,'a')}}.dump(),read.etag);
         check(result.status==409&&Json::parse(result.body)["error"]["code"]=="migration_required","retired actions refuse before writes or carrier contact");
     }
     for(const auto &output:data.at("outputs"))check(output.at("state")=="migration_required"&&output.at("can_resume")==false&&output.at("can_pause")==false&&output.at("can_reconcile")==false,"all legacy rows held read-only");
@@ -53,29 +53,29 @@ void concurrent_pause_publication(const std::string& ini,const std::string& self
 }
 void unbound_takeover_observation(const std::string& ini,const std::string& self) {
     auto row=assignment('a');row["enabled"]=false;
-    WtpFleetStore store(ini+".wtp-assignments.json",self);const auto saved=store.update({},[&](Json& d){d["assignments"].push_back(row);});
-    unsigned contacts=0;WtpFleetTestHooks hooks;
+    FleetStore store(ini+".assignments.json",self);const auto saved=store.update({},[&](Json& d){d["assignments"].push_back(row);});
+    unsigned contacts=0;FleetTestHooks hooks;
     hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
 
-    start_wtp_fleet_for_test(ini,self,hooks);struct Stop{~Stop(){stop_wtp_fleet();}}stop;
-    const auto read=wtp_fleet_api("GET","","");
+    start_fleet_for_test(ini,self,hooks);struct Stop{~Stop(){device_stop_fleet();}}stop;
+    const auto read=fleet_api("GET","","");
     check(Json::parse(read.body)["assignments"]==saved.first["assignments"]&&contacts==0,"disabled assignment is preserved without automatic inspection");
-    WtpFleetJournal journal(ini+".wtp-fleet-contexts.json",self);
+    FleetJournal journal(ini+".fleet-contexts.json",self);
     check(journal.snapshot().at("contexts").empty(),"read-only startup cannot invent cleanup authority");
 }
 void failed_manager_replacement(const std::string& ini,const std::string& self) {
-    start_wtp_fleet_private_storage_for_test(ini,self,ini+".controller-retirements");struct Stop {~Stop(){stop_wtp_fleet();}} stop;
-    const auto previous=Json::parse(wtp_fleet_api("GET","","").body).at("controller_incarnation");
+    start_fleet_private_storage_for_test(ini,self,ini+".controller-retirements");struct Stop {~Stop(){device_stop_fleet();}} stop;
+    const auto previous=Json::parse(fleet_api("GET","","").body).at("controller_incarnation");
     const auto broken=ini+".broken";
-    {std::ofstream file(broken+".wtp-assignments.json");file<<"{broken";}
-    check(chmod((broken+".wtp-assignments.json").c_str(),0600)==0,"private corrupt assignment fixture");
-    start_wtp_fleet_private_storage_for_test(broken,self,broken+".controller-retirements");
-    const auto failed=wtp_fleet_api("GET","","");
+    {std::ofstream file(broken+".assignments.json");file<<"{broken";}
+    check(chmod((broken+".assignments.json").c_str(),0600)==0,"private corrupt assignment fixture");
+    start_fleet_private_storage_for_test(broken,self,broken+".controller-retirements");
+    const auto failed=fleet_api("GET","","");
     check(failed.status==503,"failed replacement cannot masquerade as a healthy stopped manager");
     const auto error=Json::parse(failed.body).at("error");
     check(error.at("code")=="fleet_unavailable" && !error.at("message").get<std::string>().empty(),"failed replacement exposes its bounded startup cause");
-    start_wtp_fleet_private_storage_for_test(ini,self,ini+".controller-retirements");
-    const auto fresh=wtp_fleet_api("GET","","");
+    start_fleet_private_storage_for_test(ini,self,ini+".controller-retirements");
+    const auto fresh=fleet_api("GET","","");
     check(fresh.status==200 && Json::parse(fresh.body).at("controller_incarnation")!=previous,"corrected configuration establishes a fresh working manager");
 }
 void resume_assignment_projection(){
@@ -87,7 +87,7 @@ void resume_assignment_projection(){
         {"assignment_revision",PiManagementJournal::digest(historical.dump())},{"transition_id",std::string(32,'7')},
         {"retirement_receipt_digest",std::string(64,'8')},{"authority_generation","9"},{"disabled_revision",std::string(64,'a')},
         {"disable_receipt_digest",std::string(64,'b')},{"candidate_digest",std::string(64,'c')},
-        {"wtp_binding",{{"revocation_generation","0"},{"wtp_port",31419},{"management_port",31416}}}};
+        {"peer_binding",{{"revocation_generation","0"},{"output_port",31419},{"management_port",31416}}}};
     const auto seal=[](Json value){value.erase("grant_digest");value["grant_digest"]=PiManagementJournal::digest(canonical_pi_management_json(value));return value;};
     grant=seal(grant);check(valid_pi_pair_document(grant,"resume-grant"),"Current canonical grant required for pure source after-image");
     auto live=frozen;live["last_start_ns"]="30";live["enabled"]=false;
@@ -95,10 +95,10 @@ void resume_assignment_projection(){
     const auto after=controller_resume_assignment(frozen,live,grant,host);
     check(after["schedule"]==frozen["schedule"]&&after["name"]==frozen["name"]&&after["enabled"]==true&&after["in_flight"]==false&&after["last_start_ns"]=="30",
         "Resume preserves frozen RF/schedule/enable and maximum consumed slot without reviving old in-flight work");
-    auto settings=parse_wtp_settings(after["settings"],true);check(settings.hostname==host&&settings.tcp_port==31419&&settings.transport=="network_plain"&&settings.device_id==target&&
+    auto settings=parse_device_connection_settings(after["settings"],true);check(settings.hostname==host&&settings.tcp_port==31419&&settings.transport=="network_plain"&&settings.device_id==target&&
         after["management_port"]==31416&&after["revocation_generation"]=="0","Only approved authenticated legacy connection fields refresh, including generation zero");
-    auto expected=frozen;auto expected_settings=parse_wtp_settings(expected["settings"],true);expected_settings.hostname=host;expected_settings.tcp_port=31419;
-    expected["settings"]=wtp_settings_json(expected_settings);expected["management_port"]=31416;expected["revocation_generation"]="0";expected["in_flight"]=false;expected["last_start_ns"]="30";
+    auto expected=frozen;auto expected_settings=parse_device_connection_settings(expected["settings"],true);expected_settings.hostname=host;expected_settings.tcp_port=31419;
+    expected["settings"]=device_connection_settings_json(expected_settings);expected["management_port"]=31416;expected["revocation_generation"]="0";expected["in_flight"]=false;expected["last_start_ns"]="30";
     check(after==expected&&frozen==original_frozen&&live==original_live,"Pure construction neither broadens fields nor changes historical intent");
     auto fingerprint=after;for(const auto *field:{"in_flight","last_start_ns","enabled"})fingerprint.erase(field);
     check(grant["assignment_revision"]!=PiManagementJournal::digest(fingerprint.dump()),"Refreshed assignment gets a fresh digest; original proof is never relabeled");
@@ -107,7 +107,7 @@ void resume_assignment_projection(){
     rejects([&]{controller_resume_assignment(frozen,changed,grant,host);},"Changed RF assignment cannot consume old frozen permission");
     changed=original_live;changed["revocation_generation"]="8";
     rejects([&]{controller_resume_assignment(frozen,changed,grant,host);},"Unrelated connection change cannot borrow this handback");
-    changed=grant;changed["wtp_binding"]["wtp_port"]=0;changed=seal(changed);
+    changed=grant;changed["peer_binding"]["output_port"]=0;changed=seal(changed);
     rejects([&]{controller_resume_assignment(frozen,original_live,changed,host);},"Inactive binding refuses before constructing a source after-image");
     changed=grant;changed["target_boot_id"]=std::string(32,'0');
     rejects([&]{controller_resume_assignment(frozen,original_live,changed,host);},"Unbound changed grant digest refuses");
@@ -119,7 +119,7 @@ void resume_book_transactions(){
     struct Cleanup {std::string root;~Cleanup(){std::filesystem::remove_all(root);}} cleanup{root};
     const auto prepare=[&](const std::string &source,const std::string &book_directory){
         auto row=assignment('a');row["last_start_ns"]="20";row["in_flight"]=true;
-        WtpFleetStore saved(source,self);saved.update({},[&](Json &value){value["assignments"]=Json::array({row});});
+        FleetStore saved(source,self);saved.update({},[&](Json &value){value["assignments"]=Json::array({row});});
         ControllerRetirementBook book(book_directory,source,self,Json::array({row}));const auto initial=book.read(incarnation,Json::array({row}));
         const Json command={{"contract","Wsprry-Control/1"},{"schema","controller-retirement"},{"controller_id",self},{"controller_incarnation",incarnation},
             {"operation_id",std::string(32,'1')},{"transition_id",std::string(32,'2')},{"target_id",target},{"assignment_id",initial["assignments"][0]["assignment_id"]},
@@ -138,13 +138,13 @@ void resume_book_transactions(){
             {"assignment_id",command["assignment_id"]},{"assignment_revision",command["expected_assignment_revision"]},{"transition_id",command["transition_id"]},
             {"retirement_receipt_digest",PiManagementJournal::digest(canonical_pi_management_json(retired["assignments"][0]["receipt"]))},
             {"authority_generation","4"},{"disabled_revision",std::string(64,'a')},{"disable_receipt_digest",std::string(64,'b')},{"candidate_digest",std::string(64,'c')},
-            {"wtp_binding",{{"revocation_generation","8"},{"wtp_port",31419},{"management_port",31416}}}};
+            {"peer_binding",{{"revocation_generation","8"},{"output_port",31419},{"management_port",31416}}}};
         grant["grant_digest"]=PiManagementJournal::digest(canonical_pi_management_json(grant));return grant;
     };
     const auto sign=[](const auto &intent){auto ack=intent.acknowledgement();ack["proof"]=std::string(43,'A');return ack;};
     const auto host="wsprry-management-"+target+".local.";
     {
-        const auto source=root+"/assignments",directory=root+"/book";const auto grant=prepare(source,directory);WtpFleetStore saved(source,self);
+        const auto source=root+"/assignments",directory=root+"/book";const auto grant=prepare(source,directory);FleetStore saved(source,self);
         const auto before=saved.snapshot();ControllerRetirementBook book(directory,source,self,before.first["assignments"]);
         const auto old=book.read(incarnation,before.first["assignments"]);const auto intent=book.prepare_resume(grant,incarnation,before.first["assignments"],host,true);
         check(!book.permits(target)&&!book.resume_receipt(grant)&&saved.snapshot()==before,"Planning/signing never publishes resume authority");
@@ -171,19 +171,19 @@ void resume_book_transactions(){
         check(!cold.permits(target)&&cold.pending(target)&&cold.resume_receipt(grant)==ack,"Current fence and historical consumed grant survive restart together");
     }
     for(const auto point:{RetirementWritePoint::Prepared,RetirementWritePoint::Committed,RetirementWritePoint::Published}){
-        const auto label=std::to_string(static_cast<unsigned>(point)),source=root+"/crash-source-"+label+".wtp-assignments.json",directory=root+"/crash-book-"+label;
-        const auto grant=prepare(source,directory);WtpFleetStore saved(source,self);const auto before=saved.snapshot();
+        const auto label=std::to_string(static_cast<unsigned>(point)),source=root+"/crash-source-"+label+".assignments.json",directory=root+"/crash-book-"+label;
+        const auto grant=prepare(source,directory);FleetStore saved(source,self);const auto before=saved.snapshot();
         const auto child=fork();check(child>=0,"Resume publication crash child");
         if(!child){try{ControllerRetirementBook book(directory,source,self,before.first["assignments"],[&](auto stage){if(stage==point)_exit(77);});
             const auto intent=book.prepare_resume(grant,incarnation,before.first["assignments"],host,true);book.publish_resume(intent,sign(intent));_exit(78);}catch(...){_exit(79);}}
         int status{};check(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==77,"Crash occurred at exact three-image decision boundary");
         if(point==RetirementWritePoint::Committed){
-            WtpFleetTestHooks hooks;hooks.retirement_directory=directory;
+            FleetTestHooks hooks;hooks.retirement_directory=directory;
             hooks.before_execution_contact=[&]{throw std::runtime_error("Retired execution contact");};
 
             hooks.before_persist=[] {throw std::runtime_error("Preserve committed after-image during startup-order fixture");};
-            start_wtp_fleet_for_test(root+"/crash-source-"+label,self,hooks);
-            const auto actual=Json::parse(wtp_fleet_api("GET",{},{},"fleet").body);stop_wtp_fleet();
+            start_fleet_for_test(root+"/crash-source-"+label,self,hooks);
+            const auto actual=Json::parse(fleet_api("GET",{},{},"fleet").body);device_stop_fleet();
             check(actual["assignments"].size()==1&&actual["assignments"][0]["revocation_generation"]=="8"&&actual["assignments"][0]["management_port"]==31416,
                 "Production Fleet reloads assignments changed by book recovery before creating output contexts");
         }
@@ -193,7 +193,7 @@ void resume_book_transactions(){
             "Prepared restores old bindings; committed/published restores the complete new after-image");
     }
     {
-        const auto source=root+"/replaced-source",directory=root+"/replaced-book";const auto grant=prepare(source,directory);WtpFleetStore saved(source,self);const auto before=saved.snapshot();
+        const auto source=root+"/replaced-source",directory=root+"/replaced-book";const auto grant=prepare(source,directory);FleetStore saved(source,self);const auto before=saved.snapshot();
         ControllerRetirementBook book(directory,source,self,before.first["assignments"]);const auto intent=book.prepare_resume(grant,incarnation,before.first["assignments"],host,true);
         const auto image=PiManagementJournal::read_private_record(source);check(bool(image),"Capture bounded source fixture");
         const auto replacement=source+".replacement";{std::ofstream stream(replacement);stream<<image->bytes;}check(chmod(replacement.c_str(),0600)==0&&rename(replacement.c_str(),source.c_str())==0,"Equal-byte replacement fixture");
@@ -201,7 +201,7 @@ void resume_book_transactions(){
         check(!book.permits(target)&&!book.resume_receipt(grant)&&saved.reload()==before,"CAS refusal keeps source permission and assignment unchanged");
     }
     {
-        const auto source=root+"/refused-source",directory=root+"/refused-book";const auto grant=prepare(source,directory);WtpFleetStore saved(source,self);const auto before=saved.snapshot();
+        const auto source=root+"/refused-source",directory=root+"/refused-book";const auto grant=prepare(source,directory);FleetStore saved(source,self);const auto before=saved.snapshot();
         ControllerRetirementBook book(directory,source,self,before.first["assignments"]);const auto intent=book.prepare_resume(grant,incarnation,before.first["assignments"],host,false);
         check(intent.acknowledgement()["outcome"]=="refused","Positive healthy source history can durably refuse an unconsumed invalid current target view");
         book.publish_resume(intent,sign(intent));check(!book.permits(target)&&saved.reload()==before&&book.resume_receipt(grant).has_value(),"Definite refusal preserves assignment and dispatch fence");
@@ -394,13 +394,13 @@ int main(){
     controller_retirement_records();
     {
         std::uint64_t controller=100000,transport=1000;
-        const auto origin=wtp_fleet_observation_origin([&]{return controller;},[&]{
+        const auto origin=fleet_observation_origin([&]{return controller;},[&]{
             const auto sampled=transport;controller+=20000;transport+=20000;return sampled;
         },900);
         check(origin && controller-*origin>=20100,"preemption between clock samples cannot rejuvenate an observation");
-        check(!wtp_fleet_observation_origin([]{return 1000ULL;},[]{return 500ULL;},600),"regressed transport clock has no valid age origin");
-        check(!wtp_fleet_observation_origin([]{return 100ULL;},[]{return 1000ULL;},0),"publication-origin underflow is unknown");
-        check(wtp_fleet_observation_origin([]{return 10ULL;},[]{return 20ULL;},10)==0,"zero is a valid mapped monotonic origin");
+        check(!fleet_observation_origin([]{return 1000ULL;},[]{return 500ULL;},600),"regressed transport clock has no valid age origin");
+        check(!fleet_observation_origin([]{return 100ULL;},[]{return 1000ULL;},0),"publication-origin underflow is unknown");
+        check(fleet_observation_origin([]{return 10ULL;},[]{return 20ULL;},10)==0,"zero is a valid mapped monotonic origin");
     }
     char path[]="/tmp/wsprrypi-fleet-test.XXXXXX";check(mkdtemp(path)!=nullptr,"temporary directory");
     const auto root=std::filesystem::canonical(path).string();
@@ -410,11 +410,11 @@ int main(){
     concurrent_pause_publication(root+"/publication.ini",self);
     unbound_takeover_observation(root+"/unbound-host.ini",self);
     failed_manager_replacement(root+"/replacement.ini",self);
-    WtpFleetStore store(file,self);
+    FleetStore store(file,self);
     auto [empty,first]=store.snapshot();check(empty.at("assignments").empty(),"zero targets valid");
     check(kMaximumFleetOutputs==32,"supported capacity is independently specified as 32");
     {
-        WtpFleetStore large(root+"/large.json",self);
+        FleetStore large(root+"/large.json",self);
         Json expected;
         for(unsigned count=1;count<=32;++count) {
             auto row=assignment('a');
@@ -431,43 +431,43 @@ int main(){
             row["last_start_ns"]="18446744073709551615";
             row["in_flight"]=true;row["enabled"]=(count%2==0);
             expected=large.update({},[&](Json& d){d["assignments"].push_back(row);}).first;
-            WtpFleetStore reload(root+"/large.json",self);
+            FleetStore reload(root+"/large.json",self);
             check(reload.snapshot().first==expected,"all 1 through 32 assignments reload without normalization");
         }
         auto full=large.update({},[](Json& d){for(unsigned i=0;i<32;++i)
             d["removals"].push_back({{"device_id",std::string(32,'b')},{"revocation_generation","18446744073709551615"}});});
         check(std::filesystem::file_size(root+"/large.json")>131072,"escaped maximum fields exceed former read ceiling");
-        WtpFleetStore reload(root+"/large.json",self);
+        FleetStore reload(root+"/large.json",self);
         check(reload.snapshot().first==full.first,"full removal history and barriers reload");
         rejects([&]{large.update({},[&](Json& d){d["assignments"].push_back(assignment('c'));});},"33rd unique stored assignment refused");
         rejects([&]{large.update({},[](Json& d){d["assignments"][31]["device_id"]=d["assignments"][0]["device_id"];d["assignments"][31]["settings"]["Device ID"]=d["assignments"][0]["device_id"];});},"duplicate at capacity refused");
         rejects([&]{large.update({},[&](Json& d){d["assignments"][31]["device_id"]=self;d["assignments"][31]["settings"]["Device ID"]=self;});},"self at capacity refused");
         rejects([&]{large.update({},[](Json& d){d["assignments"][0]["settings"]["extension"]=std::string(kMaximumFleetFileBytes,'x');});},"oversize save refused before replacement");
         check(large.snapshot()==full,"all refused mutations preserve revision and memory");
-        WtpFleetStore still_saved(root+"/large.json",self);
+        FleetStore still_saved(root+"/large.json",self);
         check(still_saved.snapshot()==full,"all refused mutations preserve disk");
         const auto full_ini=root+"/full-runtime.ini";
-        WtpFleetStore full_runtime(full_ini+".wtp-assignments.json",self);
+        FleetStore full_runtime(full_ini+".assignments.json",self);
         const auto preserved=full_runtime.update({},[&](Json& d){d=full.first;});
-        start_wtp_fleet_private_storage_for_test(full_ini,self,full_ini+".controller-retirements");
-        const auto running_full=wtp_fleet_api("GET","","");
+        start_fleet_private_storage_for_test(full_ini,self,full_ini+".controller-retirements");
+        const auto running_full=fleet_api("GET","","");
         check(running_full.status==200 && Json::parse(running_full.body).at("outputs").size()==32,"32 crash-retained contexts start");
-        stop_wtp_fleet();
-        WtpFleetStore after_stop(full_ini+".wtp-assignments.json",self);
+        device_stop_fleet();
+        FleetStore after_stop(full_ini+".assignments.json",self);
         check(after_stop.snapshot()==preserved,"32 crash-retained slots and barriers survive shutdown unchanged");
         const auto exact_file=root+"/exact.json";
-        WtpFleetStore exact(exact_file,self);
+        FleetStore exact(exact_file,self);
         auto boundary=full.first;
         boundary["assignments"][0]["settings"]["extension"]="";
         const auto overhead=boundary.dump(2).size()+1;
         boundary["assignments"][0]["settings"]["extension"]=std::string(kMaximumFleetFileBytes-overhead,'x');
         const auto exact_saved=exact.update({},[&](Json& d){d=boundary;});
         check(std::filesystem::file_size(exact_file)==kMaximumFleetFileBytes,"exact save limit accepted");
-        WtpFleetStore exact_reload(exact_file,self);
+        FleetStore exact_reload(exact_file,self);
         check(exact_reload.snapshot()==exact_saved,"exact byte limit reloads");
         rejects([&]{exact.update({},[](Json& d){d["assignments"][0]["settings"]["extension"].get_ref<std::string&>()+='x';});},"one byte over save limit refused");
         {std::ofstream append(exact_file,std::ios::app);append<<' ';}
-        rejects([&]{WtpFleetStore oversized(exact_file,self);oversized.snapshot();},"one byte over read limit refused");
+        rejects([&]{FleetStore oversized(exact_file,self);oversized.snapshot();},"one byte over read limit refused");
         std::cout<<"Maximum populated fixture bytes: "<<std::filesystem::file_size(root+"/large.json")<<"\n";
     }
     auto a=assignment('a'),b=assignment('b');b["schedule"]["phase_seconds"]=30;
@@ -480,18 +480,18 @@ int main(){
             "a single assignment object is not an assignment array");
     check(store.snapshot().first==two && store.snapshot().second==revision,
           "rejected assignment shape preserves the document and revision");
-    WtpFleetStore unchanged(file,self);
+    FleetStore unchanged(file,self);
     check(unchanged.snapshot().first==two,"rejected assignment shape is never persisted");
     auto bad=a.at("schedule");bad["duration_ms"]=60001;
-    rejects([&]{validate_wtp_fleet_schedule(bad);},"job must fit repeat interval");
+    rejects([&]{validate_fleet_schedule(bad);},"job must fit repeat interval");
     bad=a.at("schedule");bad["duration_ms"]=-1;
-    rejects([&]{validate_wtp_fleet_schedule(bad);},"negative duration rejected");
+    rejects([&]{validate_fleet_schedule(bad);},"negative duration rejected");
     bad=a.at("schedule");bad["unexpected"]=true;
-    rejects([&]{validate_wtp_fleet_schedule(bad);},"unknown field rejected");
+    rejects([&]{validate_fleet_schedule(bad);},"unknown field rejected");
     const Json wspr={{"mode","wspr"},{"frequency_hz",14097100},{"callsign","K1ABC"},{"locator","FN42"},
         {"power_dbm",10},{"period_seconds",120},{"phase_seconds",0}};
-    validate_wtp_fleet_schedule(wspr);
-    const auto request = wtp_fleet_request(wspr);
+    validate_fleet_schedule(wspr);
+    const auto request = fleet_request(wspr);
     check(std::get<WsprPayload>(request.payload).base_frequency_hz == 14097100,
           "Fleet frequency remains the entered absolute RF center");
     const auto plan = ExecutionPlanCompiler{}.compile(request);
@@ -512,19 +512,19 @@ int main(){
     for(const auto* mode:{"qrss","fskcw","dfcw"}){
         Json morse={{"mode",mode},{"frequency_hz",14097000},{"message","E"},{"dot_ms",3000},{"period_seconds",60},{"phase_seconds",0}};
         if(std::string(mode)!="qrss")morse["shift_hz"]=4;
-        validate_wtp_fleet_schedule(morse);
+        validate_fleet_schedule(morse);
     }
     // Frozen cleanup authority is a private, independently versioned store.
     {
         const auto journal_path=root+"/contexts.json";
-        WtpFleetJournal journal(journal_path,self);
+        FleetJournal journal(journal_path,self);
         check(journal.snapshot().at("contexts").empty(),"missing journal starts empty without guessing targets");
         const auto row=assignment('a');
         Json entry={{"retirement_id",std::string(32,'1')},{"kind","operator_remove"},{"assignment",row},
             {"source_etag",first},{"last_boot",std::string(32,'2')},{"last_job",std::string(32,'3')},
             {"disposition","pending"},{"unresolved",true}};
         journal.put(entry);
-        WtpFleetJournal restored(journal_path,self);
+        FleetJournal restored(journal_path,self);
         check(restored.snapshot().at("contexts").at(0)==entry,"frozen cleanup target and job survive reload");
         auto wrong=entry;wrong["extra"]=true;
         rejects([&]{journal.put(wrong);},"closed journal entry rejects extra fields before write");
@@ -532,10 +532,10 @@ int main(){
         rejects([&]{journal.put(wrong);},"journal rejects malformed boot binding");
         wrong=entry;wrong["assignment"]=assignment('b');
         rejects([&]{journal.put(wrong);},"retirement ID cannot replace a frozen target");
-        WtpFleetJournal unchanged(journal_path,self);
+        FleetJournal unchanged(journal_path,self);
         check(unchanged.snapshot().at("contexts").at(0)==entry,"refused journal writes preserve disk recovery authority");
         journal.erase(entry.at("retirement_id").get<std::string>());
-        WtpFleetJournal empty_journal(journal_path,self);
+        FleetJournal empty_journal(journal_path,self);
         check(empty_journal.snapshot().at("contexts").empty(),"confirmed disposition can retire exactly its entry");
     }
     // Restart at each durable retirement boundary. No carrier factory may run
@@ -543,23 +543,23 @@ int main(){
     for(unsigned scenario=0;scenario<4;++scenario) {
         const auto ini=root+"/retirement-"+std::to_string(scenario);
         auto row=assignment('a');row["enabled"]=false;
-        WtpFleetStore saved(ini+".wtp-assignments.json",self);
+        FleetStore saved(ini+".assignments.json",self);
         const auto state=saved.update({},[&](Json& d){if(scenario!=1)d["assignments"].push_back(row);});
-        WtpFleetJournal journal(ini+".wtp-fleet-contexts.json",self);
+        FleetJournal journal(ini+".fleet-contexts.json",self);
         const Json entry={{"retirement_id",std::string(32,'1')},{"kind","operator_remove"},{"assignment",row},
             {"source_etag",state.second},{"last_boot",std::string(32,'2')},{"last_job",std::string(32,'3')},
             {"disposition",scenario==1?"removed":"pending"},{"unresolved",true}};
         journal.put(entry);
         if(scenario==2)saved.update({},[](Json& d){d["assignments"][0]["settings"]["Hostname"]="substituted.local";});
-        if(scenario==3){std::ofstream corrupt(ini+".wtp-fleet-contexts.json");corrupt<<"{broken";}
-        std::atomic<unsigned> contacts{0};WtpFleetTestHooks hooks;
+        if(scenario==3){std::ofstream corrupt(ini+".fleet-contexts.json");corrupt<<"{broken";}
+        std::atomic<unsigned> contacts{0};FleetTestHooks hooks;
         hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
 
-        start_wtp_fleet_for_test(ini,self,hooks);
-        struct StopFleet {~StopFleet(){stop_wtp_fleet();}} stop;
+        start_fleet_for_test(ini,self,hooks);
+        struct StopFleet {~StopFleet(){device_stop_fleet();}} stop;
         Json snapshot;
         for(unsigned attempt=0;attempt<100;++attempt) {
-            snapshot=Json::parse(wtp_fleet_api("GET","","").body);
+            snapshot=Json::parse(fleet_api("GET","","").body);
             if(snapshot.at("outputs").at(std::string(32,'a')).at("state")== "migration_required")break;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
@@ -573,17 +573,17 @@ int main(){
         if(scenario!=3)check(journal.snapshot().at("contexts").at(0)==entry,"read-only restart cannot retire cleanup authority");
     }
     store.revoke(std::string(32,'a'),"8");
-    WtpFleetStore restarted(file,self);
+    FleetStore restarted(file,self);
     auto [after,after_revision]=restarted.snapshot();(void)after_revision;
     check(after.at("assignments").size()==1 && after.at("assignments")[0].at("device_id")==std::string(32,'b'),"offline takeover durably removes only its output");
     check(after.at("removals")[0].at("revocation_generation")=="8","revocation reason retained");
     const auto fifo=root+"/fifo";
     check(mkfifo(fifo.c_str(),0600)==0,"create nonregular state fixture");
-    rejects([&]{WtpFleetStore invalid(fifo,self);invalid.snapshot();},"nonregular state rejected without blocking");
+    rejects([&]{FleetStore invalid(fifo,self);invalid.snapshot();},"nonregular state rejected without blocking");
     // Exercise the actual worker shutdown against a saved crash marker. The
     // target cannot be contacted with the test target's hardware-free guard.
     const auto ini=root+"/runtime.ini";
-    WtpFleetStore crash(ini+".wtp-assignments.json",self);
+    FleetStore crash(ini+".assignments.json",self);
     b["enabled"]=false;b["in_flight"]=true;
     // A bare {b} can select JSON's copy constructor on older Clang versions.
     // Request the array explicitly, including for this single-output fixture.
@@ -592,20 +592,20 @@ int main(){
           crash_saved.first.at("assignments").size()==1 &&
           crash_saved.first.at("assignments").at(0)==b,
           "crash fixture saves exactly one complete assignment in an array");
-    start_wtp_fleet_private_storage_for_test(ini,self,ini+".controller-retirements");
-    const auto running=wtp_fleet_api("GET","","");
+    start_fleet_private_storage_for_test(ini,self,ini+".controller-retirements");
+    const auto running=fleet_api("GET","","");
     check(running.status==200,"real fleet manager started");
     const auto output=Json::parse(running.body).at("outputs").at(std::string(32,'b'));
     check(output.at("state")!="unavailable","real worker owns crash fixture");
     const Json ui_command={{"operation","assign"},{"name","UI contract"},
         {"settings",a.at("settings")},{"schedule",a.at("schedule")},{"enabled",false},
         {"consent_plain",true},{"management_port",31415}};
-    const auto rejected_transport=wtp_fleet_api("POST",ui_command.dump(),running.etag);
+    const auto rejected_transport=fleet_api("POST",ui_command.dump(),running.etag);
     check(rejected_transport.status==409 &&
           Json::parse(rejected_transport.body).at("error").at("code")=="migration_required",
           "documented seven-field UI assignment reaches guarded transport inspection");
-    stop_wtp_fleet();
-    WtpFleetStore stopped(ini+".wtp-assignments.json",self);
+    device_stop_fleet();
+    FleetStore stopped(ini+".assignments.json",self);
     check(stopped.snapshot().first.at("assignments")[0].at("in_flight")==true,
           "stopping an unconnected controller preserves prior-process dispatch uncertainty");
     std::cout<<"Fleet validation, persistence, and retained authority tests passed.\n";

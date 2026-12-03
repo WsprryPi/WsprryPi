@@ -4,8 +4,8 @@
 #include "application_storage/application_state.hpp"
 #include "application_storage/state_migration.hpp"
 #include "application_storage/migration_source.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
+#include "local_output/runtime.hpp"
+#include "device_management/pi_pair_owner.hpp"
 #include <filesystem>
 #include <future>
 #include <iostream>
@@ -21,7 +21,7 @@ int main(){try{
     auto database=initialize_application_state(root+"/state",self,StateRole::Controller,
         [&](const auto &name,const auto &installation){return initial_application_records(name,self,StateRole::Controller,installation);},validate_application_storage);
     ApplicationStateSelection selected(database);
-    testing::set_wtp_pi_private_state_path(root+"/ledger");
+    testing::set_pi_private_state_path(root+"/ledger");
     auto owner=prepare_pi_pair_owner(self);check(!owner->history()->available());
     const auto before=database->snapshot();
     std::promise<void> entered,release;auto ready=entered.get_future(),finish=release.get_future();

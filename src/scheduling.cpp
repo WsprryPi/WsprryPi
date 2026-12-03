@@ -67,8 +67,8 @@
 #include "execution_plan_compiler.hpp"
 #include "wspr_reference_adapter.hpp"
 #include "transmitter_runtime_bridge.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_pi_control.hpp"
+#include "output_runtime_bridge.hpp"
+#include "pi_output_control.hpp"
 #include "version.hpp"
 #include "non_wspr_request_builder.hpp"
 
@@ -176,7 +176,7 @@ namespace
     {
         const auto provider = wsprrypi::local_frequency_provider_snapshot();
         std::lock_guard<std::mutex> lock(frequency_estimate_mutex);
-        // Every future request, including inbound WTP preparation, must check
+        // Each new request must check
         // the cached report's current age. Committed requests remain frozen.
         const bool direct_pps = cfg.gpio_use_direct_pps_calibration &&
             cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK;
@@ -1475,7 +1475,7 @@ void commit_execution_request(
             return;
         }
 
-        transmitter_configure_execution(current_transmission_request);
+        transmitter_configure_execution(current_transmission_request, to_controller_backend(config.transmit_backend));
         return;
     }
 
@@ -1904,7 +1904,7 @@ bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept
 bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept
 {
     return runtime_transmit_requested(cfg) &&
-           (!cfg.use_ini || wtp_pi_local_effective()) &&
+           (!cfg.use_ini || pi_local_effective()) &&
            !managed_reload_tx_inhibited &&
            !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
            !rp1_route_transaction_inhibited.load(std::memory_order_acquire);
@@ -1921,7 +1921,7 @@ bool runtime_transmit_preparation_enabled(
     // direct scheduling, while local ownership and all other inhibits still
     // apply. The ordinary transmit gate is checked again before commitment.
     return runtime_transmit_requested(cfg) &&
-           (!cfg.use_ini || wtp_pi_local_effective()) &&
+           (!cfg.use_ini || pi_local_effective()) &&
            (cfg.mode == ModeType::WSPR || cfg.mode == ModeType::QRSS ||
             cfg.mode == ModeType::FSKCW || cfg.mode == ModeType::DFCW) &&
            cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&

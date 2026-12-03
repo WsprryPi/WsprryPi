@@ -1284,7 +1284,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                 </form>
                 <?php require __DIR__ . '/scheduling.php'; ?>
                 <?php require __DIR__ . '/pi-target-settings.php'; ?>
-                <div id="setup-pico-workspace" data-independent-wtp hidden>
+                <div id="setup-pico-workspace" data-manual-save hidden>
                     <?php require __DIR__ . '/pico-target-settings.php'; ?>
                 </div>
                 <div class="tab-content config-tabs-content" id="setup-fleet-content">
@@ -1298,7 +1298,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <span class="config-pane-intro__label">Fleet</span>
                                 <p class="mb-0">Manage saved devices and review earlier schedule assignments.</p>
                             </div>
-                            <?php require __DIR__ . '/wtp-controls.php'; ?>
+                            <?php require __DIR__ . '/fleet-catalog.php'; ?>
                         </div>
                         <div class="tab-pane fade" id="insights-pane" role="tabpanel" aria-labelledby="insights-tab" tabindex="0">
                             <?php require __DIR__ . '/insights.php'; ?>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pico_target_controller.hpp"
-#include "wtp_integration/control_contract.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/pico_target_controller.hpp"
+#include "device_management/control_contract.hpp"
+#include "device_connection_json.hpp"
 #include <atomic>
 #include <barrier>
 #include <filesystem>
@@ -34,8 +34,8 @@ Json management() {
 }
 
 
-WtpSettings settings(char id) {
-    WtpSettings value;value.transport="network";value.hostname="wsprrypico-"+std::string(32,id)+".local";
+DeviceConnectionSettings settings(char id) {
+    DeviceConnectionSettings value;value.transport="network";value.hostname="wsprrypico-"+std::string(32,id)+".local";
     value.device_id=std::string(32,id);value.tcp_port=443;value.tls_ca="/private/fixture/ca";
     value.tls_certificate="/private/fixture/cert";value.tls_key="/private/fixture/key";return value;
 }
@@ -43,12 +43,12 @@ WtpSettings settings(char id) {
 int main() {
     std::string temporary;
     try {
-        WtpBrowserApi host_api([]{return Json::object();},[](const auto &,const auto &,const auto &,const auto &,const auto &){return PicoHttpResponse{404,"{}",{}};});
+        DeviceBrowserApi host_api([]{return Json::object();},[](const auto &,const auto &,const auto &,const auto &,const auto &){return PicoHttpResponse{404,"{}",{}};});
         const auto host_caps=Json::parse(host_api.handle({"GET","/api/control/v1/capabilities",{},{},false,{}}).body);
         CHECK(!host_caps.contains("member_resources")&&!host_caps.contains("management_carriers")&&!host_caps.contains("management_scope"));
         CHECK(!host_caps["features"].contains("member_configuration")&&!host_caps["features"].contains("member_resources")&&!host_caps["features"].contains("network"));
         char pattern[]="/tmp/pico-controller-test-XXXXXX";const auto directory=mkdtemp(pattern);CHECK(directory);temporary=directory;
-        WtpCatalog catalog(temporary+"/catalog.json");
+        DeviceCatalog catalog(temporary+"/catalog.json");
         std::string a,b;
         for(char id:{'a','b'}) {
             const auto [before,revision]=catalog.snapshot({});(void)before;
@@ -57,7 +57,7 @@ int main() {
             (id=='a'?a:b)=after["profiles"].back()["id"];
         }
         std::atomic<unsigned> reads{0},writes{0};
-        PicoTargetController controller(catalog,[]{return std::optional<WtpSettings>{};},temporary+"/management",std::string(32,'c'),
+        PicoTargetController controller(catalog,[]{return std::optional<DeviceConnectionSettings>{};},temporary+"/management",std::string(32,'c'),
             [&](const auto &profile){return PicoManagementTarget::Fixtures{[&,selected=profile.settings.device_id](const auto &resource,const auto &method,const auto &,const auto &) {
                 if(method!="GET")++writes;else ++reads;
                 if(resource=="management") {auto value=management();value["target"]["device_id"]=selected;return PicoHttpResponse{200,value.dump(),{}};}

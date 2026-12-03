@@ -29,7 +29,7 @@
 
 #include "web_socket.hpp"
 #include "application_recovery/restore_hold.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "output_runtime_bridge.hpp"
 #include "pico_usb_runtime_ownership.hpp"
 #include "backend_capabilities.hpp"
 #include "machine_power_control.hpp"
@@ -276,7 +276,7 @@ void WebSocketServer::handleMessage(const std::string &raw_message)
         }
 
         const bool firmware_busy = firmware_maintenance_for_test_
-            ? firmware_maintenance_for_test_() : wtp_runtime_firmware_busy();
+            ? firmware_maintenance_for_test_() : runtime_firmware_busy();
         if (firmware_busy && wsprrypi::pico_usb_command_mutation(cmd))
         {
             reply["command"]=cmd;
@@ -331,7 +331,7 @@ void WebSocketServer::handleMessage(const std::string &raw_message)
             reply["restore_hold"] = wsprrypi::application_restore_hold_view();
             reply["machine_power"] = {{"reboot", machine_power_control_supported()},
                                       {"power_off", machine_power_control_supported()}};
-            reply["firmware_maintenance"]=wtp_runtime_firmware_busy();
+            reply["firmware_maintenance"]=runtime_firmware_busy();
             reply["runtime_mode"] = snapshot.runtime_mode;
             reply["transmit_backend"] = snapshot.transmit_backend;
             reply["next_transmission_at"] = snapshot.next_transmission_at;

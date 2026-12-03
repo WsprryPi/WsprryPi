@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_crypto.hpp"
-#include "wtp_integration/pi_pair_contract.hpp"
+#include "device_management/pi_pair_crypto.hpp"
+#include "device_management/pi_pair_contract.hpp"
 namespace pairing_vector {
 #include "pairing_provider/profile_vector.hpp"
 }

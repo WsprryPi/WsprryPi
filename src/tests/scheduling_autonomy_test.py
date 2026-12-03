@@ -114,7 +114,18 @@ def main():
             for owner in owners:
                 port=owner['port'];base=f"/api/control/v1/targets/{owner['device']}/"
                 def read(path):
-                    status,body=request(port,'GET',path);return json.loads(body) if status==200 else None
+                    deadline = time.monotonic() + 5
+                    while True:
+                        status, body = request(port, 'GET', path)
+                        if status == 200:
+                            return json.loads(body)
+                        if path.endswith('/readiness'):
+                            return None
+                        error = json.loads(body)
+                        assert (error.get('schema') == 'target-error'
+                                and (status, error.get('error', {}).get('code')) in
+                                ((409, 'capacity'), (429, 'rate_limited'), (503, 'authority_pending'))
+                                and time.monotonic() < deadline), (path, status, body)
                 wait(lambda:(read('/api/control/v1/host/readiness') or {}).get('state')=='configuration_recovery','Initial setup readiness')
                 recovery=read('/api/control/v1/host/configuration-recovery')
                 headers={'Origin':f'http://127.0.0.1:{port}','Content-Type':'application/json','X-WsprryPico-Request':'1'}
@@ -148,8 +159,9 @@ def main():
                 body={'contract':'Wsprry-Control/1','schema':'target-save','binding':context['binding'],'capability_revision':context['capability_revision'],'operation_id':secrets.token_hex(16),'expected_revision':saved['revision'],'candidate':candidate}
                 bad=copy.deepcopy(body);bad['candidate']['scheduling']['solar']['enabled']=False;bad['candidate']['scheduling']['solar']['morning'].update({'enabled':False,'lower_mdeg':6000,'upper_mdeg':-6000});mutate(base+'settings','PUT',bad,400);assert read(base+'settings')['revision']==saved['revision'],'Inactive malformed controls must refuse before writes'
                 body['operation_id']=secrets.token_hex(16);mutate(base+'settings','PUT',body)
-                context=read(base+'context');saved=read(base+'settings');assert saved['saved']['scheduling']['enabled'] is False
-                mutate(base+'enable','POST',{'contract':'Wsprry-Control/1','schema':'target-enable','binding':context['binding'],'capability_revision':context['capability_revision'],'operation_id':secrets.token_hex(16),'expected_revision':saved['revision'],'candidate_digest':saved['candidate_digest']})
+                saved=read(base+'settings')
+                assert saved['saved']['scheduling']=={'solar':solar}
+                assert saved['saved']['configuration']['Operation']['Transmit'] is True
                 owner['initial_progress']=json.loads(owner['progress'].read_text())['record'];owner['configuration_bytes']=configuration_bytes(owner)
                 owner['saved']=wait(lambda:read(base+'settings'),'Accepted scheduling readback');owner['events']={};owner['admissions']={}
             ports={o['device']:o['port'] for o in owners};controller_port=free_port()

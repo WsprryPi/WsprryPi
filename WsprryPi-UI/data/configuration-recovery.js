@@ -250,7 +250,7 @@
             if (panel && !node('installationSetup')) panel.hidden = true;
             if (node('configurationRecoveryTitle')) node('configurationRecoveryTitle').textContent = 'Set up this transmitter';
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Review these initial settings, then save them. Nothing transmits during setup.';
-            if (node('configurationRecoveryStartupHint')) node('configurationRecoveryStartupHint').textContent = 'Setup saves transmission and scheduling disabled. Enabling a schedule is a separate step.';
+            if (node('configurationRecoveryStartupHint')) node('configurationRecoveryStartupHint').textContent = 'Setup leaves Transmit off. Turn it on from Operation when you are ready.';
             for (const id of ['configurationRecoverySave','configurationRecoverySaveBottom']) if(node(id)) node(id).textContent = 'Save initial settings';
             for (const id of ['configurationRecoveryRepair','configurationRecoveryRepairHint','configurationRecoveryResetSection']) if(node(id)) node(id).hidden = true;
         }
@@ -262,7 +262,7 @@
         buttons();
         root.PicoFirmwareSafety?.render?.();
         if (value.validation === 'migration_required') {
-            if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Migration required. Use WTP-capable software to disable legacy recurrence, confirm inactive and unowned output, and complete controller retirement before replacing it. Saved settings remain read-only.';
+            if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Startup could not verify the saved state. Keep Transmit off and use the recovery status to identify the affected record.';
         } else if (!value.writable) {
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Saved history or startup could not be verified. These settings are read-only; Reset cannot erase that history.';
             if (node('configSaveStatus')) node('configSaveStatus').textContent = 'Read-only recovery';

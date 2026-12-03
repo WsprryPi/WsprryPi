@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,7 +16,7 @@ int main(){
  try{
   char pattern[]="/tmp/pi-management-anchor-XXXXXX";const auto directory=mkdtemp(pattern);check(directory,"Private temporary directory");
   struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{directory};
-  const auto path=std::string(directory)+"/catalog.json";WtpCatalog catalog(path);
+  const auto path=std::string(directory)+"/catalog.json";DeviceCatalog catalog(path);
   const std::string self(32,'a'),epoch(32,'b');auto anchor=catalog.pi_management_anchor(self,{});
   check(anchor.complete()&&!anchor.read()&&!std::filesystem::exists(path),"An anchor read must not create catalog state");
   bool precommit_failure=false,prepared_verified=false;
@@ -43,14 +43,14 @@ int main(){
   check(foreign&&bytes(path)==original,"Different machine identity cannot adopt existing history");
   check(catalog.snapshot({})==public_before&&!public_before.first.contains("pi_management_history"),"Private authority must not leak into the public catalog");
   auto corrupt=Json::parse(original);corrupt["pi_management_history"]["unknown"]=true;
-  corrupt["checksum"]=wtp_catalog_revision(corrupt).substr(1,64);
+  corrupt["checksum"]=device_catalog_revision(corrupt).substr(1,64);
   {std::ofstream output(path);output<<corrupt.dump();}
   bool refused=false;try{(void)anchor.read();}catch(const std::runtime_error &){refused=true;}
   check(refused,"Closed anchor shape is mandatory even with a matching checksum");
   {std::ofstream output(path);output<<original;}
   auto legacy=Json{{"version",1},{"profiles",Json::array()}};
   const auto legacy_path=std::string(directory)+"/legacy.json";{std::ofstream output(legacy_path);output<<legacy.dump();}check(!chmod(legacy_path.c_str(),0600),"Legacy permissions");
-  WtpCatalog old(legacy_path);auto old_anchor=old.pi_management_anchor(self,{});const auto legacy_bytes=bytes(legacy_path);
+  DeviceCatalog old(legacy_path);auto old_anchor=old.pi_management_anchor(self,{});const auto legacy_bytes=bytes(legacy_path);
   check(!old_anchor.read()&&bytes(legacy_path)==legacy_bytes,"Legacy reads preserve bytes");
   publish(old_anchor,epoch,legacy_path,std::string(directory)+"/legacy-transaction");
   check(old_anchor.read()==anchor.read()&&Json::parse(bytes(legacy_path))["version"]==2,"Explicit publication migrates private storage");

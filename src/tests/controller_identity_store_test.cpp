@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "application_storage/controller_identity.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "software_private_acl.hpp"
 #include <cassert>
 #include <filesystem>
@@ -33,7 +33,7 @@ int main() {
     wsprrypi::ControllerIdentityStore first(first_home.string());
     assert(!first.read()&&!fs::exists(first.directory()));
     unsigned generated=0;
-    const auto random=[&]{++generated;return wsprrypi::WtpPiBootIdentity{}.new_boot_id();};
+    const auto random=[&]{++generated;return wsprrypi::PiBootIdentity{}.new_boot_id();};
     const auto id=first.initialize(random);
     assert(first.read()==id&&first.initialize(random)==id&&generated==1);
     const auto second_home=home("second");

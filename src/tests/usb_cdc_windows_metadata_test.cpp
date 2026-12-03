@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/usb_cdc_windows_metadata.hpp"
+#include "device_management/usb_cdc_windows_metadata.hpp"
 #include <iostream>
 using namespace wsprrypi;
 namespace {

@@ -649,7 +649,7 @@ class Tests(unittest.TestCase):
         self.assertIsNone(system.env)
 
     def test_non_rp1_entry_points_ignore_all_provider_state(self):
-        for backend in ('gpio', 'si5351', 'wtp'):
+        for backend in ('gpio', 'si5351'):
             system = System(); system.config['backend'] = backend; system.env = True
             system.config['transmit'] = True
             system.saved = {'phase': 'pending'}

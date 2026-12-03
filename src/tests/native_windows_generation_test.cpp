@@ -2,7 +2,7 @@
 #include "native_windows_fixture.hpp"
 #include "application_storage/state_migration.hpp"
 #include "application_storage/persistent_configuration.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <cassert>
 #include <iostream>
 using namespace wsprrypi;

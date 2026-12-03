@@ -3,7 +3,7 @@
 #include "version.hpp"
 #include "backend_capabilities.hpp"
 #if !WSPRRYPI_CONTROLLER_ONLY
-#include "wtp_runtime_bridge.hpp"
+#include "output_runtime_bridge.hpp"
 #include "WSPR-Transmitter/src/gpio_band_policy.hpp"
 #include "WSPR-Transmitter/src/legacy_gpio_clock_model.hpp"
 #include "WSPR-Transmitter/src/rp1_gpclk_planner.hpp"

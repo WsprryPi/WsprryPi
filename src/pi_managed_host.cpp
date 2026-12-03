@@ -4,9 +4,9 @@
 #include "pi_band_selector_domain.hpp"
 #include "application_storage/application_state.hpp"
 #include "config_handler.hpp"
-#include "wtp_integration/pi_pair_history.hpp"
+#include "device_management/pi_pair_history.hpp"
 #include "scheduling.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/controller_contract.hpp"
 #include "logging.hpp"
 namespace wsprrypi {
 PiManagedHost::PiManagedHost(std::string ini,std::string self,std::string boot,
@@ -88,7 +88,7 @@ void PiManagedHost::activate(PiManagedStartup::ConfigurationGate gate){
     owner_.activate(std::move(gate));
     const auto policy=management_.install_local_scheduling_policy();
     if(policy==PiLocalManagementService::PolicyInstallation::Completed)
-        llog.logS(INFO,"Migration completed; schedule disabled pending review.");
+        owner_.refresh_schedule_permission();
     else if(policy==PiLocalManagementService::PolicyInstallation::Held)
         llog.logS(WARN,"Migration required; scheduling held pending ownership or output recovery.");
     state_.store(PiHostReadiness::Ready);
@@ -133,6 +133,6 @@ void PiManagedHost::advance_migration() noexcept {if(state_.load()==PiHostReadin
 void PiManagedHost::advance_remote_handover(PiPairRetirementClient &client,const std::function<bool()> &cancelled) noexcept {
     if(state_.load()==PiHostReadiness::Ready)management_.advance_remote_handover(client,cancelled);
 }
-WtpCatalog &PiManagedHost::catalog(){return owner_.catalog();}
+DeviceCatalog &PiManagedHost::catalog(){return owner_.catalog();}
 const std::string &PiManagedHost::device_id() const noexcept{return owner_.device_id();}
 } // namespace wsprrypi

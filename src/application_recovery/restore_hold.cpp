@@ -2,7 +2,7 @@
 #include "restore_hold.hpp"
 #include "application_storage/generation_selection.hpp"
 #include "application_storage/state_migration.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <atomic>
 #include <filesystem>
 #include <mutex>

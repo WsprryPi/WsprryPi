@@ -3,7 +3,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {webcrypto}=require('node:crypto'),{spawn}=require('node:child_process'),readline=require('node:readline');
-const {browser,response}=require('../../../WsprryPi-UI/tests/wtp_management_fixture.js');
+const {browser,response}=require('../../../WsprryPi-UI/tests/pico_management_fixture.js');
 const [build,pico]=process.argv.slice(2);
 const child=spawn(path.join(build,'consumer_interop'),['--stdio','station'],{stdio:['pipe','pipe','inherit']});
 const queue=[],waiting=[];
@@ -30,12 +30,12 @@ function consumer(){
   assert.match(await next(),/^READY /);
   const calls=[];
   const ui=browser(async r=>{const result=await command({method:r.method||'GET',path:r.url,body:r.body?JSON.stringify(r.body):'',revision:r.headers?.['If-Match']||'',member_context:r.headers?.['X-WsprryPi-Member-Context']||'',headers:r.headers||{}});calls.push(result);return response(result.body,result.status,result.etag);});
-  ui.element('wtp-management-carrier').value='consumer_station';ui.element('wtp-management-host').value='192.168.1.53';ui.element('wtp-management-password').value='test-password';
-  await ui.click('wtp-management-connect');assert.equal(calls.at(-1).status,200);
+  ui.element('pico-management-carrier').value='consumer_station';ui.element('pico-management-host').value='192.168.1.53';ui.element('pico-management-password').value='test-password';
+  await ui.click('pico-management-connect');assert.equal(calls.at(-1).status,200);
   const a=consumer(),b=consumer();
   for(const client of [a,b]){await command({control:'advance'});await client.login('test-password',await client.identity());}
   for(let i=0;i<3;i++){
-   await ui.click('wtp-remote-load');assert.equal(calls.at(-1).status,200);
+   await ui.click('pico-remote-load');assert.equal(calls.at(-1).status,200);
    for(const client of [a,b])assert.equal((await client.request('status')).status,200);
   }
   await command({control:'advance'});const full=consumer();await assert.rejects(full.login('test-password',await full.identity()),/three radio sessions/);
@@ -56,7 +56,7 @@ function consumer(){
   const retired=await full.retire('test-password',discovery,target);
   assert.equal(retired.retired,true);assert.equal(retired.present,true);assert.equal(retired.target_selector,target);
   assert.equal((await b.request('status')).status,200);
-  await ui.click('wtp-remote-load');assert.equal(calls.at(-1).status,200);
+  await ui.click('pico-remote-load');assert.equal(calls.at(-1).status,200);
   const reclaimed=await full.recovery();assert.equal(reclaimed.sessions.length,2);
   assert(!reclaimed.sessions.some(session=>session.selector===target));
   // Reuse the reclaimed traffic slot only through a new explicit login.
@@ -64,12 +64,12 @@ function consumer(){
   assert.equal((await full.recovery()).sessions.length,3);
   assert.equal((await full.request('status')).status,200);
   await full.logout();assert.equal((await b.request('status')).status,200);
-  await ui.click('wtp-remote-load');assert.equal(calls.at(-1).status,200);
+  await ui.click('pico-remote-load');assert.equal(calls.at(-1).status,200);
   await b.logout();
-  await ui.click('wtp-remote-load');assert.equal(calls.at(-1).status,200);
-  await ui.click('wtp-management-disconnect');assert.equal(calls.at(-1).status,200);
+  await ui.click('pico-remote-load');assert.equal(calls.at(-1).status,200);
+  await ui.click('pico-management-disconnect');assert.equal(calls.at(-1).status,200);
   assert.equal((await full.recovery()).sessions.length,0);
-  const state=await command({control:'dump'});assert.equal(state.wtp_io,0);assert.equal(state.mutations,0);
+  const state=await command({control:'dump'});assert.equal(state.mutations,0);
   assert.equal(state.bytes_sha256,before.bytes_sha256);assert.equal(state.generation,before.generation);
   console.log('Actual native Pi runtime plus two shipped-browser crypto contexts: full-capacity lost-read recovery, healthy-peer continuity, explicit slot reuse and independent logout passed');
  }finally{child.stdin.end();if(child.exitCode===null)await new Promise(resolve=>child.once('exit',resolve));}

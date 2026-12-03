@@ -330,14 +330,14 @@ bool resume(const Json &record,std::string_view self){
             (value["state"]!="pending"&&value["state"]!="resumed"&&value["state"]!="refused"))return false;
         const auto &grant=value["grant"],&disabled=value["disabled_snapshot"],&proof=value["retirement"];
         if(!fields(grant,{"contract","schema","operation_id","pair_id","authorization_generation","target_id","target_boot_id","controller_id","controller_incarnation", "assignment_id",
-            "assignment_revision","transition_id","retirement_receipt_digest","authority_generation","disabled_revision","disable_receipt_digest","candidate_digest","grant_digest","wtp_binding"})||
+            "assignment_revision","transition_id","retirement_receipt_digest","authority_generation","disabled_revision","disable_receipt_digest","candidate_digest","grant_digest","peer_binding"})||
             grant["contract"]!="Wsprry-Pair/1"||grant["schema"]!="resume-grant"||grant["target_id"]!=std::string(self)||grant["controller_id"]==std::string(self))return false;
         for(const auto *name:{"operation_id","pair_id","target_boot_id","controller_id","controller_incarnation","assignment_id","transition_id"})if(!hex(grant[name],32))return false;
         for(const auto *name:{"assignment_revision","retirement_receipt_digest","disabled_revision","disable_receipt_digest","candidate_digest","grant_digest"})if(!hex(grant[name],64))return false;
         if(!generation(grant["authorization_generation"])||!generation(grant["authority_generation"])||number(grant["authority_generation"])>number(record["generation"]))return false;
-        const auto &binding=grant["wtp_binding"];
-        if(!fields(binding,{"revocation_generation","wtp_port","management_port"})||!(binding["revocation_generation"]=="0"||generation(binding["revocation_generation"])))return false;
-        for(const auto *name:{"wtp_port","management_port"})if(!binding[name].is_number_integer()||binding[name]<1||binding[name]>65535)return false;
+        const auto &binding=grant["peer_binding"];
+        if(!fields(binding,{"revocation_generation","output_port","management_port"})||!(binding["revocation_generation"]=="0"||generation(binding["revocation_generation"])))return false;
+        for(const auto *name:{"output_port","management_port"})if(!binding[name].is_number_integer()||binding[name]<1||binding[name]>65535)return false;
         if(!fields(disabled,{"candidate_digest","configuration_generation","receipt"})||disabled["candidate_digest"]!=grant["candidate_digest"]||!generation(disabled["configuration_generation"]))return false;
         const auto &receipt=disabled["receipt"];
         if(!fields(receipt,{"contract","schema","binding","operation_id","request_digest","state","revision","error"})||receipt["contract"]!="Wsprry-Control/1"||

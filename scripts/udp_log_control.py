@@ -150,7 +150,7 @@ def policy(ini,owner=0,validate_live=True,verify_identity=True,managed_socket=No
         slots.add(peer['slot']);addresses.add(peer['ipv4'])
     if verify_identity:
         machine=Path('/etc/machine-id').read_text().strip()
-        if not re.fullmatch('[0-9a-f]{32}',machine) or value['collector_id']!=hashlib.sha256(('wsprrypi-wtp-device-v1:'+machine).encode()).hexdigest()[:32]:raise ValueError('Logging policy belongs to another host')
+        if not re.fullmatch('[0-9a-f]{32}',machine) or value['collector_id']!=hashlib.sha256(('wsprrypi-device-v1:'+machine).encode()).hexdigest()[:32]:raise ValueError('Logging policy belongs to another host')
     if validate_live:validate_network(value,managed_socket)
     return value
 

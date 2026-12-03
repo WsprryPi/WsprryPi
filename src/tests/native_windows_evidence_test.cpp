@@ -2,7 +2,7 @@
 #include "native_windows_fixture.hpp"
 #include "application_recovery/evidence.hpp"
 #include "application_recovery/windows_file_io.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <stdexcept>
 #define CHECK(condition) do { if(!(condition)) throw std::runtime_error(std::string("Evidence check failed at line ")+std::to_string(__LINE__)+": "+#condition+" (Windows error "+std::to_string(::GetLastError())+")"); } while(false)
 #include <iostream>

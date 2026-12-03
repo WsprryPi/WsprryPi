@@ -15,7 +15,7 @@ def apply_policy(directory, revision, enabled):
     machine = Path("/etc/machine-id").read_text().strip().encode()
     policy = {
         "schema": "host-udp-logging/1",
-        "collector_id": hashlib.sha256(b"wsprrypi-wtp-device-v1:" + machine).hexdigest()[:32],
+        "collector_id": hashlib.sha256(b"wsprrypi-device-v1:" + machine).hexdigest()[:32],
         "revision": revision,
         "sender": {"enabled": enabled, "destination_ipv4": "192.0.2.2",
                    "destination_port": 5514, "interface": "eth0", "maximum_severity": 6,

@@ -11,7 +11,7 @@
 #include "native_random.hpp"
 #include "application_storage/windows_generation_admission.hpp"
 #include "application_storage/windows_sqlite_owner_lock.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <map>
 #include <memory>
 #include <mutex>

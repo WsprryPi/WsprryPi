@@ -21,7 +21,7 @@
     "src/system_clock_frequency_estimate.cpp": "4645efbea47fbedf6f960824fda03e67f0fd2ff9543a40072668708c242c91c9",
     "src/vendor/rp1_pio/PROVENANCE.json": "ef12ea4b1029f91d9b181d97a8f38898742a5c3430c0f9a1ce91a880931bbeae",
     "src/vendor/rp1_pio/rp1_pio_if.h": "4ae0ef10abe3617c2ab2cef50864be0bd1ce7e7d4c852704a7e87d5d44e32224",
-    "src/wtp_endpoint/runtime.cpp": "91b7af6cc284ca949056f97c51ad054a13dba7840138a0aa77e41e1c02e4a482"
+    "src/local_output/runtime.cpp": "91b7af6cc284ca949056f97c51ad054a13dba7840138a0aa77e41e1c02e4a482"
   },
   "host": "wspr5",
   "platform": "Raspberry Pi 5 Model B Rev 1.0",

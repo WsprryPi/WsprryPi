@@ -2,7 +2,7 @@
 #include "solar_configuration.hpp"
 #include "arg_parser.hpp"
 #include "backend_capabilities.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/controller_contract.hpp"
 #include <sstream>
 #include <cmath>
 #include <algorithm>
@@ -54,7 +54,7 @@ void validate_stored_solar(const Json &value){
     }
 }
 SolarPolicyConfig parse_solar_configuration(const Json &value,const ArgParserConfig &ordinary,const Json *previous,bool validate_changes){
-    validate_stored_solar(value);SolarPolicyConfig result;result.schedule_enabled=value.at("enabled").get<bool>();
+    validate_stored_solar(value);SolarPolicyConfig result;
     const auto &solar=value.at("solar");const auto &location=solar.at("location").at("locator");
     result.solar_enabled=solar.at("enabled").get<bool>();
     if(!location.is_null())result.locator=location.get<std::string>();

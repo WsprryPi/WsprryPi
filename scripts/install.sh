@@ -287,6 +287,7 @@ declare BINARY_VERSION=""
 declare -a BINARY_RUNTIME_PACKAGES=()
 declare BINARY_PREVIOUS=""
 declare BINARY_INSTALLED="false"
+declare UPGRADE_IDLE_ARMED="false"
 declare STATE_TRANSITION_STARTED="false"
 declare BINARY_DESTINATION=""
 declare BINARY_INSTALL_DIR="/usr/local/bin"
@@ -1057,6 +1058,9 @@ egress() {
     if [[ "$status" -ne 0 ]]; then
         rollback_executable || status=1
         restore_daemon_state || status=1
+    fi
+    if [[ "$status" -eq 0 ]]; then
+        finish_upgrade_idle || status=1
     fi
     cleanup_uninstall_source
     cleanup_precompiled_executable
@@ -7374,6 +7378,39 @@ prepare_install_executable() {
     fi
 }
 
+arm_upgrade_idle() {
+    local directory="$1"
+    local policy="$directory/90-wsprrypi-upgrade-idle.conf"
+    local source="$LOCAL_SYSTEMD_DIR/upgrade-idle.conf"
+    [[ -f "$source" && ! -L "$source" ]] || return 1
+    [[ ! -L "$directory" ]] || return 1
+    if [[ -e "$policy" || -L "$policy" ]]; then
+        [[ -f "$policy" && ! -L "$policy" ]] && cmp -s "$source" "$policy" || {
+            logE "Cannot replace the existing systemd override at $policy."
+            return 1
+        }
+    else
+        if [[ ! -d "$directory" ]]; then install -d -m 0755 "$directory" || return 1; fi
+        local temporary
+        temporary=$(mktemp "$directory/.upgrade-idle.XXXXXXXX") || return 1
+        if ! install -m 0644 "$source" "$temporary" || ! ln -- "$temporary" "$policy"; then
+            rm -f -- "$temporary"
+            return 1
+        fi
+        rm -f -- "$temporary" || return 1
+    fi
+    UPGRADE_IDLE_ARMED=true
+    systemctl daemon-reload
+}
+
+finish_upgrade_idle() {
+    [[ "$UPGRADE_IDLE_ARMED" == true ]] || return 0
+    local policy="/etc/systemd/system/${WSPR_SERVICE}.service.d/90-wsprrypi-upgrade-idle.conf"
+    [[ -f "$policy" && ! -L "$policy" ]] && cmp -s "$LOCAL_SYSTEMD_DIR/upgrade-idle.conf" "$policy" || return 1
+    rm -f -- "$policy" && systemctl daemon-reload || return 1
+    UPGRADE_IDLE_ARMED=false
+}
+
 stop_binary_service() {
     if systemctl is-active --quiet wsprrypi-maintenance.service 2>/dev/null; then
         local maintenance_jobs
@@ -7551,6 +7588,14 @@ manage_exe() {
             BINARY_PREVIOUS=$(mktemp "${exe_path}.previous.XXXXXXXX") || { rm -f -- "$pending"; return 1; }
             exec_command "Back up existing executable at $exe_path" \
                 cp -p -- "$exe_path" "$BINARY_PREVIOUS" "$debug" || { rm -f -- "$pending" "$BINARY_PREVIOUS"; BINARY_PREVIOUS=""; return 1; }
+        fi
+        if [[ -n "$BINARY_PREVIOUS" ]]; then
+            if ! LC_ALL=C grep -aEq 'WSPRRYPI_(UPGRADE|ROUTE_RESTORE)_IDLE' "$pending"; then
+                logE "The selected executable cannot start with Transmit off during an upgrade."
+                rm -f -- "$pending"
+                return 1
+            fi
+            arm_upgrade_idle "/etc/systemd/system/${WSPR_SERVICE}.service.d" || { rm -f -- "$pending"; return 1; }
         fi
         if ! stop_binary_service "$debug"; then
             rm -f -- "$pending"
@@ -10067,6 +10112,10 @@ restore_daemon_state() {
     # Get from args
     daemon_name="${WSPR_SERVICE}"
 
+    if [[ "$UPGRADE_IDLE_ARMED" == true && "$BINARY_INSTALLED" != true ]]; then
+        logE "The previous executable remains stopped after the interrupted upgrade."
+        return 1
+    fi
     # Restore Daemon
     debug_print "Restoring daemon" "$debug"
     # If it was running before, and the service still exists, start it again

@@ -187,7 +187,7 @@ def main():
 
         # Invalid durable catalogs and journals inhibit admission before a listener
         # opens. They must survive the failed startup unchanged.
-        for suffix in (".wtp-devices.json", ".wtp-assignments.json", ".wtp-fleet-contexts.json"):
+        for suffix in (".devices.json", ".assignments.json", ".fleet-contexts.json"):
             corrupt = Path(str(ini) + suffix)
             corrupt.write_text('{"corrupt":true}')
             corrupt.chmod(0o600)
@@ -271,7 +271,7 @@ def main():
                 devices_path = "/api/control/v1/host/devices"
                 # Two saved target profiles stay controller-owned catalog state;
                 # saving or reading them must never select a local output, connect
-                # a WTP execution session, or rewrite the transmitter INI.
+                # an output session, or rewrite the transmitter INI.
                 for index in (1, 2):
                     status, body, revision = request(port, "GET", devices_path, with_revision=True)
                     assert status == 200 and revision

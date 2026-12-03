@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_window.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/browser_http.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/pi_pair_window.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/browser_http.hpp"
+#include "device_management/controller_contract.hpp"
 #include "privileged_network_runtime.hpp"
 #include <condition_variable>
 #include <atomic>
@@ -44,17 +44,17 @@ Local local(ManagementBrowserSessions &sessions,const std::string &generation,co
     httplib::Response reply;check(sessions.establish(bootstrap,reply));const auto cookie=reply.get_header_value("Set-Cookie");
     command.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));command.headers.emplace("X-WsprryPi-CSRF",reply.get_header_value("X-WsprryPi-CSRF"));
     auto principal=sessions.authorize_local_mutation(command,network);check(principal.has_value());
-    return {*wtp_browser_http_request(command),std::move(principal)};
+    return {*browser_http_request(command),std::move(principal)};
 }
 PicoHttpResponse call(PiPairWindow &actor,const std::string &resource,Json body=nullptr){
     const auto method=body.is_null()?"GET":"POST";
     auto wire=request(method,"/api/pair/v1/"+resource,std::move(body));
     const auto principal=authorize_pi_pair_bootstrap(wire,network);check(principal.has_value());
-    return actor.bootstrap(*wtp_browser_http_request(wire),*principal);
+    return actor.bootstrap(*browser_http_request(wire),*principal);
 }
 Json state(PiPairWindow &actor){
     auto wire=request("GET","/api/control/v1/host/pairing");const auto principal=authorize_local_pairing_read(wire,network);check(principal.has_value());
-    const auto response=actor.state(*wtp_browser_http_request(wire),*principal);check(response.status==200&&response.body.find("\"code\"")==std::string::npos);
+    const auto response=actor.state(*browser_http_request(wire),*principal);check(response.status==200&&response.body.find("\"code\"")==std::string::npos);
     return Json::parse(response.body);
 }
 Json hello(const Json &offer,const char *action){check(offer["action"]==action);return {{"contract","Wsprry-Pair/1"},{"schema","hello"},{"suite","SPAKE2+-P256-SHA256-HKDF-HMAC"},

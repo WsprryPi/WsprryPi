@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/usb_cdc_native.hpp"
+#include "device_management/usb_cdc_native.hpp"
 #include <array>
 #include <cerrno>
 #include <iostream>
 int main(){try{
     using namespace wsprrypi;NativeCdcSystem system;UsbCdcStream stream(system);
     std::array<std::uint8_t,1> byte{};
-    if(stream.read(byte).state!=wtp::IoState::Closed||stream.write(byte).state!=wtp::IoState::Closed)
+    if(stream.read(byte).state!=byte_stream::IoState::Closed||stream.write(byte).state!=byte_stream::IoState::Closed)
         throw std::runtime_error("Unopened stream admitted I/O");
     for(const auto &path:{"COM1","relative-port","\\\\?\\WsprryPi.invalid-no-device-interface"}){
         if(stream.begin_open({path,"0123456789ABCDEF",0xcafe,0x4012,PicoCdcRole::Management},0)||

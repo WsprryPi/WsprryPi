@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto').webcrypto;
 const control=require('../data/control-contract.js');
 const {create}=require('../data/pi-target-client.js');
-const vectors=require('../../src/wtp_integration/contract/control-controller-vectors.json').cases;
+const vectors=require('../../src/device_management/contract/control-controller-vectors.json').cases;
 const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
 const response=(value,status=200,headers={})=>new Response(JSON.stringify(value),{status,headers});
 async function main(){
@@ -34,7 +34,7 @@ async function main(){
     const client=create({device,fetch,crypto});await client.read();assert(!client.paused);
     const originalSchedule=client.draft.scheduling;
     client.set('CW','Message','REMOTE PI DRAFT');assert(client.dirty);
-    assert.throws(()=>client.set('WTP','TLS Client Key','manual.key'),{code:'read_only_field'});
+    assert.throws(()=>client.set('Unknown Section','TLS Client Key','manual.key'),{code:'read_only_field'});
     assert.throws(()=>client.set('__proto__','Message','bad'),{code:'read_only_field'});
     assert.throws(()=>client.set('Operation','Mode','UNKNOWN'),{code:'candidate_invalid'});
     context.authorization.renewal_required=true;await client.read();assert.equal(client.draft.configuration.CW.Message,'REMOTE PI DRAFT');

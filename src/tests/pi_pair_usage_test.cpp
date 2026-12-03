@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_usage.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
+#include "device_management/pi_pair_usage.hpp"
+#include "device_management/pi_pair_peers.hpp"
 #include <iostream>
 using namespace wsprrypi;
 namespace {

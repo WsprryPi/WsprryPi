@@ -2,8 +2,8 @@
 // Actual application/backend/web/maintenance entry points with private paths.
 #include "software_control_runtime.hpp"
 #include "application_recovery/paths.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/identity.hpp"
+#include "local_output/runtime.hpp"
 #include "web_server.hpp"
 #include "scheduling.hpp"
 #include "config_handler.hpp"
@@ -46,7 +46,7 @@ void hold_review_lock(std::stop_token stop,const std::filesystem::path &director
 int main(int argc,char *argv[]){
     if(argc<7)return 2;
     const auto executable=std::filesystem::canonical(argv[0]);
-    wsprrypi::testing::select_wtp_pi_device_identity(wsprrypi::PiManagementJournal::digest(argv[1]).substr(0,32));
+    wsprrypi::testing::select_pi_device_identity(wsprrypi::PiManagementJournal::digest(argv[1]).substr(0,32));
     wsprrypi::RecoveryPaths paths;paths.root=std::string(argv[1])+".maintenance";paths.age=std::filesystem::canonical(argv[2]).string();
     paths.application_root=argv[3];paths.backend_runtime=argv[4];paths.runtime=argv[5];
     paths.worker=(executable.parent_path().parent_path().parent_path()/"application_recovery/worker.py").string();
@@ -103,7 +103,7 @@ int main(int argc,char *argv[]){
 #endif
     wsprrypi::testing::set_recovery_paths(std::move(paths));
     wsprrypi::testing::SoftwareControlRuntime runtime(argv[1],argc,argv);
-    wsprrypi::testing::set_wtp_pi_private_state_path(argv[1]);
+    wsprrypi::testing::set_pi_private_state_path(argv[1]);
 #ifdef WSPRRYPI_NATIVE_RECOVERY_OWNER_FIXTURE
     wsprrypi::testing::set_controller_installation_owner_home(home.string());
 #endif

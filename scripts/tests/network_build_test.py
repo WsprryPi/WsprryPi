@@ -88,18 +88,18 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         parent = (ROOT / 'src/Makefile').read_text()
         owners = []
         for target in ('pico-management-http-test', 'pico-management-config-test', 'pico-consumer-tcp-test',
-                       'pico-usb-management-contract-test', 'wtp-tls-probe-build', 'wtp-tls-build', 'pico-management-tls-test'):
+                       'pico-usb-management-contract-test', 'management-tls-probe-build', 'management-tls-build', 'pico-management-tls-test'):
             start = parent.index('\n'+target+':')+1
             owners.append(parent[start:parent.index('\n\n', start)])
-        (self.src / 'Makefile').write_text('Q := @\nWTP_NETWORK_BUILD_DIR := build/network\n'
+        (self.src / 'Makefile').write_text('Q := @\nMANAGEMENT_NETWORK_BUILD_DIR := build/network\n'
             'CXX := '+shlex.join([sys.executable, str(self.compiler)])+'\n'
             'CXX_VERSION_LINE := fixture compiler backed by '+str(shutil.which('c++'))+'\n'
-            'WTP_NETWORK_FLAGS := -std=c++20 -I. $(EXTRA_FLAGS)\n'
+            'MANAGEMENT_NETWORK_FLAGS := -std=c++20 -I. $(EXTRA_FLAGS)\n'
             'OPENSSL_LIBS := $(shell pkg-config --libs openssl 2>/dev/null)\n'
             'include ../scripts/network_build_rules.mk\n'
             '.PHONY: pico-management-http-test pico-management-config-test pico-consumer-tcp-test pico-usb-management-contract-test help clean\n'
-            '.PHONY: wtp-tls-probe-build wtp-tls-build pico-management-tls-test wtp-network-client-build\n'
-            'wtp-network-client-build:\n\t@printf "%s\\n" interop-build >> interop-calls\n'
+            '.PHONY: management-tls-probe-build management-tls-build pico-management-tls-test management-network-client-build\n'
+            'management-network-client-build:\n\t@printf "%s\\n" interop-build >> interop-calls\n'
             'help:\n\t@true\nclean:\n\t@rm -rf build\n'+ '\n\n'.join(owners)+'\n')
         self.env = os.environ.copy()
         for key in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL'):
@@ -108,7 +108,7 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
             PREPROCESS_LOG=str(self.root/'preprocessing'))
         (self.src/'tests/pico_management_tls_test.py').write_text('import os, pathlib, subprocess, sys\n'
             'root=pathlib.Path(sys.argv[1])\n'
-            'for name in ("wtp_tls_probe","pico_management_tls_contract_test"):\n'
+            'for name in ("management_tls_probe","pico_management_tls_contract_test"):\n'
             ' subprocess.run([str(root.resolve()/name)],check=True,timeout=5)\n')
 
     def make(self, *goals, **env):
@@ -189,12 +189,12 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
                 os.utime(output, ns=(output_stamp, output_stamp))
 
     def test_cold_warm_shared_objects_and_required_execution(self):
-        self.passed('-j2', 'wtp-network-tools-build', 'pico-usb-management-contract-test')
+        self.passed('-j2', 'management-network-tools-build', 'pico-usb-management-contract-test')
         commands = self.commands()
         self.assertEqual(sum('-c' in c for c in commands), 17)
         self.assertEqual(sum('-c' not in c for c in commands), 6)
         self.reset_log()
-        self.passed('-j2', 'wtp-network-tools-build')
+        self.passed('-j2', 'management-network-tools-build')
         self.assertEqual(self.commands(), [])
         self.assertTrue((self.root/'preprocessing').read_text().splitlines())
         qualified = next((self.src/'build').rglob('bin/pico_management_http_test'))
@@ -214,31 +214,31 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         self.assertFalse((self.src/'interop-calls').exists())
         self.assertEqual(len((self.root/'runs').read_text().splitlines()), 4)
         self.reset_log()
-        self.passed('wtp-tls-build')
+        self.passed('management-tls-build')
         self.assertEqual((self.src/'interop-calls').read_text().splitlines(), ['interop-build'])
         self.assertEqual(self.commands(), [])
 
     def test_sources_transitive_headers_deleted_inputs_and_dependency_metadata(self):
-        self.passed('wtp-network-tools-build')
+        self.passed('management-network-tools-build')
         self.reset_log()
-        self.dirty('wtp_integration/tls.cpp')
-        self.passed('wtp-network-tools-build')
+        self.dirty('device_management/tls.cpp')
+        self.passed('management-network-tools-build')
         self.assertEqual(sum('-c' in c for c in self.commands()), 1)
         self.reset_log()
         header = self.src/'transitive.hpp'
         header.write_text(header.read_text()+'inline constexpr int dependency_revision = 1;\n')
         self.dirty('transitive.hpp')
-        self.passed('wtp-network-tools-build')
+        self.passed('management-network-tools-build')
         self.assertEqual(sum('-c' in c for c in self.commands()), 15)
         self.reset_log()
         next((self.src/'build').rglob('tls.d')).unlink()
-        self.passed('wtp-network-tools-build')
+        self.passed('management-network-tools-build')
         self.assertEqual(sum('-c' in c for c in self.commands()), 1)
         next((self.src/'build').rglob('tls.d')).unlink()
-        (self.src/'wtp_integration/tls.cpp').unlink()
-        self.assertNotEqual(self.make('wtp-network-tools-build').returncode, 0)
+        (self.src/'device_management/tls.cpp').unlink()
+        self.assertNotEqual(self.make('management-network-tools-build').returncode, 0)
         (self.src/'transitive.hpp').unlink()
-        self.assertNotEqual(self.make('wtp-network-unit-build').returncode, 0)
+        self.assertNotEqual(self.make('management-network-unit-build').returncode, 0)
 
     def test_flags_compiler_and_switch_back_select_correct_artifact(self):
         self.passed('pico-management-http-test')
@@ -301,17 +301,17 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
             subprocess.run([shutil.which('c++'),'-c',str(code),'-o',str(obj)],check=True,timeout=30)
             self.archive(library,obj)
         archive()
-        flags = 'WTP_NETWORK_LDFLAGS='+str(library)
-        self.passed('wtp-network-unit-build', flags)
+        flags = 'MANAGEMENT_NETWORK_LDFLAGS='+str(library)
+        self.passed('management-network-unit-build', flags)
         self.reset_log()
-        self.passed('wtp-network-unit-build', flags)
+        self.passed('management-network-unit-build', flags)
         self.assertEqual(sum('-c' in c for c in self.commands()), 0)
         self.assertEqual(len(self.commands()), 2)
         code.write_text('int fixture_value() { return 2; }\n')
         archive()
         # Additional caller-selected library is a link input, not an object flag.
         # Record it in the identity alongside system libraries, even with unchanged path.
-        self.passed('wtp-network-unit-build', flags)
+        self.passed('management-network-unit-build', flags)
         self.assertTrue(self.commands(), 'changed linked library must invalidate')
         self.assertEqual(sum('-c' in c for c in self.commands()), 0)
         original_objects = list((self.src/'build').rglob('*.o'))
@@ -323,23 +323,23 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
         self.dirty('shared.hpp')
         self.assertTrue(all(output.stat().st_mtime_ns <= 1_000_000_000 for output in original_objects),
             'dependency ordering must never advance older outputs before compilation')
-        self.passed('wtp-network-unit-build',flags)
+        self.passed('management-network-unit-build',flags)
         self.reset_log()
         previous_times = {output:output.stat().st_mtime_ns for output in original_objects}
         generated.write_text('inline constexpr int generated_revision = 1;\n')
         self.dirty('generated.hpp')
         self.assertTrue(all(output.stat().st_mtime_ns <= stamp for output,stamp in previous_times.items()),
             'dependency ordering must never advance outputs before compilation')
-        self.passed('wtp-network-unit-build',flags)
+        self.passed('management-network-unit-build',flags)
         self.assertTrue(any('-c' in c for c in self.commands()))
         generated.unlink()
-        self.assertNotEqual(self.make('wtp-network-unit-build',flags).returncode, 0)
+        self.assertNotEqual(self.make('management-network-unit-build',flags).returncode, 0)
 
     def test_custom_library_search_and_response_files_cannot_hide_changes(self):
         code, obj, library = (self.src/name for name in ('library.cpp','library.o','libfixture.a'))
         main = self.src/'tests/pico_management_http_test.cpp'
         main.write_text('extern int fixture_value();\n'+main.read_text().replace('return LEVEL+PROFILE;', 'return LEVEL+PROFILE+fixture_value();'))
-        flags = 'WTP_NETWORK_LDFLAGS=-L'+str(self.src)+' -lfixture'
+        flags = 'MANAGEMENT_NETWORK_LDFLAGS=-L'+str(self.src)+' -lfixture'
         for value in (0,1,0):
             code.write_text(f'int fixture_value() {{ return {value}; }}\n')
             subprocess.run([shutil.which('c++'),'-c',str(code),'-o',str(obj)],check=True,timeout=30)
@@ -515,16 +515,16 @@ os.execv('''+repr(shutil.which('c++'))+''',['c++',*args])
     def test_introspection_does_not_mutate(self):
         self.passed('clean','CXX=unavailable-fixture-compiler')
         self.passed('help','CXX=unavailable-fixture-compiler')
-        for goal in (('-n','wtp-network-tools-build'), ('-q','wtp-network-tools-build'), ('help',)):
+        for goal in (('-n','management-network-tools-build'), ('-q','management-network-tools-build'), ('help',)):
             result = self.make(*goal)
             self.assertIn(result.returncode, (0,1))
             self.assertFalse((self.src/'build').exists())
             self.assertEqual(self.commands(), [])
-        self.passed('wtp-network-tools-build')
+        self.passed('management-network-tools-build')
         self.reset_log()
         before = {str(p): (p.stat().st_mtime_ns,p.read_bytes()) for p in (self.src/'build').rglob('*') if p.is_file()}
         for option in ('-q','-pq','--question'):
-            self.passed(option,'wtp-network-tools-build')
+            self.passed(option,'management-network-tools-build')
         after = {str(p): (p.stat().st_mtime_ns,p.read_bytes()) for p in (self.src/'build').rglob('*') if p.is_file()}
         self.assertEqual(before, after)
         self.assertEqual(self.commands(), [])
@@ -783,13 +783,13 @@ compile_binary wsprrypi
                 path.unlink(missing_ok=True)
                 os.mkfifo(path)
             rfd, wfd = os.open(ready, os.O_RDWR), os.open(release, os.O_RDWR)
-            child = subprocess.Popen(['make','-j2','wtp-network-tools-build'], cwd=self.src,
-                env=self.env | {'GATE_SOURCE':'wtp_integration/tls.cpp','READY':str(ready),'RELEASE':str(release)},
+            child = subprocess.Popen(['make','-j2','management-network-tools-build'], cwd=self.src,
+                env=self.env | {'GATE_SOURCE':'device_management/tls.cpp','READY':str(ready),'RELEASE':str(release)},
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
             try:
                 self.assertTrue(select.select([rfd],[],[],30)[0], 'stage=compile-entry; missing explicit acknowledgment')
                 self.assertEqual(os.read(rfd,64), b'entered\n')
-                self.assertFalse(list((self.src/'build').rglob('bin/wtp_tls_probe')))
+                self.assertFalse(list((self.src/'build').rglob('bin/management_tls_probe')))
                 if outcome=='interrupt':
                     os.killpg(child.pid,signal.SIGTERM)
                 else:
@@ -808,9 +808,9 @@ compile_binary wsprrypi
                 os.close(rfd)
                 os.close(wfd)
             self.assertEqual(list((self.src/'build').rglob('*.tmp')), [])
-            self.passed('-j2','wtp-network-tools-build')
+            self.passed('-j2','management-network-tools-build')
             self.reset_log()
-            self.passed('wtp-network-tools-build')
+            self.passed('management-network-tools-build')
             self.assertEqual(self.commands(), [])
 
 

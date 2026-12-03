@@ -4,9 +4,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
-const source = fs.readFileSync(path.join(__dirname, "../data/wtp.js"), "utf8");
-const markup = fs.readFileSync(path.join(__dirname, "../data/views/wtp-controls.php"), "utf8");
-const {defaults} = require("../data/wtp.js");
+const source = fs.readFileSync(path.join(__dirname, "../data/device-catalog.js"), "utf8");
+const markup = fs.readFileSync(path.join(__dirname, "../data/views/fleet-catalog.php"), "utf8");
+const {defaults} = require("../data/device-catalog.js");
 class Field {
     constructor(tag="") {
         Object.assign(this, {tag, value:"", checked:false, hidden:false, disabled:false,
@@ -26,7 +26,7 @@ async function run() {
     const fields = new Map();
     for (const match of [...source.matchAll(/byId\("([^"]+)"\)/g), ...markup.matchAll(/id="([^"]+)"/g)])
         fields.set(match[1], new Field());
-    for (const id of ["wtp-status-text", "wtp-output", "wtp-clock", "wtp-identity", "wtp-history"]) fields.set(id, new Field());
+    for (const id of ["device-status-text"]) fields.set(id, new Field());
     const field = id => fields.get(id);
     const events = {}, requests = [], timers = new Map();
     let nextTimer = 0, identifyResolve, delayIdentify = false, failUsb = false;
@@ -40,7 +40,7 @@ async function run() {
             requests.push({url, options});
             let value;
             if (url.endsWith("/status")) value = {host:{selected:false}};
-            else if (url.endsWith("/host/devices")) value = {scope:"wsprrypi-wtp-catalog/1",profiles:[],active_id:""};
+            else if (url.endsWith("/host/devices")) value = {scope:"wsprrypi-device-catalog/1",profiles:[],active_id:""};
             else if (url.endsWith("/host/discovery")) value = {available:false,reason:"Avahi unavailable",candidates:[],
                 usb:{available:!failUsb,reason:failUsb?"USB inventory unavailable":"",candidates:usb}};
             else if (url.endsWith("/host/discovery/identify")) {
@@ -57,8 +57,7 @@ async function run() {
     await tick(); await tick();
     assert.equal(field("fleet-device").options.length, 1);
     assert.match(field("fleet-device").options[0].textContent, /SERIAL-C.*USB/);
-    assert.equal(field("wtp_use"), undefined, "Retired backend selector is absent");
-    assert.equal(root.WtpUi.selected(), false, "Discovery cannot select an execution backend");
+    assert.equal(root.DeviceCatalogUi.selected(), false, "Discovery cannot select an execution backend");
     assert.equal(requests.filter(r=>r.options.method==="POST").length, 0, "listing must not open or save a device");
     const firstOption = field("fleet-device").options[0];
     await field("fleet-refresh").fire("click");
@@ -84,8 +83,7 @@ async function run() {
     assert.equal(field("fleet-name").value, "Pico C draft");
     assert.equal(field("fleet-path").value, "/dev/serial/by-id/pico-if04");
     assert.match(field("fleet-discovery-status").textContent, /No USB Pico/);
-    assert.equal(field("wtp_use"), undefined, "Retired backend selector is absent");
-    assert.equal(root.WtpUi.selected(), false, "Discovery cannot select an execution backend");
+    assert.equal(root.DeviceCatalogUi.selected(), false, "Discovery cannot select an execution backend");
     // An API failure does not leave an old USB observation selectable.
     failUsb = true;
     await field("fleet-refresh").fire("click");
@@ -105,8 +103,7 @@ async function run() {
     await tick();
     assert.equal(field("fleet-editor").hidden, true);
     assert.equal(field("fleet-identity").value, "");
-    assert.equal(field("wtp_use"), undefined, "Retired backend selector is absent");
-    assert.equal(root.WtpUi.selected(), false, "Discovery cannot select an execution backend");
+    assert.equal(root.DeviceCatalogUi.selected(), false, "Discovery cannot select an execution backend");
     console.log("USB discovery UI: automatic list, populated identity, no implicit selection, unplug, errors and late replies passed");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

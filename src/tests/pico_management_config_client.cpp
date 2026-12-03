@@ -1,8 +1,8 @@
 #include "udp_logging/management.hpp"
 // SPDX-License-Identifier: MIT
 // Test-only line protocol drives real browser/compatibility/HTTP adapters.
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/configuration.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/configuration.hpp"
 #include "privileged_network_policy.hpp"
 #include "tests/network/protected_browser_fixture.hpp"
 #include <iostream>
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
       return result;
     };
     unsigned management_generation=1;
-    WtpBrowserApi api([]{return nlohmann::json{{"selected",false},{"ready",false}};},
+    DeviceBrowserApi api([]{return nlohmann::json{{"selected",false},{"ready",false}};},
       [&](auto resource,auto method,auto body,auto revision,auto selected) {
         const std::string context="independent-management-"+std::to_string(management_generation);
         if(resource=="member/management"&&method=="POST") {

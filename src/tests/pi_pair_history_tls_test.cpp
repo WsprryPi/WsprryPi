@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_history.hpp"
-#include "wtp_integration/pi_pair_service_lifetime.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_rotation.hpp"
-#include "wtp_integration/management_browser_session.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_pair_history.hpp"
+#include "device_management/pi_pair_service_lifetime.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_rotation.hpp"
+#include "device_management/management_browser_session.hpp"
+#include "device_management/browser_http.hpp"
 #include "pairing_provider/rotation-vector.hpp"
 #include <arpa/inet.h>
 #include <chrono>
@@ -31,7 +31,7 @@ void recover(PiPairHistory &owner){
     httplib::Response response;check(sessions.establish(bootstrap,response));const auto cookie=response.get_header_value("Set-Cookie");
     request.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));request.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
     const auto principal=sessions.authorize_local_mutation(request,{true,"controller.local",{},{{"192.168.1.10","255.255.255.0"}}});check(principal.has_value());
-    owner.recover_access(*wtp_browser_http_request(request),*principal,sessions);
+    owner.recover_access(*browser_http_request(request),*principal,sessions);
 }
 std::pair<int,int> sockets(){
     const auto listener=socket(AF_INET,SOCK_STREAM,0);check(listener>=0);
@@ -136,9 +136,9 @@ int main(int argc,char **argv){try{
     httplib::Response reply;check(sessions.establish(bootstrap,reply));const auto cookie=reply.get_header_value("Set-Cookie");
     command.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));command.headers.emplace("X-WsprryPi-CSRF",reply.get_header_value("X-WsprryPi-CSRF"));
     const auto principal=sessions.authorize_local_mutation(command,{true,"controller.local",{},{{"192.168.1.10","255.255.255.0"}}});
-    check(principal&&principal->matches(*wtp_browser_http_request(command)));
+    check(principal&&principal->matches(*browser_http_request(command)));
     check(owner.accept_finished(*server.principal(),&sessions)==PiPairHistory::ManagementAccess::Current);
-    check(!principal->matches(*wtp_browser_http_request(command)));
+    check(!principal->matches(*browser_http_request(command)));
     const auto acknowledged=owner.snapshot();const auto active=parse_pi_pair_catalog(acknowledged.catalog.bytes,id('a'))["active"];
     check(active["previous"].is_null()&&active["current"]["epoch"]=="2"&&!owner.management_credential(old));
     const auto operations=parse_pi_pair_operations(acknowledged.operations.bytes,id('a'));

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto').webcrypto;
 const control = require('../data/control-contract.js');
 const {create} = require('../data/configuration-recovery-client.js');
-const vectors = JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'../../src/wtp_integration/contract/control-controller-vectors.json')));
+const vectors = JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'../../src/device_management/contract/control-controller-vectors.json')));
 const sample = name => structuredClone(vectors.cases.find(item => item.name === name).value);
 const response = (value,status = 200,headers = {}) => new Response(JSON.stringify(value),{status,headers});
 const refusal = (code,status) => response({contract:control.contract,schema:'target-error',error:{code,retryable:false}},status);
@@ -38,7 +38,7 @@ async function main() {
     };
     const client = create({fetch,crypto});await client.read();
     assert.equal(client.dirty,false);assert.deepEqual(client.draft,original.draft);
-    assert.throws(() => client.set('WTP','TLS Client Key','/private/key'),{code:'read_only_field'});
+    assert.throws(() => client.set('Unknown Section','TLS Client Key','/private/key'),{code:'read_only_field'});
     assert.throws(() => client.set('CW','Fade Shape','invalid'),{code:'candidate_invalid'});
     assert.throws(() => client.set('CW','Message',{state:'unavailable',reason:'missing',saved_text:null}),{code:'candidate_invalid'});
     assert.throws(() => client.set('__proto__','Message','bad'),{code:'read_only_field'});
@@ -56,8 +56,8 @@ async function main() {
     mode = 'commit';const done = await client.retry();assert.equal(done.state,'committed');
     assert.equal(calls.at(-1).body,firstBody);assert.equal(sent.configuration.CW.Message,'EXPLICIT DRAFT');
     assert.equal(client.draft.CW.Message,'LATER DRAFT','Late accepted writes never erase a newer browser draft');
-    assert.equal(Object.hasOwn(sent.configuration,'WTP'),false,'Retired private settings never enter a current recovery command');
-    assert.equal(Object.hasOwn(sent.configuration,'WTP Server'),false);
+    assert.equal(Object.hasOwn(sent.configuration,'Unknown Section'),false,'Retired private settings never enter a current recovery command');
+    assert.equal(Object.hasOwn(sent.configuration,'Unknown Server'),false);
     const before = calls.length;assert.deepEqual(await client.retry(),done);assert.equal(calls.length,before,'A confirmed receipt is not dispatched again');
     for (const failure of ['invalid','replaced','storage']) {
         const isolated = create({fetch,crypto});isolated.accept(original);mode = failure;

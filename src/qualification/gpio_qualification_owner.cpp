@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "gpio_qualification_owner.hpp"
 #include "system_clock_frequency_estimate.hpp"
-#include "wtp_server/sha256.hpp"
+#include "native_execution/sha256.hpp"
 
 #include <array>
 #include <bit>
@@ -86,7 +86,7 @@ constexpr std::array bands{"630m", "160m", "80m", "60m", "40m", "30m", "20m", "1
 
 std::string sha256(std::string_view bytes)
 {
-    return hex(wsprrypico::wtp::sha256(
+    return hex(wsprrypico::native_execution::sha256(
         {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}));
 }
 

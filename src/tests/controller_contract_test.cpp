@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/control_contract.hpp"
-#include "wtp_integration/pi_configuration_recovery.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/control_contract.hpp"
+#include "device_management/pi_configuration_recovery.hpp"
 #include <fstream>
 #include <algorithm>
 #include <iostream>

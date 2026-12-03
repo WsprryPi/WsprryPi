@@ -4,7 +4,7 @@ Each device owns its recurring schedule and executes locally. A Pi uses its expl
 
 ## Internal execution contract
 
-The Pico scheduler submits typed, bounded requests to the existing JobService and engine. Internal `wtp` types and namespaces remain implementation details; they are not a supported external protocol. A request is immutable and belongs to one full device/boot/owner context. Names, catalog handles, and connection state do not establish identity or authority.
+The Pico scheduler submits typed, bounded requests to the existing JobService and engine. A request is immutable and belongs to one full device/boot/owner context. Names, catalog handles, and connection state do not establish identity or authority.
 
 The shared event profile uses integer nanoseconds and integer nanohertz. Events start at offset zero, have positive durations, remain contiguous and ordered, and exactly fill the declared duration. RF-on events specify a positive frequency; RF-off events omit it. Arithmetic must fit unsigned 64-bit bounds. Validate event count, complete duration, supported mode, engine range, and realization policy before admission. The current Pico execution descriptor supplies the actual bounds, including the 512-event ceiling and smaller configured duration limits. Never truncate, split, stretch, or silently substitute an unsupported request.
 
@@ -34,4 +34,4 @@ A lost response is unknown. Preserve drafts and use explicit stop-status readbac
 
 ## Authority and migration
 
-Retain protected management and controller-retirement channels, credentials, durable receipts, and recovery journals. Configuration validation rejects unsupported backends and obsolete configuration sections, including inactive values. Resolve unresolved recurrence through the management owner before enabling local execution. Local output reconciliation requires confirmed inactivity from the native transmitter and fences work, configuration, and Stop reservations. See [configuration and output recovery](wtp-status-recovery.md).
+Retain protected management and controller-retirement channels, credentials, durable receipts, and recovery journals. Configuration validation rejects unsupported backends and obsolete configuration sections, including inactive values. Resolve unresolved recurrence through the management owner before enabling local execution. Local output reconciliation requires confirmed inactivity from the native transmitter and fences work, configuration, and Stop reservations. See [configuration and output recovery](configuration-output-recovery.md).

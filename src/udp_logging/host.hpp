@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "wtp_integration/network_http.hpp"
+#include "device_management/network_http.hpp"
 namespace wsprrypi {
 PicoHttpResponse udp_logging_installation();
 void start_udp_logging_policy(const std::string &ini);

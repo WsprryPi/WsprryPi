@@ -7,14 +7,14 @@
 #include "config_handler.hpp"
 #include "scheduling.hpp"
 #include "scheduling_internal.hpp"
-#include "wtp_integration/pi_management_service.hpp"
-#include "WTP-Server/include/wtp_server/inhibited_rf_engine.hpp"
-#include "wtp_integration/pi_pair_local_service.hpp"
-#include "wtp_integration/pi_pair_guarded_http.hpp"
-#include "wtp_integration/pi_pair_machine_service.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_management_service.hpp"
+#include "NativeExecution/include/native_execution/inhibited_rf_engine.hpp"
+#include "device_management/pi_pair_local_service.hpp"
+#include "device_management/pi_pair_guarded_http.hpp"
+#include "device_management/pi_pair_machine_service.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/browser_http.hpp"
 #include "web_server_routes.hpp"
 #include "backend_http_guard.hpp"
 #include "privileged_network_runtime.hpp"
@@ -36,13 +36,13 @@ std::shared_ptr<PiPairHistory> provision(const std::string &directory,char ident
         [&](PiPairInitializationProof proof){result=PiPairHistory::initialize(directory+"/pairing",std::move(proof));});
     require(bool(result));return result;
 }
-class Clock final:public wsprrypico::wtp::Clock {public:wsprrypico::wtp::ClockSnapshot snapshot() const override{
-    using namespace wsprrypico::wtp;return {ClockState::Synchronized,1000000000000ULL,10000000000ULL,1000,0,LeapState::Normal,std::nullopt};}};
-class Identity final:public wsprrypico::wtp::IdentitySource {public:std::string new_boot_id() override{return id('f');}};
+class Clock final:public wsprrypico::native_execution::Clock {public:wsprrypico::native_execution::ClockSnapshot snapshot() const override{
+    using namespace wsprrypico::native_execution;return {ClockState::Synchronized,1000000000000ULL,10000000000ULL,1000,0,LeapState::Normal,std::nullopt};}};
+class Identity final:public wsprrypico::native_execution::IdentitySource {public:std::string new_boot_id() override{return id('f');}};
 struct Device {
     PiPairAdmission admission;ManagementBrowserSessions sessions;PiPairDiscovery discovery;
     std::shared_ptr<PiPairHistory> history;std::shared_ptr<PiPairLocalService> service;
-    std::unique_ptr<WtpCatalog> catalog;std::string self;
+    std::unique_ptr<DeviceCatalog> catalog;std::string self;
     PiPairGuardedHttpServer http;std::thread web;unsigned port{};
     const SupportRequestGuardSnapshot guard{true,"fixture.local",{},{{"127.0.0.1","255.0.0.0"}}};
     Device(const std::string &directory,char identity,bool paired=false):discovery(id(identity)),http(admission){
@@ -51,7 +51,7 @@ struct Device {
             std::filesystem::create_directory(directory);
             history=test::seeded_pair_history(directory+"/pairing",identity=='b');
         }else history=provision(directory,identity);
-        self=id(identity);catalog=std::make_unique<WtpCatalog>(directory+"/catalog.json");
+        self=id(identity);catalog=std::make_unique<DeviceCatalog>(directory+"/catalog.json");
         const auto selected=http.bind_to_any_port("127.0.0.1");require(selected>0);port=selected;
     }
     void start(PiLocalManagementService *native=nullptr){
@@ -67,7 +67,7 @@ struct Device {
         const auto remote=[this,native](const auto &request,auto &response){
             if(native && (request.path=="/api/control/v1/targets" || request.path.starts_with("/api/control/v1/targets/"+self+"/"))){
                 PicoHttpResponse reply;
-                const auto parsed=wtp_browser_http_request(request);
+                const auto parsed=browser_http_request(request);
                 if(!parsed)reply=controller_target_error(400,"invalid_shape");
                 else if(request.path=="/api/control/v1/targets" && request.method=="GET")
                     reply={200,Json{{"contract","Wsprry-Control/1"},{"schema","targets"},{"targets",Json::array({native->target()})}}.dump(),{}};
@@ -104,12 +104,12 @@ int main(int argc,char **argv){try{
     {std::ofstream file(ini);file<<"[Security]\nPrivileged Network Safety = enforced\n";}require(!chmod(ini.c_str(),0600));
     iniFile.set_filename(ini);iniFile.set_raw_passthrough_keys({{"Security","Privileged Network Safety"}});json_to_ini();
     patch_all_from_web({{"WSPR",{{"Grid Square","EM18"},{"Call Sign","AA0NT"}}}});
-    WtpCatalog native_catalog(ini+".wtp-devices.json");PiManagedStore native_store(ini,id('a'),native_catalog.pi_management_anchor(id('a'),{}));native_store.recover();native_store.initialize(jConfig);
+    DeviceCatalog native_catalog(ini+".devices.json");PiManagedStore native_store(ini,id('a'),native_catalog.pi_management_anchor(id('a'),{}));native_store.recover();native_store.initialize(jConfig);
     set_config_persistence_owner([&](const auto &internal,const auto &writer){native_store.persist(internal,writer);},[&](const auto &internal){native_store.validate_snapshot(internal);},
         [&](const auto &internal,const auto &image){native_store.persist_stock(internal,image);});
     iniFile.set_file_writer([&](const auto &path,const auto &image){require(path==ini);native_store.write_committed_ini(image);});
     struct Clear{~Clear(){iniFile.set_file_writer({});set_config_persistence_owner({},{},{});}} clear;
-    Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;wsprrypico::wtp::JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);
+    Clock clock;Identity identity;wsprrypico::native_execution::InhibitedRfEngine engine;wsprrypico::native_execution::JobService jobs(clock,engine,identity);PiOutputAuthority authority(jobs,false);
     std::atomic_uint destination_writes{0}, presence_reads{0};
     Json station{{"package","installed"},{"enrollment","ready"},{"requested",false},{"workers","stopped"},
         {"producer",false},{"startup",false},{"collector","https://old.example"},{"pending",nullptr},
@@ -131,12 +131,13 @@ int main(int argc,char **argv){try{
         }else require(request.action=="status");
         return station;
     });
+    require(native.install_local_scheduling_policy()==PiLocalManagementService::PolicyInstallation::Completed);
     Device target(std::string(directory)+"/target",'a',paired);
     target.service=std::make_shared<PiPairLocalService>(target.history,target.sessions,target.admission,target.discovery,id('a'),id('c'));
     PiPairMachineService machine(*target.history,target.sessions,id('a'),
         [&](const auto &,const auto &){return PicoHttpResponse{200,Json{{"contract","Wsprry-Control/1"},{"schema","targets"},{"targets",Json::array({native.target()})}}.dump(),{}};},
         [&](const auto &principal,const auto &request,const auto &){
-            const auto parsed=wtp_browser_http_request(request);require(parsed.has_value());PiPairHttpReply reply;
+            const auto parsed=browser_http_request(request);require(parsed.has_value());PiPairHttpReply reply;
             reply.payload=native.handle(*parsed,principal,*target.history,&reply.readback_revision);return reply;
         });
     PiPairServer tls(target.admission,[&](const auto &identity){return target.history->management_credential(identity);},
@@ -158,7 +159,6 @@ int main(int argc,char **argv){try{
         if(command=="STOP_OLD"){controller.stop();std::cout<<"ACK"<<std::endl;}
         else if(command=="PRESENCE_READS")std::cout<<presence_reads.load()<<std::endl;
         else if(command=="INSIGHTS_WRITES")std::cout<<destination_writes.load()<<std::endl;
-        else if(command=="ADVANCE_NATIVE"){native.advance_migration();std::cout<<"ACK"<<std::endl;}
         else if(command=="QUIT")break;
         else throw std::runtime_error("pairing_browser_fixture_command");
     }

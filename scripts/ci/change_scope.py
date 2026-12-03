@@ -19,7 +19,6 @@ ILLUSTRATION_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf
 CHECKED_DOCUMENTS = {"docs/support-bundle-private-intake.md", "docs/development/sqlite-data-model.md"}
 INPUT_DIRECTORIES = (
     "docs/licenses/",
-    "docs/development/wtp-reply-routing-results/",
     "release_tools/rp1-qualification/",
 )
 

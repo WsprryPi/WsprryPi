@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_admission.hpp"
+#include "device_management/pi_pair_admission.hpp"
 #include <array>
 #include <atomic>
 #include <barrier>

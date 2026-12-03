@@ -302,12 +302,23 @@ nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
     return public_json;
 }
 
+void validate_configuration_sections(const nlohmann::json &value)
+{
+    for (const auto &[name, section] : value.items())
+    {
+        if (name != "Meta" && name != "Security" && name != "Operation" &&
+            name != "GPIO" && name != "Calibration" && name != "Si5351" &&
+            name != "WSPR" && name != "CW" && name != "Band GPIO" &&
+            name != "Experimental" && name != "Platform" && name != "Band Selector")
+            throw std::runtime_error("Unsupported configuration section.");
+    }
+}
+
 void apply_public_config_to_internal_json(
     const nlohmann::json &public_json,
     nlohmann::json &internal_json)
 {
-    if (public_json.contains("WTP") || public_json.contains("WTP Server"))
-        throw std::runtime_error("Unsupported configuration section.");
+    config_handler_serialization::validate_configuration_sections(public_json);
 
     if (public_json.contains("Meta"))
     {

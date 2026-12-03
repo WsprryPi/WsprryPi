@@ -140,8 +140,6 @@ def main():
                     current = read(base + 'settings')
                     assert current['binding'] == body['binding'] and current['revision'] == body['expected_revision'], current
                     assert current['capability_revision'] == body['capability_revision'], current
-                    if body['schema'] == 'target-enable':
-                        assert current['candidate_digest'] == body['candidate_digest'] and current['saved']['scheduling']['enabled'] is False, current
                     if body['schema'] == 'target-stop':
                         assert current['observed_output'] == body['observed_output'], current
                 else:
@@ -155,8 +153,6 @@ def main():
                 settings = read(base + 'settings')
             body = {'contract': 'Wsprry-Control/1', 'schema': schema, 'binding': settings['binding'],
                 'capability_revision': settings['capability_revision'], 'operation_id': secrets.token_hex(16), 'expected_revision': settings['revision']}
-            if resource == 'enable':
-                body['candidate_digest'] = settings['candidate_digest']
             if resource == 'stop':
                 body['observed_output'] = settings['observed_output']
             return mutate(base + resource, 'POST', body)
@@ -202,9 +198,8 @@ def main():
                 stored = read(base + 'settings')
                 assert stored['saved']['configuration']['Operation']['Transmit'] is True
                 assert stored['saved']['configuration']['Operation']['Enable on Boot'] == 'Follow'
-                assert stored['saved']['scheduling']['enabled'] is False
+                assert set(stored['saved']['scheduling']) == {'solar'}
                 old_trace = read_trace()
-                action('enable', 'target-enable', settings=stored)
                 start_ns = str(start_seconds * 1_000_000_000)
                 waiting = launch_signals / (start_ns + '.waiting')
                 reserved = wait(lambda: progress.exists() and progress_record()['in_flight'], 'Durable occurrence reservation')
@@ -249,11 +244,10 @@ def main():
             status = read(base + 'status')
             assert status['execution_owner'] == self_id and status['destination_id'] == self_id
             assert status['selected_frequencies_hz'] == ['14097000'] and status['active_revision']
-            action('disable', 'target-action')
-            assert read(base + 'status')['phase'] == 'draining'
             observed = release_occurrence(start_ns, previous_plan, 0)
             assert_completed(observed)
-            assert read(base + 'settings')['saved']['scheduling']['enabled'] is False
+            action('stop', 'target-stop')
+            assert read(base + 'settings')['saved']['configuration']['Operation']['Transmit'] is False
             assert_output_inactive()
 
             # Exercise both sides of the existing 50 ms cutoff. The accepted
@@ -261,18 +255,17 @@ def main():
             start_ns, previous_plan = stage_occurrence(first_start + 1)
             observed = release_occurrence(start_ns, previous_plan, 50_000_000)
             assert_completed(observed)
-            action('disable', 'target-action')
+            action('stop', 'target-stop')
             assert_output_inactive()
 
             start_ns, previous_plan = stage_occurrence(first_start + 2)
             observed = release_occurrence(start_ns, previous_plan, 50_001_000)
             assert [event['kind'] for event in observed['events']] == ['configure', 'configured', 'cleanup'], observed
             assert not any(event['rf_on'] for event in observed['events']), observed
-            action('disable', 'target-action')
+            action('stop', 'target-stop')
             assert_output_inactive()
 
             start_ns, _ = stage_occurrence(first_start + 3)
-            action('disable', 'target-action')
             action('stop', 'target-stop')
             wait(lambda: progress_record()['in_flight'] is None, 'Stop reconciles the unreleased occurrence')
             assert progress_record()['consumed_through_utc_ns'] == start_ns
@@ -283,7 +276,7 @@ def main():
             stop()
             launch()
             wait(lambda: ready('ready'), 'Disabled restart')
-            assert read(base + 'settings')['saved']['scheduling']['enabled'] is False
+            assert read(base + 'settings')['saved']['configuration']['Operation']['Transmit'] is False
             assert progress.read_bytes() == saved_progress
             assert not any(event['kind'] == 'execution_start' for event in read_trace()['events'])
 
@@ -298,9 +291,9 @@ def main():
             wait(lambda: progress_record()['in_flight'] is None, 'Positive startup reconciliation')
             assert progress_record()['consumed_through_utc_ns'] == start_ns
             assert not any(event['kind'] == 'execution_start' for event in read_trace()['events'])
-            action('disable', 'target-action')
+            action('stop', 'target-stop')
             assert not waiting.exists(), 'Restart must not send the consumed occurrence back to the worker'
-            print('PASS: actual main protected native enable/disable, drain, deterministic on-time and late admission, Stop, and interrupted-reservation no replay')
+            print('PASS: actual main saved schedule, Transmit, deterministic on-time and late admission, Stop, and interrupted-reservation no replay')
         finally:
             stop_software_web_service(web)
             stop()

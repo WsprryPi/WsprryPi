@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "wtp_integration/pi_recovery_service.hpp"
-#include "wtp_integration/pi_management_service.hpp"
+#include "device_management/pi_recovery_service.hpp"
+#include "device_management/pi_management_service.hpp"
 #include <atomic>
 namespace wsprrypi {
 // Process-owned coordinator, not a backend or a controller-only fallback. The
@@ -33,7 +33,7 @@ public:
     void reclaim_pairing_retirements(PiPairHistory &) noexcept;
     void advance_remote_handover(PiPairRetirementClient &,const std::function<bool()> &) noexcept;
     nlohmann::json target();
-    WtpCatalog &catalog();
+    DeviceCatalog &catalog();
     const std::string &device_id() const noexcept;
 private:
     PiManagedStartup owner_;

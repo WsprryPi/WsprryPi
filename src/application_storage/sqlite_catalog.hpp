@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "sqlite_state_store.hpp"
-#include "wtp_integration/catalog.hpp"
+#include "device_management/catalog.hpp"
 
 namespace wsprrypi {
 // Both the catalog and managed settings coordinator must share this one store.

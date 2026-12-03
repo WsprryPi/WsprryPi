@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 #include "arg_parser.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/runtime.hpp"
 #include "config_handler.hpp"
 #include "config_handler_serialization.hpp"
 #include "scheduling.hpp"
 #include "runtime_config_bridge.hpp"
-#include "wtp_pi_control.hpp"
-#include "wtp_integration/pi_managed_startup.hpp"
-#include "wtp_integration/pi_configuration_recovery.hpp"
-#include "wtp_integration/pi_recovery_service.hpp"
+#include "pi_output_control.hpp"
+#include "device_management/pi_managed_startup.hpp"
+#include "device_management/pi_configuration_recovery.hpp"
+#include "device_management/pi_recovery_service.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -25,7 +25,7 @@ template<class F>void refuses(F action){bool denied=false;try{action();}catch(..
 std::string bytes(const std::string &path){std::ifstream input(path,std::ios::binary);return {(std::istreambuf_iterator<char>(input)),{}};}
 void put(const std::string &path,const std::string &value){std::ofstream output(path,std::ios::binary);output<<value;output.close();check(bool(output)&&!chmod(path.c_str(),0600),"Owned fixture after-image");}
 void fixture(const std::string &ini){
-    testing::set_wtp_pi_private_state_path(ini+".ledger");
+    testing::set_pi_private_state_path(ini+".ledger");
     init_default_config();set_scheduler_execution_suppressed_for_test(true);set_patch_all_from_web_runtime_apply_suppressed_for_test(true);
     config.use_ini=true;config.ini_filename=ini;config.transmit=false;config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
     config.callsign="AA0NT";config.grid_square="EM18";config.power_dbm=20;config.frequencies="20m";
@@ -50,7 +50,7 @@ int main(int argc,char **argv){
     std::string recovered_ini;
     {
         PiManagedStartup owner(ini,self);owner.prepare();
-        check(!owner.admission_ready()&&!wtp_pi_begin_scheduled()&&!wtp_pi_begin_test_tone()&&!wtp_pi_begin_configuration(),
+        check(!owner.admission_ready()&&!pi_begin_scheduled()&&!pi_begin_test_tone()&&!pi_begin_configuration(),
             "All local admission is closed before configuration validation and native activation");
         refuses([&]{validate_config_ini_input(ini+".other");});
         check(!std::filesystem::exists(ini+".managed-settings.json"),"Pre-parse recovery does not initialize absent history");
@@ -69,10 +69,10 @@ int main(int argc,char **argv){
         check(initial_draft&&initial_draft->source["WSPR"]["Call Sign"]=="AA0NT"&&owner.configuration_validated(),
             "Read-only saved draft is captured by the owning parser independently of native readiness");
         const auto profiles=owner.catalog().snapshot({}).first;
-        check(profiles["profiles"].empty(),"Native startup does not synthesize a remote-output profile from dormant WTP settings");
+        check(profiles["profiles"].empty(),"Native startup does not synthesize a remote-output profile");
         unsigned reservations=0;bool permit=true;
         owner.activate([&](const auto &action){++reservations;if(!permit)throw std::runtime_error("native authority held");action();});
-        check(owner.admission_ready()&&wtp_pi_begin_scheduled(),"Explicit native activation opens the separate readiness gate");
+        check(owner.admission_ready()&&pi_begin_scheduled(),"Explicit native activation opens the separate readiness gate");
         std::promise<void> acquired,released;auto release=released.get_future();
         std::thread reader([&]{std::lock_guard lock(config_update_mutex());acquired.set_value();release.wait();});
         acquired.get_future().wait();const bool while_reading=owner.admission_ready();
@@ -115,16 +115,16 @@ int main(int argc,char **argv){
         auto pending=jConfig;pending["CW"]["Message"]="RECOVERED BEFORE PARSE";
         recovered_ini=serialize_config_ini_projection_for_management(pending);
         refuses([&]{owner.store().persist(pending,[&]{put(ini,recovered_ini);throw std::runtime_error("interrupted publication");});});
-        check(!owner.admission_ready()&&!wtp_pi_begin_test_tone(),"Uncertain committed state closes admission immediately");
+        check(!owner.admission_ready()&&!pi_begin_test_tone(),"Uncertain committed state closes admission immediately");
     }
-    check(!wtp_pi_begin_scheduled()&&!wtp_pi_begin_test_tone(),"Owner destruction cannot reopen an unguarded output lane");
+    check(!pi_begin_scheduled()&&!pi_begin_test_tone(),"Owner destruction cannot reopen an unguarded output lane");
     {
         PiManagedStartup owner(ini,self);owner.prepare();
         check(bytes(ini)==recovered_ini&&!owner.admission_ready(),"Complete WAL recovery precedes parsing and never opens admission");
         iniFile.set_filename(ini);std::string error;check(load_json(ini,&error,nullptr),"Recovered INI passes the owning parser");
         owner.activate([](const auto &action){action();});check(owner.admission_ready(),"Recovered and validated authority can be explicitly activated");
         put(ini+".replacement",bytes(ini));check(!rename((ini+".replacement").c_str(),ini.c_str()),"Equal-byte external replacement");
-        check(!wtp_pi_begin_scheduled()&&!wtp_pi_begin_test_tone()&&!wtp_pi_begin_configuration(),"External replacement cannot bypass any new local admission");
+        check(!pi_begin_scheduled()&&!pi_begin_test_tone()&&!pi_begin_configuration(),"External replacement cannot bypass any new local admission");
     }
     const auto invalid=root+"/invalid.ini";fixture(invalid);
     auto invalid_json=jConfig;invalid_json["CW"]["Fade Shape"]="invalid";put(invalid,serialize_config_ini_projection_for_management(invalid_json));
@@ -218,7 +218,7 @@ int main(int argc,char **argv){
     }
     const auto partial=root+"/partial.ini";fixture(partial);
     const auto valid_stock=bytes(partial);put(partial+".stock",valid_stock);
-    put(partial,"[CW]\nMessage = SAVED PARTIAL DRAFT\nFade Shape = invalid\nBase Frequency = nan\n[WSPR]\nCall Sign = 00123\n[GPIO]\nManual PPM = 1e-310\n[Band GPIO]\n20m = bad pin\n20m Active High = bad polarity\n[WTP]\nTLS Client Key = /private/device-key\n");
+    put(partial,"[CW]\nMessage = SAVED PARTIAL DRAFT\nFade Shape = invalid\nBase Frequency = nan\n[WSPR]\nCall Sign = 00123\n[GPIO]\nManual PPM = 1e-310\n[Band GPIO]\n20m = bad pin\n20m Active High = bad polarity\n[Unknown Section]\nTLS Client Key = /private/device-key\n");
     iniFile.set_filename(partial);
     {
         PiManagedStartup owner(partial,self);owner.prepare();std::string error;
@@ -267,7 +267,7 @@ int main(int argc,char **argv){
         refuses([&]{validate_config_ini_input(held);});
         refuses([&]{patch_all_from_web({{"CW",{{"Message","BYPASS FAILED PREPARE"}}}});});
         refuses([&]{persist_stock_configuration(false);});
-        check(bytes(held)==before&&!owner.admission_ready()&&!wtp_pi_begin_scheduled()&&!wtp_pi_begin_test_tone(),
+        check(bytes(held)==before&&!owner.admission_ready()&&!pi_begin_scheduled()&&!pi_begin_test_tone(),
             "Failed storage recovery retains refusing persistence owners as well as closed output admission");
     }
     const auto unsafe=root+"/fifo.ini";check(!mkfifo(unsafe.c_str(),0600),"Owned unsafe-input fixture");
@@ -315,8 +315,8 @@ int main(int argc,char **argv){
         check(owner.admission_ready(),"Stopping fixture starts with verified ownership");
         const auto original=bytes(stopped);
         const auto snapshot=get_public_config_snapshot();
-        wtp_pi_management_stopping();clear_wtp_pi_control_hooks();
-        check(!owner.admission_ready()&&!wtp_pi_begin_scheduled()&&!wtp_pi_begin_test_tone()&&!wtp_pi_begin_configuration(),
+        pi_management_stopping();clear_pi_control_hooks();
+        check(!owner.admission_ready()&&!pi_begin_scheduled()&&!pi_begin_test_tone()&&!pi_begin_configuration(),
             "Endpoint teardown closes the durable owner before native hooks are cleared");
         refuses([&]{patch_all_from_web({{"CW",{{"Message","AFTER TEARDOWN"}}}});});
         check(bytes(stopped)==original&&get_public_config_snapshot()==snapshot,"A stopped owner cannot publish or persist another configuration");

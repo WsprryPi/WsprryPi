@@ -13,9 +13,9 @@
 #include "application_storage/companion_files.hpp"
 #include "config_handler.hpp"
 #include "recurrence_authority.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/fleet_runtime.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/fleet_runtime.hpp"
+#include "device_management/pi_pair_owner.hpp"
 #include <filesystem>
 #include <mutex>
 #include <system_error>
@@ -48,7 +48,7 @@ bool hex(const Json &value,std::size_t size){return value.is_string()&&value.get
 std::string recovery_destination_context(std::shared_ptr<SqliteStateStore> database){
     std::unique_lock configuration(config_update_mutex(),std::try_to_lock);if(!configuration.owns_lock())throw LocalCommandRefused(LocalRefusal::Busy);
     require(database&&database==application_database()&&!database->held());const auto pair=pi_pair_owner();require(bool(pair));std::string result;
-    try{pair->with_backup_files([&](const auto &pairs){wtp_fleet_with_backup_files([&](const auto &retirement){
+    try{pair->with_backup_files([&](const auto &pairs){fleet_with_backup_files([&](const auto &retirement){
         Json context{{"identity",database->identity()},{"role",database->role()==StateRole::Pi?"pi":"controller"},{"revision",database->snapshot().revision}};
         const auto state_root=disk_path(database->directory()).parent_path();
         const auto selector=Journal::read_private_record(text(state_root/"authority.json"));require(bool(selector));context["selector"]=Journal::digest(selector->signature);

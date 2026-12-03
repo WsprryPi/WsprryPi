@@ -59,7 +59,7 @@
 #include "application_recovery/maintenance_service.hpp"
 #include "web_server.hpp"
 #include "web_socket.hpp"
-#include "wtp_endpoint/identity.hpp"
+#include "local_output/identity.hpp"
 #include "web_server_routes.hpp"
 #include "backend_capabilities.hpp"
 #if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
@@ -476,7 +476,7 @@ static int application_main(int argc, char *argv[])
     try
     {
         if(state_arguments.directory){
-            auto database=wsprrypi::open_application_state(*state_arguments.directory,wsprrypi::wtp_pi_device_id(),
+            auto database=wsprrypi::open_application_state(*state_arguments.directory,wsprrypi::pi_device_id(),
                 controller_only?wsprrypi::StateRole::Controller:wsprrypi::StateRole::Pi);
             selected_state=std::make_unique<wsprrypi::ApplicationStateSelection>(database);
             if(wsprrypi::pi_managed_ini_argument(argc,argv))throw std::invalid_argument("Use --ini-source only with the explicit one-time migration command");
@@ -605,7 +605,7 @@ static int application_main(int argc, char *argv[])
             {
                 try
                 {
-                    const auto executor = wsprrypi::wtp_pi_device_id();
+                    const auto executor = wsprrypi::pi_device_id();
                     history_ingress = std::make_unique<wsprrypi::history_udp::Server>(executor);
                     const bool initialized = history_ingress->when_initialized([&, executor](auto receipts) {
                         auto store = std::make_unique<wsprrypi::history::Store>(executor,receipts);

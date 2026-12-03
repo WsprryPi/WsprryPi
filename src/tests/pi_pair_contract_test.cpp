@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_contract.hpp"
+#include "device_management/pi_pair_contract.hpp"
 #include <iostream>
 #include <stdexcept>
 namespace {
@@ -75,7 +75,7 @@ int main(){
             {"controller_incarnation",id('e')},{"assignment_id",id('4')},{"assignment_revision",std::string(64,'5')},
             {"transition_id",id('2')},{"retirement_receipt_digest",std::string(64,'6')},{"authority_generation","7"},
             {"disabled_revision",std::string(64,'8')},{"disable_receipt_digest",std::string(64,'9')},{"candidate_digest",std::string(64,'a')},
-            {"wtp_binding",{{"revocation_generation","0"},{"wtp_port",31417},{"management_port",31415}}},
+            {"peer_binding",{{"revocation_generation","0"},{"output_port",31417},{"management_port",31415}}},
             {"grant_digest","ba7c1fb71a7e9ef1b76508f91328e7f97f595266a64c18911e2ccd98c128e9ba"}};
         // Public digest independently calculated with Python hashlib/canonical JSON.
         check(valid_pi_pair_document(grant,"resume-grant"));

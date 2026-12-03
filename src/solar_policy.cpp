@@ -79,7 +79,6 @@ SolarEvaluation evaluate_solar_policy(const SolarPolicyConfig &policy,const Sola
     const auto held=[&](SolarWait reason){result.outcome=SolarOutcome::Held;result.waiting=reason;result.intent.reset();return result;};
     if(!policy.morning_window.valid()||!policy.evening_window.valid()||
        (policy.locator&&!solar_locator_center(*policy.locator)))return held(SolarWait::Configuration);
-    if(!policy.schedule_enabled){result.outcome=SolarOutcome::Disabled;result.waiting=SolarWait::None;return result;}
     const SolarPeriodPolicy *period=nullptr;
     SolarCursorScope explicit_scope=SolarCursorScope::Ordinary;
     if(policy.solar_enabled){

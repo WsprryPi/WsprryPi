@@ -26,21 +26,21 @@
  * SOFTWARE.
  */
 
-#include "wtp_pi_control.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "pi_output_control.hpp"
+#include "local_output/runtime.hpp"
+#include "output_runtime_bridge.hpp"
 #include "config_handler.hpp"
 #include "pi_band_selector_domain.hpp"
 #include "application_recovery/restore_hold.hpp"
 #include "pi_band_selector_allocation.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/browser_api.hpp"
 #include "application_storage/application_state.hpp"
 #include "application_storage/ini_migration.hpp"
 #include "application_control/advanced_settings.hpp"
 #include "application_control/local_transport.hpp"
 #include "pi_managed_host_runtime.hpp"
 #include "privileged_network_admin.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "i2c_bus_inventory.hpp"
 #ifdef _WIN32
 #include "native_windows_file.hpp"
@@ -1576,8 +1576,6 @@ namespace
         const std::map<std::string, std::unordered_map<std::string, std::string>> &ini_data,
         nlohmann::json &target,bool normalize_legacy=true)
     {
-        if (ini_data.contains("WTP") || ini_data.contains("WTP Server"))
-            throw std::runtime_error("Unsupported configuration section.");
         nlohmann::json patch;
 
         if (ini_data.find("Operation") == ini_data.end())
@@ -1964,8 +1962,6 @@ std::map<std::pair<std::string,std::string>,std::string> migration_ini_values(co
         if(text.empty()||text.front()==';'||text.front()=='#')continue;
         if(text.front()=='['&&text.back()==']'){
             section=text.substr(1,text.size()-2);
-            if(section=="WTP"||section=="WTP Server")
-                throw wsprrypi::StateStorageError(wsprrypi::StateStorageError::Code::InvalidInput);
             continue;
         }
         const auto equal=text.find('=');if(equal==std::string::npos)continue;
@@ -2438,10 +2434,11 @@ void json_to_ini()
 bool apply_enable_on_boot_startup_policy()
 {
 #ifndef _WIN32
-    // A route restoration restarts the application, never its transmission.
+    // Route restoration and software upgrades start the transmitter idle.
     // This startup-only override leaves the saved boot preference unchanged.
     if (std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") != nullptr ||
-        std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr)
+        std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr ||
+        std::getenv("WSPRRYPI_UPGRADE_IDLE") != nullptr)
     {
         config.transmit = false;
         config_to_json();
@@ -2595,9 +2592,9 @@ void commit_config_candidate(const PreparedConfigCandidate &candidate)
         config_snapshot_validator(candidate.normalized_json);
 
     copy_config(candidate.normalized_config, config);
-    wsprrypi::wtp_pi_configuration_committed(config);
+    wsprrypi::pi_configuration_committed(config);
     if (!candidate.preserve_interactive_takeover || !config.transmit)
-        wtp_pi_config_transmit_committed(config.transmit);
+        pi_config_transmit_committed(config.transmit);
     publish_test_tone_planning_config(config);
     jConfig = candidate.normalized_json;
     refresh_logger_level_from_config();
@@ -2638,8 +2635,7 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
     if (interactive && j != nlohmann::json{{"Operation", {{"Transmit", true}}}})
         throw std::runtime_error("Interactive Enable only changes local output enable");
     // Check retired sections on the input, before merge-patch can erase a null.
-    if (j.contains("WTP") || j.contains("WTP Server"))
-        throw std::runtime_error("Unsupported configuration section.");
+    config_handler_serialization::validate_configuration_sections(j);
     config_handler_deserialization::validate_drive_settings_patch(j);
     nlohmann::json candidate_public_json =
         config_handler_serialization::public_config_from_internal_json(jConfig);
@@ -2815,7 +2811,7 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
             ? config_file_stamp(candidate_config.ini_filename) : std::string{};
     };
     if (interactive)
-        wsprrypi::wtp_pi_enable_interactive(action == LocalEnableAction::FinishCurrent,
+        wsprrypi::pi_enable_interactive(action == LocalEnableAction::FinishCurrent,
                                            confirmed, persist, observed_owner, observed_job);
     else if (coordinator)
     {
@@ -2836,9 +2832,9 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
     // mode, selectors, or reservation. End consumes the deferred INI candidate.
     if (!current_test_tone_status().owned) {
         copy_config(candidate_config, config);
-        wsprrypi::wtp_pi_configuration_committed(config);
+        wsprrypi::pi_configuration_committed(config);
         if (!interactive && (writes_enable || !config.transmit))
-            wtp_pi_config_transmit_committed(config.transmit);
+            pi_config_transmit_committed(config.transmit);
         publish_test_tone_planning_config(config);
     }
     jConfig = candidate_json;
@@ -3125,8 +3121,7 @@ nlohmann::json local_band_selector_settings()
     if (!saved.private_settings.band_selector) profile["route"] = "native";
     auto &domain = pi_selector::domain();
     const auto tone_status = current_test_tone_status();
-    const bool enabled = config.transmit || saved.configuration.at("Operation").at("Transmit") != false ||
-        !domain.schedule_enabled || domain.schedule_enabled();
+    const bool enabled = config.transmit || saved.configuration.at("Operation").at("Transmit") != false;
     std::string blocked;
     {
         std::lock_guard guard(domain.mutex);
@@ -3134,7 +3129,7 @@ nlohmann::json local_band_selector_settings()
         else if (local_restore_output_held() || restore_maintenance_active()) blocked = "Finish recovery before editing band selection.";
         else if (domain.restart.load()) blocked = "Restart WsprryPi to resolve the existing output hold.";
         else if (!domain.rf_quiesced.load()) blocked = "RF output inactivity is unconfirmed. Check output recovery.";
-        else if (!domain.transmitter_idle || !domain.transmitter_idle() || domain.output_owned() ||
+        else if (!config_selector_coordinator || !domain.transmitter_idle || !domain.transmitter_idle() || domain.output_owned() ||
                  tone_status.owned || tone_status.state == "unknown" || exiting_wspr.load())
             blocked = "Wait for local output and cleanup to finish.";
     }
@@ -3231,7 +3226,7 @@ std::string persist_owned_advanced_settings(const std::string &expected,const nl
             else if(name=="CW.Fade Slice Ms")config.cw_fade_slice_ms=value.get<int>();
         }
         ini_reload_generation.fetch_add(1,std::memory_order_release);
-        wtp_pi_configuration_committed(config);
+        pi_configuration_committed(config);
         publish_test_tone_planning_config(config);
         refresh_logger_level_from_config();
     }else if(after!=*record.bytes){

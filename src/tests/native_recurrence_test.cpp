@@ -8,7 +8,7 @@
 #include "scheduling.hpp"
 #include "scheduling_internal.hpp"
 #include "transmitter_runtime_bridge.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 #include "wspr_transmit.hpp"
 #include "gpio_output.hpp"
 #include <algorithm>
@@ -113,7 +113,7 @@ struct Fixture {
         char pattern[]="/tmp/pi-native-recurrence-XXXXXX";auto directory=mkdtemp(pattern);assert(directory);root=directory;
         init_default_config();clear_current_wspr_runtime_state_for_test();reset_current_transmission_request_for_test();reset_current_controller_request_for_test();reset_managed_reload_runtime_for_test();
         GPIOOutput::setTestMode(true);
-        clear_wtp_pi_control_hooks();set_wtp_pi_management_readiness({});reset_native_recurrence_observation();
+        clear_pi_control_hooks();set_pi_management_readiness({});reset_native_recurrence_observation();
         ini_reload_pending=false;ppm_reload_pending=false;exiting_wspr=false;web_test_tone=false;
         config.use_ini=false;config.transmit=true;config.mode=ModeType::WSPR;config.use_offset=false;
         config.use_system_clock_frequency_estimate=config.gpio_use_system_clock_frequency_estimate=false;
@@ -146,10 +146,10 @@ void pair_and_disable(){
     const auto saved_request=current_transmission_request;const auto count=f.snapshot.progress->publication_count();assert(count==2); // initialization + reservation
     const auto reserved=f.snapshot.progress->snapshot();assert(reserved["cursors"]["ordinary"]["index"]==0);
     assert(reserved["in_flight"]["last_start_ns"]==std::to_string(plan->starts.back())&&plan->starts.size()==2);
-    f.snapshot.policy.schedule_enabled=false;++f.snapshot.generation;f.snapshot.revision=std::string(64,'e');
+    ++f.snapshot.generation;f.snapshot.revision=std::string(64,'e');
     complete();assert(active_native_occurrence()==plan&&active_wspr_frame_index==1&&f.snapshot.progress->publication_count()==count);
     assert(current_transmission_request.actual_rf_frequency_hz==saved_request.actual_rf_frequency_hz);
-    complete();assert(!native_occurrence_active()&&f.snapshot.progress->publication_count()==count+1);
+    config.transmit=false;complete();assert(!native_occurrence_active()&&f.snapshot.progress->publication_count()==count+1);
     assert(native_recurrence_observation(f.self)["next_start_utc_ns"].is_null());
     assert(native_recurrence_observation(f.self)["forecast"]=="unknown");
     assert(f.snapshot.progress->snapshot()["cursors"]["ordinary"]["index"]==1);
@@ -190,7 +190,7 @@ void completed_pair_history()
         {
             // Drain the reserved pair, then leave the scheduler idle.
             std::lock_guard lock(config_update_mutex());
-            f.snapshot.policy.schedule_enabled = false;
+            if (finished.load() == 1) config.transmit = false;
         }
         transmitter_cb(event, level, message, value);
         if (event == WsprTransmissionCallbackEvent::COMPLETE)
@@ -237,11 +237,11 @@ void holds_and_generations(){
     assert(native_recurrence_observation(f.self)["forecast"]=="unknown");
     assert(f.snapshot.progress->publication_count()==initial);
     plan=prepare_native_occurrence(config,starts);assert(reserve_native_occurrence(plan,nlohmann::json{{"intent","disable-race"}}));
-    f.snapshot.policy.schedule_enabled=false;bool dispatched=false;
+    config.transmit=false;bool dispatched=false;
     assert(!accept_native_occurrence(plan,[&]{dispatched=true;}));assert(!dispatched&&plan->resolved);
     assert(f.snapshot.progress->snapshot()["cursors"]["ordinary"]["index"]==0);
     assert(f.snapshot.progress->publication_count()==initial+2);
-    f.snapshot.policy.schedule_enabled=true;
+    config.transmit=true;
     auto replay=prepare_native_occurrence(config,starts);assert(replay->evaluation.outcome==SolarOutcome::Held);
 }
 void refused_committed_launch_and_file_fence(){
@@ -276,34 +276,34 @@ void refused_committed_launch_and_file_fence(){
 }
 void disabled_poll_has_no_preparation(){
     Fixture f;unsigned preparations=0;
-    WtpPiControlHooks hooks;hooks.begin_configuration=[&]{++preparations;return false;};
-    set_wtp_pi_control_hooks(std::move(hooks));
+    PiOutputControlHooks hooks;hooks.begin_configuration=[&]{++preparations;return false;};
+    set_pi_control_hooks(std::move(hooks));
     const auto writes=f.snapshot.progress->publication_count();
-    for(const auto scheduling:{false,true}){
-        f.snapshot.policy.schedule_enabled=scheduling;config.transmit=!scheduling;
+    config.transmit=false;
+    for(unsigned poll=0;poll<2;++poll){
         reset_native_recurrence_observation();poll_native_recurrence();
         assert(preparations==0&&f.snapshot.progress->publication_count()==writes);
     }
-    clear_wtp_pi_control_hooks();
+    clear_pi_control_hooks();
 }
 void state_matrix(){
     Fixture f;f.snapshot.policy.locator="EM18";std::uint64_t sequence=0;
-    for(auto boot:{EnableOnBootBehavior::Never,EnableOnBootBehavior::Follow,EnableOnBootBehavior::Always})for(unsigned bits=0;bits<128;++bits){
-        const bool scheduling=bits&1,solar=bits&2,transmit=bits&4,healthy=bits&8,owned=bits&16,ready=bits&32,authority=bits&64;
-        config.enable_on_boot=boot;config.transmit=transmit;f.snapshot.policy.schedule_enabled=scheduling;f.snapshot.policy.solar_enabled=solar;
-        WtpPiControlHooks hooks;hooks.local_effective=[owned]{return !owned;};set_wtp_pi_control_hooks(std::move(hooks));
-        set_wtp_pi_management_readiness([ready]{return ready;});
+    for(auto boot:{EnableOnBootBehavior::Never,EnableOnBootBehavior::Follow,EnableOnBootBehavior::Always})for(unsigned bits=0;bits<64;++bits){
+        const bool solar=bits&1,transmit=bits&2,healthy=bits&4,owned=bits&8,ready=bits&16,authority=bits&32;
+        config.enable_on_boot=boot;config.transmit=transmit;f.snapshot.policy.solar_enabled=solar;
+        PiOutputControlHooks hooks;hooks.local_effective=[owned]{return !owned;};set_pi_control_hooks(std::move(hooks));
+        set_pi_management_readiness([ready]{return ready;});
         set_legacy_recurrence_admission([authority]{return authority?LegacyRecurrenceAdmission::Native:LegacyRecurrenceAdmission::Held;});
         testing::set_native_clock_reader([healthy](bool){return SolarClockObservation{healthy?SolarClockState::Synchronized:SolarClockState::Unavailable,utc(),1,1000,0,healthy};});
         const std::array<std::uint64_t,1> starts{utc()+10'000'000'000ULL+(++sequence)*1'000'000'000ULL};
         const auto plan=prepare_native_occurrence(config,starts);const auto writes=f.snapshot.progress->publication_count();
         const bool admitted=reserve_native_occurrence(plan,nlohmann::json{{"matrix",bits}});
-        const bool expected=scheduling&&transmit&&ready&&!owned&&authority&&(!solar||healthy);
+        const bool expected=transmit&&ready&&!owned&&authority&&(!solar||healthy);
         assert(admitted==expected);
         if(admitted){assert(accept_native_occurrence(plan,[]{}));finish_native_occurrence(true);assert(f.snapshot.progress->publication_count()==writes+2);}
         else assert(f.snapshot.progress->publication_count()==writes);
     }
-    clear_wtp_pi_control_hooks();set_wtp_pi_management_readiness({});set_legacy_recurrence_admission([]{return LegacyRecurrenceAdmission::Native;});
+    clear_pi_control_hooks();set_pi_management_readiness({});set_legacy_recurrence_admission([]{return LegacyRecurrenceAdmission::Native;});
 }
 bool real_message(bool virtual_time,bool reject,bool force_late=false){
     Fixture f;config.mode=ModeType::QRSS;config.qrss.message="E";config.qrss.frequency_hz=14097000;config.modulation_dot_seconds=config.qrss.dot_seconds=.02;resolve_backend_specific_config(config);
@@ -328,7 +328,7 @@ bool real_message(bool virtual_time,bool reject,bool force_late=false){
     transmitter_set_callbacks([&](auto event,auto level,const auto &message,double value){
         if(event==WsprTransmissionCallbackEvent::STARTING)started=true;
         const bool ended=event==WsprTransmissionCallbackEvent::COMPLETE||event==WsprTransmissionCallbackEvent::CANCELLED||event==WsprTransmissionCallbackEvent::FAILED;
-        if(ended){terminal_utc=std::chrono::system_clock::now();terminal_current=native_launch_current(plan);}
+        if(ended){terminal_utc=std::chrono::system_clock::now();terminal_current=native_launch_current(plan);std::lock_guard lock(config_update_mutex());config.transmit=false;}
         transmitter_cb(event,level,message,value);
         if(ended){std::lock_guard lock(mutex);terminal=message;done=true;cv.notify_all();}
     });
@@ -342,7 +342,6 @@ bool real_message(bool virtual_time,bool reject,bool force_late=false){
     const auto when=std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::nanoseconds(start)));
     assert(start_non_wspr_transmission_now(config,when,plan)&&plan->accepted);
     {std::lock_guard lock(config_update_mutex());
-        f.snapshot.policy.schedule_enabled=false;
         if(reject)f.snapshot.intent_revision=std::string(64,'f');
     }
     {std::unique_lock lock(mutex);assert(cv.wait_for(lock,std::chrono::seconds(4),[&]{return done;}));}
@@ -405,12 +404,12 @@ void scheduled_override(ModeType mode){
     set_scheduler_execution_suppressed_for_test(false);
     std::mutex mutex;std::condition_variable cv;bool done=false;
     transmitter_set_callbacks([&](auto event,auto level,const auto &message,double value){
+        if(event==WsprTransmissionCallbackEvent::COMPLETE||event==WsprTransmissionCallbackEvent::FAILED||event==WsprTransmissionCallbackEvent::CANCELLED){std::lock_guard lock(config_update_mutex());config.transmit=false;}
         transmitter_cb(event,level,message,value);
         if(event==WsprTransmissionCallbackEvent::COMPLETE||event==WsprTransmissionCallbackEvent::FAILED||event==WsprTransmissionCallbackEvent::CANCELLED){std::lock_guard lock(mutex);done=true;cv.notify_all();}
     });
     assert(set_config(true));const auto plan=active_native_occurrence();assert(plan&&plan->accepted);
     assert(current_transmission_request.actual_rf_frequency_hz==(mode==ModeType::FSKCW?14098002:14098000));
-    {std::lock_guard lock(config_update_mutex());f.snapshot.policy.schedule_enabled=false;}
     {std::unique_lock lock(mutex);assert(cv.wait_for(lock,std::chrono::seconds(6),[&]{return done;}));}
     transmitter_stop_and_join();transmitter_set_callbacks({});
     assert(!native_occurrence_active()&&f.snapshot.progress->publication_count()==3);
@@ -428,7 +427,7 @@ bool real_wspr(bool reject){
     transmitter_set_callbacks([&](auto event,auto level,const auto &message,double value){
         if(event==WsprTransmissionCallbackEvent::STARTING)started=true;
         const bool ended=event==WsprTransmissionCallbackEvent::COMPLETE||event==WsprTransmissionCallbackEvent::CANCELLED||event==WsprTransmissionCallbackEvent::FAILED;
-        if(ended){terminal_utc=std::chrono::system_clock::now();terminal_current=native_launch_current(plan);}
+        if(ended){terminal_utc=std::chrono::system_clock::now();terminal_current=native_launch_current(plan);std::lock_guard lock(config_update_mutex());config.transmit=false;}
         transmitter_cb(event,level,message,value);
         if(ended){std::lock_guard lock(mutex);terminal=message;done=true;cv.notify_all();}
     });
@@ -442,7 +441,7 @@ bool real_wspr(bool reject){
     assert(reserve_native_occurrence(plan,nlohmann::json{{"center",request.actual_rf_frequency_hz}}));
     const auto when=std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::nanoseconds(start)));
     assert(accept_native_occurrence(plan,[&]{commit_execution_request(request,when,[plan]{return native_launch_current(plan);},native_execution_callback(plan));}));
-    {std::lock_guard lock(config_update_mutex());f.snapshot.policy.schedule_enabled=false;if(reject)f.snapshot.intent_revision=std::string(64,'f');}
+    {std::lock_guard lock(config_update_mutex());if(reject)f.snapshot.intent_revision=std::string(64,'f');}
     transmitter_start_async();
     {std::unique_lock lock(mutex);assert(cv.wait_for(lock,std::chrono::seconds(4),[&]{return done;}));}
     transmitter_stop_and_join();transmitter_set_callbacks({});

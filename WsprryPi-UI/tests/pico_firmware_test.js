@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
-const source=fs.readFileSync(path.join(__dirname,"../data/wtp-firmware.js"),"utf8");
+const source=fs.readFileSync(path.join(__dirname,"../data/pico-firmware.js"),"utf8");
 async function main() {
     const fields=new Map(),requests=[];
     const element=id=>{if(!fields.has(id))fields.set(id,{value:id.endsWith("branch")?"main":"",listeners:{},disabled:false,hidden:false,textContent:"",setAttribute(){},addEventListener(n,f){this.listeners[n]=f;}});return fields.get(id);};
@@ -12,8 +12,8 @@ async function main() {
             if(p.action==="plan")state={...state,operation:"plan",plan_id:"bound",result:{ok:true,version:"checked",branch:p.branch,source:"a".repeat(40),workflow:{run_id:7,attempt:1}}};
             else state={...state,operation:p.action,running:true,maintenance:true};}
         return {ok:true,json:async()=>state};}};
-    root.window=root;vm.runInNewContext(source,root);root.WtpFirmware.setAvailability(true,"Pico C","fresh-selection");
-    const el=name=>element("wtp-firmware-"+name), click=name=>el(name).listeners.click();
+    root.window=root;vm.runInNewContext(source,root);root.PicoFirmware.setAvailability(true,"Pico C","fresh-selection");
+    const el=name=>element("pico-firmware-"+name), click=name=>el(name).listeners.click();
     assert(el("plan").disabled);await click("read");assert.match(el("read-status").textContent,/Status read at/);
     const reads=requests.length;
     assert(el("plan").disabled);await click("plan");assert.equal(requests.length,reads);
@@ -51,14 +51,14 @@ async function main() {
     state={...state,running:false,programming_verified:true};await click("read");assert.match(el("feedback").textContent,/without reflashing/);
     fail=true;await click("read");assert(el("plan").disabled);assert.match(el("feedback").textContent,/may already be running/);
     assert.match(el("read-status").textContent,/Status read failed/);
-    root.WtpFirmware.setAvailability(true,"Pico C","another-selection");
+    root.PicoFirmware.setAvailability(true,"Pico C","another-selection");
     assert(el("upgrade").disabled);assert(el("plan").disabled);assert.match(el("feedback").textContent,/Selected Pico changed/);
     let release;
     root.fetch=()=>new Promise(resolve=>{release=resolve;});
     const pending=click("read");
     assert.equal(el("read").textContent,"Reading status…");
     assert.match(el("read-status").textContent,/Reading firmware status/);
-    root.WtpFirmware.setAvailability(true,"Pico B","new-selection");
+    root.PicoFirmware.setAvailability(true,"Pico B","new-selection");
     release({ok:true,json:async()=>({...state,operation:"plan",result:{ok:true,version:"old member"}})});
     await pending;
     assert(el("upgrade").disabled);assert(el("plan").disabled);assert.match(el("identity").textContent,/Read the selected Pico/);
@@ -66,11 +66,11 @@ async function main() {
     let rejectOld;
     root.fetch=()=>new Promise((_,reject)=>{rejectOld=reject;});
     const oldFailure=click("read");
-    root.WtpFirmware.setAvailability(true,"Pico C","latest-selection");
+    root.PicoFirmware.setAvailability(true,"Pico C","latest-selection");
     rejectOld(Error("Old member timed out"));await oldFailure;
     assert.match(el("feedback").textContent,/Selected Pico changed/);
     assert(el("upgrade").disabled);assert(el("plan").disabled);
-    root.WtpFirmware.setAvailability(false);assert(element("wtp-firmware").hidden);
+    root.PicoFirmware.setAvailability(false);assert(element("pico-firmware").hidden);
     state={serial:"1545B6EFBF78028C",device_id:"c".repeat(32),selection_id:"fresh-selection",running:false,maintenance:false};
     root.fetch=async(url,options)=>{
         requests.push({url,...options});
@@ -84,7 +84,7 @@ async function main() {
         }
         return {ok:true,json:async()=>state};
     };
-    root.WtpFirmware.setAvailability(true,"Pico C","fresh-selection");await click("read");
+    root.PicoFirmware.setAvailability(true,"Pico C","fresh-selection");await click("read");
     assert(!el("erase").disabled,"erase does not require an image check");
     root.confirm=message=>{assert.match(message,/1545B6EFBF78028C/);assert.match(message,/No backup/);return false;};
     count=requests.length;await click("erase");assert.equal(requests.length,count,"cancelled erase sends nothing");

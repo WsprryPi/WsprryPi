@@ -2,8 +2,8 @@
 #include "controller_identity.hpp"
 #ifndef _WIN32
 #include "controller_identity_record.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "json.hpp"
 #include <filesystem>
 #include <cerrno>
@@ -133,7 +133,7 @@ std::string ControllerIdentityStore::initialize(const std::function<std::string(
             require(++count<=4096);
             const auto name=entry.path().filename().string();
             // Lost identity/state must not appear to be an empty enrollment.
-            require(name!=".wsprrypi-wtp"&&name!=".wsprrypi-recovery"&&!name.starts_with(".wsprrypi-pairing-")&&
+            require(name!=".wsprrypi-output"&&name!=".wsprrypi-recovery"&&!name.starts_with(".wsprrypi-pairing-")&&
                 !name.starts_with(".wsprrypi-controller-retirements-")&&!name.starts_with(".wsprrypi-recurrence-"));
         }
     }

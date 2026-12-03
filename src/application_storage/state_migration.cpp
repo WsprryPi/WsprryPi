@@ -3,8 +3,8 @@
 #include "generation_selection.hpp"
 #include "persistent_configuration.hpp"
 #include "owned_state_directory.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/browser_api.hpp"
 #include <cerrno>
 #include <filesystem>
 #ifdef _WIN32

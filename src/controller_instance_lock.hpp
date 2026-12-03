@@ -4,7 +4,7 @@
 #include "native_windows_file.hpp"
 #endif
 #include "Singleton/src/installation_lock.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/runtime.hpp"
 #include <memory>
 namespace wsprrypi {
 inline std::unique_ptr<InstallationLock> acquire_controller_installation_lock(bool stopped_backend_maintenance=false){

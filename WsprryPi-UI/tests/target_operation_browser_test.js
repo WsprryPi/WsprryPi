@@ -3,13 +3,13 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),os=require('node:os');
 const h=require('./browser_harness.js'),control=require('../data/control-contract.js');
-const vectors=require('../../src/wtp_integration/contract/control-controller-vectors.json').cases;
+const vectors=require('../../src/device_management/contract/control-controller-vectors.json').cases;
 const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
 (async()=>{
  const ui=path.resolve(__dirname,'..'),port=await h.freePort(),pi='a'.repeat(32),pico='c'.repeat(32),host='f'.repeat(32),boot='b'.repeat(32),contract=control.contract;
  const context=sample('paired Pi context'),settings=sample('Pi closed target-settings');
  context.target.name='Workshop Pi with a long descriptive name';context.capabilities=[['pi-config','next_occurrence'],['pi-scheduling','next_occurrence'],['stop','immediate']].map(([resource,activation])=>({...control.controllerPiDescriptors[resource],resource,activation,read:resource!=='stop',write:true,maximum_bytes:32768}));
- settings.binding=structuredClone(context.binding);settings.capability_revision=context.capability_revision;settings.revision=context.configuration_revision;settings.saved.configuration.Operation.Transmit=false;settings.saved.scheduling.enabled=false;
+ settings.binding=structuredClone(context.binding);settings.capability_revision=context.capability_revision;settings.revision=context.configuration_revision;settings.saved.configuration.Operation.Transmit=false;
  assert(control.validControllerDocument(context,'target-context'));
  const picoTarget={device_id:pico,product:'WsprryPico',name:'Paired USB Pico',profile_generation:'1',connection_generation:'2'};
  let noSettings=false,advertised=true,lost=false,picoLost=false,stopped=false,picoBoot=boot,inventoryBad=false,delayed=false,releaseStatus;
@@ -24,17 +24,15 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
     if(route.endsWith('/host/readiness')){const value=sample('P209 native recovery readiness');Object.assign(value,{device_id:host,role:'controller-only',state:'ready',recovery_editable:false});reply(value);return;}
     if(route.endsWith('/host/devices')){reply({profiles:[]});return;}
     if(route.endsWith('/host/management-session')){reply({contract,schema:'controller-browser-session'},200,{'X-WsprryPi-CSRF':'f'.repeat(64)});return;}
-    if(route.endsWith('/host/fleet')||route.endsWith('/host/fleet/operations')){reply({scope:'wsprrypi-wtp-fleet/1',maximum_outputs:32,controller_incarnation:host,publication_revision:'1',now_ms:'1000',replacement_pending:false,storage_error:'',assignments:[],outputs:{}});return;}
+    if(route.endsWith('/host/fleet')||route.endsWith('/host/fleet/operations')){reply({scope:'wsprrypi-device-fleet/1',maximum_outputs:32,controller_incarnation:host,publication_revision:'1',now_ms:'1000',replacement_pending:false,storage_error:'',assignments:[],outputs:{}});return;}
     if(route.startsWith('/api/control/v1/targets/'+pi+'/')){
      if(route.endsWith('/context')){const value=structuredClone(context);if(noSettings)for(const capability of value.capabilities){capability.read=false;capability.write=false;capability.activation='unsupported';}reply(value);return;}
      if(request.method==='GET'){
-      if(route.endsWith('/status')){if(delayed)await new Promise(resolve=>{releaseStatus=resolve;});const value=sample('Pi closed conservative status');value.binding=structuredClone(context.binding);value.revision=settings.revision;value.schedule_enabled=settings.saved.scheduling.enabled;value.transmit_effective=settings.saved.configuration.Operation.Transmit;reply(value);return;}
+      if(route.endsWith('/status')){if(delayed)await new Promise(resolve=>{releaseStatus=resolve;});const value=sample('Pi closed conservative status');value.binding=structuredClone(context.binding);value.revision=settings.revision;value.transmit_effective=settings.saved.configuration.Operation.Transmit;reply(value);return;}
       reply(route.includes('/operations/')?receipts.get(route.split('/').at(-1)):settings);return;
      }
      let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw);writes.push({route,body});assert.equal(body.binding.device_id,pi);
      const revision=(writes.length%10).toString().repeat(64);settings.revision=revision;context.configuration_revision=revision;
-     if(route.endsWith('/enable'))settings.saved.scheduling.enabled=true;
-     if(route.endsWith('/disable'))settings.saved.scheduling.enabled=false;
      if(route.endsWith('/stop'))settings.saved.configuration.Operation.Transmit=false;
      if(route.endsWith('/settings'))settings.saved=structuredClone(body.candidate);
      const receipt={contract,schema:'target-operation',binding:body.binding,operation_id:body.operation_id,request_digest:'d'.repeat(64),revision,state:'committed',error:null};receipts.set(receipt.operation_id,receipt);
@@ -63,8 +61,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await choose(pi);assert.equal(writes.length,0,'selection never changes device settings');
   assert.equal(await run("FleetOperation.remote()&&document.getElementById('operationLocalView').inert"),true);
   await run('patchTransmitControl();stopTransmission();patchRebootBehaviorControl();openConfirmModal("reboot",{})');assert.equal(writes.length,0,'local handlers cannot act while a paired target is selected');
-  await click('Enable');await h.waitFor(()=>run('!TargetOperation.busy&&TargetOperation.selected.status?.schedule_enabled'),'enable saved Pi schedule');assert.equal(writes.at(-1).route.endsWith('/enable'),true);
-  await click('Disable');await h.waitFor(()=>run('!TargetOperation.busy&&TargetOperation.selected.status?.schedule_enabled===false'),'pause Pi schedule');
+  assert.equal(await run("document.querySelector('#operationTargetEnable,#operationTargetDisable')"),null,'Transmit is the only Pi permission');
   await click('Transmit');await h.waitFor(()=>run('!TargetOperation.busy&&TargetOperation.selected.status?.transmit_effective'),'enable Pi transmit permission');
   lost=true;await click('Stop');await h.waitFor(()=>run('!TargetOperation.busy&&!!TargetOperation.selected.client.operation'),'lost Pi stop reply');const count=writes.length;
   await choose(pico);await choose(pi);assert.equal(writes.length,count);assert.equal(await run("document.getElementById('operationTargetStop').disabled"),true,'uncertain Pi operation remains fenced after switching');

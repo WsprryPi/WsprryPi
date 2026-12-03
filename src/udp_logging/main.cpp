@@ -39,7 +39,7 @@ std::string self_id() {
   while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
     s.pop_back();
   require(wsprry::logging::hex_id(s), "udp_machine_identity");
-  s = "wsprrypi-wtp-device-v1:" + s;
+  s = "wsprrypi-device-v1:" + s;
   unsigned char digest[32];
   SHA256(reinterpret_cast<const unsigned char *>(s.data()), s.size(), digest);
   constexpr char hex[] = "0123456789abcdef";

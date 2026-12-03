@@ -4,12 +4,12 @@
 #include "controller_runtime.hpp"
 #include "pi_managed_host_runtime.hpp"
 #include "web_server_routes.hpp"
-#include "wtp_integration/pi_pair_runtime.hpp"
-#include "wtp_integration/pi_pair_machine_backend.hpp"
+#include "device_management/pi_pair_runtime.hpp"
+#include "device_management/pi_pair_machine_backend.hpp"
 #include "support_bundle_runtime.hpp"
 #include "support_bundle_job_manager.hpp"
 #include "web_server.hpp"
-#include "wtp_integration/discovery.hpp"
+#include "device_management/discovery.hpp"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -26,7 +26,7 @@ public:
         if(!port||port>65535)throw std::invalid_argument("backend_browser_port_required");
         {std::lock_guard selected(selection_);stopped_=false;}
         port_=port;loopback_fixture_=fixture;
-        if(!fixture)start_wtp_discovery();
+        if(!fixture)start_device_discovery();
         start_pairing_supervisor();
     }
     void stop() noexcept{

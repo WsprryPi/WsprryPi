@@ -5,8 +5,8 @@
 #include "application_control/http_contract.hpp"
 #include "application_control/wire_bytes.hpp"
 #include "application_control/local_transport.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <array>
 #include <cerrno>
 #include <filesystem>

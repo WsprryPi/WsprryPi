@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "generation_selection.hpp"
 #include "provenance_path.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/browser_api.hpp"
 #include <charconv>
 #include <initializer_list>
 namespace wsprrypi {

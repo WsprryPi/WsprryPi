@@ -15,13 +15,13 @@
 #include "scheduling.hpp"
 #include "web_server.hpp"
 #include "web_socket.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_pair_local_routes.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
-#include "wtp_integration/fleet_runtime.hpp"
-#include "wtp_integration/pico_management_journal.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_pair_local_routes.hpp"
+#include "device_management/pi_pair_owner.hpp"
+#include "device_management/fleet_runtime.hpp"
+#include "device_management/pico_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 
 #include <atomic>
 #include <charconv>
@@ -35,7 +35,7 @@ std::atomic_bool controller_role{false}, controller_ready{false},identity_fenced
 bool verify_controller_identity{};
 std::string controller_identity,controller_boot;
 std::unique_ptr<wsprrypi::ControllerSettings> controller_settings;
-std::unique_ptr<wsprrypi::WtpCatalog> controller_catalog;
+std::unique_ptr<wsprrypi::DeviceCatalog> controller_catalog;
 
 int port_number(const std::string &value) {
     int port{};
@@ -113,7 +113,7 @@ void configure_controller_only(int argc, char *argv[], bool *history_observation
         config.debug_logging=debug_override.value_or(saved.private_settings.debug_logging);
         if(config.enable_web&&config.enable_http&&config.web_port==config.socket_port)
             throw std::invalid_argument("Controller HTTP and WebSocket ports must differ");
-        auto catalog=std::make_unique<wsprrypi::WtpCatalog>(wsprrypi::sqlite_catalog_storage(database));
+        auto catalog=std::make_unique<wsprrypi::DeviceCatalog>(wsprrypi::sqlite_catalog_storage(database));
         (void)catalog->snapshot({});
         iniFile.set_file_reader([](const std::string &)->std::string{throw std::runtime_error("Controller database does not read INI files");});
         iniFile.set_file_writer([](const std::string &,const std::string &){throw std::runtime_error("Controller database does not write INI files");});
@@ -161,7 +161,7 @@ void configure_controller_only(int argc, char *argv[], bool *history_observation
 std::string controller_only_process_boot(){return controller_only_ready()?controller_boot:std::string{};}
 std::string prepare_controller_process_boot(){
     if(!controller_only_mode())throw std::logic_error("Controller role has not been selected");
-    if(controller_boot.empty())controller_boot=wsprrypi::WtpPiBootIdentity{}.new_boot_id();
+    if(controller_boot.empty())controller_boot=wsprrypi::PiBootIdentity{}.new_boot_id();
     return controller_boot;
 }
 std::string persist_controller_advanced_settings(const std::string &expected,const nlohmann::json &changes){
@@ -176,7 +176,7 @@ std::string persist_controller_advanced_settings(const std::string &expected,con
     // Listener processes retain their actual bindings until explicit restart.
     return revision;
 }
-wsprrypi::WtpCatalog &controller_storage_catalog(){
+wsprrypi::DeviceCatalog &controller_storage_catalog(){
     if(!controller_only_mode()||!wsprrypi::application_database_selected()||!controller_catalog)
         throw std::runtime_error("controller_storage_unavailable");
     return *controller_catalog;
@@ -220,16 +220,16 @@ bool controller_only_loop(const std::string &fixture_identity) {
     const char *stage = "identity";
     try {
         verify_controller_identity=fixture_identity.empty();identity_fenced.store(false);
-        controller_identity = fixture_identity.empty() ? wsprrypi::wtp_pi_device_id() : fixture_identity;
+        controller_identity = fixture_identity.empty() ? wsprrypi::pi_device_id() : fixture_identity;
         if (controller_identity.size() != 32 || controller_identity.find_first_not_of("0123456789abcdef") != std::string::npos)
             throw std::runtime_error("Controller identity is invalid");
-        if(controller_boot.empty()){wsprrypi::WtpPiBootIdentity boot;controller_boot=boot.new_boot_id();}
+        if(controller_boot.empty()){wsprrypi::PiBootIdentity boot;controller_boot=boot.new_boot_id();}
         // Retain the real production role's private owner through web/Fleet
         // shutdown. Explicit-identity fixtures never select host private state.
         if(fixture_identity.empty())try{pairing_owner=wsprrypi::prepare_pi_pair_owner(controller_identity);}catch(...){/* Independent pairing hold. */}
         stage = "catalog";
-        const auto file_catalog=wsprrypi::application_database_selected()?std::unique_ptr<wsprrypi::WtpCatalog>{}:
-            std::make_unique<wsprrypi::WtpCatalog>(config.ini_filename+".wtp-devices.json");
+        const auto file_catalog=wsprrypi::application_database_selected()?std::unique_ptr<wsprrypi::DeviceCatalog>{}:
+            std::make_unique<wsprrypi::DeviceCatalog>(config.ini_filename+".devices.json");
         auto &catalog=wsprrypi::application_database_selected()?controller_storage_catalog():*file_catalog;
         (void)catalog.snapshot({});
         stage = "Pico management recovery";
@@ -240,8 +240,8 @@ bool controller_only_loop(const std::string &fixture_identity) {
         (void)recovery.snapshot();
         recovery.prune_retired();
         stage = "Fleet recovery";
-        wsprrypi::start_wtp_fleet(config.ini_filename, controller_identity);
-        const auto fleet = wsprrypi::wtp_fleet_api("GET", "", "");
+        wsprrypi::start_fleet(config.ini_filename, controller_identity);
+        const auto fleet = wsprrypi::fleet_api("GET", "", "");
         if (fleet.status != 200)
             throw std::runtime_error("Controller Fleet recovery state is unavailable");
         const auto state = nlohmann::json::parse(fleet.body);
@@ -279,6 +279,6 @@ bool controller_only_loop(const std::string &fixture_identity) {
     webServer.stop();
     socketServer.stop();
     wsprrypi::stop_backend_services();
-    wsprrypi::stop_wtp_fleet();
+    wsprrypi::device_stop_fleet();
     return result;
 }

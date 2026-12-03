@@ -6,7 +6,7 @@
 #include "runtime_config_bridge.hpp"
 
 #include "config_handler.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "output_runtime_bridge.hpp"
 
 #include <stdexcept>
 #include <utility>

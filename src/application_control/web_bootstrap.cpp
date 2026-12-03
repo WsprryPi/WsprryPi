@@ -4,7 +4,7 @@
 #include <filesystem>
 #ifdef _WIN32
 #include "native_windows_file.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #else
 #include <fcntl.h>
 #include <sys/stat.h>

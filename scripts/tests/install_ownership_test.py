@@ -35,7 +35,7 @@ class Tests(unittest.TestCase):
         owner.begin(self.root,self.source)
         self.write(owner.CODE,b'# new companion\n')
         self.write('/usr/local/etc/wsprrypi.ini',b'default')
-        self.write('/usr/local/etc/wsprrypi.ini.wtp-devices.json',b'{"version":1,"profiles":[]}')
+        self.write('/usr/local/etc/wsprrypi.ini.devices.json',b'{"version":1,"profiles":[]}')
         owner.complete(self.root)
     def test_fresh_then_repeat_then_remove_retires_owned_companion_and_sidecars(self):
         self.install();owner.begin(self.root,self.source)
@@ -52,7 +52,7 @@ class Tests(unittest.TestCase):
         owner.remove(self.root);self.assertEqual(backup.read_bytes(),b'operator backup')
     def test_user_fleet_and_modified_backup_are_preserved(self):
         self.install()
-        fleet=self.write('/usr/local/etc/wsprrypi.ini.wtp-devices.json',b'{"operator":"data"}')
+        fleet=self.write('/usr/local/etc/wsprrypi.ini.devices.json',b'{"operator":"data"}')
         owner.remove(self.root);self.assertTrue(fleet.exists())
     def test_modified_code_fails_before_other_deletions(self):
         self.install();code=self.write(owner.CODE,b'# administrator changed\n')

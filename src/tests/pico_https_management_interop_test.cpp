@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Lee Bussy
-#include "wtp_integration/network_http.hpp"
+#include "device_management/network_http.hpp"
 #include "json.hpp"
 #include <deque>
 #include <iostream>
@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
     CHECK(http("network").status == 200);
     const auto caps=http("capabilities");CHECK(caps.status==200);
     const auto capabilities=nlohmann::json::parse(caps.body);
-    CHECK(capabilities.contains("execution")&&!capabilities.contains("wtp")&&!capabilities.contains("message_jobs"));
+    CHECK(capabilities.contains("execution")&&!capabilities.contains("message_jobs"));
     CHECK(!capabilities.at("features").contains("jobs"));
     // Bypass the production client's route allowlist to challenge the actual
     // Pico handler over certificate-authenticated TLS, including aliases.
@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
         const std::string request=std::string(method)+" /api/control/v1/"+path+" HTTP/1.1\r\nHost: "+authority+
           "\r\nOrigin: https://"+authority+"\r\nX-WsprryPico-Request: 1\r\n"+
           (std::string(method)=="GET" ? "\r\n" : "Content-Type: application/json\r\nContent-Length: 8\r\n\r\n{invalid");
-        const auto response=wtp_json_http_exchange(tls,[&]{return clock.now_ms();},request,deadline,true);
+        const auto response=json_http_exchange(tls,[&]{return clock.now_ms();},request,deadline,true);
         const bool supported=std::string(method)=="GET"||std::string(method)=="POST"||std::string(method)=="PUT";
         CHECK(response.status==(supported?404:400));
         tls.close();

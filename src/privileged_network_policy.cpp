@@ -1,9 +1,9 @@
 #include "privileged_network_policy.hpp"
-#include "wtp_integration/pi_pair_local_routes.hpp"
-#include "wtp_integration/control_contract.hpp"
+#include "device_management/pi_pair_local_routes.hpp"
+#include "device_management/control_contract.hpp"
 
 #include <algorithm>
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #include <array>
 #include <cctype>
 

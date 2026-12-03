@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_owner.hpp"
-#include "wtp_integration/controller_retirement.hpp"
+#include "device_management/pi_pair_owner.hpp"
+#include "device_management/controller_retirement.hpp"
 #include <filesystem>
 #include <iostream>
 #include <unistd.h>

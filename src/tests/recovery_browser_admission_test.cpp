@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "application_recovery/browser_admission.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>

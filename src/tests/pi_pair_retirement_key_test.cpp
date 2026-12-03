@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_tls.hpp"
+#include "device_management/pi_pair_tls.hpp"
 #include "pairing_provider/retirement-vector.hpp"
 #include <iostream>
 using namespace wsprrypi;

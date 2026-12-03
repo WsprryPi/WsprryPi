@@ -15,7 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "src/Makefile").read_text()
 targets = ("native-output-authority-test", "native-execution-core-test")
-builders = ("wtp-server-host-build",)
+builders = ("native-execution-host-build",)
 rules = []
 for target in (*targets, *builders):
     marker = "\n" + target + ":"
@@ -34,7 +34,7 @@ import sys
 import time
 root = Path(__file__).resolve().parent
 def paths(component):
-    return (root / f'WTP-{component.title()}/build/libwtp_{component}.a',
+    return (root / 'NativeExecution/build/libnative_execution.a',
             root / ('archive-writer-' + component))
 def stable(component):
     library, lock = paths(component)
@@ -62,25 +62,25 @@ if sys.argv[1] == 'archive':
 elif sys.argv[1] == 'test':
     stable(sys.argv[2])
 else:
-    for component in ('client', 'server'):
-        if f'WTP-{component.title()}/build/libwtp_{component}.a' in sys.argv:
+    for component in ('native_execution',):
+        if 'NativeExecution/build/libnative_execution.a' in sys.argv:
             stable(component)
     output = root / sys.argv[sys.argv.index('-o') + 1]
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text('#!/bin/sh\nexit 0\n')
     output.chmod(0o755)
 """
-with tempfile.TemporaryDirectory(prefix="wtp-server-make-") as temporary:
+with tempfile.TemporaryDirectory(prefix="native-execution-make-") as temporary:
     root = Path(temporary)
     (root / "helper.py").write_text(helper)
-    for component in ("server",):
-        folder = root / f"WTP-{component.title()}"
+    for component in ("native_execution",):
+        folder = root / "NativeExecution"
         folder.mkdir()
         (folder / "Makefile").write_text(f""".PHONY: all test
-all: build/libwtp_{component}.a
-test: build/libwtp_{component}.a
+all: build/libnative_execution.a
+test: build/libnative_execution.a
 \t@python3 ../helper.py test {component}
-build/libwtp_{component}.a:
+build/libnative_execution.a:
 \t@python3 ../helper.py archive {component}
 """)
     (root / "Makefile").write_text(
@@ -92,11 +92,11 @@ build/libwtp_{component}.a:
     for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):
         env.pop(name, None)
     # Cold and already-built archives, with repeated concurrent consumers.
-    scenarios = ((targets, ()), (targets, ("server",)))
+    scenarios = ((targets, ()), (targets, ("native_execution",)))
     for goals, prebuilt in scenarios:
         for jobs in (2, 8):
-            for component in ("server",):
-                library = root / f"WTP-{component.title()}/build/libwtp_{component}.a"
+            for component in ("native_execution",):
+                library = root / "NativeExecution/build/libnative_execution.a"
                 library.unlink(missing_ok=True)
                 (root / ("archive-builds-" + component)).unlink(missing_ok=True)
                 if component in prebuilt:
@@ -109,7 +109,7 @@ build/libwtp_{component}.a:
                 rfd = os.open(ready,os.O_RDWR|os.O_NONBLOCK)
                 releases = {}
                 environment = env | {'ARCHIVE_READY':str(ready)}
-                for component in ('server',):
+                for component in ('native_execution',):
                     release = root/('release-'+component)
                     release.unlink(missing_ok=True)
                     os.mkfifo(release)
@@ -120,7 +120,7 @@ build/libwtp_{component}.a:
                     future = pool.submit(run_shell, shlex.join(['make',f'-j{jobs}',*goals]),
                         cwd=root,env=environment,stage='archive-build-and-consumers',watchdog=20)
                     try:
-                        expected = set(('server',))-set(prebuilt) if repeat == 0 else set()
+                        expected = set(('native_execution',))-set(prebuilt) if repeat == 0 else set()
                         entered = set()
                         deadline = time.monotonic()+20
                         while entered != expected:
@@ -145,7 +145,7 @@ build/libwtp_{component}.a:
                         for fd in releases.values(): os.close(fd)
                 if errors:
                     raise BaseExceptionGroup('archive fixture coordination/build failed',errors)
-                for component in ("server",):
+                for component in ("native_execution",):
                     log = root / ("archive-builds-" + component)
                     builds = log.read_text().splitlines() if log.exists() else []
                     assert builds == ([] if component in prebuilt else ["build"])

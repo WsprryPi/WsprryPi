@@ -188,7 +188,10 @@ LOCAL_REPO_DIR="$fixture/repo"
 mkdir -p "$BINARY_INSTALL_DIR" "$BINARY_STAGE" "$LOCAL_REPO_DIR/docs/licenses/botan"
 cp "$SCRIPT_DIR/../../docs/licenses/botan/BSD-2-Clause.txt" "$LOCAL_REPO_DIR/docs/licenses/botan/BSD-2-Clause.txt"
 printf old > "$BINARY_INSTALL_DIR/wsprrypi"
-printf new > "$BINARY_STAGE/wsprrypi"
+printf WSPRRYPI_UPGRADE_IDLE > "$BINARY_STAGE/wsprrypi"
+LOCAL_SYSTEMD_DIR="$SCRIPT_DIR/../../systemd"
+eval "$(declare -f arm_upgrade_idle | sed '1s/arm_upgrade_idle/test_arm_upgrade_idle/')"
+arm_upgrade_idle() { test_arm_upgrade_idle "$fixture/upgrade-unit"; }
 systemctl() {
     printf '%s ' "$@" >> "$fixture/services"; printf '\n' >> "$fixture/services"
     [[ "$1" != is-active || "${!#}" == "$WSPR_SERVICE" ]]
@@ -223,15 +226,15 @@ expect_failure manage_exe wsprrypi
 mv "$fixture/held-notice" "$LOCAL_REPO_DIR/docs/licenses/botan/BSD-2-Clause.txt"
 manage_exe wsprrypi
 cmp "$fixture/licenses/BOTAN-LICENSE.txt" "$LOCAL_REPO_DIR/docs/licenses/botan/BSD-2-Clause.txt"
-[[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == new ]]
+[[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == WSPRRYPI_UPGRADE_IDLE ]]
 [[ "$WAS_RUNNING" == true ]]
 rollback_executable
 [[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == old ]]
-# Failed publication preserves the old file and restores prior service state.
+# Failed publication preserves the old file and keeps it stopped.
 mv() { return 1; }
 expect_failure manage_exe wsprrypi
 [[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == old ]]
-grep -q '^start ' "$fixture/services"
+! grep -q '^start ' "$fixture/services"
 unset -f mv
 # A failed rollback must retain the only recovery copy.
 BINARY_INSTALLED=true
@@ -262,14 +265,14 @@ grep -q 'sudo reboot' "$fixture/reboot-notice"
     BINARY_INSTALL_DIR="$fixture/logging-bin"
     BINARY_INSTALLED=false
     mkdir -p "$BINARY_STAGE" "$BINARY_INSTALL_DIR"
-    printf new >"$BINARY_STAGE/wsprrypi"
+    printf WSPRRYPI_UPGRADE_IDLE >"$BINARY_STAGE/wsprrypi"
     printf old >"$BINARY_INSTALL_DIR/wsprrypi"
     systemctl() {
         printf '%s\n' "$1" >>"$fixture/logging-services"
         [[ "$1" != is-active || "${!#}" == "$WSPR_SERVICE" ]]
     }
     manage_exe wsprrypi >"$fixture/publication-console"
-    [[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == new && "$BINARY_INSTALLED" == true ]]
+    [[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == WSPRRYPI_UPGRADE_IDLE && "$BINARY_INSTALLED" == true ]]
     grep -Fq "Complete: Stage executable for $BINARY_INSTALL_DIR/wsprrypi." "$fixture/publication-console"
     grep -Fq "Complete: Back up existing executable at $BINARY_INSTALL_DIR/wsprrypi." "$fixture/publication-console"
     grep -Fq "Complete: Install executable at $BINARY_INSTALL_DIR/wsprrypi." "$fixture/publication-console"

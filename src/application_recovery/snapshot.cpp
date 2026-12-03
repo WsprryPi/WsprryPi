@@ -13,11 +13,11 @@
 #include "scheduling.hpp"
 #include "transmitter_runtime_bridge.hpp"
 #include "version.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/fleet_runtime.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
-#include "wtp_integration/tls.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/fleet_runtime.hpp"
+#include "device_management/pi_pair_owner.hpp"
+#include "device_management/tls.hpp"
+#include "device_connection_json.hpp"
 #include <array>
 #include <cerrno>
 #include <filesystem>
@@ -167,7 +167,7 @@ Json capture_application_recovery_snapshot(const std::string &requested){
     const auto pair=pi_pair_owner();require(bool(pair));
     Json result;
     try{pair->with_backup_files([&](const auto &pair_files){
-        wtp_fleet_with_backup_files([&](const auto &retirement_files){
+        fleet_with_backup_files([&](const auto &retirement_files){
             const auto before=database->snapshot();
             auto &catalog=application_catalog();const auto profiles=catalog.snapshot({});
             const auto prefix=database->directory()+"/configuration";
@@ -184,7 +184,7 @@ Json capture_application_recovery_snapshot(const std::string &requested){
                 files.push_back(inspect(path,logical,*recovery_evidence_member_maximum(logical)));
             std::vector<std::pair<std::string,TlsSelection>> credentials;
             for(const auto &row:profiles.first.at("profiles")){
-                const auto profile=parse_wtp_settings(row.at("settings"),true);
+                const auto profile=parse_device_connection_settings(row.at("settings"),true);
                 if(profile.transport!="network"||profile.tls_ca.empty())continue;
                 // Parse the actual configured material before admitting it to a
                 // recovery archive; a profile path is not a generic file reader.

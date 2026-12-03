@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_history.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/management_browser_session.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_pair_history.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/management_browser_session.hpp"
+#include "device_management/browser_http.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -37,7 +37,7 @@ struct Approval {
         const auto cookie=reply.get_header_value("Set-Cookie");http.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));
         http.headers.emplace("X-WsprryPi-CSRF",reply.get_header_value("X-WsprryPi-CSRF"));
         principal=sessions.authorize_local_mutation(http,{true,"controller.local",{},{{"192.168.1.10","255.255.255.0"}}});
-        check(principal.has_value());request=*wtp_browser_http_request(http);
+        check(principal.has_value());request=*browser_http_request(http);
     }
     void recover(PiPairHistory &owner,const std::function<void(PiPairCatalogWritePoint)> &checkpoint={}){
         owner.recover_access(request,*principal,sessions,checkpoint);

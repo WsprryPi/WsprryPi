@@ -2,7 +2,7 @@
 // Actual Pi UI -> protected API/runtime -> unmodified Pico persistence/crypto.
 "use strict";
 const assert=require("node:assert/strict"),path=require("node:path"),{spawnFixtureChild:spawn,finishChildren}=require("./browser_fixture_process.js"),readline=require("node:readline");
-const {browser,response}=require("./wtp_management_fixture.js");
+const {browser,response}=require("./pico_management_fixture.js");
 const build=path.resolve(process.argv[2]);
 function channel(child) {
     const queue=[],waiting=[];
@@ -35,9 +35,9 @@ async function scenario(carrier) {
             calls.push(result);return response(result.body,result.status,result.etag);
         });
         if(consumer) {
-            b.element("wtp-management-carrier").value=carrier;b.element("wtp-management-host").value=carrier==="consumer_ap"?"192.168.4.1":"192.168.1.53";
-            b.element("wtp-management-password").value="test-password";
-            await b.click("wtp-management-connect");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
+            b.element("pico-management-carrier").value=carrier;b.element("pico-management-host").value=carrier==="consumer_ap"?"192.168.4.1":"192.168.1.53";
+            b.element("pico-management-password").value="test-password";
+            await b.click("pico-management-connect");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
         }
         const initial=await dump();
         // Preserve the established API's non-station units while the new UI
@@ -59,25 +59,25 @@ async function scenario(carrier) {
             const emitted=changed.exchanges?.find(e=>e.method==='POST')?.body;
             if(id==='9'&&typeof emitted==='string')assert(!Object.hasOwn(JSON.parse(emitted).fields.pins,'amplifier_active_high'));
         }
-        const edit=(name,value)=>{b.element("wtp-member-"+name).value=value;b.element("wtp-member-"+name).listeners.input();};
-        await b.click("wtp-usb-progress-load");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
+        const edit=(name,value)=>{b.element("pico-member-"+name).value=value;b.element("pico-member-"+name).listeners.input();};
+        await b.click("pico-usb-progress-load");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
         edit("callsign","K1ABC");edit("locator","");edit("power","0");
-        await b.click("wtp-usb-progress-save");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
+        await b.click("pico-usb-progress-save");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
         assert.deepEqual(calls.at(-1).body.outcomes,{callsign:"saved",locator:"cleared",power_dbm:"saved"});
         assert.equal(calls.at(-1).body.station_complete,false);assert.equal(calls.at(-1).body.station.power_dbm,0);
         const after=await dump();assert.deepEqual(after.config,initial.config);assert.equal(after.generation,initial.generation);
-        await b.click("wtp-usb-progress-load");edit("locator","BAD");edit("power","");
-        await b.click("wtp-usb-progress-save");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
+        await b.click("pico-usb-progress-load");edit("locator","BAD");edit("power","");
+        await b.click("pico-usb-progress-save");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
         assert.equal(calls.at(-1).body.outcomes.locator,"invalid");assert.equal(calls.at(-1).body.outcomes.power_dbm,"cleared");
-        assert.equal(b.element("wtp-member-locator").value,"BAD");assert.match(b.element("wtp-member-locator-progress").textContent,/Invalid/);
-        await b.click("wtp-usb-progress-load");edit("locator","EM18");edit("power","0");
-        await b.click("wtp-usb-progress-save");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
-        await b.click("wtp-usb-progress-load");assert.equal(calls.at(-1).body.station_complete,true);
+        assert.equal(b.element("pico-member-locator").value,"BAD");assert.match(b.element("pico-member-locator-progress").textContent,/Invalid/);
+        await b.click("pico-usb-progress-load");edit("locator","EM18");edit("power","0");
+        await b.click("pico-usb-progress-save");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
+        await b.click("pico-usb-progress-load");assert.equal(calls.at(-1).body.station_complete,true);
         const saved=calls.at(-1);
-        assert(!b.element("wtp-usb-progress-apply").disabled);
-        await b.click("wtp-usb-progress-apply");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
+        assert(!b.element("pico-usb-progress-apply").disabled);
+        await b.click("pico-usb-progress-apply");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
         assert.deepEqual(calls.at(-1).body.config.station,{callsign:"K1ABC",locator:"EM18",power_dbm:0});
-        assert.match(b.element("wtp-usb-progress-state").textContent,/station progress applied/);
+        assert.match(b.element("pico-usb-progress-state").textContent,/station progress applied/);
         const applied=await dump();assert.equal(applied.config.station.callsign,"K1ABC");
         assert.deepEqual(applied.config.wifi,initial.config.wifi);assert.deepEqual(applied.config.pins,initial.config.pins);
         assert.deepEqual(applied.config.schedules,initial.config.schedules);

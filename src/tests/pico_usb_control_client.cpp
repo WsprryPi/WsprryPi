@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // Hardware-free pipe carrier, real Pi client/browser/configuration adapters and
 // real Pico USB endpoint/application/time handlers. No serial or network opens.
-#include "wtp_integration/usb_management.hpp"
-#include "wtp_integration/usb_cdc.hpp"
-#include "wtp_integration/configuration.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/usb_management.hpp"
+#include "device_management/usb_cdc.hpp"
+#include "device_management/configuration.hpp"
+#include "device_management/browser_api.hpp"
 #include "tests/network/protected_browser_fixture.hpp"
 #include <cerrno>
 #include <chrono>
@@ -19,7 +19,7 @@ using namespace wsprrypi;
 using Json=nlohmann::json;
 namespace {
 std::uint64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-class Pipe : public wtp::ByteStream {
+class Pipe : public byte_stream::ByteStream {
 public:
   int input{-1},output{-1};pid_t child{-1};
   explicit Pipe(const char *driver) {
@@ -30,15 +30,15 @@ public:
     fcntl(input,F_SETFL,O_NONBLOCK);fcntl(output,F_SETFL,O_NONBLOCK);
   }
   ~Pipe(){close();if(child>0){kill(child,SIGTERM);waitpid(child,nullptr,0);}}
-  wtp::IoResult read(std::span<std::uint8_t> bytes) override {
+  byte_stream::IoResult read(std::span<std::uint8_t> bytes) override {
     auto n=::read(input,bytes.data(),std::min<std::size_t>(bytes.size(),17));
-    if(n>0)return {wtp::IoState::Progress,std::size_t(n)};
-    return {n<0&&(errno==EAGAIN||errno==EINTR)?wtp::IoState::WouldBlock:wtp::IoState::Closed,0};
+    if(n>0)return {byte_stream::IoState::Progress,std::size_t(n)};
+    return {n<0&&(errno==EAGAIN||errno==EINTR)?byte_stream::IoState::WouldBlock:byte_stream::IoState::Closed,0};
   }
-  wtp::IoResult write(std::span<const std::uint8_t> bytes) override {
+  byte_stream::IoResult write(std::span<const std::uint8_t> bytes) override {
     auto n=::write(output,bytes.data(),std::min<std::size_t>(bytes.size(),23));
-    if(n>0)return {wtp::IoState::Progress,std::size_t(n)};
-    return {n<0&&(errno==EAGAIN||errno==EINTR)?wtp::IoState::WouldBlock:wtp::IoState::Failed,0};
+    if(n>0)return {byte_stream::IoState::Progress,std::size_t(n)};
+    return {n<0&&(errno==EAGAIN||errno==EINTR)?byte_stream::IoState::WouldBlock:byte_stream::IoState::Failed,0};
   }
   void close() noexcept override {if(input>=0)::close(input);if(output>=0)::close(output);input=output=-1;}
 };
@@ -49,7 +49,7 @@ int main(int argc,char **argv) {
  try {
   signal(SIGPIPE,SIG_IGN);
   PosixCdcSystem system;UsbCdcStream usb(system);std::unique_ptr<Pipe> pipe;
-  wtp::ByteStream *selected{};
+  byte_stream::ByteStream *selected{};
   const auto expected=physical?std::string(argv[4]):std::string(32,'a');
   if(physical) {
     const auto management=management_linux_cdc({argv[2],argv[3],0xcafe,0x4012});
@@ -78,7 +78,7 @@ int main(int argc,char **argv) {
     }
     return result;
   };
-  WtpBrowserApi api([&]{
+  DeviceBrowserApi api([&]{
       const auto result=exchange("/api/control/v1/status","GET",{},{});
       if(result.status!=200)throw std::runtime_error("Pico status unavailable");
       const auto pico=strict_browser_json(result.body);

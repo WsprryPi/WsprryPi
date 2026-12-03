@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/wtp_integration/contract/pair-1.schema.json"
-OUTPUT = ROOT / "src/wtp_integration/pi_pair_contract_data.hpp"
+SOURCE = ROOT / "src/device_management/contract/pair-1.schema.json"
+OUTPUT = ROOT / "src/device_management/pi_pair_contract_data.hpp"
 
 
 def generated():

@@ -27,6 +27,7 @@ int config_serialization_integer(
 std::string config_serialization_si5351_i2c_address(int address);
 int config_serialization_gpio_transmit_pin(int gpio) noexcept;
 const BandJsonKeys &band_json_keys() noexcept;
+void validate_configuration_sections(const nlohmann::json &value);
 // Projects the nine saved configuration sections without platform discovery,
 // backend initialization, runtime publication, or file access.
 nlohmann::json saved_configuration_from_internal_json(

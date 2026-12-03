@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_server.hpp"
+#include "device_management/pi_pair_server.hpp"
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
@@ -53,7 +53,7 @@ PicoHttpResponse exchange(PiPairServer &server,const PiPairTlsIdentity &identity
     check(ready);
     const auto now=[] {return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());};
     if(wire.empty())wire=pi_pair_http_request(method,path,"127.0.0.1:"+std::to_string(server.port()),method=="GET"?"":"{}");
-    return wtp_json_http_exchange(channel,now,wire,now()+1500,method!="GET");
+    return json_http_exchange(channel,now,wire,now()+1500,method!="GET");
 }
 }
 int main(){try{

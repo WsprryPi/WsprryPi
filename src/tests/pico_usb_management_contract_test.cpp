@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/usb_management.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/usb_management.hpp"
+#include "device_management/browser_api.hpp"
 #include "privileged_network_policy.hpp"
 #include <deque>
 #include <limits>
@@ -9,7 +9,7 @@ using namespace wsprrypi;
 using Json=nlohmann::json;
 #define CHECK(x) do { if (!(x)) throw std::runtime_error("line "+std::to_string(__LINE__)+": " #x); } while(false)
 namespace {
-struct Device : wtp::ByteStream {
+struct Device : byte_stream::ByteStream {
   std::vector<std::uint8_t> input;
   std::deque<std::uint8_t> output;
   std::vector<Json> operations;
@@ -40,18 +40,18 @@ struct Device : wtp::ByteStream {
     std::vector<std::uint8_t> frame{'U','M','P','1',std::uint8_t(text.size()>>24),std::uint8_t(text.size()>>16),std::uint8_t(text.size()>>8),std::uint8_t(text.size())};
     frame.insert(frame.end(),text.begin(),text.end());output.insert(output.end(),frame.begin(),frame.end());
   }
-  wtp::IoResult write(std::span<const std::uint8_t> bytes) override {
+  byte_stream::IoResult write(std::span<const std::uint8_t> bytes) override {
     auto n=std::min(chunk,bytes.size());input.insert(input.end(),bytes.begin(),bytes.begin()+n);
     if(input.size()>=8) {
       const auto length=(std::uint32_t(input[4])<<24)|(std::uint32_t(input[5])<<16)|(std::uint32_t(input[6])<<8)|input[7];
       if(input.size()==8+length){auto request=Json::parse(input.begin()+8,input.end());input.clear();respond(request);}
     }
-    return {wtp::IoState::Progress,n};
+    return {byte_stream::IoState::Progress,n};
   }
-  wtp::IoResult read(std::span<std::uint8_t> bytes) override {
+  byte_stream::IoResult read(std::span<std::uint8_t> bytes) override {
     auto n=std::min({chunk,bytes.size(),output.size()});
     for(std::size_t i=0;i<n;++i){bytes[i]=output.front();output.pop_front();}
-    return {n?wtp::IoState::Progress:wtp::IoState::WouldBlock,n};
+    return {n?byte_stream::IoState::Progress:byte_stream::IoState::WouldBlock,n};
   }
   void close() noexcept override {closed=true;}
 };
@@ -195,7 +195,7 @@ int main() {
   const auto short_start=now;
   CHECK(!remaining.hello("",7) && now-short_start==7 && short_wait.closed);
   unsigned writes{};std::string selection="selection1";
-  WtpBrowserApi api([]{return Json::object();},[&](auto resource,auto method,auto,auto,auto) {
+  DeviceBrowserApi api([]{return Json::object();},[&](auto resource,auto method,auto,auto,auto) {
     if(resource=="member/management")return PicoHttpResponse{200,Json{{"carrier","usb_physical"},{"selection_id",selection}}.dump(),{}};
     if(method!="GET")++writes;
     return PicoHttpResponse{200,R"({"contract":"Wsprry-Control/1"})","\"r1\""};

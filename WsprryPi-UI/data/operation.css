@@ -352,15 +352,12 @@
 .operation-device-selector select { min-width: 0; text-overflow: ellipsis; }
 .fleet-remote-selected .machine-power-group .icons-wrapper,
 .fleet-remote-selected #machine-power-status { display: none !important; }
-#operationFleetView .operation-hero__controls { gap: .5rem; }
-#operationFleetView .btn:disabled,
 #operationTargetView .btn:disabled {
     color: var(--bs-body-color);
     background-color: var(--bs-secondary-bg);
     border-color: var(--bs-border-color);
     opacity: 1;
 }
-#operationFleetView .operation-panel__value { overflow-wrap: anywhere; }
 #operationTargetView .operation-hero {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
     grid-template-areas: "state controls";

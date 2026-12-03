@@ -2,8 +2,8 @@
 #include "route_maintenance.hpp"
 #include "persistent_configuration.hpp"
 #include "sqlite_catalog.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_managed_store.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_managed_store.hpp"
 #include "config_handler_serialization.hpp"
 namespace wsprrypi {
 nlohmann::json route_maintenance_state(std::shared_ptr<SqliteStateStore> database,
@@ -28,7 +28,7 @@ nlohmann::json route_maintenance_state(std::shared_ptr<SqliteStateStore> databas
         if(candidate!=saved.configuration){
             // The actual native owner commits settings, recurrence, catalog
             // authority and receipts together; no independent SQL settings edit.
-            WtpCatalog catalog(sqlite_catalog_storage(database));
+            DeviceCatalog catalog(sqlite_catalog_storage(database));
             PiManagedStore owner(database,catalog.pi_management_anchor(database->identity(),{}));
             owner.bind_recurrence_storage({},true);owner.recover();
             owner.persist(candidate,[]{});

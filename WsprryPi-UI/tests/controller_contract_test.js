@@ -2,7 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=process.argv[2]||path.join(__dirname,'../data/control-contract.js');
-const vectors=process.argv[3]||path.join(__dirname,'../../src/wtp_integration/contract/control-controller-vectors.json');
+const vectors=process.argv[3]||path.join(__dirname,'../../src/device_management/contract/control-controller-vectors.json');
 const root={module:{exports:{}}};vm.runInNewContext(fs.readFileSync(source,'utf8'),root);
 const control=root.module.exports;
 const samples=JSON.parse(fs.readFileSync(vectors,'utf8'));

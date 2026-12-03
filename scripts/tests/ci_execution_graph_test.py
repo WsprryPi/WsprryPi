@@ -502,7 +502,7 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(production['working-directory'], 'src')
         self.assertNotIn('if', production)
         self.assertIn('TEST_NETNS_RUNNER="sudo unshare --net"', production['run'])
-        for target in ('wtp-network-tools-build', 'wtp-network-unit-build'):
+        for target in ('management-network-tools-build', 'management-network-unit-build'):
             self.assertTrue(all(target not in step.get('run', '') for step in pi_network['steps']), target)
         verify_pi = next(step for step in pi_network['steps']
                          if step.get('name') == 'Verify the Pi source after the standalone network recipe')
@@ -585,18 +585,18 @@ class SourceIdentityTests(unittest.TestCase):
         producer = recipes['Parent TLS, shared API and actual Pico interoperability']
         self.assertIn('make pico-control-interop-test ', producer['run'])
         fleet_driver = recipes['Build the production Pi Fleet driver']
-        self.assertIn('wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0', fleet_driver['run'])
+        self.assertIn('fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0', fleet_driver['run'])
         self.assertLess(pair['steps'].index(fleet_driver), pair['steps'].index(producer))
         prebuild = recipes['Prebuild paired network test fixtures']
         self.assertEqual(prebuild['working-directory'], producer['working-directory'])
         self.assertEqual(shlex.split(prebuild['run']),
-                         ['make', 'wtp-network-unit-build', 'wtp-tls-probe-build', 'SUDO='])
+                         ['make', 'management-network-unit-build', 'management-tls-probe-build', 'SUDO='])
         for prerequisite in ('Record frozen pair source manifests',
                              'Read-only pinned Pico TLS dependency',
                              'Select bounded build budget'):
             self.assertLess(pair['steps'].index(recipes[prerequisite]), pair['steps'].index(prebuild))
         self.assertLess(pair['steps'].index(prebuild), pair['steps'].index(producer))
-        self.assertIn('fleet_operations_pair_test.js build/bin/wtp_fleet_operations_driver network ', producer['run'])
+        self.assertIn('fleet_operations_pair_test.js build/bin/fleet_operations_driver network ', producer['run'])
         readbacks = recipes['Render network and recovery controls with production readbacks']
         self.assertLess(pair['steps'].index(producer), pair['steps'].index(readbacks))
         for script in ('pico_network_ui_integration_test.js', 'pico_management_recovery_ui_integration_test.js'):
@@ -665,7 +665,7 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertNotIn('BUILD_PROFILE=controller', integration['run'])
         browser_suite = json.loads((ROOT / 'WsprryPi-UI/package.json').read_text())['scripts']['test:browser']
         pair_steps = jobs['pico-network-management-pair']['steps']
-        for test in ('pico_target_editor_state_browser_test.js', 'recurrence_migration_browser_test.js'):
+        for test in ('pico_target_editor_state_browser_test.js', 'scheduling_editor_browser_test.js'):
             self.assertIn(f'node tests/{test}', browser_suite)
             self.assertTrue(all(test not in step.get('run', '') for step in pair_steps))
         for target in ('paired-insights-browser-test', 'recovery-maintenance-browser-test', 'recovery-maintenance-controller-browser-test',
@@ -843,7 +843,7 @@ name.chmod(0o755)
         # Only dispatch is replaced here; incremental compilation is independently
         # exercised through the included production rules by network_build_test.py.
         build = '\n$(NETWORK_BIN_DIR)/%:\n\t$(CXX) -o $@\n'
-        (root / 'Makefile').write_text('Q := @\nBIN_DIR := build/bin\nNETWORK_BIN_DIR := build/network/incremental/test/bin\nWTP_NETWORK_BUILD_DIR := build/network\nCXX := '+sys.executable+' '+str(spy)+' compiler\n'+phony+'\n'+rules+build)
+        (root / 'Makefile').write_text('Q := @\nBIN_DIR := build/bin\nNETWORK_BIN_DIR := build/network/incremental/test/bin\nMANAGEMENT_NETWORK_BUILD_DIR := build/network\nCXX := '+sys.executable+' '+str(spy)+' compiler\n'+phony+'\n'+rules+build)
         for target in targets[1:]: (root / target).touch()  # Existing same-name files cannot suppress public suites.
 
     def dispatch(self, goals, expected, **env):

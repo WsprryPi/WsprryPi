@@ -174,7 +174,7 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
    const shipped=require('../data/pico-target-client.js').create({crypto:crypto.webcrypto,fetch:async(url,options={})=>{
     const headers=new Headers(options.headers||{});
     if(url.endsWith('/host/management-session'))return new Response(JSON.stringify({contract:'Wsprry-Control/1',schema:'controller-browser-session'}),{headers:{'Content-Type':'application/json','X-WsprryPi-CSRF':'f'.repeat(64)}});
-    assert.equal(headers.has('X-WsprryPi-Profile-ID'),false,'A paired child must not invent a local WTP profile');
+    assert.equal(headers.has('X-WsprryPi-Profile-ID'),false,'A paired child must not invent a local output profile');
     const resource=url.endsWith('/targets')?'targets':url.split('/targets/')[1]?.slice(33).replace(/^pico\//,'');
     assert(resource);const command={control:'owner',resource,method:options.method||'GET',...(options.body?{body:options.body}:{}),
      ...(headers.has('X-WsprryPi-Target-Context')?{context:headers.get('X-WsprryPi-Target-Context')}:{}),
@@ -288,7 +288,7 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
   child.stdin.end();
   assert(await waitForExit(child,5000),'Management owners and time worker must retire without a forced process kill');
   assert.equal(child.exitCode,0,'Management owner teardown must complete successfully');
-  console.log('PASS: independent USB context, actual framing/ACK/Pico aliases, durable redacted replay, refused inputs before journaling, explicit action recovery, joined time-owner teardown, no WTP backend/claim/output');
+  console.log('PASS: independent USB context, actual framing/ACK/Pico aliases, durable redacted replay, refused inputs before journaling, explicit action recovery, joined time-owner teardown, output remains idle');
  }catch(error){failure=error;}
  await finishChildren({failure,children:[child]});
 })().catch(error=>{console.error(error);process.exitCode=1;});

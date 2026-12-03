@@ -9,7 +9,7 @@
 #include "application_storage/application_state.hpp"
 #include "application_storage/persistent_configuration.hpp"
 #include "config_handler.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "version.hpp"
 #include <filesystem>
 #include <iostream>

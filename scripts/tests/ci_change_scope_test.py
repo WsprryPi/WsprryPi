@@ -32,7 +32,7 @@ class PolicyTests(unittest.TestCase):
     def test_checked_markdown_and_unknown_paths_require_ci(self):
         for path in ["AGENTS.md", "docs/AGENTS.md", "docs/support-bundle-private-intake.md",
                      "docs/development/sqlite-data-model.md",
-                     "docs/licenses/notice.md", "docs/development/wtp-reply-routing-results/fixture.md",
+                     "docs/licenses/notice.md",
                      "release_tools/rp1-qualification/README.md", "LICENSE.md",
                      "release_tools/NOTICE.md", "docs/COPYING.rst", "docs/PROVENANCE.md",
                      "src/tests/fixture.md", "WsprryPi-UI/tests/fixture.rst", "scripts/README.md",

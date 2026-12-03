@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Lee Bussy
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #include <chrono>
 #include <iostream>
 #include <stdexcept>

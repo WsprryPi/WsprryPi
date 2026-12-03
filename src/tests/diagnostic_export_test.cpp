@@ -20,7 +20,7 @@ int main(){try{
     char temporary[]="/tmp/diagnostic-export-XXXXXX";check(::mkdtemp(temporary),"Private diagnostic fixture");
     const auto root=std::filesystem::canonical(temporary);
     struct Remove {std::filesystem::path path;~Remove(){std::filesystem::remove_all(path);}} remove{root};
-    std::ifstream input("wtp_integration/contract/control-controller-vectors.json");Json vectors;input>>vectors;
+    std::ifstream input("device_management/contract/control-controller-vectors.json");Json vectors;input>>vectors;
     Json configuration;for(const auto &item:vectors.at("cases"))if(item.at("name")=="Pi closed structural save")configuration=item.at("value").at("candidate").at("configuration");
     check(configuration.is_object(),"Actual current configuration vector");
     const auto long_message=std::string(32700,'A')+"☃";configuration["CW"]["Message"]=long_message;configuration["CW"]["Fade In Ms"]=27;

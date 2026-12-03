@@ -142,7 +142,7 @@ async function main() {
         assert(await run("document.querySelector('.fleet-catalog').inert"));
         versionMode = "upstream";
         await run("document.getElementById('hostRoleTitle').scrollIntoView();ControllerMode.refresh()");
-        await waitFor(() => run("window.ControllerMode?.ready && WtpUi.catalogReady && document.getElementById('fleet-tab').classList.contains('active') && getComputedStyle(document.getElementById('fleet-pane')).opacity === '1' "), "Production controller Setup");
+        await waitFor(() => run("window.ControllerMode?.ready && DeviceCatalogUi.catalogReady && document.getElementById('fleet-tab').classList.contains('active') && getComputedStyle(document.getElementById('fleet-pane')).opacity === '1' "), "Production controller Setup");
         assert.equal(await run("document.getElementById('controllerHostIdentity').textContent"), "Controller ID " + actualStatus.device_id);
         assert(await run("document.getElementById('radio-tab').closest('li').hidden && document.getElementById('wsprform').inert && !document.getElementById('fleet-add').disabled"));
         await run("document.getElementById('callsign').value='UNSAVED';scheduleAutosave();flushAutosave();patchTransmitControl();stopTransmission();populateConfig()");
@@ -166,7 +166,7 @@ async function main() {
         await navigate("view_spots.php");
         await waitFor(() => run("window.ControllerMode?.ready && !!document.querySelector('[data-controller-only]').getClientRects().length"), "Controller Spots deep link");
         await navigate("index.php?page=config");
-        await waitFor(() => run("window.ControllerMode?.ready && WtpUi.catalogReady"), "Controller Setup reload");
+        await waitFor(() => run("window.ControllerMode?.ready && DeviceCatalogUi.catalogReady"), "Controller Setup reload");
         versionMode = "changed";
         await run("ControllerMode.refresh()");
         await waitFor(() => run("!ControllerMode.ready && document.querySelector('.fleet-catalog').inert && document.getElementById('controllerOnlyNotice').textContent.includes('identity or role changed')"), "Replacement host fenced");

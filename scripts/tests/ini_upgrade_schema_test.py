@@ -94,8 +94,8 @@ def main() -> None:
         merged_ini = root / "merged.ini"
         stock_ini = root / "installed.ini.stock"
 
-        require(not any(parse_ini(current).has_section(section) for section in ("WTP", "WTP Server")),
-                "new stock must omit unsupported transmitter and listener sections")
+        require(set(parse_ini(current).sections()) == {"Meta", "Security", "Operation", "Experimental", "Calibration", "GPIO", "Si5351", "WSPR", "CW", "Band GPIO"},
+                "stock configuration sections differ")
         custom = {
             "Operation": {"Transmit Backend": "si5351"},
             "Si5351": {"Adapter Identity": "usb:04d8:00dd:serial:6164616672756974", "I2C Bus": "17"},

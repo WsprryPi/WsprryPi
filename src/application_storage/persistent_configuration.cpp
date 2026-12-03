@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "persistent_configuration.hpp"
 #include "pi_band_selector_profile.hpp"
-#include "wtp_integration/control_contract.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/control_contract.hpp"
+#include "device_management/controller_contract.hpp"
 #include <set>
 #include <limits>
 #include <string_view>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/tls.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/tls.hpp"
+#include "device_connection_json.hpp"
 #include <openssl/pem.h>
 #include <algorithm>
 #include <chrono>
@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
     std::uint64_t now{};
     auto resolver = std::make_unique<Resolver>(); auto *fake = resolver.get();
     TlsStream stream([&] { return now; }, TlsStream::Access::LoopbackTest, std::move(resolver));
-    CHECK(!stream.begin_open(selection,credentials,"wtp/1") && fake->calls==0);
+    CHECK(!stream.begin_open(selection,credentials,"unsupported/1") && fake->calls==0);
     CHECK(stream.begin_open(selection, credentials));
     now += TlsStream::resolve_timeout_ms; stream.poll_open();
     CHECK(!stream.opening() && stream.observation().state == "failed");
@@ -188,21 +188,21 @@ int main(int argc, char **argv) {
     TlsStream production([&] { return now; }, TlsStream::Access::Production, std::move(native));
     setenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS", "1", 1);
     CHECK(!production.begin_open(selection, credentials) && guarded->calls == 0);
-    WtpSettings s; s.transport = "network"; s.hostname = "pico-test.local"; s.tcp_port = 18444;
+    DeviceConnectionSettings s; s.transport = "network"; s.hostname = "pico-test.local"; s.tcp_port = 18444;
     s.device_id = std::string(32, 'a'); s.tls_ca = selection.ca_file; s.tls_certificate = selection.certificate_file; s.tls_key = selection.key_file;
     s.path = "/dev/preserved"; s.usb_serial = "00000001";
-    CHECK(parse_wtp_settings(wtp_settings_json(s), true) == s);
+    CHECK(parse_device_connection_settings(device_connection_settings_json(s), true) == s);
     s.hostname = "PiCo-Test.LoCaL."; s.tls_identity = "PICO-TEST.LOCAL.";
-    CHECK(parse_wtp_settings(wtp_settings_json(s), true) == s);
-    CHECK(parse_wtp_settings(wtp_settings_json(s), false) == s);
-    auto old = wtp_settings_json(s); old.erase("Transport");
-    CHECK(parse_wtp_settings(old, false).transport == "usb");
+    CHECK(parse_device_connection_settings(device_connection_settings_json(s), true) == s);
+    CHECK(parse_device_connection_settings(device_connection_settings_json(s), false) == s);
+    auto old = device_connection_settings_json(s); old.erase("Transport");
+    CHECK(parse_device_connection_settings(old, false).transport == "usb");
     for (auto key : {"Hostname", "TLS CA File", "TLS Client Certificate", "TLS Client Key", "Device ID"}) {
-      auto invalid = wtp_settings_json(s); invalid[key] = "";
-      bool rejected = false; try { (void)parse_wtp_settings(invalid, true); } catch (...) { rejected = true; }
+      auto invalid = device_connection_settings_json(s); invalid[key] = "";
+      bool rejected = false; try { (void)parse_device_connection_settings(invalid, true); } catch (...) { rejected = true; }
       CHECK(rejected);
     }
-    CHECK(wtp_settings_json(s).dump().find("PRIVATE KEY") == std::string::npos);
+    CHECK(device_connection_settings_json(s).dump().find("PRIVATE KEY") == std::string::npos);
     std::cout << "TLS certificate-date rejection, resolver deadlines/cancellation/address refresh, production guard, credential fingerprints and legacy/settings round trips passed with "
               << OpenSSL_version(OPENSSL_VERSION) << '\n';
   } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

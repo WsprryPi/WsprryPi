@@ -64,7 +64,7 @@ jobs:
             python3 -B scripts/ci/selected_source.py selection "$PICO_REF"
             printf 'pico_ref=%s\n' "$PICO_REF" >> "$GITHUB_OUTPUT"
           else
-            python3 -B scripts/ci/selected_source.py paired src/wtp_integration/contract/PROVENANCE.json
+            python3 -B scripts/ci/selected_source.py paired src/device_management/contract/PROVENANCE.json
           fi
       - name: Resolve Pico source once
         if: steps.classify.outputs.run_full_ci != 'false' && inputs.macos_runtime_only != true
@@ -409,7 +409,7 @@ jobs:
         run: make -C src ci-build-budget BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
       - name: Build the production Pi Fleet driver
         if: matrix.suite == 'interop'
-        run: make -C src wtp-fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+        run: make -C src fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
       - name: Replay signed History vectors from the selected Pico
         if: matrix.suite == 'interop'
         working-directory: src
@@ -420,14 +420,14 @@ jobs:
       - name: Prebuild paired network test fixtures
         if: matrix.suite == 'interop'
         working-directory: src
-        run: make wtp-network-unit-build wtp-tls-probe-build SUDO=
+        run: make management-network-unit-build management-tls-probe-build SUDO=
       - name: Parent TLS, shared API and actual Pico interoperability
         if: matrix.suite == 'interop'
         working-directory: src
         run: |
           make pico-https-management-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
           make pico-control-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
-          node ../WsprryPi-UI/tests/fleet_operations_pair_test.js build/bin/wtp_fleet_operations_driver network "$PWD/build/wtp-network/pico_tls_server" "$PWD/build/wtp-network/credentials-v3"
+          node ../WsprryPi-UI/tests/fleet_operations_pair_test.js build/bin/fleet_operations_driver network "$PWD/build/management-network/pico_tls_server" "$PWD/build/management-network/credentials-v3"
       - name: Shipped Pico controls through actual public and encrypted HTTP handlers
         if: matrix.suite == 'browser'
         env:
@@ -449,7 +449,7 @@ jobs:
           CHROME_BIN: /usr/bin/google-chrome
         run: |
           make -C src -j2 build/bin/shared_setup_main_fixture BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-          WSPRRYPI_SHARED_SETUP_MAIN_FIXTURE="$PWD/src/build/bin/shared_setup_main_fixture" node WsprryPi-UI/tests/pico_controller_http_pair_test.js "$PWD/src/build/wtp-network" "$PWD/src/build/bin/pico_controller_pair_fixture" --browser --shared-browser
+          WSPRRYPI_SHARED_SETUP_MAIN_FIXTURE="$PWD/src/build/bin/shared_setup_main_fixture" node WsprryPi-UI/tests/pico_controller_http_pair_test.js "$PWD/src/build/management-network" "$PWD/src/build/bin/pico_controller_pair_fixture" --browser --shared-browser
       - name: Prove edited Pico source selection and genuine build failures
         if: matrix.suite == 'browser'
         run: python3 -B scripts/tests/pico_source_selection_test.py src/build/network-reference/pico src/build/network-reference/mbedtls
@@ -497,8 +497,8 @@ jobs:
         with:
           name: network-browser-failure-${{ matrix.suite }}-${{ github.run_attempt }}
           path: |
-            src/build/wtp-network/ui
-            src/build/wtp-network/ui-usb-progress
+            src/build/management-network/ui
+            src/build/management-network/ui-usb-progress
           if-no-files-found: ignore
           retention-days: 7
 
@@ -586,13 +586,13 @@ jobs:
           cmake -S src/build/usb-reference/pico -B src/build/usb-reference/pico-host -DWSPRRY_PICO_BUILD_FIRMWARE=OFF -DWSPRRY_PICO_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build src/build/usb-reference/pico-host --target usb_management_driver -j2
       - name: Build Pi USB clients and negative contract checks
-        run: make -C src pico-usb-control-client-build pico-usb-management-contract-test wtp-fleet-operations-driver-build build/bin/pico_management_usb_pair_client BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+        run: make -C src pico-usb-control-client-build pico-usb-management-contract-test fleet-operations-driver-build build/bin/pico_management_usb_pair_client BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
       - name: Actual UI producer through production Pi and Pico USB handlers
         run: |
           node WsprryPi-UI/tests/pico_usb_settings_test.js
-          WSPRRYPI_GPIO_DRIVE_REQUIRED=1 node WsprryPi-UI/tests/pico_usb_control_pair_test.js src/build/wtp-network/pico_usb_control_client src/build/usb-reference/pico-host/usb_management_driver
+          WSPRRYPI_GPIO_DRIVE_REQUIRED=1 node WsprryPi-UI/tests/pico_usb_control_pair_test.js src/build/management-network/pico_usb_control_client src/build/usb-reference/pico-host/usb_management_driver
           WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 node WsprryPi-UI/tests/pico_management_usb_pair_test.js src/build/bin/pico_management_usb_pair_client src/build/usb-reference/pico-host/usb_management_driver
-          WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 node WsprryPi-UI/tests/fleet_operations_pair_test.js src/build/bin/wtp_fleet_operations_driver usb "$PWD/src/build/usb-reference/pico-host/usb_management_driver"
+          WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 node WsprryPi-UI/tests/fleet_operations_pair_test.js src/build/bin/fleet_operations_driver usb "$PWD/src/build/usb-reference/pico-host/usb_management_driver"
 
       - name: Verify immutable Pico source after the complete recipe
         env:

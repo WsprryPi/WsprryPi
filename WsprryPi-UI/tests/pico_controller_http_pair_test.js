@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Actual controller HTTP -> independent OpenSSL clients -> two actual Pico
-// TLS/API/journal services. No WTP execution application or local output exists.
+// TLS/API/journal services. The fixture runs with local output disabled.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto'),readline=require('node:readline'),net=require('node:net'),http=require('node:http');
 const {spawnFixtureChild:spawn,finishChildren}=require('./browser_fixture_process.js');
@@ -192,7 +192,7 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   fs.writeFileSync(record,backup,{mode:0o600});controller=startController();
   const recoveredDeadline=Date.now()+10000;while(true){try{if((await call('/status')).body.controller_ready)break;}catch(_){}assert(Date.now()<recoveredDeadline,'Restored controller readiness deadline');}
   await stopController();
-  const catalogPath=ini+'.wtp-devices.json',catalogBackup=fs.readFileSync(catalogPath);fs.unlinkSync(catalogPath);
+  const catalogPath=ini+'.devices.json',catalogBackup=fs.readFileSync(catalogPath);fs.unlinkSync(catalogPath);
   controller=startController();assert.equal(await exited(controller),1,'A missing catalog beside management authority must inhibit startup');
   assert.equal(fs.existsSync(catalogPath),false,'Do not replace lost enrollment/recovery authority with an empty catalog');assert.deepEqual(fs.readFileSync(record),backup);
   fs.writeFileSync(catalogPath,catalogBackup,{mode:0o600});controller=startController();
@@ -200,7 +200,7 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   await stopController();fs.rmSync(history,{recursive:true});
   controller=startController();assert.equal(await exited(controller),1,'A missing history directory must not become an empty authority');assert.equal(fs.existsSync(history),false);
   assert.deepEqual(await dump(a,lineA),afterA);assert.deepEqual(await dump(b,lineB),afterB);assert.equal(fs.readFileSync(ini,'utf8'),original);
-  console.log('PASS: two actual Pico services through production controller HTTP/CSRF/catalog/crypto/context/journals; concurrent isolated saves, exact replay, conflict/profile fencing, no WTP selection or local output');
+  console.log('PASS: two actual Pico services through production controller HTTP/CSRF/catalog/crypto/context/journals; concurrent isolated saves, exact replay, conflict/profile fencing, local output stays idle');
  }catch(error){failure=error;}
  try{await finishChildren({failure,children:[controller,a,b]});}finally{fs.rmSync(temporary,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

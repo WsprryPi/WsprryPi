@@ -24,11 +24,11 @@ int main(){
             return std::vector<StateChange>{{StateRecord::Configuration,encode_persistent_configuration(
                 nlohmann::json{{"Operation",{{"Web Port",32001},{"Socket Port",32002}}}},
                 {true,SavedNetworkSafety::Enforced,false,false},StateRole::Controller)},
-                {StateRecord::Catalog,WtpCatalog::initial_storage_image()}};
+                {StateRecord::Catalog,DeviceCatalog::initial_storage_image()}};
         };
         const auto validate=[](std::shared_ptr<SqliteStateStore> database){
             ControllerSettings owner(database);(void)owner.snapshot();
-            WtpCatalog catalog(sqlite_catalog_storage(database));(void)catalog.snapshot({});
+            DeviceCatalog catalog(sqlite_catalog_storage(database));(void)catalog.snapshot({});
         };
         auto database=initialize_application_state(root+"/state",self,StateRole::Controller,seed,validate);
         ApplicationStateSelection selected(database);

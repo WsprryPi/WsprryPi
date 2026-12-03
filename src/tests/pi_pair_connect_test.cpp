@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_connect.hpp"
-#include "wtp_integration/pi_pair_window.hpp"
-#include "wtp_integration/pi_pair_server.hpp"
-#include "wtp_integration/pi_pair_guarded_http.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_pair_connect.hpp"
+#include "device_management/pi_pair_window.hpp"
+#include "device_management/pi_pair_server.hpp"
+#include "device_management/pi_pair_guarded_http.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/browser_http.hpp"
 #include <atomic>
 #include <filesystem>
 #include <iostream>
@@ -33,7 +33,7 @@ Local local(ManagementBrowserSessions &sessions,const std::string &path,const Js
     httplib::Response response;check(sessions.establish(bootstrap,response));const auto cookie=response.get_header_value("Set-Cookie");
     command.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));command.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
     auto principal=sessions.authorize_local_mutation(command,network);check(principal.has_value());
-    return {*wtp_browser_http_request(command),std::move(principal)};
+    return {*browser_http_request(command),std::move(principal)};
 }
 Local window(ManagementBrowserSessions &sessions,const std::string &generation,const char *action){return local(sessions,
     "/api/control/v1/host/pairing/window",{{"contract","Wsprry-Control/1"},{"schema","pair-window"},{"operation_id",op()},
@@ -58,7 +58,7 @@ int main(int argc,char **argv){try{
         const auto principal=authorize_pi_pair_bootstrap(request,network);check(principal.has_value());
         if(request.path.ends_with("/hello"))++hello_requests;
         if(request.path.ends_with("/commit")){++commit_requests;if(drop_commit){response.status=503;return;}}
-        auto result=target_window.bootstrap(*wtp_browser_http_request(request),*principal);
+        auto result=target_window.bootstrap(*browser_http_request(request),*principal);
         if(request.path.ends_with("/commit")&&lose_commit_reply){response.status=503;return;}
         response.status=result.status;response.set_content(result.body,"application/json");
     };
@@ -96,7 +96,7 @@ int main(int argc,char **argv){try{
         httplib::Request request;request.method="GET";request.path="/api/control/v1/host/pairing/operations/"+operation;request.target=request.path;
         request.remote_addr="192.168.1.20";request.headers={{"Host","device.local"}};
         const auto principal=authorize_local_pairing_read(request,network);check(principal.has_value());
-        return controller->local_pairing_receipt(*wtp_browser_http_request(request),*principal);
+        return controller->local_pairing_receipt(*browser_http_request(request),*principal);
     };
     check(Json::parse(local_receipt(first_operation).body)==Json::parse(first.body));
 

@@ -84,7 +84,7 @@
         const staleForm = choice === 'local' && localReady && !sharedTab && !scheduling && root.ControllerMode?.transmitterInterrupted;
         const showLocal = own || staleForm;
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
-        node('setup-device').disabled = hostBlocked || recovery || locked || !root.WtpUi?.catalogReady && !managedPis.length && !managedProfiles.length;
+        node('setup-device').disabled = hostBlocked || recovery || locked || !root.DeviceCatalogUi?.catalogReady && !managedPis.length && !managedProfiles.length;
         node('wsprform').hidden = !showLocal || !localReady || scheduling || insights;
         node('wsprform').inert = !own || !localReady || recovery || locked;
         node('setup-pico-workspace').hidden = !pico || sharedTab || recovery;
@@ -180,7 +180,7 @@
         const captured = ++sequence;loading = true;render();
         if (profile.legacy_unverified || !availableProfiles().some(item => item.id === profile.id && Boolean(item.managed) === Boolean(profile.managed))) {
             root.PicoTargetEditors.leave();loading = false;render();
-            if (profile.legacy_unverified) {root.WtpUi.explore?.(choice);showTab('fleet-tab');}
+            if (profile.legacy_unverified) {root.DeviceCatalogUi.explore?.(choice);showTab('fleet-tab');}
             else {node('pico-target-retained').open = true;node('pico-target-feedback').textContent = 'This profile is unavailable. Retained drafts are read-only; no connection or save was attempted.';}
             return;
         }
@@ -210,7 +210,7 @@
             if (!localDraft && !root.ControllerMode?.active) root.suspendConfigAutosave?.(false);
             render();if (root.ControllerMode?.active) showTab('fleet-tab');
         } else {
-            root.WtpUi.explore?.(value);showTab('fleet-tab');
+            root.DeviceCatalogUi.explore?.(value);showTab('fleet-tab');
         }
     }
     async function readLocalIdentity() {
@@ -244,7 +244,7 @@
             try{handoff=JSON.parse(root.sessionStorage.getItem('wsprrypi.setup.target')||'null');}catch(_){/* Navigation hints cannot invalidate verified inventory. */}
             if(handoff&&Object.keys(handoff).join(',')==='device_id'&&identity(handoff.device_id)){
                 const pi=managedPis.find(target=>target.device_id===handoff.device_id),profile=availableProfiles().find(profile=>profile.settings['Device ID']===handoff.device_id);
-                if(pi||profile&&root.WtpUi?.catalogReady){root.sessionStorage.removeItem('wsprrypi.setup.target');await select(pi?'pi:'+pi.device_id:selectionValue(profile));}
+                if(pi||profile&&root.DeviceCatalogUi?.catalogReady){root.sessionStorage.removeItem('wsprrypi.setup.target');await select(pi?'pi:'+pi.device_id:selectionValue(profile));}
             }
         } catch (_) {
             // Discovery/absence cannot authorize an alternate owner. Retain
@@ -280,7 +280,7 @@
             localDraft = false;root.suspendConfigAutosave?.(false);render();root.flushAutosave?.();
         });
         for (const id of [...tabs,'fleet-tab','insights-tab']) node(id)?.addEventListener('shown.bs.tab',() => {if (tabs.includes(id)) lastTab = id;render();});
-        if (root.WtpUi?.catalogReady) root.SetupTargets.catalogChanged(root.WtpUi.savedProfiles,root.WtpUi.nearbyDevices);
+        if (root.DeviceCatalogUi?.catalogReady) root.SetupTargets.catalogChanged(root.DeviceCatalogUi.savedProfiles,root.DeviceCatalogUi.nearbyDevices);
         root.addEventListener('pagehide',()=>{closed=true;root.clearTimeout(inventoryTimer);});
         root.addEventListener('pageshow',()=>{if(closed){closed=false;void readLocalIdentity();}});
         root.addEventListener('wsprry-host-status',()=>{root.clearTimeout(inventoryTimer);void readLocalIdentity();});

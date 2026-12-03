@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/configuration.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/consumer_radio.hpp"
-#include "wtp_integration/control_contract.hpp"
+#include "device_management/configuration.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/consumer_radio.hpp"
+#include "device_management/control_contract.hpp"
 #include <iostream>
 #include <openssl/sha.h>
 using namespace wsprrypi;
@@ -644,14 +644,14 @@ void progress_checks() {
   CHECK(rollback.status>=400 && regressed.writes==1 && strict_browser_json(rollback.body)["mutation_attempted"]==true);
   std::cout<<"Saved-progress discovery, incomplete/null/zero, receipt attribution, invalid siblings, explicit apply and fail-closed readbacks passed\n";
 }
-struct HttpInput : wtp::ByteStream {
+struct HttpInput : byte_stream::ByteStream {
   std::string input;
   explicit HttpInput(std::string raw) : input(std::move(raw)) {}
-  wtp::IoResult write(std::span<const std::uint8_t> b) override { return {wtp::IoState::Progress,b.size()}; }
-  wtp::IoResult read(std::span<std::uint8_t> b) override {
+  byte_stream::IoResult write(std::span<const std::uint8_t> b) override { return {byte_stream::IoState::Progress,b.size()}; }
+  byte_stream::IoResult read(std::span<std::uint8_t> b) override {
     const auto count=std::min(b.size(),input.size());
     std::copy_n(input.begin(),count,b.begin()); input.erase(0,count);
-    return {count?wtp::IoState::Progress:wtp::IoState::Closed,count};
+    return {count?byte_stream::IoState::Progress:byte_stream::IoState::Closed,count};
   }
   void close() noexcept override {}
 };
@@ -685,7 +685,7 @@ void usb_management_contract() {
   changed=contract;changed["limits"]["update"]=4096;CHECK(!valid(changed));
   changed=contract;changed["operations"]["DELETE"]={"wifi"};CHECK(!valid(changed));
   changed=contract;changed["future"]=true;CHECK(!valid(changed));
-  changed=contract;changed["unsupported"]={"plain_wtp_json","tls_wtp_json","ble_json"};CHECK(!valid(changed));
+  changed=contract;changed["unsupported"]={"unknown_plain","unknown_tls","ble_json"};CHECK(!valid(changed));
   CHECK(!valid_management_contract(contract,"engineering_mtls",device,boot,""));
   auto current = contract;
   current["schema"] = "management";
@@ -797,11 +797,11 @@ void http_boundaries() {
        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\ncontent-length: 2\r\n\r\n{}",
        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 32769\r\n\r\n"}) {
     HttpInput stream(raw); std::uint64_t tick=0;
-    CHECK(wtp_json_http_exchange(stream,[&]{return ++tick;},"",100,true).status==502);
+    CHECK(json_http_exchange(stream,[&]{return ++tick;},"",100,true).status==502);
   }
   HttpInput valid("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}");
   std::uint64_t tick=0;
-  CHECK(wtp_json_http_exchange(valid,[&]{return ++tick;},"",100,true).status==200);
+  CHECK(json_http_exchange(valid,[&]{return ++tick;},"",100,true).status==200);
 }
 } // namespace
 int main() { try { checks(); test_tone_capability_checks(); configuration_limit_checks(); advertised_policy_checks(); gps_resource_binding_checks(); config_pin_omission_checks(); sibling_document_checks(); progress_polarity_checks(); progress_checks(); usb_management_contract(); management_descriptor_matrix(); http_boundaries(); } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; } }

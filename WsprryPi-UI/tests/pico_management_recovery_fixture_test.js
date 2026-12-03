@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const {loadResourceFixtures, planNames} = require('./wtp_recovery_resource_fixtures.js');
-const build = fs.mkdtempSync(path.join(os.tmpdir(), 'wtp-recovery-fixtures-'));
+const {loadResourceFixtures, planNames} = require('./pico_recovery_resource_fixtures.js');
+const build = fs.mkdtempSync(path.join(os.tmpdir(), 'pico-recovery-fixtures-'));
 const write = (name, schema) => fs.writeFileSync(path.join(build, name), JSON.stringify({application:{schema}}));
 try {
     for (const name of ['loaded-engineering_mtls', 'pending-consumer_station', 'fault-engineering_mtls'])

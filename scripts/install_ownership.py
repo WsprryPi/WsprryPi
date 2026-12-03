@@ -17,7 +17,7 @@ CODE='/usr/local/lib/wsprrypi/route_application.py'
 HISTORY_CONTROL='/usr/local/lib/wsprrypi/history_install.py'
 FILES={CODE:'code', HISTORY_CONTROL:'code',
        '/usr/local/etc/wsprrypi.ini.pre_migration.bak':'backup',
-       '/usr/local/etc/wsprrypi.ini.wtp-devices.json':'fleet',
+       '/usr/local/etc/wsprrypi.ini.devices.json':'fleet',
        '/etc/apache2/sites-available/wsprrypi.conf.wsprrypi.bak':'backup',
        '/usr/local/lib/wsprrypi/.pico-usb.lock':'data',
        '/run/lock/wsprrypi-rp1-reconcile.lock':'data'}

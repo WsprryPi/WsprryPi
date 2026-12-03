@@ -56,8 +56,7 @@
         root.SetupTargets?.render?.();
         root.FleetOperation?.refresh?.();
         root.TargetOperation?.render?.();
-        root.WtpUi?.refreshControls?.();
-        root.FleetSchedules?.setVisible(!active() || root.ControllerMode.ready);
+        root.DeviceCatalogUi?.refreshControls?.();
     }
 
     function publish(nextPhase, next = current) {

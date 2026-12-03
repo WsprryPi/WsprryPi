@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/WsprryPi/WsprryPico",
+  "revision": "c13fc16819749e9b53a42609f31702c3aca9931c",
+  "upstream_tree": "65ca83e545cd2498090e8d1ef05ff0e1fb9c814b",
+  "local_directories": [
+    "include/native_execution",
+    "src"
+  ],
+  "adaptations": [
+    "Private include prefix native_execution/ allows coexistence with the client component.",
+    "IJobService facade and admission callback after replay resolution support atomic parent arbitration without changing wire replay outcomes.",
+    "Completion acknowledgement allowance is 100 ms for bounded Linux backend shutdown, distinct from RF start uncertainty and CAPS output-disable timeout.",
+    "External endpoint, wire codec, framing, and wire-only buffers removed; native typed execution and state observations retained."
+  ]
+}

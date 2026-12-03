@@ -5,7 +5,7 @@
     let maintenance = null, localPending = false, timer = null, closed = false, polling = false, setupLock;
     let maintenanceEpoch = 0;
     const held = new Map();
-    const safeIds = new Set(["wtp-firmware-read", "wtp-firmware-recover", "fleet-refresh", "updateCheckToggle", "hostRoleRetry"]);
+    const safeIds = new Set(["pico-firmware-read", "pico-firmware-recover", "fleet-refresh", "updateCheckToggle", "hostRoleRetry"]);
     function allowed(control) {
         if(control.closest('#backupRestore')) {
             // Independent maintenance remains reachable through backend loss.
@@ -15,7 +15,7 @@
         }
         if(control.closest('#controllerAccess')) {
             // Pairing/removal has its own protected host owner and cannot
-            // dispatch Pico settings, firmware, WTP or output work.
+            // dispatch Pico settings, firmware, or output work.
             held.delete(control);return true;
         }
         if(root.ConfigurationRecovery?.active && control.closest('#configurationRecoveryPanel')) {
@@ -50,7 +50,7 @@
         } else if (held.size) {
             for (const [control, disabled] of held) control.disabled = disabled;
             held.clear();
-            root.WtpUi?.refreshControls?.();
+            root.DeviceCatalogUi?.refreshControls?.();
             root.syncBackendPanelVisibility?.();
             root.syncBackendControlAvailability?.();
             root.syncTransmitAvailabilityUi?.();

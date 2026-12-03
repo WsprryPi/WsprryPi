@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_bootstrap_client.hpp"
-#include "wtp_integration/pi_pair_guarded_http.hpp"
+#include "device_management/pi_pair_bootstrap_client.hpp"
+#include "device_management/pi_pair_guarded_http.hpp"
 #include <atomic>
 #include <iostream>
 #include <thread>

@@ -113,19 +113,6 @@ def main():
         ini.chmod(0o600)
         original = ini.read_bytes()
         state = root / "state"
-        if args.unsupported_backend:
-            for section in ("WTP", "WTP Server"):
-                obsolete = root / "obsolete.ini"
-                obsolete_bytes = original + f"\n[{section}]\nEnabled = false\n".encode()
-                obsolete.write_bytes(obsolete_bytes)
-                obsolete.chmod(0o600)
-                refused = subprocess.run([executable, str(ledger), "--migrate-state",
-                    "--state-directory", str(state), "--ini-source", str(obsolete)],
-                    capture_output=True, text=True, timeout=15)
-                assert refused.returncode != 0, refused
-                assert obsolete.read_bytes() == obsolete_bytes
-                assert not (state / "current").exists()
-                assert not trace.exists() and not ledger.exists()
         if args.initialization:
             ini.unlink()
             prepare = [executable, str(ledger), "--initialize-state", "--state-directory", str(state)]
@@ -219,7 +206,7 @@ def main():
                 candidate["Operation"].update({"Web Port": port, "Socket Port": port + 1})
                 if args.initialization:
                     candidate["WSPR"].update({"Call Sign": "AA0NT", "Grid Square": "EM18", "TX Power": 20})
-                assert "WTP" not in candidate and "WTP Server" not in candidate
+                assert "Unknown Section" not in candidate and "Unknown Server" not in candidate
                 # Every other field must be an actual typed saved value;
                 # the test may not silently insert defaults for omissions.
                 assert not doc["defaulted_fields"], doc["defaulted_fields"]

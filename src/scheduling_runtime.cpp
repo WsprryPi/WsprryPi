@@ -5,15 +5,15 @@
  */
 
 #include "scheduling.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "output_runtime_bridge.hpp"
 #include "controller_runtime.hpp"
 #include "pi_managed_host_runtime.hpp"
 #include "pi_recovery_runtime.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_integration/fleet_runtime.hpp"
-#include "wtp_integration/usb_logging.hpp"
+#include "local_output/runtime.hpp"
+#include "device_management/fleet_runtime.hpp"
+#include "device_management/usb_logging.hpp"
 #include "udp_logging/host.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 #include "transmitter_runtime_bridge.hpp"
 #include "scheduling_internal.hpp"
 #include "native_recurrence.hpp"
@@ -259,7 +259,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
         if(!continuing_wspr_plan&&wsprrypi::native_occurrence_active()){
             const bool inactive=transmitter_output_inactive_confirmed();
             wsprrypi::finish_native_occurrence(inactive);
-            wtp_pi_end_scheduled(inactive);
+            pi_end_scheduled(inactive);
         }
 
         if (shutdown_when_idle && do_config)
@@ -329,7 +329,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
         reset_active_wspr_plan_state();
         const bool native_work=wsprrypi::native_occurrence_active();
         wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
-        if(native_work)wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
+        if(native_work)pi_end_scheduled(transmitter_output_inactive_confirmed());
         send_ws_message("transmit", "failed", reason);
 
         if (config.use_ini)
@@ -369,7 +369,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
         reset_active_wspr_plan_state();
         const bool native_work=wsprrypi::native_occurrence_active();
         wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
-        if(native_work)wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
+        if(native_work)pi_end_scheduled(transmitter_output_inactive_confirmed());
         if (suppress_ws_event)
         {
             llog.logS(
@@ -621,8 +621,8 @@ void stop_runtime_components_for_process_exit() noexcept
     socketServer.stop_command_runtime();
     wsprrypi::stop_backend_services();
     wsprrypi::stop_usb_logging();
-    wsprrypi::stop_wtp_fleet();
-    wsprrypi::stop_wtp_pi_endpoint();
+    wsprrypi::device_stop_fleet();
+    wsprrypi::stop_pi_output_runtime();
     shutdownMonitor.stop();
     wsprrypi::stop_local_frequency_provider();
     transmitter_shutdown_for_process_exit();
@@ -644,8 +644,8 @@ void stop_runtime_components_for_test() noexcept
     socketServer.stop_command_runtime();
     wsprrypi::stop_backend_services();
     wsprrypi::stop_usb_logging();
-    wsprrypi::stop_wtp_fleet();
-    wsprrypi::stop_wtp_pi_endpoint();
+    wsprrypi::device_stop_fleet();
+    wsprrypi::stop_pi_output_runtime();
     shutdownMonitor.stop();
     wsprrypi::stop_local_frequency_provider();
     transmitter_stop_and_join();
@@ -753,13 +753,13 @@ bool wspr_loop()
     if (config.use_ini && !startup_quiesce_inhibited_state())
     {
         std::string endpoint_error;
-        endpoint_ready=wsprrypi::start_wtp_pi_endpoint(config, &endpoint_error);
+        endpoint_ready=wsprrypi::start_pi_output_runtime(config, &endpoint_error);
         if (!endpoint_ready)
             llog.logS(ERROR, "Local output authority unavailable: ", endpoint_error);
     }
 
     if (config.use_ini) {
-        wsprrypi::start_wtp_fleet(config.ini_filename);
+        wsprrypi::start_fleet(config.ini_filename);
         wsprrypi::start_udp_logging_policy(config.ini_filename);
         try { wsprrypi::start_usb_logging(config.ini_filename,wsprrypi::application_database_selected()?
             wsprrypi::UsbLoggingCatalogSnapshot([]{return wsprrypi::application_catalog().snapshot({}).first;}):wsprrypi::UsbLoggingCatalogSnapshot{}); }
@@ -767,7 +767,7 @@ bool wspr_loop()
     }
     if(const auto host=wsprrypi::pi_managed_host()){
         if(startup_quiesced&&!startup_quiesce_inhibited_state()&&endpoint_ready){
-            wsprrypi::wtp_pi_with_configuration([&]{host->activate(wsprrypi::wtp_pi_with_configuration);});
+            wsprrypi::pi_with_configuration([&]{host->activate(wsprrypi::pi_with_configuration);});
         }else host->hold_output();
     }
     recovery.finish_native_startup();
@@ -1000,7 +1000,7 @@ bool wspr_loop()
     // -------------------------------------------------------------------------
     // Loop (block wspr_loop only) until shutdown is triggered
     // -------------------------------------------------------------------------
-    wsprrypi::activate_wtp_pi_endpoint();
+    wsprrypi::activate_pi_output_runtime();
     std::uint64_t published_tone_revision = 0;
     {
         std::unique_lock<std::mutex> lk(exitwspr_mtx);
@@ -1017,14 +1017,14 @@ bool wspr_loop()
                     {"command", "test_tone_status"},
                     {"test_tone", test_tone_status_json(tone_status)}}.dump());
             }
-            wsprrypi::poll_wtp_pi_endpoint();
+            wsprrypi::poll_pi_output_runtime();
             wsprrypi::poll_pi_managed_migration();
             wsprrypi::poll_native_recurrence();
             if (ini_reload_pending.load(std::memory_order_acquire) &&
                 !web_test_tone.load() && !transmitter_reload_should_defer() &&
-                wtp_pi_begin_configuration())
+                pi_begin_configuration())
             {
-                wtp_pi_end_configuration();
+                pi_end_configuration();
                 (void)set_config(false);
             }
 #if WSPRRYPI_BACKEND_SIMULATED
@@ -1056,8 +1056,8 @@ bool wspr_loop()
 
     ini_reload_pending.store(false, std::memory_order_relaxed);
     wsprrypi::stop_usb_logging();
-    wsprrypi::stop_wtp_fleet();
-    wsprrypi::stop_wtp_pi_endpoint();
+    wsprrypi::device_stop_fleet();
+    wsprrypi::stop_pi_output_runtime();
 
     llog.logS(DEBUG, "Stopping shutdown monitor.");
     shutdownMonitor.stop(); // Stop the GPIO monitor

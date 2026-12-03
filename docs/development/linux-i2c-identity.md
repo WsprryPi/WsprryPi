@@ -4,7 +4,7 @@ The Si5351 component owns metadata-only stable identity discovery in `src/WSPR-T
 
 ## Configuration and identity
 
-`Si5351.Adapter Identity` is a string. Empty retains the explicitly configured numeric `I2C Bus` for generic adapters; MCP2221A requires a stable identity. A nonempty identity takes precedence without rewriting the numeric setting. INI, JSON, CLI `--si5351-adapter-identity`, runtime copies, and Pi endpoint construction carry the same value. Shared Pi/Pico settings schemas, WTP wire formats, and control versions are unchanged.
+`Si5351.Adapter Identity` is a string. Empty retains the explicitly configured numeric `I2C Bus` for generic adapters; MCP2221A requires a stable identity. A nonempty identity takes precedence without rewriting the numeric setting. INI, JSON, CLI `--si5351-adapter-identity`, runtime copies, and Pi endpoint construction carry the same value. Shared Pi/Pico settings schemas and control versions are unchanged.
 
 `--list-i2c-adapters` emits metadata without opening an adapter or probing a slave. It reports each identity, current node, and matching error. Copy an identity from that output or select its entry in the configuration UI.
 

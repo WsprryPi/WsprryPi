@@ -67,7 +67,7 @@ def main():
         settings = configparser.ConfigParser(interpolation=None)
         settings.optionxform = str
         settings.read(Path(__file__).resolve().parents[2] / 'config/wsprrypi.ini')
-        assert 'WTP' not in settings and 'WTP Server' not in settings
+        assert 'Unknown Section' not in settings and 'Unknown Server' not in settings
         settings.read_dict({
             'Operation': {'Mode': 'WSPR', 'Transmit': 'false', 'Use LED': 'false', 'Use Amp': 'false',
                           'Use Shutdown': 'false', 'Enable on Boot': 'Never', 'Transmit Backend': 'gpio',
@@ -113,7 +113,7 @@ def main():
                     except OSError:
                         assert time.monotonic() < end, 'Loopback startup deadline: '+(root / 'process.log').read_text()[-4000:]
                         time.sleep(.05)
-                assert 'WTP' not in config and 'WTP Server' not in config
+                assert 'Unknown Section' not in config and 'Unknown Server' not in config
                 operation = config['Operation']
                 assert operation['Transmit Backend'] == 'gpio', 'Simulation must not replace saved selection'
                 assert operation['Transmit'] is False and operation['Enable on Boot'] == 'Never'

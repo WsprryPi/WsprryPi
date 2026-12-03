@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_tls.hpp"
+#include "device_management/pi_pair_tls.hpp"
 #include <arpa/inet.h>
 #include <array>
 #include <fcntl.h>
@@ -106,13 +106,13 @@ int main(){try{
         check(client.principal()->peer_id()==server.principal()->self_id());
         const std::array<std::uint8_t,4> message{1,2,3,4};std::array<std::uint8_t,4> received{};
         check(client.write(message).count==message.size());
-        auto result=server.read(received);for(unsigned i=0;result.state==wtp::IoState::WouldBlock&&i<100;++i){
+        auto result=server.read(received);for(unsigned i=0;result.state==byte_stream::IoState::WouldBlock&&i<100;++i){
             std::this_thread::sleep_for(std::chrono::milliseconds(1));result=server.read(received);
         }
-        check(result.state==wtp::IoState::Progress&&received==message);
+        check(result.state==byte_stream::IoState::Progress&&received==message);
         server.close();check(!server.principal());bool closed=false;
         for(unsigned i=0;i<100&&!closed;++i){
-            const auto result=client.write(message);closed=result.state==wtp::IoState::Failed||result.state==wtp::IoState::Closed;
+            const auto result=client.write(message);closed=result.state==byte_stream::IoState::Failed||result.state==byte_stream::IoState::Closed;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         check(closed&&!client.principal());client.close();check(!client.principal());
@@ -128,7 +128,7 @@ int main(){try{
         const int small=1024;check(!setsockopt(pair[0],SOL_SOCKET,SO_SNDBUF,&small,sizeof(small)));
         const std::array<std::uint8_t,32768> bytes{};
         const auto wrote=client.write(bytes);
-        check(wrote.state==wtp::IoState::Failed&&wrote.count==0&&!client.principal());
+        check(wrote.state==byte_stream::IoState::Failed&&wrote.count==0&&!client.principal());
         std::array<std::uint8_t,32768> ciphertext{};
         check(recv(pair[1],ciphertext.data(),ciphertext.size(),MSG_PEEK|MSG_DONTWAIT)>0);
     }
@@ -169,10 +169,10 @@ int main(){try{
         check(state==Channel::Handshake::Ready&&SSL_is_init_finished(client.ssl)&&server.principal()&&server.principal()->identity()==normal);
         std::size_t written{};const unsigned char message=73;check(SSL_write_ex(client.ssl,&message,1,&written)==1&&written==1);
         std::array<unsigned char,1> received{};auto result=server.read(received);
-        for(unsigned i=0;result.state==wtp::IoState::WouldBlock&&i<100;++i){
+        for(unsigned i=0;result.state==byte_stream::IoState::WouldBlock&&i<100;++i){
             std::this_thread::sleep_for(std::chrono::milliseconds(1));result=server.read(received);
         }
-        check(result.state==wtp::IoState::Progress&&received[0]==message);
+        check(result.state==byte_stream::IoState::Progress&&received[0]==message);
     }
     {
         const auto [a,b]=sockets();
@@ -182,8 +182,8 @@ int main(){try{
         const std::array<unsigned char,1> byte{1};std::array<unsigned char,1> received{};
         while(std::chrono::steady_clock::now()-start<std::chrono::seconds(12)){
             if(std::chrono::steady_clock::now()>=next){(void)server.write(byte);next+=std::chrono::milliseconds(100);}
-            const auto result=client.read(received);if(result.state==wtp::IoState::Progress)bytes+=result.count;
-            if(result.state==wtp::IoState::Failed){expired=true;break;}
+            const auto result=client.read(received);if(result.state==byte_stream::IoState::Progress)bytes+=result.count;
+            if(result.state==byte_stream::IoState::Failed){expired=true;break;}
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         check(expired&&bytes>3&&!client.principal());

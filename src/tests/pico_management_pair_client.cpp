@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Host-only pipe fixture for the production independent settings transport.
-// There is deliberately no WTP application, selected output, or CLAIM here.
-#include "wtp_integration/pico_management_context.hpp"
+// There is deliberately no selected output here.
+#include "device_management/pico_management_context.hpp"
 #include <filesystem>
 #include <unistd.h>
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "device_management/browser_api.hpp"
+#include "output_runtime_bridge.hpp"
 #include <chrono>
 #include <iostream>
 namespace {
@@ -23,7 +23,7 @@ int main(int argc,char **argv) {
         wsprrypi::TlsSelection selection{"wsprrypico-"+std::string(32,'a')+".local","",directory+"/client-ca.crt",directory+"/client.crt",directory+"/client.key",18443};
         auto credentials=std::make_shared<wsprrypi::TlsCredentials>(selection);
         wsprrypi::TlsStream tls(now,wsprrypi::TlsStream::Access::LoopbackTest,std::make_unique<Resolver>());
-        WtpSettings settings;settings.device_id=std::string(32,'a');settings.transport="network";
+        DeviceConnectionSettings settings;settings.device_id=std::string(32,'a');settings.transport="network";
         settings.hostname=selection.host;settings.tcp_port=selection.port;settings.tls_ca=selection.ca_file;
         settings.tls_certificate=selection.certificate_file;settings.tls_key=selection.key_file;
         char pattern[]="/tmp/pico-management-pair-XXXXXX";const auto temporary=mkdtemp(pattern);

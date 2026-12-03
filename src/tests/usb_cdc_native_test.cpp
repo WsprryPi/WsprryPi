@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/usb_cdc_native.hpp"
+#include "device_management/usb_cdc_native.hpp"
 #include <cassert>
 #include <iostream>
 #include <stdexcept>

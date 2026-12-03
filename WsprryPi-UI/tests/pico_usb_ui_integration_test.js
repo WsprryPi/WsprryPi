@@ -17,7 +17,7 @@ async function main() {
     const fs=require("node:fs");
     const phpPort=await freePort(), debugPort=await freePort();
     const url=`http://127.0.0.1:${phpPort}/index.php?page=config`;
-    const output=path.resolve(process.env.WSPRRYPI_USB_UI_EVIDENCE_DIR || path.join(UI_ROOT,"../src/build/wtp-network/ui-usb-progress"));fs.mkdirSync(output,{recursive:true});
+    const output=path.resolve(process.env.WSPRRYPI_USB_UI_EVIDENCE_DIR || path.join(UI_ROOT,"../src/build/management-network/ui-usb-progress"));fs.mkdirSync(output,{recursive:true});
     const profileDir=createBrowserProfile();
     let php,chrome,client,failure;
     try {
@@ -34,7 +34,7 @@ async function main() {
                 identity:{device_id:target.device_id,boot_id:target.boot_id},common_name:'workbench-pico.local',common_name_confirmed:true,name_pending_restart:false,
                 usb:{management:{connected:true,time:{accepted:true,selected:true,uncertainty_ns:'2400000',observed_ms:'9000'}},hostname:{saved:'workbench-pico.local'}}};
             window.__mutations=[];
-            window.__catalog={scope:'wsprrypi-wtp-catalog/1',profiles:[{id:'c'.repeat(32),name:'Saved precision Pico',method:'manual',settings:{Transport:'usb',Endpoint:'/dev/serial/by-id/pico-if02','USB Serial':'PICO123','USB Vendor ID':51966,'USB Product ID':16402,'Device ID':'a'.repeat(32)}}],active_id:'c'.repeat(32)};
+            window.__catalog={scope:'wsprrypi-device-catalog/1',profiles:[{id:'c'.repeat(32),name:'Saved precision Pico',method:'manual',settings:{Transport:'usb',Endpoint:'/dev/serial/by-id/pico-if02','USB Serial':'PICO123','USB Vendor ID':51966,'USB Product ID':16402,'Device ID':'a'.repeat(32)}}],active_id:'c'.repeat(32)};
             const originalFetch=window.fetch;
             window.fetch=async(url,options={})=>{
                 const requestPath=String(url);
@@ -62,19 +62,19 @@ async function main() {
         })()`});
         await client.send("Page.navigate", {url}, 60000);
         const evaluate=async expression=>{const result=await client.send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);return result.result.value;};
-        await waitFor(async()=>await evaluate('document.readyState==="complete" && window.ControllerMode?.transmitter && window.PicoFirmwareSafety?.locked===false && !!window.WtpUi && !!window.WtpUsbSettingsEditor'),"USB scripts and verified host");
+        await waitFor(async()=>await evaluate('document.readyState==="complete" && window.ControllerMode?.transmitter && window.PicoFirmwareSafety?.locked===false && !!window.DeviceCatalogUi && !!window.PicoUsbSettingsEditor'),"USB scripts and verified host");
         await evaluate(`(() => {
             configAutosaveSuspended=true;clearPendingPopulateConfigRetry();clearWebSocketReconnectTimer();
             backendCurrentlyConnected=true;websocketCurrentlyConnected=true;syncConnectionAlert();clearBackendStatus('runtime');clearConfigLoadFailureState();
             // Explicit reusable-component fixture; production target routing is
             // exercised separately by the independent controller pair.
             document.getElementById('fleet-pane').append(document.getElementById('pico-target-template').content.cloneNode(true));
-            WtpManagementEditor.mount(window);WtpUsbSettingsEditor.mount(window);
-            WtpUi.populate({Transport:'usb',Endpoint:'/dev/serial/by-id/pico-if02','USB Serial':'PICO123','USB Vendor ID':51966,'USB Product ID':16402,'Device ID':'a'.repeat(32)});
+            PicoManagementEditor.mount(window);PicoUsbSettingsEditor.mount(window);
+            DeviceCatalogUi.populate({Transport:'usb',Endpoint:'/dev/serial/by-id/pico-if02','USB Serial':'PICO123','USB Vendor ID':51966,'USB Product ID':16402,'Device ID':'a'.repeat(32)});
             bootstrap.Tab.getOrCreateInstance(document.getElementById('transmitter-hardware-tab')).show();bootstrap.Tab.getOrCreateInstance(document.getElementById('fleet-tab')).show();
 
-            WtpManagement.setAvailability(true,true);WtpUsbSettings.setAvailability(true);
-            document.getElementById('wtp-management').open=true;
+            PicoManagement.setAvailability(true,true);PicoUsbSettings.setAvailability(true);
+            document.getElementById('pico-management').open=true;
         })()`);
 
         // Native metadata failures and a healthy empty inventory are distinct.
@@ -99,50 +99,50 @@ async function main() {
                 }
             }
         }
-        await waitFor(async()=>await evaluate("!document.getElementById('wtp-usb-load').matches(':disabled')"),"USB read ready");
-        await evaluate("document.getElementById('wtp-usb-load').click()");
-        await waitFor(async()=>await evaluate("document.getElementById('wtp-usb-feedback').textContent.includes('No saved Wi-Fi')"),"USB no-network state");
+        await waitFor(async()=>await evaluate("!document.getElementById('pico-usb-load').matches(':disabled')"),"USB read ready");
+        await evaluate("document.getElementById('pico-usb-load').click()");
+        await waitFor(async()=>await evaluate("document.getElementById('pico-usb-feedback').textContent.includes('No saved Wi-Fi')"),"USB no-network state");
         // The standalone fixture owns availability; production uses its captured target handle.
-        await evaluate("WtpManagement.setAvailability(true,true)");
-        await waitFor(async()=>await evaluate("!document.getElementById('wtp-usb-progress-load').disabled"),"station progress ready after connection read");
-        await evaluate("document.getElementById('wtp-usb-progress-load').click()");
-        await waitFor(async()=>await evaluate("document.getElementById('wtp-usb-progress-state').textContent.includes('station incomplete')"),"partial saved progress");
-        await evaluate("document.getElementById('wtp-usb-logging-read').click()");
-        await waitFor(async()=>await evaluate("!document.getElementById('wtp-usb-logging-save').disabled"),"logging readback through shipped controls");
+        await evaluate("PicoManagement.setAvailability(true,true)");
+        await waitFor(async()=>await evaluate("!document.getElementById('pico-usb-progress-load').disabled"),"station progress ready after connection read");
+        await evaluate("document.getElementById('pico-usb-progress-load').click()");
+        await waitFor(async()=>await evaluate("document.getElementById('pico-usb-progress-state').textContent.includes('station incomplete')"),"partial saved progress");
+        await evaluate("document.getElementById('pico-usb-logging-read').click()");
+        await waitFor(async()=>await evaluate("!document.getElementById('pico-usb-logging-save').disabled"),"logging readback through shipped controls");
         const findings=[];
         for(const [name,width,height] of [["desktop",1440,1100],["mobile",390,844]]) {
             await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:name==="mobile"});
             for(const theme of ["light","dark"]) {
-                await evaluate(`applyThemePreference('${theme}');document.getElementById('wtp-usb-settings').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-110)`);
+                await evaluate(`applyThemePreference('${theme}');document.getElementById('pico-usb-settings').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-110)`);
                 await client.settleRendering();
                 assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,`${name}/${theme} horizontal overflow`);
-                await evaluate("document.getElementById('wtp-usb-logging-controls').open=true;document.getElementById('wtp-usb-logging-enabled').focus()");
-                assert.equal(await evaluate("document.activeElement.id"),'wtp-usb-logging-enabled',await evaluate("JSON.stringify((()=>{const a=[];for(let e=document.getElementById('wtp-usb-logging-enabled');e;e=e.parentElement)a.push({id:e.id,cls:e.className,hidden:e.hidden,disabled:e.disabled,display:getComputedStyle(e).display});return a;})())"));
+                await evaluate("document.getElementById('pico-usb-logging-controls').open=true;document.getElementById('pico-usb-logging-enabled').focus()");
+                assert.equal(await evaluate("document.activeElement.id"),'pico-usb-logging-enabled',await evaluate("JSON.stringify((()=>{const a=[];for(let e=document.getElementById('pico-usb-logging-enabled');e;e=e.parentElement)a.push({id:e.id,cls:e.className,hidden:e.hidden,disabled:e.disabled,display:getComputedStyle(e).display});return a;})())"));
                 assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'full-page logging controls fit');
                 assert.equal(await evaluate('document.getElementById("fleet-tab").textContent.trim()'),"Fleet","shipped Fleet navigation label");
                 assert.equal(await evaluate('document.getElementById("fleet-pane").classList.contains("active")'),true);
-                assert.equal(await evaluate('document.getElementById("wtp-usb-wifi-save").disabled'),false);
-                const state=await evaluate(`(() => {const input=document.getElementById('wtp-usb-ssid'),s=getComputedStyle(input),r=input.getBoundingClientRect();input.focus();return {font:s.fontSize,height:r.height,width:r.width,focus:document.activeElement===input};})()`);
+                assert.equal(await evaluate('document.getElementById("pico-usb-wifi-save").disabled'),false);
+                const state=await evaluate(`(() => {const input=document.getElementById('pico-usb-ssid'),s=getComputedStyle(input),r=input.getBoundingClientRect();input.focus();return {font:s.fontSize,height:r.height,width:r.width,focus:document.activeElement===input};})()`);
                 assert(state.focus&&state.height>0&&state.width>150,JSON.stringify(state));findings.push({name,theme,...state});
-                await evaluate("document.getElementById('wtp-usb-progress-heading').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-120)");
+                await evaluate("document.getElementById('pico-usb-progress-heading').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-120)");
                 const shot=await client.send("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(output,`${name}-${theme}.png`),Buffer.from(shot.data,"base64"));
             }
         }
-        await evaluate("window.__loggingConflict=true;document.getElementById('wtp-usb-logging-read').click()");
-        await waitFor(async()=>await evaluate("document.getElementById('wtp-usb-logging-status').textContent.includes('changed elsewhere')"),"authoritative logging conflict feedback");
-        assert.equal(await evaluate("document.getElementById('wtp-usb-logging-save').disabled"),true);
+        await evaluate("window.__loggingConflict=true;document.getElementById('pico-usb-logging-read').click()");
+        await waitFor(async()=>await evaluate("document.getElementById('pico-usb-logging-status').textContent.includes('changed elsewhere')"),"authoritative logging conflict feedback");
+        assert.equal(await evaluate("document.getElementById('pico-usb-logging-save').disabled"),true);
         for(const [name,width,height] of [["desktop",1440,1100],["mobile",390,844]]) {
             await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:name==="mobile"});
             for(const theme of ["light","dark"]) {
-                await evaluate(`(async()=>{applyThemePreference('${theme}');document.activeElement?.blur();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));document.getElementById('wtp-usb-logging-status').scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()`);
+                await evaluate(`(async()=>{applyThemePreference('${theme}');document.activeElement?.blur();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));document.getElementById('pico-usb-logging-status').scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()`);
                 assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'logging refusal fits full page');
-                assert.equal(await evaluate("(()=>{const r=document.getElementById('wtp-usb-logging-status').getBoundingClientRect();return r.bottom>110 && r.top<innerHeight-40;})()"),true,'logging refusal is visible in the captured viewport');
-                assert.equal(await evaluate("document.getElementById('wtp-usb-logging-status').closest('fieldset:disabled')"),null,'refusal stays outside disabled controls');
+                assert.equal(await evaluate("(()=>{const r=document.getElementById('pico-usb-logging-status').getBoundingClientRect();return r.bottom>110 && r.top<innerHeight-40;})()"),true,'logging refusal is visible in the captured viewport');
+                assert.equal(await evaluate("document.getElementById('pico-usb-logging-status').closest('fieldset:disabled')"),null,'refusal stays outside disabled controls');
                 const shot=await client.send("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(output,`logging-conflict-${name}-${theme}.png`),Buffer.from(shot.data,"base64"));
             }
         }
         assert.equal(await evaluate("window.__mutations.length"),0,"USB reads and logging conflict cannot mutate settings");
-        assert.equal(await evaluate("Object.hasOwn(buildConfigPayload(),'WTP')"),false,"Private legacy fields stay outside public configuration");
+        assert.equal(await evaluate("Object.hasOwn(buildConfigPayload(),'Unknown Section')"),false,"Private legacy fields stay outside public configuration");
         // Actual shared editor and Pi wrapper produce the current protected
         // resource request; the paired suite separately exercises its real carrier.
         await evaluate(`(() => {
@@ -158,12 +158,12 @@ async function main() {
                 return {ok:true,status:200,headers:{get:()=> '"gray-'+window.__grayRevision+'"'},json:async()=>({contract:'Wsprry-Control/1',schema:'gray-line',
                     target:{scope:'member',device_id:'a'.repeat(32),boot_id:'b'.repeat(32)},saved:window.__graySettings,storage_healthy:true,runtime:{selection:'ordinary',prolonged_window:false}})};
             };
-            WtpManagement.setAvailability(true,true);document.getElementById('wtp-management').open=true;
-            document.querySelector('#wtp-gray-line-controls [data-action="read"]').click();
+            PicoManagement.setAvailability(true,true);document.getElementById('pico-management').open=true;
+            document.querySelector('#pico-gray-line-controls [data-action="read"]').click();
         })()`);
-        await waitFor(async()=>await evaluate(`!document.querySelector('#wtp-gray-line-controls [data-gray="morning.enabled"]').matches(':disabled')`),'gray-line readback');
-        await evaluate(`(()=>{const input=document.querySelector('#wtp-gray-line-controls [data-gray="morning.enabled"]');input.checked=true;input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#wtp-gray-line-controls [data-action="save"]').click();})()`);
-        await waitFor(async()=>await evaluate(`window.__grayWrites.length===1 && document.querySelector('#wtp-gray-line-controls [role="status"]').textContent.includes('saved for future')`),'gray-line save');
+        await waitFor(async()=>await evaluate(`!document.querySelector('#pico-gray-line-controls [data-gray="morning.enabled"]').matches(':disabled')`),'gray-line readback');
+        await evaluate(`(()=>{const input=document.querySelector('#pico-gray-line-controls [data-gray="morning.enabled"]');input.checked=true;input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#pico-gray-line-controls [data-action="save"]').click();})()`);
+        await waitFor(async()=>await evaluate(`window.__grayWrites.length===1 && document.querySelector('#pico-gray-line-controls [role="status"]').textContent.includes('saved for future')`),'gray-line save');
         const grayWrite=await evaluate('window.__grayWrites[0]');
         assert.equal(grayWrite.body.contract,'Wsprry-Control/1');assert.equal(grayWrite.body.schema,'gray-line');
         assert.deepEqual(grayWrite.body.target,{scope:'member',device_id:'a'.repeat(32),boot_id:'b'.repeat(32)});
@@ -171,10 +171,10 @@ async function main() {
         for(const [name,width,height] of [['desktop',1440,1100],['mobile',390,844]]) {
             await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name==='mobile'});
             for(const theme of ['light','dark']) {
-                await evaluate(`applyThemePreference('${theme}');document.getElementById('wtp-management').open=true;document.getElementById('wtp-gray-line-controls').scrollIntoView({block:'start',behavior:'instant'})`);
+                await evaluate(`applyThemePreference('${theme}');document.getElementById('pico-management').open=true;document.getElementById('pico-gray-line-controls').scrollIntoView({block:'start',behavior:'instant'})`);
                 await client.settleRendering();
                 assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
-                const clip=await evaluate(`(()=>{const r=document.getElementById('wtp-gray-line-controls').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:Math.ceil(r.height),scale:1}})()`);
+                const clip=await evaluate(`(()=>{const r=document.getElementById('pico-gray-line-controls').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:Math.ceil(r.height),scale:1}})()`);
                 assert(clip.height>200);
                 const shot=await client.send('Page.captureScreenshot',{format:'png',clip,captureBeyondViewport:true});
                 fs.writeFileSync(path.join(output,`gray-line-${name}-${theme}.png`),Buffer.from(shot.data,'base64'));

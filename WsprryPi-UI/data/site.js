@@ -1704,7 +1704,7 @@ function populateConfig(callback = null) {
             }
             refreshIdentity = requestIdentityEpoch !== legacyDriveIdentityEpoch;
             if (refreshIdentity) return;
-            window.WtpUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             try {
                 if (!configJson || typeof configJson !== "object") {
                     throw new Error("Invalid JSON data received.");

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Transport foundation tests; these do not qualify the target HTTP API or journals.
-#include "wtp_integration/pico_management_target.hpp"
-#include "wtp_integration/management_resolver.hpp"
-#include "wtp_integration/control_contract.hpp"
+#include "device_management/pico_management_target.hpp"
+#include "device_management/management_resolver.hpp"
+#include "device_management/control_contract.hpp"
 #include "pico_network_diagnostics_fixture.hpp"
 #include <chrono>
 #include <future>
@@ -40,8 +40,8 @@ struct Resolver final : TlsResolver {
   auto poll() -> std::optional<std::vector<std::string>> override {return addresses;}
   void cancel() noexcept override {cancelled=true;}
 };
-WtpSettings profile(char id='a') {
-  WtpSettings s;s.transport="network";
+DeviceConnectionSettings profile(char id='a') {
+  DeviceConnectionSettings s;s.transport="network";
   s.hostname="wsprrypico-"+std::string(32,id)+".local";s.device_id=std::string(32,id);
   s.tcp_port=443;s.tls_ca="/not/read/by/typed/fixture/ca.crt";
   s.tls_certificate="/not/read/by/typed/fixture/client.crt";s.tls_key="/not/read/by/typed/fixture/client.key";

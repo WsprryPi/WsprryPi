@@ -2,7 +2,7 @@
 // Actual production main with private ledger and loopback-only HTTP seams.
 // Simulation must still be explicitly requested through the production CLI.
 #include "software_control_runtime.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/runtime.hpp"
 #include "web_server.hpp"
 #include "application_simulation_fixture.hpp"
 #ifdef WSPRRYPI_NATIVE_RECURRENCE_FIXTURE
@@ -41,7 +41,7 @@ int main(int argc,char **argv){
     wsprrypi::testing::SoftwareControlRuntime control_runtime(argv[1],argc,argv);
     if(web)return pi_managed_production_main(argc-1,argv+1);
     try{
-        wsprrypi::testing::set_wtp_pi_private_state_path(argv[1]);
+        wsprrypi::testing::set_pi_private_state_path(argv[1]);
         WsprTransmitter::SimulatedRuntimeConfig simulation;
         simulation.trace_path=std::string(argv[1])+".simulated-trace.json";
 #ifdef WSPRRYPI_NATIVE_RECURRENCE_FIXTURE

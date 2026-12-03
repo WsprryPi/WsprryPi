@@ -8,10 +8,10 @@
 #include "recurrence_admission.hpp"
 #include "solar_configuration.hpp"
 #include "version.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_management_service.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "WTP-Server/include/wtp_server/inhibited_rf_engine.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_management_service.hpp"
+#include "device_management/controller_contract.hpp"
+#include "NativeExecution/include/native_execution/inhibited_rf_engine.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -23,7 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 using namespace wsprrypi;
-using namespace wsprrypico::wtp;
+using namespace wsprrypico::native_execution;
 using Json=nlohmann::json;
 namespace {
 void check(bool value,const char *message){if(!value)throw std::runtime_error(message);}
@@ -106,12 +106,12 @@ int main(){
   check(!chmod(ini.c_str(),0600),"Private INI");iniFile.set_filename(ini);iniFile.set_raw_passthrough_keys({{"Security","Privileged Network Safety"}});json_to_ini();
   patch_all_from_web({{"WSPR",{{"Grid Square","EM18"},{"Call Sign","AA0NT"}}}});
   check_drive_contract(jConfig, ini);
-  WtpCatalog catalog(ini+".wtp-devices.json");PiManagedStore store(ini,self,catalog.pi_management_anchor(self,{}));store.recover();store.initialize(jConfig);
+  DeviceCatalog catalog(ini+".devices.json");PiManagedStore store(ini,self,catalog.pi_management_anchor(self,{}));store.recover();store.initialize(jConfig);
   set_config_persistence_owner([&](const auto &internal,const auto &persist){store.persist(internal,persist);},
       [&](const auto &internal){store.validate_snapshot(internal);},[&](const auto &internal,const auto &image){store.persist_stock(internal,image);});
   iniFile.set_file_writer([&](const std::string &path,const std::string &image){check(path==ini,"Fixed owning INI publication");store.write_committed_ini(image);});
   struct Clear{~Clear(){iniFile.set_file_writer({});set_config_persistence_owner({},{},{});}} clear;
-  TestClock clock;TestIdentity identity;InhibitedRfEngine engine;JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);
+  TestClock clock;TestIdentity identity;InhibitedRfEngine engine;JobService jobs(clock,engine,identity);PiOutputAuthority authority(jobs,false);
   bool available=true,race_save_with_stop=false,race_stop=false,fail_cancel=false;unsigned cancellations=0;std::string stopping_id,management_boot;
   bool wrong_identity=false;
   try{PiLocalManagementService wrong(store,std::string(32,'b'),"Other Pi",[]()->std::optional<PiManagementObservation>{return {};});}
@@ -129,7 +129,7 @@ int main(){
           }
           return authority.begin_configuration();
       },[&]{authority.end_configuration();},
-          [&](const WtpPiAuthority::ObservedOutput &expected){
+          [&](const PiOutputAuthority::ObservedOutput &expected){
               if(race_stop){race_stop=false;check(authority.begin_test_tone(),"Racing output admission");}
               return authority.reserve_observed_stop(self,identity.boot,expected);
           },[&]{authority.release_observed_stop();},[&]{
@@ -185,7 +185,7 @@ int main(){
   check(invalid.dump().size()==32768,"Maximum-sized complete request fixture");
   negative(invalid);
   check(call("settings","PUT",invalid,revision).status==400,"An unreadable complete candidate is rejected before persistence");
-  check(call("enable","POST",save,revision).status==400&&call("stop","POST",save,revision).status==400,"Malformed activation and Stop cannot gain authority");
+  check(call("enable","POST",save,revision).status==404&&call("stop","POST",save,revision).status==400,"Malformed activation and Stop cannot gain authority");
   const auto committed=call("settings","PUT",save,revision);check(committed.status==200,"Validated service save");
   const auto receipt=Json::parse(committed.body);check(receipt["state"]=="committed"&&receipt["binding"]==context["binding"]&&store.settings()["configuration"]["CW"]["Message"]=="SERVICE SAVE","Durable receipt and saved configuration");
   const auto after=bytes(ini);check(call("settings","PUT",save,revision).body==committed.body&&bytes(ini)==after,"Exact replay does not repeat a write");
@@ -242,7 +242,7 @@ int main(){
   const auto held_status=Json::parse(call("status").body),held_context=Json::parse(call("context").body);
   check(held_status["transmit_effective"]==false&&Json::parse(call("settings").body)["pending_application"]=="held",
       "A retained cancellation fence reports held application and no effective transmit permission");
-  for(const auto &cap:held_context["capabilities"])check(cap["write"]==(cap["resource"]=="pi-scheduling"),"A retained cancellation fence permits only safe scheduling disable");
+  for(const auto &cap:held_context["capabilities"])check(cap["write"]==false,"A retained cancellation fence blocks new settings writes");
   authority.release_observed_stop();authority.end_local_work(true);
   fail_cancel=false;
   PiManagedStore cold(ini,self,catalog.pi_management_anchor(self,{}));cold.recover();
@@ -298,7 +298,7 @@ int main(){
       Json command{{"contract","Wsprry-Control/1"},{"schema","target-save"},{"binding",ctx["binding"]},
           {"capability_revision",ctx["capability_revision"]},{"operation_id",id.str()},
           {"expected_revision",saved["revision"]},{"candidate",saved["saved"]}};
-      command["candidate"]["scheduling"]=candidate;
+      command["candidate"]["scheduling"]={{"solar",candidate.at("solar")}};
       return call("settings","PUT",command,"\""+saved["revision"].get<std::string>()+"\"");
   };
   const auto draft_saved=save_draft(draft);
@@ -317,7 +317,6 @@ int main(){
           "Invalid disabled draft refused before any transaction or output");
   };
   auto bad_draft=draft;bad_draft["solar"]["enabled"]=true;refuse_draft(bad_draft);
-  bad_draft=draft;bad_draft["enabled"]=!draft["enabled"].get<bool>();refuse_draft(bad_draft);
   bad_draft=draft;bad_draft["solar"]["location"]["locator"]="EM18aa";refuse_draft(bad_draft);
   bad_draft=draft;bad_draft["solar"]["morning"]["upper_mdeg"]=-7001;refuse_draft(bad_draft);
   bad_draft=draft;bad_draft["solar"]["morning"]["enabled"]=1;refuse_draft(bad_draft);
@@ -373,9 +372,9 @@ int main(){
   const auto migration_state=Json::parse(call("migration").body);
   check(valid_controller_document(migration_state,"target-migration-read")&&migration_state["controllers"].size()==1&&
       migration_state["controllers"][0]["controller_id"]==self,"Target-owned local inventory is returned without browser-supplied proof");
-  auto retired_readback=migration_state;retired_readback["wtp_binding"]=nullptr;
-  check(!migration_state.contains("wtp_binding")&&!valid_controller_document(retired_readback,"target-migration-read"),
-      "Migration readback omits and rejects a retired WTP binding");
+  auto retired_readback=migration_state;retired_readback["peer_binding"]=nullptr;
+  check(!migration_state.contains("peer_binding")&&!valid_controller_document(retired_readback,"target-migration-read"),
+      "Migration readback omits and rejects a retired peer binding");
   Json migrate{{"contract","Wsprry-Control/1"},{"schema","target-migration"},{"binding",migration_context["binding"]},
       {"capability_revision",migration_context["capability_revision"]},{"operation_id",std::string(32,'4')},
       {"expected_revision",migration_settings["revision"]},{"expected_authority_generation",migration_state["authority_generation"]},
@@ -431,12 +430,10 @@ int main(){
       {"expected_revision",native_saved["revision"]},{"candidate_digest",native_saved["candidate_digest"]}};
   const auto enable_etag="\""+enable["expected_revision"].get<std::string>()+"\"";
   auto wrong_enable=enable;wrong_enable["candidate_digest"]=std::string(64,'f');
-  check(call("enable","POST",wrong_enable,enable_etag).status==412&&store.settings()==native_saved,
-      "Enable binds the complete saved candidate before storage or activation");
-  const auto enabled=call("enable","POST",enable,enable_etag);
-  check(enabled.status==200&&store.recurrence_authority()["state"]=="native"&&store.settings()["scheduling"]["enabled"]==true&&
-      store.settings()["configuration"]==native_saved["configuration"]&&bytes(ini)==drain_ini,
-      "Explicit native enable preserves Transmit, boot, INI, and completed retirement evidence");
+  check(call("enable","POST",wrong_enable,enable_etag).status==404&&call("enable","POST",enable,enable_etag).status==404&&
+      store.settings()==native_saved,"The removed schedule enable route cannot mutate settings");
+  // Build a previously valid on-disk image for cold recovery coverage.
+  store.persist_scheduling({self,"1","/api/control/v1/targets/"+self+"/enable",enable},true);
   check(store.recurrence_progress()->snapshot()["consumed_through_utc_ns"]=="0","First native enable creates bounded authoritative progress before admission");
   const auto progress_owner=store.recurrence_progress();
   RecurrenceListDigests digests;digests.fill(PiManagementJournal::digest(""));
@@ -446,11 +443,10 @@ int main(){
   Json disable{{"contract","Wsprry-Control/1"},{"schema","target-action"},{"binding",disable_context["binding"]},
       {"capability_revision",disable_context["capability_revision"]},{"operation_id","123456789abcdef0123456789abcdef3"},{"expected_revision",disable_saved["revision"]}};
   check(authority.begin_test_tone(),"Independent accepted-work fixture");
-  check(call("disable","POST",disable,"\""+disable["expected_revision"].get<std::string>()+"\"").status==200&&
-      !store.settings()["scheduling"]["enabled"].get<bool>()&&authority.snapshot().local_work_active&&bytes(ini)==drain_ini,
-      "Disable preserves accepted work and output ownership without cancellation");
-  check(call("enable","POST",enable,enable_etag).body==enabled.body&&!store.settings()["scheduling"]["enabled"].get<bool>(),
-      "Historical enable replay cannot undo a later durable disable");
+  check(call("disable","POST",disable,"\""+disable["expected_revision"].get<std::string>()+"\"").status==404&&
+      store.settings()==disable_saved&&authority.snapshot().local_work_active&&bytes(ini)==drain_ini,
+      "The removed schedule disable route cannot change accepted work");
+  store.persist_scheduling({self,"1","/api/control/v1/targets/"+self+"/disable",disable},false);
   check(store.recurrence_progress()==progress_owner,"Settings publication retains the one live progress coordinator");
   progress_owner->resolve(true,digests);
   check(store.recurrence_progress()->snapshot()["cursors"]["ordinary"]["index"]==1,"Terminal progress after a disable is visible to the same owner");

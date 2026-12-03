@@ -1399,7 +1399,7 @@ bool WsprSi5351Backend::enableTransmitOutput()
     std::uint8_t value = 0xff;
     if (!config_.dry_run && !device_.readRegister(3, value)) return false;
     if (config_.output_enable_admission && !config_.output_enable_admission()) return false;
-    // Both ordinary and WTP paths can be cancelled during the preceding read.
+    // Cancellation can occur during the preceding read.
     if (stop_requested_ || owner_.backendShouldStop()) return false;
     value &= static_cast<std::uint8_t>(~(1u << static_cast<unsigned>(config_.planner.tx_output)));
     const bool enabled = config_.dry_run || device_.writeRegister(3, value);

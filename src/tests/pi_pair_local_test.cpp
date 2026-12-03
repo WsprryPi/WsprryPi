@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_history.hpp"
-#include "wtp_integration/pi_pair_local_service.hpp"
-#include "wtp_integration/pi_pair_runtime.hpp"
-#include "wtp_integration/pi_pair_client.hpp"
-#include "wtp_integration/pi_pair_guarded_http.hpp"
-#include "wtp_integration/pi_pair_contract.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/pi_pair_history.hpp"
+#include "device_management/pi_pair_local_service.hpp"
+#include "device_management/pi_pair_runtime.hpp"
+#include "device_management/pi_pair_client.hpp"
+#include "device_management/pi_pair_guarded_http.hpp"
+#include "device_management/pi_pair_contract.hpp"
+#include "device_management/controller_contract.hpp"
 #include "web_server_routes.hpp"
 #include <thread>
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/management_browser_session.hpp"
-#include "wtp_integration/pi_pair_http_principals.hpp"
-#include "wtp_integration/pi_pair_window.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/management_browser_session.hpp"
+#include "device_management/pi_pair_http_principals.hpp"
+#include "device_management/pi_pair_window.hpp"
+#include "device_management/browser_http.hpp"
 #include "privileged_network_runtime.hpp"
 #include <filesystem>
 #include <iostream>
@@ -42,7 +42,7 @@ auto command(ManagementBrowserSessions &sessions,const std::string &operation=id
 PicoHttpResponse read(PiPairHistory &history,const std::string &operation=id('e')){
     httplib::Request request;request.method="GET";request.path="/api/control/v1/host/pairing/operations/"+operation;request.target=request.path;request.remote_addr="192.168.1.20";request.headers={{"Host","device.local"}};
     const auto principal=authorize_local_pairing_read(request,network);check(principal.has_value());
-    return history.local_pairing_receipt(*wtp_browser_http_request(request),*principal);
+    return history.local_pairing_receipt(*browser_http_request(request),*principal);
 }
 std::unique_ptr<PiPairHistory> seed(const std::string &root){
     std::unique_ptr<PiPairHistory> history;
@@ -58,7 +58,7 @@ void crash_child(const std::string &root,unsigned point){
     auto initial=seed(root);initial.reset();bool armed=false;
     PiPairHistory history(root+"/pairing",id('a'),[&](PiPairCatalogWritePoint at){if(armed&&static_cast<unsigned>(at)==point)_Exit(80+point);});
     history.begin_service();ManagementBrowserSessions sessions;auto [request,principal]=command(sessions);armed=true;
-    (void)history.remove_access(*wtp_browser_http_request(request),*principal,sessions,id('d'));
+    (void)history.remove_access(*browser_http_request(request),*principal,sessions,id('d'));
     throw std::runtime_error("local_pairing_crash_not_reached");
 }
 void runtime_owner(const std::string &root){
@@ -174,7 +174,7 @@ int main(int argc,char **argv){try{
     if(argc==2&&std::string_view(argv[1])=="--runtime"){runtime_owner(root);std::cout<<"PASS supervisor ownership, actual TLS, policy/web shutdown and recovery without initialization: "<<checks<<" checks\n";return 0;}
     if(argc==2&&std::string_view(argv[1])=="--http"){http_routes(root);std::cout<<"PASS actual guarded local pairing HTTP receipt recovery and closed refusal families: "<<checks<<" checks\n";return 0;}
     std::filesystem::create_directory(root+"/normal");auto history=seed(root+"/normal");history->begin_service();ManagementBrowserSessions sessions;
-    auto [request,principal]=command(sessions);auto browser=*wtp_browser_http_request(request);const auto before=history->snapshot().authority->signature;
+    auto [request,principal]=command(sessions);auto browser=*browser_http_request(request);const auto before=history->snapshot().authority->signature;
     auto wrong=browser;wrong.body=Json{{"contract","Wsprry-Control/1"},{"schema","pair-remove"},{"operation_id",id('f')},{"expected_authorization_generation","1"}}.dump();
     check(history->remove_access(wrong,*principal,sessions,id('d')).status==403&&history->snapshot().authority->signature==before);
     set_privileged_network_runtime_mode(PrivilegedNetworkMode::insecure_disabled);
@@ -186,7 +186,7 @@ int main(int argc,char **argv){try{
     check(!history->management_credential({PiPairTlsPurpose::Management,id('c'),"1","1"}));
     check(selected.catalog.bytes.find(secret(1).storage_encoding())==std::string::npos&&selected.operations.bytes.find(secret(1).storage_encoding())==std::string::npos);
     auto [stale,stale_principal]=command(sessions,id('f'),"1");
-    check(history->remove_access(*wtp_browser_http_request(stale),*stale_principal,sessions,id('d')).status==409&&history->snapshot().authority->signature==selected.authority->signature);
+    check(history->remove_access(*browser_http_request(stale),*stale_principal,sessions,id('d')).status==409&&history->snapshot().authority->signature==selected.authority->signature);
     history->finish_service();history.reset();
     history=std::make_unique<PiPairHistory>(root+"/normal/pairing",id('a'));check(read(*history).body==result.body&&!history->unclean_start());
     check(read(*history,id('f')).status==404);
@@ -252,7 +252,7 @@ int main(int argc,char **argv){try{
     std::filesystem::create_directory(root+"/cancel");auto initial=seed(root+"/cancel");initial.reset();bool armed=false;ManagementBrowserSessions cancelled;
     PiPairHistory cancel(root+"/cancel/pairing",id('a'),[&](PiPairCatalogWritePoint point){if(armed&&point==PiPairCatalogWritePoint::Prepared)cancelled.retire();});
     cancel.begin_service();auto [cancel_request,cancel_principal]=command(cancelled);const auto original=cancel.snapshot().catalog.bytes;armed=true;
-    check(cancel.remove_access(*wtp_browser_http_request(cancel_request),*cancel_principal,cancelled,id('d')).status==503);
+    check(cancel.remove_access(*browser_http_request(cancel_request),*cancel_principal,cancelled,id('d')).status==503);
     check(cancel.available()&&cancel.snapshot().catalog.bytes==original&&read(cancel).status==404);armed=false;cancel.finish_service();
     // The producer reserves a tombstone slot, so a full replacement history
     // still permits Remove without throwing away an old retirement verifier.
@@ -271,11 +271,11 @@ int main(int argc,char **argv){try{
         request.path="/api/control/v1/host/pairing/window";request.target=request.path;
         request.body=Json{{"contract","Wsprry-Control/1"},{"schema","pair-window"},{"operation_id",id('f')},{"action",action},{"expected_authorization_generation",generation}}.dump();
         const auto principal=capacity_sessions.authorize_local_mutation(request,network);check(principal.has_value());
-        return window.open(*wtp_browser_http_request(request),*principal);
+        return window.open(*browser_http_request(request),*principal);
     };
     const auto full=capacity->snapshot().authority->signature;check(offer("replace","32").status==429&&capacity->snapshot().authority->signature==full);
     auto [remove_request,remove_principal]=command(capacity_sessions,id('e'),"32");
-    check(capacity->remove_access(*wtp_browser_http_request(remove_request),*remove_principal,capacity_sessions,id('d')).status==200);
+    check(capacity->remove_access(*browser_http_request(remove_request),*remove_principal,capacity_sessions,id('d')).status==200);
     const auto removed=capacity->snapshot();const auto retained=parse_pi_pair_catalog(removed.catalog.bytes,id('a'));
     check(retained["active"].is_null()&&retained["retired"].size()==32);
     check(offer("pair","33").status==429&&capacity->snapshot().authority->signature==removed.authority->signature);

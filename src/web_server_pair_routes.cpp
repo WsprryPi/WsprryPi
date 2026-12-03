@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "web_server_routes.hpp"
-#include "wtp_integration/pi_pair_local_service.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/pi_pair_local_service.hpp"
+#include "device_management/controller_contract.hpp"
 namespace web_server_routes {
 void register_pairing(httplib::Server &server,
     std::function<std::shared_ptr<wsprrypi::PiPairLocalService>()> selected,NetworkSnapshotProvider snapshot){

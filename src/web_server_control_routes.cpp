@@ -6,20 +6,20 @@
 #include "web_server_routes.hpp"
 
 #include "httplib.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "output_runtime_bridge.hpp"
+#include "local_output/runtime.hpp"
 #include "json.hpp"
 #include "config_handler.hpp"
 #include "application_storage/application_state.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/browser_http.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/fleet_runtime.hpp"
-#include "wtp_integration/discovery.hpp"
-#include "wtp_integration/usb_discovery.hpp"
-#include "wtp_integration/identity_probe.hpp"
-#include "wtp_settings_json.hpp"
-#include "wtp_integration/usb_logging.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/browser_http.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/fleet_runtime.hpp"
+#include "device_management/discovery.hpp"
+#include "device_management/usb_discovery.hpp"
+#include "device_management/identity_probe.hpp"
+#include "device_connection_json.hpp"
+#include "device_management/usb_logging.hpp"
 #include "udp_logging/host.hpp"
 #include "transmitter_runtime_bridge.hpp"
 #include <utility>
@@ -27,28 +27,28 @@
 #include "web_server_config_http.hpp"
 #include "controller_runtime.hpp"
 #include "pi_managed_host_runtime.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/pico_target_controller.hpp"
-#include "wtp_integration/pi_pair_machine_backend.hpp"
-#include "wtp_integration/pi_pair_local_service.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/management_browser_session.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/pico_target_controller.hpp"
+#include "device_management/pi_pair_machine_backend.hpp"
+#include "device_management/pi_pair_local_service.hpp"
+#include "device_management/pi_pair_owner.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/management_browser_session.hpp"
 #include "privileged_network_runtime.hpp"
 #include <filesystem>
 
 namespace {
-std::optional<WtpSettings> selected_wtp() {
+std::optional<DeviceConnectionSettings> selected_device_connection() {
     return {}; // Retired execution selection is never an authority for management.
 
 }
-wsprrypi::WtpCatalog &catalog() {
+wsprrypi::DeviceCatalog &catalog() {
     if(wsprrypi::application_database_selected())return wsprrypi::application_catalog();
     // The main-owned host outlives every HTTP worker. Reuse its mutex and
     // atomic anchor owner; a second catalog instance could lose concurrent
     // management history updates even though both name the same file.
     if(const auto host=wsprrypi::pi_managed_host())return host->catalog();
-    static wsprrypi::WtpCatalog value(config.ini_filename + ".wtp-devices.json");
+    static wsprrypi::DeviceCatalog value(config.ini_filename + ".devices.json");
     return value;
 }
 struct TargetControllerSlot {
@@ -63,8 +63,8 @@ std::shared_ptr<wsprrypi::PicoTargetController> target_controller() {
     if(slot.stopped)throw std::runtime_error("backend_control_owners_stopped");
     if(slot.fixture)return slot.fixture;
     if(!slot.production) {
-        const auto identity=controller_only_mode()?controller_only_status().at("device_id").get<std::string>():wsprrypi::wtp_pi_device_id();
-        slot.production=std::make_shared<wsprrypi::PicoTargetController>(catalog(),selected_wtp,
+        const auto identity=controller_only_mode()?controller_only_status().at("device_id").get<std::string>():wsprrypi::pi_device_id();
+        slot.production=std::make_shared<wsprrypi::PicoTargetController>(catalog(),selected_device_connection,
             config.ini_filename+".management",identity,slot.source_pair_fixtures,
             controller_only_mode()?controller_only_process_boot():wsprrypi::pi_managed_host_process_boot());
     }
@@ -78,8 +78,8 @@ void catalog_management_changed() {
     // native sessions. A previous process's history still needs safe retirement.
     const auto directory=config.ini_filename+".management";
     if(!std::filesystem::exists(std::filesystem::symlink_status(directory)))return;
-    const auto identity=controller_only_mode()?controller_only_status().at("device_id").get<std::string>():wsprrypi::wtp_pi_device_id();
-    wsprrypi::PicoManagementJournal recovery(directory,identity,identity,catalog().management_history_authority(selected_wtp()));
+    const auto identity=controller_only_mode()?controller_only_status().at("device_id").get<std::string>():wsprrypi::pi_device_id();
+    wsprrypi::PicoManagementJournal recovery(directory,identity,identity,catalog().management_history_authority(selected_device_connection()));
     recovery.prune_retired();
 }
 std::uint64_t discovery_now() {
@@ -97,14 +97,14 @@ void require_probe_idle() {
         state == WsprTransmitState::HUNG)
         throw std::runtime_error("Stop and resolve transmitter work before identifying a device");
 }
-WtpSettings candidate_settings(const nlohmann::json &request, bool) {
+DeviceConnectionSettings candidate_settings(const nlohmann::json &request, bool) {
     const auto id = request.at("discovery_id").get<std::string>();
     if (id.starts_with("usb-")) {
         auto settings = parse_management_profile_settings(request.at("settings"), true);
         wsprrypi::validate_discovered_usb(wsprrypi::pico_management_usb_discovery(), id, settings);
         return settings;
     }
-    const auto candidate = wsprrypi::wtp_discovery().candidate(id, discovery_now());
+    const auto candidate = wsprrypi::device_discovery().candidate(id, discovery_now());
     if (!candidate) throw std::runtime_error("Discovery candidate is unavailable or stale");
     auto settings = parse_management_profile_settings(request.at("settings"), true);
     const std::string binding = settings.transport == "network" ? "tls" :
@@ -128,9 +128,9 @@ wsprrypi::PicoHttpResponse catalog_request(const httplib::Request &request) {
         if (request.method == "POST" &&
             (request.path == "/api/control/v1/host/devices" ||
              request.path == "/api/control/v1/host/devices/use")) mutation_lock.lock();
-        const auto active = selected_wtp();
+        const auto active = selected_device_connection();
         if (request.path == "/api/control/v1/host/discovery" && request.method == "GET") {
-            auto result = wsprrypi::wtp_discovery().snapshot(discovery_now());
+            auto result = wsprrypi::device_discovery().snapshot(discovery_now());
             result["usb"] = wsprrypi::pico_management_usb_discovery();
             return {200, result.dump(), {}};
         }
@@ -143,9 +143,9 @@ wsprrypi::PicoHttpResponse catalog_request(const httplib::Request &request) {
             if (!body.is_object() || body.size() != 2) throw std::runtime_error("Invalid identify request");
             const auto settings = candidate_settings(body, true);
             require_probe_idle();
-            const auto observation = wtp_runtime_safe_probe([&] {
-                return settings.transport == "usb" ? wsprrypi::wtp_probe_usb_identity(settings)
-                    : wsprrypi::wtp_probe_network_identity(settings);
+            const auto observation = runtime_safe_probe([&] {
+                return settings.transport == "usb" ? wsprrypi::probe_usb_identity(settings)
+                    : wsprrypi::probe_network_identity(settings);
             });
             return {200, observation.dump(), {}};
         }
@@ -156,15 +156,15 @@ wsprrypi::PicoHttpResponse catalog_request(const httplib::Request &request) {
             if (!body.is_object()) throw std::runtime_error("Invalid catalog request");
             const auto operation = body.value("operation", "");
             if(operation=="add"||operation=="edit")
-                validate_native_wtp_settings(parse_management_profile_settings(body.at("settings"),true),true);
+                validate_native_device_connection_settings(parse_management_profile_settings(body.at("settings"),true),true);
             if (operation == "add" && body.value("method", "") == "dns_sd") {
                 const auto settings = candidate_settings(body, false);
                 if (settings.transport == "network_plain" && body.value("consent_plain", false) != true)
                     throw std::runtime_error("Consumer Wi-Fi requires an explicit connection choice");
                 require_probe_idle();
                 if(settings.transport=="network"){
-                        const auto observed = wtp_runtime_safe_probe([&] {
-                            return wsprrypi::wtp_probe_network_identity(settings);
+                        const auto observed = runtime_safe_probe([&] {
+                            return wsprrypi::probe_network_identity(settings);
                         });
                         if (observed.at("device_id") != settings.device_id)
                             throw std::runtime_error("Observed management identity changed");
@@ -178,8 +178,8 @@ wsprrypi::PicoHttpResponse catalog_request(const httplib::Request &request) {
                     const auto settings = candidate_settings(candidate, false);
                     require_probe_idle();
                     if(settings.transport=="network"){
-                        const auto observed = wtp_runtime_safe_probe([&] {
-                            return wsprrypi::wtp_probe_network_identity(settings);
+                        const auto observed = runtime_safe_probe([&] {
+                            return wsprrypi::probe_network_identity(settings);
                         });
                         if (observed.at("device_id") != settings.device_id)
                             throw std::runtime_error("Observed management identity changed");
@@ -230,13 +230,13 @@ std::shared_ptr<wsprrypi::PiPairMachineBackend> pairing_machine_backend(){
     if(!owner)throw std::runtime_error("pairing_owner_unavailable");
     const auto host=wsprrypi::pi_managed_host();
     if(!controller_only_mode()&&!host)throw std::runtime_error("pairing_native_owner_unavailable");
-    return std::make_shared<wsprrypi::PiPairMachineBackend>([owner]{return owner->history();},catalog(),target_controller(),selected_wtp,host);
+    return std::make_shared<wsprrypi::PiPairMachineBackend>([owner]{return owner->history();},catalog(),target_controller(),selected_device_connection,host);
 }
 std::shared_ptr<wsprrypi::PiPairRemoteController> pairing_remote_controller(std::shared_ptr<wsprrypi::PiPairHistory> history){
     const auto owner=wsprrypi::pi_pair_owner();if(!owner||!history)throw std::runtime_error("pairing_owner_unavailable");
     auto remote=std::make_shared<wsprrypi::PiPairRemoteController>([history]{return history;},wsprrypi::pi_pair_admission(),
-        owner->self(),catalog(),config.ini_filename+".management",selected_wtp);
-    remote->authority_source([]{return wsprrypi::wtp_fleet_api("GET",{},{},"retirements");});
+        owner->self(),catalog(),config.ini_filename+".management",selected_device_connection);
+    remote->authority_source([]{return wsprrypi::fleet_api("GET",{},{},"retirements");});
     return remote;
 }
 void retire_control_management(){
@@ -254,11 +254,11 @@ void register_control(
         response.set_header("Cache-Control", "no-store");
         response.set_content(controller_only_status().dump(), "application/json");
     });
-    static wsprrypi::WtpBrowserApi api(
-        [] { return nlohmann::json::parse(wtp_runtime_json()); },
-        wtp_runtime_management);
+    static wsprrypi::DeviceBrowserApi api(
+        [] { return nlohmann::json::parse(runtime_json()); },
+        runtime_management);
     const auto shared = [pairing=std::move(pairing),snapshot=std::move(snapshot)](const httplib::Request &request, httplib::Response &response) {
-        const auto browser_request = wsprrypi::wtp_browser_http_request(request);
+        const auto browser_request = wsprrypi::browser_http_request(request);
         if (!browser_request) {
             response.status = 400;
             const bool target=request.path=="/api/control/v1/host/retirements"||request.path=="/api/control/v1/host/management-session"||request.path=="/api/control/v1/host/readiness"||request.path=="/api/control/v1/host/configuration-recovery"||
@@ -285,7 +285,7 @@ void register_control(
                 }catch(...){result=failure(400,"invalid_json");}
             } else if(request.method!="GET"&&!sessions.permits(request))result=failure(403,"csrf_failed");
             else if(request.path=="/api/control/v1/host/retirements")
-                result=wsprrypi::wtp_fleet_api(request.method,request.body,request.get_header_value("If-Match"),"retirements");
+                result=wsprrypi::fleet_api(request.method,request.body,request.get_header_value("If-Match"),"retirements");
             else if(request.path=="/api/control/v1/host/readiness"||request.path=="/api/control/v1/host/configuration-recovery")
                 result=wsprrypi::pi_managed_host_recovery(*browser_request,true);
             else if(wsprrypi::pi_managed_host_target_path(request.path)){
@@ -349,11 +349,11 @@ void register_control(
             }catch(...){result=failure(503,"transport_unavailable");}
         } else if (request.path == "/api/control/v1/member/firmware") {
             result = request.method == "GET" || context
-                ? wtp_runtime_firmware(request.method, request.body)
+                ? runtime_firmware(request.method, request.body)
                 : wsprrypi::PicoHttpResponse{403, R"({"error":{"code":"origin_or_content_type"}})", {}};
         } else if (request.path.starts_with("/api/control/v1/member/") || request.path == "/api/control/v1/network") {
             // Settings use enrolled target contexts. Keep the explicit firmware
-            // lifecycle endpoint separate from settings and WTP execution.
+            // lifecycle endpoint separate from settings and local output.
             result = wsprrypi::controller_target_error(404,"unsupported_resource");
         } else if(request.path=="/api/control/v1/host/udp-logging/installation") {
             result=request.method=="GET"?wsprrypi::udp_logging_installation():wsprrypi::PicoHttpResponse{405,R"({"error":{"code":"method_not_allowed"}})",{}};
@@ -371,12 +371,12 @@ void register_control(
             const bool actions=request.path.ends_with("/actions");
             const bool operations=request.path.ends_with("/operations");
             const auto query=request.target.find('?');
-            const auto action_ids=wsprrypi::wtp_fleet_action_query(request);
+            const auto action_ids=wsprrypi::fleet_action_query(request);
             const bool valid_query=actions? action_ids.has_value():query==std::string::npos && request.params.empty();
             if(!valid_query)result={400,R"({"error":{"code":"invalid_fleet_query"}})",{}};
             else if((actions || operations) && request.method!="GET")result={405,R"({"error":{"code":"method_not_allowed"}})",{}};
             else result = request.method == "GET" || context
-                ? wsprrypi::wtp_fleet_api(request.method, request.body, request.get_header_value("If-Match"),
+                ? wsprrypi::fleet_api(request.method, request.body, request.get_header_value("If-Match"),
                     actions?"actions":operations?"operations":"fleet",actions?*action_ids:"")
                 : wsprrypi::PicoHttpResponse{403, R"({"error":{"code":"origin_or_content_type"}})", {}};
         } else if (request.path == "/api/control/v1/host/local-output" && request.method == "GET") {

@@ -31,7 +31,7 @@
                         const labelContent = label?.cloneNode(true);
                         labelContent?.querySelectorAll('input,select,textarea,button,option').forEach(control => control.remove());
                         term.textContent = labelContent?.textContent.trim().slice(0,160) || field.getAttribute('aria-label') ||
-                            field.id.replace(/^wtp-(?:remote-|member-|usb-)?/,'').replaceAll('-',' ') || field.name || 'Setting';
+                            field.id.replace(/^pico-(?:remote-|member-|usb-)?/,'').replaceAll('-',' ') || field.name || 'Setting';
                         detail.textContent = field.type === 'password' ? field.value ? 'A password entry is retained but is not displayed. Enter it again in a current editor if needed.' : 'No password entry.'
                             : field.type === 'checkbox' ? field.checked ? 'Yes' : 'No'
                             : field.tagName === 'SELECT' ? Array.from(field.selectedOptions).map(option => option.textContent).join(', ') || 'No selection'
@@ -232,26 +232,26 @@
             const signal = pane('signal','Signal Setup','radio-tab'), transmitter = pane('transmitter','Transmitter','transmitter-hardware-tab'), io = pane('io','Device I/O','pi-hardware-tab');
             const scheduling=pane('scheduling','Scheduling','scheduling-tab');
             const common = host.document.createElement('div');common.className = 'setup-pico-observations';
-            const member = find('wtp-member-heading').closest('section');
-            const heading = find('wtp-member-heading'),intro = heading.nextElementSibling;
+            const member = find('pico-member-heading').closest('section');
+            const heading = find('pico-member-heading'),intro = heading.nextElementSibling;
             heading.textContent = 'Saved and active resources';heading.classList.add('d-inline','mb-0');
             const observations = host.document.createElement('details'), summary = host.document.createElement('summary');
             observations.className = 'mt-2';summary.append(heading);observations.append(summary,intro,member.querySelector('dl'));
-            common.append(find('wtp-member-load'),find('wtp-member-feedback'),observations);
+            common.append(find('pico-member-load'),find('pico-member-feedback'),observations);
             const station = member.querySelector('h5');station.id = 'setup-pico-station-heading';member.setAttribute('aria-labelledby',station.id);
-            const hardware = find('wtp-hardware-settings');
-            transmitter.append(find('wtp-si5351-controls'),find('amplifier-timing-settings'),find('filter-selector-controls'),find('gpio-drive-form'));
+            const hardware = find('pico-hardware-settings');
+            transmitter.append(find('pico-si5351-controls'),find('amplifier-timing-settings'),find('filter-selector-controls'),find('gpio-drive-form'));
             const hint = host.document.createElement('p');hint.className = 'form-text';
             hint.textContent = 'The RF engine and pin assignments are validated and saved together in Device I/O. These independent RF controls keep their own save and activation actions.';
             const jump = host.document.createElement('button');jump.type = 'button';jump.className = 'btn btn-outline-secondary mb-3';jump.textContent = 'Edit RF engine and pins';
             jump.addEventListener('click',() => {host.bootstrap.Tab.getOrCreateInstance(node('pi-hardware-tab')).show();node('pi-hardware-tab').focus();});
             transmitter.prepend(hint,jump);
-            io.append(hardware,find('wtp-usb-settings'),find('member-udp-logging-controls').closest('details'),find('wtp-management-carrier').closest('.row'));
+            io.append(hardware,find('pico-usb-settings'),find('member-udp-logging-controls').closest('details'),find('pico-management-carrier').closest('.row'));
             const network = host.document.createElement('section');network.className = 'mt-4';
             const networkTitle = host.document.createElement('h4');networkTitle.className = 'cw-control-section__title';networkTitle.textContent = 'Wi-Fi radio';
-            const feedback = find('wtp-network-feedback'),explanation = feedback.nextElementSibling;
-            network.append(networkTitle,find('wtp-network-load'),find('wtp-network-disable'),feedback,explanation);io.append(network);
-            scheduling.append(find('wtp-gray-line-controls').parentElement,find('wtp-combined-settings'));
+            const feedback = find('pico-network-feedback'),explanation = feedback.nextElementSibling;
+            network.append(networkTitle,find('pico-network-load'),find('pico-network-disable'),feedback,explanation);io.append(network);
+            scheduling.append(find('pico-gray-line-controls').parentElement,find('pico-combined-settings'));
             const limits=host.document.createElement('p');limits.className='form-text';limits.textContent='WSPR recurrence and keyed-message recurrence are separate. The WSPR control below changes only WSPR. Stop native schedules disables both schedules and confirms inactive, unowned output. Keyed-message enable/pause state and editing are unavailable through this verified adapter; use the Pico’s own controls. Independent Pi day/night frequency profiles are unavailable; no controller sunrise writes are performed.';scheduling.prepend(limits);
             signal.append(member);
             const unavailable = host.document.createElement('p');unavailable.className = 'form-text';unavailable.textContent = 'Pi CW profiles are unavailable on this Pico. Its station controls retain their separate save and apply actions. WSPR recurrence and gray-line controls are in Scheduling.';signal.prepend(unavailable);
@@ -262,7 +262,7 @@
             const panel = template.content.firstElementChild.cloneNode(true);
             organize(panel);
             if (profile.managed) {
-                const connection=panel.querySelector('#wtp-management-carrier').closest('.row');connection.hidden=true;connection.inert=true;
+                const connection=panel.querySelector('#pico-management-carrier').closest('.row');connection.hidden=true;connection.inert=true;
                 const source=host.document.createElement('p');source.className='form-text';
                 source.textContent='Connected automatically through paired Pi '+handle.parentDevice.slice(0,8)+'. No separate Pico login is needed.';
                 connection.before(source);
@@ -276,11 +276,11 @@
                 const value = document[property];return typeof value === 'function' ? value.bind(document) : value;
             }});
             const environment = {document:scoped,crypto:host.crypto,confirm:host.confirm.bind(host),targetManagement:true,
-                WSPRRYPI_PATHS:host.WSPRRYPI_PATHS,WtpUi:{read:() => profile.settings,selected:() => true},
+                WSPRRYPI_PATHS:host.WSPRRYPI_PATHS,DeviceCatalogUi:{read:() => profile.settings,selected:() => true},
                 fetch:(...args) => exchange(entry,...args)};
             for (const name of ['WsprryControl','WsprryAmplifierTiming','WsprryFilters','WsprryGpioDrive','WsprryGps','WsprryGrayLine','WsprrySi5351']) environment[name] = host[name];
-            entry.management = host.WtpManagementEditor.mount(environment);
-            entry.usb = host.WtpUsbSettingsEditor.mount(environment);
+            entry.management = host.PicoManagementEditor.mount(environment);
+            entry.usb = host.PicoUsbSettingsEditor.mount(environment);
             entry.udp = host.WsprryUdp.mount(scoped.getElementById('member-udp-logging-controls'),{
                 inputClass:'form-control',buttonClass:'btn btn-outline-secondary',checkClass:'form-check',
                 context:() => entry.handle?.context,

@@ -20,11 +20,11 @@ Treat the README and other non-engineering material as explanations for an opera
 
 The required level of product description is illustrated by:
 
-> WsprryPi transmits WSPR, QRSS, FSKCW, and DFCW using Raspberry Pi GPIO, a Si5351 clock generator, or a connected WTP transmitter. It supports local schedules and coordinated fleets.
+> WsprryPi transmits WSPR, QRSS, FSKCW, and DFCW using Raspberry Pi GPIO, or a Si5351 clock generator. It supports locally saved schedules.
 
 Verify current support before using any example as product copy. Preserve necessary operating instructions and meaningful limitations in plain language; removing a development narrative must not imply unqualified hardware, bands, or configurations are supported.
 
-An operator should not need to interpret a paragraph about normative WTP, host tests, cross-linking, PIO/DMA internals, experimental clocks, refill times, bench images, receiver hosts, GPSDO comparisons, benchmark victories, or the sequence of validation campaigns to discover those basic capabilities. This applies even when every technical statement is accurate and there are no phase numbers. Removing labels or shortening the same status report is insufficient; rewrite its message for the reader.
+An operator should not need to interpret a paragraph about host tests, cross-linking, PIO/DMA internals, experimental clocks, refill times, bench images, receiver hosts, GPSDO comparisons, benchmark victories, or the sequence of validation campaigns to discover those basic capabilities. This applies even when every technical statement is accurate and there are no phase numbers. Removing labels or shortening the same status report is insufficient; rewrite its message for the reader.
 
 Extract technical information still needed by maintainers into the appropriate existing engineering contracts, implementation/build references, or support records. Keep it concise and current, with applicability and provenance where needed. Do not mechanically relocate the whole paragraph, create another history document, or retain obsolete evidence merely to avoid deleting it. Engineering material serves maintainers; it is not the operator manual.
 
@@ -71,7 +71,7 @@ Complete this stage before deleting, renaming, rewriting, or generating cleanup 
 - Inventory sensitive artifacts by path, role, and protection requirements. Do not print passwords, private keys, tokens, certificates' private key material or configuration contents into the inventory. Protect live settings, trust stores, device identities, provisioning data, and calibration.
 - Identify any unfinished restoration, unresolved active investigation, or current rollback need before deleting its sole backup or input. Keep that specific artifact on hold with a concrete reason. Historical instructions to retain every intermediate failure do not by themselves require permanent retention during this explicitly requested cleanup.
 
-Known location hints include local `src/build/`, `dist/`, `executables/`, project Python caches, UI `node_modules/`, and project-specific Mac work areas; on the Pis, `/home/pi/WsprryPi`, `wtp-*`, `wsprrypi-*` and identified task directories under the invoking user's home, `/tmp` and `/var/tmp`. These are discovery hints, **never a deletion allowlist**. Verify existence, ownership, contents, active dependencies, and mixed-project material at execution. Preserve usable build trees, package/dependency caches, and pending release artifacts. Never remove another project's data because it shares a harness.
+Known location hints include local `src/build/`, `dist/`, `executables/`, project Python caches, UI `node_modules/`, and project-specific Mac work areas; on the Pis, `/home/pi/WsprryPi`, `wsprrypi-*` and identified task directories under the invoking user's home, `/tmp` and `/var/tmp`. These are discovery hints, **never a deletion allowlist**. Verify existence, ownership, contents, active dependencies, and mixed-project material at execution. Preserve usable build trees, package/dependency caches, and pending release artifacts. Never remove another project's data because it shares a harness.
 
 ### Required inventory output
 

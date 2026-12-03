@@ -8,7 +8,7 @@ const {waitForExit}=require('./browser_fixture_process.js');
 (async()=>{
  const binary=process.argv[2];assert(binary&&path.isAbsolute(binary),'Explicit compiled private-state pairing fixture required');
  const ui=path.resolve(__dirname,'..'),phpPort=await freePort(),id=c=>c.repeat(32);
- let actor,php,proxy,browser,client,profile,failure,selected,drop=false,dropSave=false,dropMigration=false,dropEnable=false,withhold=false;
+ let actor,php,proxy,browser,client,profile,failure,selected,drop=false,dropSave=false,withhold=false;
  const localInsights = process.argv[3] === '--insights-local';
  const insights = localInsights || process.argv[3] === '--insights';
  const requests=[], insightResponses=[];
@@ -46,10 +46,6 @@ const {waitForExit}=require('./browser_fixture_process.js');
     if(drop&&route.endsWith('/pairing/connect')&&[200,202].includes(incoming.statusCode)){
      drop=false;incoming.resume();incoming.once('end',()=>response.destroy());return;
     }
-    if(dropMigration&&request.method==='POST'&&route.endsWith('/migration')&&[200,202].includes(incoming.statusCode)){
-     dropMigration=false;incoming.resume();incoming.once('end',()=>{response.writeHead(503,{'Content-Type':'application/json'});response.end(JSON.stringify({contract:'Wsprry-Control/1',schema:'target-error',error:{code:'transport_unavailable',retryable:true}}));});return;
-    }
-    if(dropEnable&&request.method==='POST'&&route.endsWith('/enable')&&incoming.statusCode===200){dropEnable=false;incoming.resume();incoming.once('end',()=>{response.writeHead(503,{'Content-Type':'application/json'});response.end(JSON.stringify({contract:'Wsprry-Control/1',schema:'target-error',error:{code:'transport_unavailable',retryable:true}}));});return;}
     if(dropSave&&request.method==='PUT'&&route.endsWith('/settings')&&incoming.statusCode===200){dropSave=false;incoming.resume();incoming.once('end',()=>{response.writeHead(503,{'Content-Type':'application/json'});response.end(JSON.stringify({contract:'Wsprry-Control/1',schema:'target-error',error:{code:'transport_unavailable',retryable:true}}));});return;}
     response.writeHead(incoming.statusCode,incoming.headers);incoming.pipe(response);
    });outgoing.on('error',()=>{response.writeHead(503);response.end();});request.pipe(outgoing);
@@ -121,16 +117,7 @@ const {waitForExit}=require('./browser_fixture_process.js');
   assert.equal(await run("(()=>{const label=[...document.querySelectorAll('#pi-target-fields label')].find(item=>item.textContent==='Message');return document.getElementById(label.htmlFor).value;})()"),'ACTUAL PAIRED PI BROWSER DRAFT');
   console.log('PASS actual native Pi Device workflow: protected browser session, paired TLS, native configuration/WAL, lost accepted response, exact receipt lookup without another save, and authenticated saved readback');
   await navigate(ports.controller_port);
-  await waitFor(()=>run("!document.getElementById('recurrenceMigrationReview').disabled&&document.getElementById('recurrenceMigrationDevice').textContent.includes('a'.repeat(32))"),'actual paired Maintenance migration');
-  const migrationPosts=requests.filter(item=>item.method==='POST'&&item.path.endsWith('/migration')).length;
-  dropMigration=true;
-  await run("document.getElementById('recurrenceMigrationReview').click();document.getElementById('recurrenceMigrationConsent').checked=true;document.getElementById('recurrenceMigrationConsent').dispatchEvent(new Event('change'));document.getElementById('recurrenceMigrationConfirm').click()");
-  await waitFor(()=>run("!document.getElementById('recurrenceMigrationRetry').hidden&&!document.getElementById('recurrenceMigrationRetry').disabled"),'actual accepted migration with interrupted browser reply');
-  actor.stdin.write('ADVANCE_NATIVE\n');assert.equal(await line(),'ACK');
-  await run("document.getElementById('recurrenceMigrationRetry').click()");
-  await waitFor(()=>run("document.getElementById('recurrenceMigrationRetry').hidden&&document.getElementById('recurrenceMigrationState').textContent.includes('schedule disabled pending review')"),'actual native atomic disabled staging and receipt recovery',15000);
-  assert.equal(requests.filter(item=>item.method==='POST'&&item.path.endsWith('/migration')).length,migrationPosts+1,'Migration recovery never repeats the accepted command');
-  console.log('PASS actual paired Maintenance migration: protected browser, current normal TLS, native configuration/authority/WAL, interrupted accepted reply, explicit progress reconciliation and receipt-only disabled staging');
+  assert.equal(await run("document.getElementById('recurrenceMigration')"),null);
   selected=ports.controller_port;await client.send('Page.navigate',{url:origin+'/index.php?page=config'});
   await waitFor(()=>run("!!document.querySelector('#setup-device option[value=\"pi:'+ 'a'.repeat(32)+'\"]')&&!document.getElementById('setup-device').disabled"),'actual Scheduling inventory');
   await run("document.getElementById('setup-device').value='pi:'+'a'.repeat(32);document.getElementById('setup-device').dispatchEvent(new Event('change'))");
@@ -138,8 +125,8 @@ const {waitForExit}=require('./browser_fixture_process.js');
   await run("document.getElementById('scheduling-tab').click()");
   await waitFor(()=>run("SchedulingEditor.state&&!SchedulingEditor.state.paused&&!!document.querySelector('#schedule-fields fieldset')"),'actual Scheduling read');
   const policyWrites=requests.filter(item=>item.method==='PUT'&&item.path.endsWith('/settings')).length;
-  await run("document.getElementById('schedule-enabled').click();(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-site locator');const input=document.getElementById(label.htmlFor);input.value='EM18IG';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
-  assert.equal(await run("document.getElementById('schedule-enable').disabled"),true,'Actual unsaved policy cannot enable');
+  await run("document.querySelector('#schedule-fields input[type=checkbox]').click();(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-site locator');const input=document.getElementById(label.htmlFor);input.value='EM18IG';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+  assert.equal(await run("document.getElementById('schedule-enable')"),null);
   dropSave=true;await run("document.getElementById('schedule-save').click()");
   await waitFor(()=>run("SchedulingEditor.state.pending&&!document.getElementById('schedule-check').disabled"),'actual lost policy save');
   await waitFor(async()=>{
@@ -153,19 +140,9 @@ const {waitForExit}=require('./browser_fixture_process.js');
   // Receipt recovery preserves an unconfirmed raw draft until explicit reread.
   await run("document.getElementById('schedule-read').click()");
   await waitFor(()=>run("!document.getElementById('schedule-read').disabled"),'actual saved policy read');
-  await waitFor(()=>run("!document.getElementById('schedule-enable').disabled"),'actual disabled policy verified');
-  const enables=requests.filter(item=>item.method==='POST'&&item.path.endsWith('/enable')).length;
-  dropEnable=true;await run("document.getElementById('schedule-enable').click()");
-  await waitFor(()=>run("SchedulingEditor.state.pending&&!document.getElementById('schedule-check').disabled"),'actual lost enable');
-  await waitFor(async()=>{
-   const state=await run("({pending:SchedulingEditor.state.pending,paused:SchedulingEditor.state.paused,check:!document.getElementById('schedule-check').disabled,read:!document.getElementById('schedule-read').disabled})");
-   if(Date.now()-lastRecovery<500)return false;lastRecovery=Date.now();
-   if(state.pending&&state.check)await run("document.getElementById('schedule-check').click()");
-   else if(!state.pending&&state.paused&&state.read)await run("document.getElementById('schedule-read').click()");
-   return !state.pending&&!state.paused;
-  },'actual enable receipt recovery',15000);
-  assert.equal(requests.filter(item=>item.method==='POST'&&item.path.endsWith('/enable')).length,enables+1);
-  console.log('PASS actual Scheduling: protected browser, paired TLS, native policy/WAL, disabled save/readback and explicit enable; lost policy and enable replies recover through receipts without replay');
+  assert.equal(await run("(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-site locator');return document.getElementById(label.htmlFor).value;})()"),'EM18IG');
+  assert(!requests.some(item=>item.method==='POST'&&/\/(enable|disable|migration)$/.test(item.path)));
+  console.log('PASS actual paired scheduling save, receipt recovery without replay, and saved policy readback');
   await navigate(ports.target_port,true);assert((await run("document.getElementById('pairingState').textContent")).includes(id('b')));
   actor.stdin.write('STOP_OLD\n');assert.equal(await line(),'ACK');
   code=await open();await navigate(ports.replacement_port);await connect(code);code='';

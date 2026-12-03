@@ -4,13 +4,13 @@
 #include "pi_band_selector_domain.hpp"
 #include "application_storage/application_state.hpp"
 #include "config_handler.hpp"
-#include "wtp_pi_control.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/control_contract.hpp"
-#include "wtp_integration/pi_configuration_recovery.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
+#include "pi_output_control.hpp"
+#include "local_output/runtime.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/control_contract.hpp"
+#include "device_management/pi_configuration_recovery.hpp"
+#include "device_management/pi_pair_owner.hpp"
 namespace wsprrypi {
 namespace {
 using Json=nlohmann::json;
@@ -32,18 +32,18 @@ std::shared_ptr<PiManagedHost> prepare_pi_managed_host(const std::string &ini){
     registry.selected=true;
     // Even constructor/identity failure cannot reopen a legacy uncoordinated
     // writer or allow safe defaults to become a physical startup configuration.
-    set_wtp_pi_management_readiness([]{return false;});
+    set_pi_management_readiness([]{return false;});
     iniFile.set_file_reader([](const std::string &)->std::string{refuse();return {};});
     iniFile.set_file_writer([](const std::string &,const std::string &){refuse();});
     set_config_persistence_owner([](const auto &,const auto &){refuse();},[](const auto &){refuse();},
         [](const auto &,const auto &){refuse();},{},[](const std::string &){refuse();});
-    WtpPiBootIdentity identity;registry.boot=identity.new_boot_id();
-    try{registry.self=wtp_pi_device_id();}catch(...){return {};}
+    PiBootIdentity identity;registry.boot=identity.new_boot_id();
+    try{registry.self=pi_device_id();}catch(...){return {};}
     try{
         std::function<void(PiPairInitializationProof)> pairing;
         try{const auto owner=prepare_pi_pair_owner(registry.self);pairing=[owner](PiPairInitializationProof proof){owner->provision(std::move(proof));};}
         catch(...){/* Pairing-only failure cannot change native startup or role. */}
-        auto host=std::make_shared<PiManagedHost>(ini,registry.self,registry.boot,wtp_pi_management_observation,std::move(pairing));
+        auto host=std::make_shared<PiManagedHost>(ini,registry.self,registry.boot,pi_management_observation,std::move(pairing));
         host->prepare();registry.host=host;return host;
     }catch(...){return {};}
 }
@@ -52,20 +52,20 @@ std::shared_ptr<PiManagedHost> prepare_pi_managed_host(std::shared_ptr<SqliteSta
     auto &registry=slot();std::lock_guard lock(registry.mutex);
     if(registry.selected)throw std::logic_error("managed_host_already_selected");
     registry.selected=true;
-    set_wtp_pi_management_readiness([]{return false;});
+    set_pi_management_readiness([]{return false;});
     iniFile.set_file_reader([](const std::string &)->std::string{refuse();return {};});
     iniFile.set_file_writer([](const std::string &,const std::string &){refuse();});
     set_config_persistence_owner([](const auto &,const auto &){refuse();},[](const auto &){refuse();},
         [](const auto &,const auto &){refuse();},{},[](const std::string &){refuse();});
-    WtpPiBootIdentity identity;registry.boot=identity.new_boot_id();
+    PiBootIdentity identity;registry.boot=identity.new_boot_id();
     try{
         if(!database||application_database()!=database||database->role()!=StateRole::Pi)refuse();
-        registry.self=wtp_pi_device_id();
+        registry.self=pi_device_id();
         if(registry.self!=database->identity())refuse();
         std::function<void(PiPairInitializationProof)> pairing;
         try{const auto owner=prepare_pi_pair_owner(registry.self);pairing=[owner](PiPairInitializationProof proof){owner->provision(std::move(proof));};}
         catch(...){/* Pairing recovery remains independent. */}
-        auto host=std::make_shared<PiManagedHost>(database,registry.boot,wtp_pi_management_observation,std::move(pairing));
+        auto host=std::make_shared<PiManagedHost>(database,registry.boot,pi_management_observation,std::move(pairing));
         host->prepare();registry.host=host;return host;
     }catch(...){return {};}
 }

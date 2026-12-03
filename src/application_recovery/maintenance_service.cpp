@@ -15,7 +15,7 @@
 #include "application_control/http_sessions.hpp"
 #include "application_control/runtime_options.hpp"
 #include "application_storage/companion_files.hpp"
-#include "wtp_endpoint/identity.hpp"
+#include "local_output/identity.hpp"
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -109,12 +109,12 @@ std::optional<int> maintenance_service_main(int argc,char *argv[],const std::fun
         require(lock>=0&&!::flock(lock,LOCK_EX|LOCK_NB));
 #endif
         if(stop_requested&&stop_requested())return 0;
-        RecoveryWorkerProcess worker(paths,wtp_pi_device_id(),role);
-        RecoveryBrowserAdmission admission(paths.root,wtp_pi_device_id(),SupportRequestGuard::discover_local_networks);
+        RecoveryWorkerProcess worker(paths,pi_device_id(),role);
+        RecoveryBrowserAdmission admission(paths.root,pi_device_id(),SupportRequestGuard::discover_local_networks);
         RecoveryMaintenanceDomain router(paths,worker,admission);
         const auto stop_now=[&]{return stopping||(stop_requested&&stop_requested());};
         LocalHttpSessions sessions([&](auto input){return router.dispatch(std::move(input));},[&]{return !stop_now();});
-        const auto boot=WtpPiBootIdentity{}.new_boot_id();
+        const auto boot=PiBootIdentity{}.new_boot_id();
         auto options=maintenance_control_options(MaintenancePeer::BackendSessionIssuer);
         LocalControlServer control(options,boot,[&](LocalPeer peer,const LocalRequest &request){
             require(peer==LocalPeer::Administrator&&request.operation==LocalOperation::RecoverySessionIssue&&request.arguments.is_object()&&request.arguments.size()==2&&

@@ -42,7 +42,7 @@
 #include <vector>
 #include <memory>
 
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #include "websocket_listener_config.hpp"
 #include "support_request_guard.hpp"
 

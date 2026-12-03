@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "evidence.hpp"
 #include "private_json.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <array>
 #include <cerrno>
 #include <filesystem>

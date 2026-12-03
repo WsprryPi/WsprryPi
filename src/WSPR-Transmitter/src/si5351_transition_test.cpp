@@ -474,7 +474,7 @@ namespace
 
     void test_cancellation_at_admission_boundaries()
     {
-        // Initialization status read, default enable read, WTP admission callback.
+        // Initialization status read, default enable read, output admission callback.
         for (int boundary = 0; boundary < 3; ++boundary)
         {
             const bool at_initialization_read = boundary == 0;
@@ -1291,7 +1291,7 @@ void test_backend_capabilities_and_scheduled_modes()
 int main()
 {
     test_backend_capabilities_and_scheduled_modes();
-    // WTP initializes during ARM lead, then admits only the final enable write.
+    // The backend initializes before the scheduled start, then admits only the final enable write.
     // Duration must begin at that write rather than at device initialization.
     for (bool admit : {false, true})
     {

@@ -1,9 +1,9 @@
-#include "wtp_endpoint/tone_engine.hpp"
+#include "local_output/tone_engine.hpp"
 
 #include <chrono>
 #include <stdexcept>
 
-using namespace wsprrypico::wtp;
+using namespace wsprrypico::native_execution;
 using namespace wsprrypi;
 
 namespace {
@@ -59,7 +59,7 @@ int main() {
     TestClock clock;
     const auto deadline = [&] { return clock.snapshot().monotonic_now_ns + 1'000'000'000ULL; };
     QuiesceBackend healthy;
-    WtpPiToneEngine engine(healthy, {}, BackendKind::SIMULATED, clock, {});
+    PiToneEngine engine(healthy, {}, BackendKind::SIMULATED, clock, {});
     check(engine.startup_safe() && !engine.output_active() && healthy.quiesce_attempts == 1,
           "Startup must establish inactive output");
     healthy.cleanup_ok = false;
@@ -71,7 +71,7 @@ int main() {
 
     QuiesceBackend uncertain;
     uncertain.startup_ok = false;
-    WtpPiToneEngine inhibited(uncertain, {}, BackendKind::SIMULATED, clock, {});
+    PiToneEngine inhibited(uncertain, {}, BackendKind::SIMULATED, clock, {});
     check(!inhibited.startup_safe() && inhibited.output_active(),
           "Unconfirmed startup quiescence leaves output unknown");
     check(!inhibited.disable(deadline()) && inhibited.output_active() &&

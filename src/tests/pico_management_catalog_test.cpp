@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Lee Bussy
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/discovery.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/discovery.hpp"
+#include "device_connection_json.hpp"
 #include <cassert>
 #include <stdexcept>
 #include <unistd.h>
@@ -10,21 +10,21 @@
 using namespace wsprrypi;
 int main() {
   const std::vector<std::string> management_txt{"txtvers=1","product=WsprryPico","management=Consumer-Radio/1"};
-  assert(wtp_dns_sd_binding(management_txt)=="consumer");
-  assert(wtp_dns_sd_binding({"management=Consumer-Radio/1","product=WsprryPico","txtvers=1"})=="consumer");
+  assert(dns_sd_binding(management_txt)=="consumer");
+  assert(dns_sd_binding({"management=Consumer-Radio/1","product=WsprryPico","txtvers=1"})=="consumer");
   for(const auto &txt:std::vector<std::vector<std::string>>{
       {"txtvers=1","binding=tls"},{"txtvers=1","binding=plain"},
       {"txtvers=2","product=WsprryPico","management=Consumer-Radio/1"},
       {"txtvers=1","product=Other","management=Consumer-Radio/1"},
-      {"txtvers=1","product=WsprryPico","management=WTP/1"},
+      {"txtvers=1","product=WsprryPico","management=unknown/1"},
       {"txtvers=1","product=WsprryPico","MANAGEMENT=Consumer-Radio/1","management=Consumer-Radio/1"},
       {"txtvers=1","product=WsprryPico","future=Consumer-Radio/1"}})
-    assert(!wtp_dns_sd_binding(txt));
+    assert(!dns_sd_binding(txt));
 
-  WtpDiscovery discovery;
+  DeviceDiscovery discovery;
   discovery.available(true);
-  const WtpServiceKey one{1, 0, "Shared Pico", "local"};
-  const WtpServiceKey two{2, 0, "Shared Pico", "local"};
+  const DeviceServiceKey one{1, 0, "Shared Pico", "local"};
+  const DeviceServiceKey two{2, 0, "Shared Pico", "local"};
   discovery.found(one, 1000);
   discovery.found(two, 1000);
   discovery.resolved(one, "pico-one.local", 80, management_txt, 1001);
@@ -51,8 +51,8 @@ int main() {
   char name[] = "/tmp/wsprrypi-catalog-XXXXXX";
   const int fd = mkstemp(name);
   assert(fd >= 0); close(fd); unlink(name);
-  WtpCatalog catalog(name);
-  WtpSettings legacy;
+  DeviceCatalog catalog(name);
+  DeviceConnectionSettings legacy;
   legacy.path = "/dev/ttyACM1"; legacy.usb_serial = "123";
   legacy.vendor_id = 0xcafe; legacy.product_id = 0x4012;
   legacy.start_uncertainty_ns = 1'000'000;
@@ -66,12 +66,12 @@ int main() {
   try { catalog.mutate({{"operation", "remove"}, {"id", initial["active_id"]}}, "\"stale\"", legacy); }
   catch (const std::exception &e) { rejected = std::string(e.what()) == "revision_conflict"; }
   assert(rejected);
-  WtpCatalog reopened(name);
+  DeviceCatalog reopened(name);
   assert(reopened.snapshot(legacy).first == initial);
   assert(reopened.profile(initial["active_id"], revision, legacy).settings.start_uncertainty_ns == 1'000'000);
   rejected=false;
   try{catalog.mutate({{"operation","edit"},{"id",initial["active_id"]},{"name","Legacy"},
-      {"settings",wtp_settings_json(legacy)},{"consent_plain",false}},revision,legacy);}catch(...){rejected=true;}
+      {"settings",device_connection_settings_json(legacy)},{"consent_plain",false}},revision,legacy);}catch(...){rejected=true;}
   assert(rejected && catalog.snapshot(legacy).second==revision);
   auto [edited,edited_revision]=catalog.mutate({{"operation","edit"},{"id",initial["active_id"]},{"name","Legacy renamed"},
       {"settings",management_profile_settings_json(legacy)},{"consent_plain",false}},revision,legacy);
@@ -99,7 +99,7 @@ int main() {
   assert(!renamed["profiles"][0]["settings"].contains("Start Uncertainty ns"));
   assert(catalog.profile(initial["active_id"],renamed_revision,legacy).settings.start_uncertainty_ns==1'000'000);
   assert(catalog.profile(plain_id,renamed_revision,legacy).settings.start_uncertainty_ns==100'000'000);
-  WtpCatalog renamed_reload(name);
+  DeviceCatalog renamed_reload(name);
   assert(renamed_reload.profile(plain_id, renamed_revision, legacy).settings == plain);
   auto [removed, removed_revision] = catalog.mutate({{"operation", "remove"},
       {"id", plain_id}}, renamed_revision, legacy);

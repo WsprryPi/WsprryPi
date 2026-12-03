@@ -60,7 +60,7 @@ std::string ControllerIdentityStore::initialize(const std::function<std::string(
         unsigned count=0;
         for(const auto &entry:std::filesystem::directory_iterator(std::filesystem::path(wf::api_path(home)))) {
             require(++count<=4096);const auto name=utf8(entry.path().filename());
-            require(name!=".wsprrypi-wtp"&&name!=".wsprrypi-recovery"&&!name.starts_with(".wsprrypi-pairing-")&&
+            require(name!=".wsprrypi-output"&&name!=".wsprrypi-recovery"&&!name.starts_with(".wsprrypi-pairing-")&&
                 !name.starts_with(".wsprrypi-controller-retirements-")&&!name.starts_with(".wsprrypi-recurrence-"));
         }
     }

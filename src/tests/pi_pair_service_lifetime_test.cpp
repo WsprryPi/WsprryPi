@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_service_lifetime.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_pair_service_lifetime.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/browser_http.hpp"
 #include <barrier>
 #include <filesystem>
 #include <future>
@@ -37,7 +37,7 @@ int main(){try{
         httplib::Response response;check(sessions.establish(request,response));const auto cookie=response.get_header_value("Set-Cookie");
         request.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));request.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
         const auto principal=sessions.authorize_local_mutation(request,{true,"device.local",{},{{"192.168.1.10","255.255.255.0"}}});check(principal.has_value());
-        absent->recover_access(*wtp_browser_http_request(request),*principal,sessions);
+        absent->recover_access(*browser_http_request(request),*principal,sessions);
         check(lifetime.ensure_history()&&!clean(*absent)&&lifetime.ensure_history());
         call.reset();
         lifetime.close();lifetime.drain();

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Production Fleet holds and actual Pico management. No device nodes or RF.
-#include "wtp_integration/fleet_test.hpp"
-#include "wtp_integration/fleet_store.hpp"
-#include "wtp_integration/management_identity.hpp"
-#include "wtp_integration/usb_management.hpp"
-#include "wtp_integration/network_http.hpp"
-#include "wtp_integration/configuration.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/fleet_test.hpp"
+#include "device_management/fleet_store.hpp"
+#include "device_management/management_identity.hpp"
+#include "device_management/usb_management.hpp"
+#include "device_management/network_http.hpp"
+#include "device_management/configuration.hpp"
+#include "device_connection_json.hpp"
 #include <csignal>
 #include <thread>
 #include <chrono>
@@ -24,7 +24,7 @@ using namespace wsprrypi;
 using Json=nlohmann::json;
 namespace {
 std::uint64_t now(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
-class Peer final:public wtp::ByteStream {
+class Peer final:public byte_stream::ByteStream {
  int input_{-1},output_{-1};pid_t child_{-1};
 public:
  Peer(const char* path,bool tls){
@@ -39,8 +39,8 @@ public:
    }if(!line.starts_with("READY "))throw std::runtime_error("Pico TLS readiness");}
  }
  ~Peer(){close();if(child_>0){kill(child_,SIGTERM);while(waitpid(child_,nullptr,0)<0&&errno==EINTR){}}}
- wtp::IoResult read(std::span<std::uint8_t> bytes)override{const auto n=::read(input_,bytes.data(),std::min<std::size_t>(17,bytes.size()));if(n>0)return {wtp::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?wtp::IoState::WouldBlock:wtp::IoState::Closed,0};}
- wtp::IoResult write(std::span<const std::uint8_t> bytes)override{const auto n=::write(output_,bytes.data(),std::min<std::size_t>(23,bytes.size()));if(n>0)return {wtp::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?wtp::IoState::WouldBlock:wtp::IoState::Failed,0};}
+ byte_stream::IoResult read(std::span<std::uint8_t> bytes)override{const auto n=::read(input_,bytes.data(),std::min<std::size_t>(17,bytes.size()));if(n>0)return {byte_stream::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?byte_stream::IoState::WouldBlock:byte_stream::IoState::Closed,0};}
+ byte_stream::IoResult write(std::span<const std::uint8_t> bytes)override{const auto n=::write(output_,bytes.data(),std::min<std::size_t>(23,bytes.size()));if(n>0)return {byte_stream::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?byte_stream::IoState::WouldBlock:byte_stream::IoState::Failed,0};}
  void close()noexcept override{if(input_>=0)::close(input_);if(output_>=0)::close(output_);input_=output_=-1;}
 };
 struct Resolver: TlsResolver {
@@ -75,32 +75,32 @@ int main(int argc,char** argv){
   if(!pico_native_status_valid(Json::parse(initial.body),std::string(32,'a'),boot))throw std::runtime_error("Invalid native status");
   char pattern[]="/tmp/fleet-retirement-pair-XXXXXX";if(!mkdtemp(pattern))throw std::runtime_error("temporary directory");
   const std::string root=pattern,ini=root+"/fleet.ini",self(32,'f');
-  struct Cleanup{std::string path;~Cleanup(){stop_wtp_fleet();std::filesystem::remove_all(path);}}cleanup{root};
-  WtpFleetStore store(ini+".wtp-assignments.json",self);
+  struct Cleanup{std::string path;~Cleanup(){device_stop_fleet();std::filesystem::remove_all(path);}}cleanup{root};
+  FleetStore store(ini+".assignments.json",self);
   store.update({},[&](Json& document){for(char id:{'a','b'}){
-   WtpSettings settings;settings.device_id=std::string(32,id);settings.transport="network_plain";settings.hostname="preserved.local";settings.tcp_port=31417;
-   document["assignments"].push_back({{"device_id",settings.device_id},{"settings",wtp_settings_json(settings)},{"name","Duplicate name"},
+   DeviceConnectionSettings settings;settings.device_id=std::string(32,id);settings.transport="network_plain";settings.hostname="preserved.local";settings.tcp_port=31417;
+   document["assignments"].push_back({{"device_id",settings.device_id},{"settings",device_connection_settings_json(settings)},{"name","Duplicate name"},
     {"schedule",{{"mode","tone"},{"frequency_hz",14097100},{"duration_ms",1000},{"period_seconds",120},{"phase_seconds",0}}},
     {"enabled",id=='a'},{"product",id=='a'?"WsprryPico":"WsprryPi"},{"management_port",31415},
     {"revocation_generation",id=='a'?Json(nullptr):Json("0")},{"last_start_ns","120000000000"},{"in_flight",id=='a'}});
   }});
-  const auto original=bytes(ini+".wtp-assignments.json");unsigned contacts=0;
-  WtpFleetTestHooks hooks;
+  const auto original=bytes(ini+".assignments.json");unsigned contacts=0;
+  FleetTestHooks hooks;
   hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
 
-  start_wtp_fleet_for_test(ini,self,hooks);std::cout<<"READY"<<std::endl;
+  start_fleet_for_test(ini,self,hooks);std::cout<<"READY"<<std::endl;
   std::string line;while(std::getline(std::cin,line)){
    try{
     const auto request=Json::parse(line);
     if(request.value("peer_status",false)){
-     const auto result=read_peer();std::cout<<Json{{"status",result.status},{"body",Json::parse(result.body)},{"legacy_contacts",contacts},{"saved_unchanged",bytes(ini+".wtp-assignments.json")==original}}.dump()<<std::endl;continue;
+     const auto result=read_peer();std::cout<<Json{{"status",result.status},{"body",Json::parse(result.body)},{"legacy_contacts",contacts},{"saved_unchanged",bytes(ini+".assignments.json")==original}}.dump()<<std::endl;continue;
     }
     if(request.value("fail_replace",false)){
-     const auto broken=ini+".broken";{std::ofstream file(broken+".wtp-assignments.json");file<<"{broken";}chmod((broken+".wtp-assignments.json").c_str(),0600);
-     start_wtp_fleet_private_storage_for_test(broken,self,broken+".controller-retirements");
+     const auto broken=ini+".broken";{std::ofstream file(broken+".assignments.json");file<<"{broken";}chmod((broken+".assignments.json").c_str(),0600);
+     start_fleet_private_storage_for_test(broken,self,broken+".controller-retirements");
     }
-    if(request.value("replace",false))start_wtp_fleet_for_test(ini,self,hooks);
-    const auto result=wtp_fleet_api(request.value("method","GET"),request.value("body",""),request.value("etag",""),request.value("resource","operations"),request.value("ids",""));
+    if(request.value("replace",false))start_fleet_for_test(ini,self,hooks);
+    const auto result=fleet_api(request.value("method","GET"),request.value("body",""),request.value("etag",""),request.value("resource","operations"),request.value("ids",""));
     std::cout<<Json{{"status",result.status},{"body",Json::parse(result.body)},{"etag",result.etag}}.dump()<<std::endl;
    }catch(const std::exception& error){std::cout<<Json{{"error",error.what()}}.dump()<<std::endl;}
   }

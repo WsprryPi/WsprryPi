@@ -22,8 +22,8 @@ std::string controller_only_process_boot();
 // listener readiness. This grants no browser or device management permission.
 std::string prepare_controller_process_boot();
 bool controller_http_allowed(std::string_view method, std::string_view path);
-namespace wsprrypi {class WtpCatalog;}
+namespace wsprrypi {class DeviceCatalog;}
 // Backend-only SQL owners, available only in the explicit controller role.
-wsprrypi::WtpCatalog &controller_storage_catalog();
+wsprrypi::DeviceCatalog &controller_storage_catalog();
 std::string persist_controller_network_safety_setting(const std::string &expected_revision,bool insecure_disabled);
 std::string persist_controller_advanced_settings(const std::string &expected_revision,const nlohmann::json &changes);

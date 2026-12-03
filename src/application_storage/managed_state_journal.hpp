@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "sqlite_state_store.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 
 namespace wsprrypi {
 // The native settings owner's persistence adapter. File mode remains only for

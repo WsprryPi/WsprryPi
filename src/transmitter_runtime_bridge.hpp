@@ -36,7 +36,7 @@ std::string transmitter_reload_defer_debug_state();
 void transmitter_clear_execution_state_after_stop() noexcept;
 void transmitter_configure_execution(
     const TransmissionRequest &request,
-    wsprrypi::BackendKind skip_backend = wsprrypi::BackendKind::WTP);
+    wsprrypi::BackendKind skip_backend);
 void transmitter_configure_execution(
     const wsprrypi::TransmissionRequest &request,
     const TransmissionRequest &legacy_request,

@@ -2,7 +2,7 @@
 #include "native_windows_fixture.hpp"
 #include "application_recovery/backup_artifact.hpp"
 #include "application_recovery/windows_observation.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <cassert>
 #include <future>
 #include <iostream>

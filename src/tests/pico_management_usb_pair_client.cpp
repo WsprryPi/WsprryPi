@@ -5,22 +5,22 @@
 #ifdef _WIN32
 #include "tests/native_windows_peer_stream.hpp"
 #endif
-#include "wtp_integration/pico_management_context.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
-#include "wtp_integration/pi_pair_server.hpp"
-#include "wtp_integration/pi_pair_client.hpp"
-#include "wtp_integration/pi_pair_service_lifetime.hpp"
-#include "wtp_integration/pi_pair_machine_backend.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/pi_pair_remote_controller.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/browser_http.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/pico_target_controller.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/pico_management_context.hpp"
+#include "output_runtime_bridge.hpp"
+#include "device_management/pi_pair_owner.hpp"
+#include "device_management/pi_pair_server.hpp"
+#include "device_management/pi_pair_client.hpp"
+#include "device_management/pi_pair_service_lifetime.hpp"
+#include "device_management/pi_pair_machine_backend.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/pi_pair_remote_controller.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/browser_http.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/pico_target_controller.hpp"
+#include "device_connection_json.hpp"
 #include "privileged_network_runtime.hpp"
 #include <cerrno>
 #include <chrono>
@@ -59,7 +59,7 @@ std::shared_ptr<PiPairHistory> paired_history(const std::string &directory,bool 
  return history;
 }
 std::uint64_t now(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
-class Driver final:public wtp::ByteStream {
+class Driver final:public byte_stream::ByteStream {
 #ifdef _WIN32
  std::unique_ptr<testing::NativeUsbPeerStream> peer_;
 #else
@@ -87,24 +87,24 @@ class Driver final:public wtp::ByteStream {
 #ifdef _WIN32
  void restart(){peer_.reset();launch();}
  ~Driver()=default;
- wtp::IoResult read(std::span<std::uint8_t> bytes)override{return peer_->read(bytes);}
+ byte_stream::IoResult read(std::span<std::uint8_t> bytes)override{return peer_->read(bytes);}
 #else
  void restart(){close();if(child>0){kill(child,SIGTERM);while(waitpid(child,nullptr,0)<0&&errno==EINTR){}}child=-1;launch();}
  ~Driver(){close();if(child>0){kill(child,SIGTERM);while(waitpid(child,nullptr,0)<0&&errno==EINTR){}}}
- wtp::IoResult read(std::span<std::uint8_t> bytes)override{const auto n=::read(input,bytes.data(),std::min<std::size_t>(bytes.size(),17));if(n>0)return {wtp::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?wtp::IoState::WouldBlock:wtp::IoState::Closed,0};}
+ byte_stream::IoResult read(std::span<std::uint8_t> bytes)override{const auto n=::read(input,bytes.data(),std::min<std::size_t>(bytes.size(),17));if(n>0)return {byte_stream::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?byte_stream::IoState::WouldBlock:byte_stream::IoState::Closed,0};}
 #endif
- wtp::IoResult write(std::span<const std::uint8_t> bytes)override{
+ byte_stream::IoResult write(std::span<const std::uint8_t> bytes)override{
   ++writes;
   if(block_mutation_once&&bytes.size()>=8&&std::string_view(reinterpret_cast<const char *>(bytes.data()),4)=="UMP1"){
    const auto frame=nlohmann::json::parse(bytes.begin()+8,bytes.end());
    if(frame.value("operation","")=="request"&&frame.value("method","")!="GET"){
-    block_mutation_once=false;resume_fault_=true;return {wtp::IoState::WouldBlock,0};
+    block_mutation_once=false;resume_fault_=true;return {byte_stream::IoState::WouldBlock,0};
    }
   }
 #ifdef _WIN32
   return peer_->write(bytes);
 #else
-  const auto n=::write(output,bytes.data(),std::min<std::size_t>(bytes.size(),23));if(n>0)return {wtp::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?wtp::IoState::WouldBlock:wtp::IoState::Failed,0};
+  const auto n=::write(output,bytes.data(),std::min<std::size_t>(bytes.size(),23));if(n>0)return {byte_stream::IoState::Progress,std::size_t(n)};return {n<0&&(errno==EAGAIN||errno==EINTR)?byte_stream::IoState::WouldBlock:byte_stream::IoState::Failed,0};
 #endif
  }
  void close()noexcept override{
@@ -134,7 +134,7 @@ int main(int argc,char **argv){
   char pattern[]="/tmp/pico-independent-usb-XXXXXX";const auto directory=mkdtemp(pattern);if(!directory)throw std::runtime_error("private_directory");
 #endif
   struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{directory};
-  WtpSettings settings;settings.transport="usb";settings.path="/dev/fixture-wtp";settings.usb_serial="fixture-independent";settings.vendor_id=0xcafe;settings.product_id=0x4012;settings.device_id=std::string(32,'a');
+  DeviceConnectionSettings settings;settings.transport="usb";settings.path="/dev/fixture-management";settings.usb_serial="fixture-independent";settings.vendor_id=0xcafe;settings.product_id=0x4012;settings.device_id=std::string(32,'a');
   std::atomic_bool utc_qualified{false};
   auto channel=std::make_shared<PicoUsbManagementChannel>(settings);
   channel->utc_observer=[&]{
@@ -149,10 +149,10 @@ int main(int argc,char **argv){
   PiPairAdmission incoming,outgoing;ManagementBrowserSessions sessions;
   std::shared_ptr<PiPairHistory> history;std::unique_ptr<PiPairServiceLifetime> lifetime;
   std::shared_ptr<PiPairHistory> controller_history;ManagementBrowserSessions controller_sessions;
-  std::unique_ptr<PiPairServiceLifetime> controller_lifetime;std::unique_ptr<WtpCatalog> controller_catalog;
+  std::unique_ptr<PiPairServiceLifetime> controller_lifetime;std::unique_ptr<DeviceCatalog> controller_catalog;
   std::unique_ptr<PiPairRemoteController> remote_owner;
   int inventory_fault=0;
-  std::unique_ptr<WtpCatalog> attached_catalog;std::shared_ptr<PicoTargetController> attached;
+  std::unique_ptr<DeviceCatalog> attached_catalog;std::shared_ptr<PicoTargetController> attached;
   std::unique_ptr<PicoManagementContext> foreign_context;
   std::unique_ptr<PiPairMachineBackend> backend;std::unique_ptr<PiPairMachineService> machine;
   std::string gateway_context;nlohmann::json gateway_binding;
@@ -173,14 +173,14 @@ int main(int argc,char **argv){
     catalog["active"]=nullptr;catalog["retired"].push_back(std::move(retired));catalog["authorization_generation"]="2";
     history->publish(before,catalog);sessions.retire();
    };
-   attached_catalog=std::make_unique<WtpCatalog>(std::string(directory)+"/attached-catalog.json");
+   attached_catalog=std::make_unique<DeviceCatalog>(std::string(directory)+"/attached-catalog.json");
    const auto [empty,catalog_revision]=attached_catalog->snapshot({});(void)catalog_revision;
    if(!empty["profiles"].empty())throw std::runtime_error("pair_fixture_catalog_must_start_empty");
-   attached=std::make_shared<PicoTargetController>(*attached_catalog,[]{return std::optional<WtpSettings>{};},std::string(directory)+"/attached-management",identity('d'),
+   attached=std::make_shared<PicoTargetController>(*attached_catalog,[]{return std::optional<DeviceConnectionSettings>{};},std::string(directory)+"/attached-management",identity('d'),
     [&](const auto &){return PicoManagementTarget::Fixtures{{},{},channel};},identity('b'));
    lifetime=std::make_unique<PiPairServiceLifetime>(history,incoming,sessions);
    if(!lifetime->open())throw std::runtime_error("pair_fixture_lifetime");
-   backend=std::make_unique<PiPairMachineBackend>([&]{return history;},*attached_catalog,attached,[]{return std::optional<WtpSettings>{};},nullptr,
+   backend=std::make_unique<PiPairMachineBackend>([&]{return history;},*attached_catalog,attached,[]{return std::optional<DeviceConnectionSettings>{};},nullptr,
     PiPairMachineBackend::Fixtures{[&]{auto observed=settings;observed.device_id=inventory_fault==2?identity('9'):std::string{};auto inventory=nlohmann::json{{"scope","pico-management-usb/1"},{"available",true},{"reason",""},
       {"candidates",nlohmann::json::array({{{"id","usb-"+identity('f')},{"instance","Software Pico"},{"binding","usb"},{"state","online"},{"settings",management_profile_settings_json(observed)}}})}};
       if(inventory_fault==1)inventory["candidates"][0]["unexpected"]=true;
@@ -196,7 +196,7 @@ int main(int argc,char **argv){
      auto call=lifetime->enter();if(!call||cancelled_request())throw std::runtime_error("pair_fixture_cancelled");
      if(revoke_before_usb.exchange(false)||cancel_at_handoff.load())driver.block_mutation_once=true;
      if(wrong_parent.exchange(false)){
-      const auto browser=wtp_browser_http_request(request);if(!browser||browser->mutation_context)throw std::runtime_error("pair_fixture_browser_impersonation");
+      const auto browser=browser_http_request(request);if(!browser||browser->mutation_context)throw std::runtime_error("pair_fixture_browser_impersonation");
       auto cancellation=foreign_context->scoped_cancellation(cancelled_request);
       const auto before=driver.writes.load();const auto result=foreign_context->request(*browser,foreign_context->id(),request.get_header_value("X-WsprryPi-Operation-ID"),principal,*history);
       if(driver.writes.load()!=before)throw std::runtime_error("pair_fixture_cross_parent_dispatch");
@@ -237,7 +237,7 @@ int main(int argc,char **argv){
    controller_history=paired_history(std::string(directory)+"/controller",true);
    controller_lifetime=std::make_unique<PiPairServiceLifetime>(controller_history,outgoing,controller_sessions);
    if(!controller_lifetime->open())throw std::runtime_error("pair_fixture_controller_lifetime");
-   controller_catalog=std::make_unique<WtpCatalog>(std::string(directory)+"/controller-catalog.json");
+   controller_catalog=std::make_unique<DeviceCatalog>(std::string(directory)+"/controller-catalog.json");
    remote_owner=std::make_unique<PiPairRemoteController>([&]{return controller_history;},outgoing,identity('e'),*controller_catalog,
     std::string(directory)+"/controller-management",PiPairRemoteController::LoopbackTest{{"127.0.0.1",server->port()}});
    if(!remote_owner->observe(identity('9')))throw std::runtime_error("pair_fixture_controller_observation");

@@ -8,7 +8,7 @@
 #include "pi_band_selector_hardware.hpp"
 
 #include "wspr_transmit.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 #include "logging.hpp"
 #include "scheduling.hpp"
 #include "history_observation_context.hpp"
@@ -243,7 +243,7 @@ void transmitter_start_async()
     auto *store = history_store.load(std::memory_order_acquire);
     if (store)
         arm_history(*store);
-    if (!wtp_pi_begin_scheduled())
+    if (!pi_begin_scheduled())
     {
         if (store)
             retire_history(*store, true);
@@ -257,7 +257,7 @@ void transmitter_start_async()
         if (store)
             fence_history(*store);
         wsprTransmitter.stopAndJoin();
-        wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
+        pi_end_scheduled(transmitter_output_inactive_confirmed());
         throw;
     }
 }
@@ -267,7 +267,7 @@ wsprrypi::CleanupResult transmitter_stop_and_join()
     if (auto *store = history_store.load(std::memory_order_acquire))
         fence_history(*store);
     wsprTransmitter.stopAndJoin();
-    wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
+    pi_end_scheduled(transmitter_output_inactive_confirmed());
     return wsprTransmitter.lastCleanupResult();
 }
 
@@ -284,7 +284,7 @@ void transmitter_shutdown_for_process_exit()
     wsprrypi::pi_selector::shutdown_outputs(transmitter_output_inactive_confirmed());
     if (auto *store = history_store.load(std::memory_order_acquire))
         fence_history(*store);
-    wtp_pi_end_scheduled(transmitter_output_inactive_confirmed());
+    pi_end_scheduled(transmitter_output_inactive_confirmed());
 }
 
 void transmitter_clear_soft_off() noexcept

@@ -675,7 +675,7 @@ int main()
         finite.events.push_back(tail);
         finite.summary.total_duration += tail.duration;
         expect(scheduled.configure(finite, developmentInputs()).ok,
-            "WTP terminal RF-off is accepted without a short provider event");
+            "Terminal RF-off is accepted without a short provider event");
         const auto realized = scheduled.realizedEventFrequencies();
         expect(realized.size() == finite.events.size() && realized.back() == 0 &&
             std::fabs(realized.front() - finite.events.front().frequency_hz) <= 0.01,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/configuration.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/configuration.hpp"
+#include "device_management/browser_api.hpp"
 #include <iostream>
 using namespace wsprrypi;
 using Json=nlohmann::json;

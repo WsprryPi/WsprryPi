@@ -7,7 +7,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const h = require('./browser_harness');
-const vectors = require('../../src/wtp_integration/contract/control-controller-vectors.json').cases;
+const vectors = require('../../src/device_management/contract/control-controller-vectors.json').cases;
 const sample = name => structuredClone(vectors.find(item => item.name === name).value);
 const a = 'a'.repeat(32), b = 'b'.repeat(32), host = 'c'.repeat(32);
 const collector = 'https://insights.example.org:8443';

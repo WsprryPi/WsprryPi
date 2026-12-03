@@ -7,8 +7,8 @@
 #include "udp_logging/network_policy.hpp"
 #include "udp_logging/resource_limits.hpp"
 #endif
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/usb_logging.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/usb_logging.hpp"
 #include <chrono>
 #include <ctime>
 #include <mutex>
@@ -60,7 +60,7 @@ void start_udp_logging_policy(const std::string &ini) {
   policy_ini = ini;
 }
 PicoHttpResponse udp_logging_installation() {
-  const auto self = wtp_pi_device_id();
+  const auto self = pi_device_id();
   const auto current = udp_logging_api("GET", {}, {}, false, false);
   std::string policy = "unavailable", service = "inactive", worker = "missing";
 #ifndef _WIN32
@@ -111,7 +111,7 @@ PicoHttpResponse udp_logging_api(const std::string &method,
   };
   if (policy_ini.empty())
     return error(503, "udp_policy_unavailable");
-  const auto self = wtp_pi_device_id();
+  const auto self = pi_device_id();
   const udp::Json target = {{"scope", "host"}, {"collector_id", self}};
   if (capabilities && test) {
     if (method != "GET")
@@ -308,7 +308,7 @@ PicoHttpResponse udp_logging_api(const std::string &method,
               "udp_interface_unavailable");
       }
       saved = input["settings"];
-      etag = "\"udp-host-" + WtpPiBootIdentity{}.new_boot_id() + "\"";
+      etag = "\"udp-host-" + PiBootIdentity{}.new_boot_id() + "\"";
       const udp::Json disk = {{"schema", "host-udp-logging/1"},
                               {"collector_id", self},
                               {"revision", etag},

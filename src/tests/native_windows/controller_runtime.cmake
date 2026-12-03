@@ -58,7 +58,7 @@ set_source_files_properties("${controller_src}/WSPR-Reference/src/wspr/wspr_ref_
 target_include_directories(native_controller_runtime_objects PUBLIC "${controller_generated}" "${WSPRRYPI_CONTROLLER_METADATA_DIR}" "${controller_src}"
     "${NATIVE_BOTAN_INCLUDE}" "${NATIVE_OPENSSL_INCLUDE}" "${NATIVE_SQLITE_INCLUDE}")
 foreach(component Chipset-Offsets/src Mailbox/src PPM-Manager/src INI-Handler/src LCBLog/src Signal-Handler/src Singleton/src
-    WSPR-Reference/src/wspr WSPR-Transmitter/src WTP-Client/include WTP-Server/include)
+    WSPR-Reference/src/wspr WSPR-Transmitter/src ByteStream/include NativeExecution/include)
     target_include_directories(native_controller_runtime_objects PUBLIC "${controller_src}/${component}")
 endforeach()
 target_link_libraries(native_controller_runtime_objects PUBLIC "${NATIVE_BOTAN_LIBRARY}" "${NATIVE_OPENSSL_SSL}"

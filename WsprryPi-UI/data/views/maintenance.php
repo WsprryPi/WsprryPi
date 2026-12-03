@@ -55,45 +55,6 @@ require __DIR__ . '/../card_header.php';
                         <p id="pairingPendingFeedback" class="mt-2 mb-0" role="status" aria-live="polite" aria-atomic="true"></p>
                     </div>
                 </section>
-                <section id="recurrenceMigration" data-verified-host inert class="maintenance-pane mb-4" aria-labelledby="recurrenceMigrationTitle" hidden>
-                    <h2 id="recurrenceMigrationTitle" class="maintenance-pane__title h5">Scheduling ownership</h2>
-                    <p id="recurrenceMigrationState" class="maintenance-pane__body">Checking saved scheduling history…</p>
-                    <div class="mb-3">
-                        <label for="recurrenceMigrationTarget" class="form-label">Device</label>
-                        <select id="recurrenceMigrationTarget" class="form-select" aria-describedby="recurrenceMigrationDevice" disabled></select>
-                    </div>
-                    <p id="recurrenceMigrationDevice" class="small text-break mb-2"></p>
-                    <div id="recurrenceMigrationPrevious" class="mb-3" hidden>
-                        <label for="recurrenceMigrationAssignment" class="form-label">Previous schedule</label>
-                        <select id="recurrenceMigrationAssignment" class="form-select" aria-describedby="recurrenceMigrationRestoreHelp" disabled></select>
-                        <p id="recurrenceMigrationRestoreHelp" class="form-text">Only a previous local schedule can be restored here. Controller-owned WTP schedules remain held for recovery with compatible WTP-capable software.</p>
-                    </div>
-                    <div class="d-flex flex-wrap gap-2">
-                        <button id="recurrenceMigrationReview" type="button" class="btn btn-outline-primary" disabled>Review migration</button>
-                        <button id="recurrenceMigrationRollback" type="button" class="btn btn-outline-secondary" hidden>Review previous schedule</button>
-                        <button id="recurrenceMigrationRefresh" type="button" class="btn btn-outline-secondary">Refresh status</button>
-                        <button id="recurrenceMigrationRetry" type="button" class="btn btn-outline-secondary" hidden>Check saved result</button>
-                    </div>
-                    <div id="recurrenceMigrationOutcomeReview" class="mt-3" hidden>
-                        <p class="form-text">An earlier result may remain unknown after management changes. Reviewing current state does not repeat that request or claim it succeeded. An active handover or unconfirmed restoration must finish first.</p>
-                        <button id="recurrenceMigrationReadOutcome" type="button" class="btn btn-outline-secondary">Read current state for review</button>
-                        <p id="recurrenceMigrationOutcomeSummary" class="form-text mt-2" role="status" aria-live="polite"></p>
-                        <button id="recurrenceMigrationConfirmOutcome" type="button" class="btn btn-outline-primary" disabled>I reviewed this state</button>
-                    </div>
-                    <section id="recurrenceMigrationConfirmation" class="mt-3 pt-3 border-top" aria-labelledby="recurrenceMigrationConfirmationTitle" hidden>
-                        <h3 id="recurrenceMigrationConfirmationTitle" class="h6">Review this device</h3>
-                        <p id="recurrenceMigrationSummary" class="small text-break"></p>
-                        <div class="form-check mb-3">
-                            <input id="recurrenceMigrationConsent" type="checkbox" class="form-check-input">
-                            <label id="recurrenceMigrationConsentLabel" for="recurrenceMigrationConsent" class="form-check-label"></label>
-                        </div>
-                        <div class="d-flex flex-wrap gap-2">
-                            <button id="recurrenceMigrationConfirm" type="button" class="btn btn-primary" disabled>Confirm migration</button>
-                            <button id="recurrenceMigrationCancel" type="button" class="btn btn-outline-secondary">Cancel review</button>
-                        </div>
-                    </section>
-                    <p id="recurrenceMigrationFeedback" class="mt-3 mb-0" role="status" aria-live="polite" aria-atomic="true"></p>
-                </section>
                 <section
                     id="maintenanceResult"
                     class="maintenance-result d-none mb-4"

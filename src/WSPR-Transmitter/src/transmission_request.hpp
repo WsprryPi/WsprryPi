@@ -16,8 +16,7 @@ enum class BackendKind
     RPI_CLOCK_GPIO,
     RP1_GPCLK,
     SI5351,
-    SIMULATED,
-    WTP // Explicit complete-plan construction; production selection is deferred.
+    SIMULATED
 };
 
 enum class ClockSource

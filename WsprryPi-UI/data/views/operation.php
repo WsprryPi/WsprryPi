@@ -133,7 +133,6 @@ unset($cardFleetSelector);
 
                 <div id="backendStatus" class="alert operation-backend-status" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
                 </div>
-                <?php require __DIR__ . '/fleet-operation.php'; ?>
                 <section id="operationTargetView" hidden aria-labelledby="operationTargetName">
                     <div class="operation-hero">
                         <div class="operation-hero__status">
@@ -147,8 +146,6 @@ unset($cardFleetSelector);
                             <div class="d-flex flex-wrap gap-2">
                                 <button id="operationTargetRead" type="button" class="btn btn-outline-secondary">Read status</button>
                                 <button id="operationTargetTransmit" type="button" class="btn btn-primary" disabled>Enable transmission</button>
-                                <button id="operationTargetEnable" type="button" class="btn btn-outline-primary" disabled>Enable saved schedule</button>
-                                <button id="operationTargetDisable" type="button" class="btn btn-outline-secondary" disabled>Pause schedule</button>
                                 <button id="operationTargetStop" type="button" class="btn btn-danger" disabled>Stop transmission</button>
                                 <button id="operationTargetStopRead" type="button" class="btn btn-outline-secondary" hidden>Read stop status</button>
                                 <button id="operationTargetCheck" type="button" class="btn btn-outline-secondary" hidden>Check earlier request</button>

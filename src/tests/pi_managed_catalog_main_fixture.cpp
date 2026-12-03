@@ -2,8 +2,8 @@
 // Actual main with an explicitly selected simulated backend and private ledger.
 // Only loopback management is available; no external execution transport exists.
 #include "software_control_runtime.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "local_output/runtime.hpp"
+#include "output_runtime_bridge.hpp"
 #include "web_server.hpp"
 #include <atomic>
 #include <string_view>
@@ -28,7 +28,7 @@ int main(int argc,char **argv){
     wsprrypi::testing::SoftwareControlRuntime control_runtime(argv[1],argc,argv);
     if(web)return pi_managed_production_main(argc-1,argv+1);
     try{
-        wsprrypi::testing::set_wtp_pi_private_state_path(argv[1]);
+        wsprrypi::testing::set_pi_private_state_path(argv[1]);
         webServer.bind_loopback_for_test();
     }catch(...){return 2;}
     const auto result=pi_managed_production_main(argc-1,argv+1);

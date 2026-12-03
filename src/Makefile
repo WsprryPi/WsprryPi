@@ -283,7 +283,7 @@ $(BIN_DIR)/sqlite_state_store_test: tests/sqlite_state_store_test.cpp tests/soft
 
 .PHONY: persistent-configuration-test
 persistent-configuration-test: $(BIN_DIR)/persistent_configuration_test
-	$(Q)./$(BIN_DIR)/persistent_configuration_test wtp_integration/contract/control-controller-vectors.json
+	$(Q)./$(BIN_DIR)/persistent_configuration_test device_management/contract/control-controller-vectors.json
 
 ifeq ($(HOST_OS),Linux)
 .PHONY: linux-i2c-lease-test
@@ -303,25 +303,25 @@ $(BIN_DIR)/pi_band_selector_runtime_test: tests/pi_band_selector_runtime_test.cp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I. $(filter %.cpp,$^) -o $@
 
-$(BIN_DIR)/persistent_configuration_test: tests/persistent_configuration_test.cpp application_storage/persistent_configuration.cpp application_storage/persistent_configuration.hpp application_storage/sqlite_state_store.cpp application_storage/sqlite_state_store.hpp wtp_integration/controller_contract.cpp wtp_integration/control_contract.hpp wtp_integration/controller_contract.hpp wtp_integration/browser_api.cpp wtp_integration/browser_api.hpp wtp_integration/network_http.hpp json.hpp
+$(BIN_DIR)/persistent_configuration_test: tests/persistent_configuration_test.cpp application_storage/persistent_configuration.cpp application_storage/persistent_configuration.hpp application_storage/sqlite_state_store.cpp application_storage/sqlite_state_store.hpp device_management/controller_contract.cpp device_management/control_contract.hpp device_management/controller_contract.hpp device_management/browser_api.cpp device_management/browser_api.hpp device_management/network_http.hpp json.hpp
 	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG $(SQLITE_CFLAGS) -I. tests/persistent_configuration_test.cpp application_storage/persistent_configuration.cpp application_storage/sqlite_state_store.cpp wtp_integration/controller_contract.cpp wtp_integration/browser_api.cpp $(SQLITE_LIBS) -o $@
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG $(SQLITE_CFLAGS) -I. tests/persistent_configuration_test.cpp application_storage/persistent_configuration.cpp application_storage/sqlite_state_store.cpp device_management/controller_contract.cpp device_management/browser_api.cpp $(SQLITE_LIBS) -o $@
 
 .PHONY: sqlite-catalog-test
 .PHONY: controller-settings-test
 controller-settings-test: $(BIN_DIR)/controller_settings_test
 	$(Q)./$(BIN_DIR)/controller_settings_test
 
-$(BIN_DIR)/controller_settings_test: tests/controller_settings_test.cpp application_storage/controller_settings.cpp application_storage/controller_settings.hpp application_control/advanced_settings.cpp application_control/advanced_settings.hpp application_storage/persistent_configuration.cpp application_storage/sqlite_state_store.cpp wtp_integration/controller_contract.cpp wtp_integration/browser_api.cpp
+$(BIN_DIR)/controller_settings_test: tests/controller_settings_test.cpp application_storage/controller_settings.cpp application_storage/controller_settings.hpp application_control/advanced_settings.cpp application_control/advanced_settings.hpp application_storage/persistent_configuration.cpp application_storage/sqlite_state_store.cpp device_management/controller_contract.cpp device_management/browser_api.cpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG $(SQLITE_CFLAGS) -I. $(filter %.cpp,$^) $(SQLITE_LIBS) -o $@
 
 sqlite-catalog-test: $(BIN_DIR)/sqlite_catalog_test
 	$(Q)./$(BIN_DIR)/sqlite_catalog_test
 
-$(BIN_DIR)/sqlite_catalog_test: tests/sqlite_catalog_test.cpp application_storage/sqlite_catalog.cpp application_storage/sqlite_catalog.hpp application_storage/sqlite_state_store.cpp application_storage/sqlite_state_store.hpp wtp_integration/catalog.cpp wtp_integration/catalog.hpp wtp_settings_json.hpp wtp_settings.hpp
+$(BIN_DIR)/sqlite_catalog_test: tests/sqlite_catalog_test.cpp application_storage/sqlite_catalog.cpp application_storage/sqlite_catalog.hpp application_storage/sqlite_state_store.cpp application_storage/sqlite_state_store.hpp device_management/catalog.cpp device_management/catalog.hpp device_connection_json.hpp device_connection.hpp
 	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG $(SQLITE_CFLAGS) $(OPENSSL_CFLAGS) -I. tests/sqlite_catalog_test.cpp application_storage/sqlite_catalog.cpp application_storage/sqlite_state_store.cpp wtp_integration/catalog.cpp $(SQLITE_LIBS) $(OPENSSL_LIBS) -o $@
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG $(SQLITE_CFLAGS) $(OPENSSL_CFLAGS) -I. tests/sqlite_catalog_test.cpp application_storage/sqlite_catalog.cpp application_storage/sqlite_state_store.cpp device_management/catalog.cpp $(SQLITE_LIBS) $(OPENSSL_LIBS) -o $@
 
 .PHONY: companion-files-test
 companion-files-test: $(BIN_DIR)/companion_files_test
@@ -335,7 +335,7 @@ $(BIN_DIR)/companion_files_test: tests/companion_files_test.cpp application_stor
 state-migration-test: $(BIN_DIR)/state_migration_test
 	$(Q)./$(BIN_DIR)/state_migration_test
 
-$(BIN_DIR)/state_migration_test: tests/state_migration_test.cpp tests/software_child_process.hpp application_storage/state_migration.cpp application_storage/state_migration.hpp application_storage/generation_selection.cpp application_storage/generation_selection.hpp application_storage/companion_files.cpp application_storage/companion_files.hpp application_storage/sqlite_state_store.cpp application_storage/sqlite_state_store.hpp application_storage/persistent_configuration.cpp application_storage/sqlite_catalog.cpp owned_state_directory.cpp wtp_integration/pi_management_journal.cpp wtp_integration/catalog.cpp wtp_integration/controller_contract.cpp wtp_integration/browser_api.cpp
+$(BIN_DIR)/state_migration_test: tests/state_migration_test.cpp tests/software_child_process.hpp application_storage/state_migration.cpp application_storage/state_migration.hpp application_storage/generation_selection.cpp application_storage/generation_selection.hpp application_storage/companion_files.cpp application_storage/companion_files.hpp application_storage/sqlite_state_store.cpp application_storage/sqlite_state_store.hpp application_storage/persistent_configuration.cpp application_storage/sqlite_catalog.cpp owned_state_directory.cpp device_management/pi_management_journal.cpp device_management/catalog.cpp device_management/controller_contract.cpp device_management/browser_api.cpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG $(SQLITE_CFLAGS) $(OPENSSL_CFLAGS) -I. $(filter %.cpp,$^) $(SQLITE_LIBS) $(OPENSSL_LIBS) -o $@
 
@@ -348,7 +348,7 @@ ifeq ($(OS),Windows_NT)
 NATIVE_USB_LIBS := -lsetupapi -lcfgmgr32 -ladvapi32
 NATIVE_HOST_LIBS := -lws2_32 -lbcrypt -ladvapi32 -lshell32 -lole32 -luuid -liphlpapi -lcrypt32 -lmincore
 endif
-NATIVE_CDC_SOURCES := wtp_integration/usb_cdc_posix.cpp wtp_integration/usb_cdc_windows_io.cpp wtp_integration/usb_cdc_windows.cpp wtp_integration/usb_cdc_native.cpp wtp_integration/usb_cdc_macos.cpp wtp_integration/usb_cdc_descriptors.cpp
+NATIVE_CDC_SOURCES := device_management/usb_cdc_posix.cpp device_management/usb_cdc_windows_io.cpp device_management/usb_cdc_windows.cpp device_management/usb_cdc_native.cpp device_management/usb_cdc_macos.cpp device_management/usb_cdc_descriptors.cpp
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Source discovery (C++ only)
@@ -449,11 +449,11 @@ THREAD_AFFINITY_UNAVAILABLE_TEST_SOURCE := ./WSPR-Transmitter/src/thread_affinit
 COMPONENT_CPP_SOURCES := $(filter-out $(PPM_MANAGER_TEST_SOURCE) $(SIGNAL_HANDLER_TEST_SOURCE) $(SIGNAL_HANDLER_WINDOWS_TEST_SOURCE) $(SINGLETON_TEST_SOURCE) ./MonitorFile/src/monitorfile.cpp $(SI5351_TEST_SOURCE) $(SI5351_PLANNER_TEST_SOURCE) $(SI5351_TRANSITION_TEST_SOURCE) $(STARTUP_QUIESCE_TEST_SOURCE) $(LEGACY_GPIO_CLOCK_MODEL_TEST_SOURCE) $(GPIO_FREQUENCY_CORRECTION_TEST_SOURCE) $(SI5351_QUALIFICATION_SOURCE) $(SI5351_QUALIFICATION_MAIN_SOURCE) $(SI5351_QUALIFICATION_TEST_SOURCE) $(RP1_GPCLK_PLANNER_TEST_SOURCE) $(RP1_GPCLK_LIFECYCLE_TEST_SOURCE) $(RP1_GPCLK_TRANSITION_TEST_SOURCE) $(RP1_GPCLK_BACKEND_TEST_SOURCE) $(RP1_GPCLK_LINUX_PROVIDER_TEST_SOURCE) $(RP1_GPCLK_DEVELOPMENT_POLICY_TEST_SOURCE) $(RP1_GPCLK_TRANSMIT_BACKEND_TEST_SOURCE) $(RP1_GPCLK_ADMIN_PROBE_SOURCE) $(SIMULATED_BACKEND_TEST_SOURCE) $(SIMULATED_BACKEND_REALTIME_TEST_SOURCE) $(TRANSMISSION_CONTROLLER_CONTRACT_TEST_SOURCE) $(THREAD_AFFINITY_UNAVAILABLE_TEST_SOURCE),$(COMPONENT_CPP_SOURCES))
 COMPONENT_CPP_SOURCES := $(filter-out $(TRANSMITTER_SHARED_CPP_SOURCES) $(TRANSMITTER_BACKEND_CPP_SOURCES),$(COMPONENT_CPP_SOURCES))
 
-WTP_APPLICATION_SOURCES := $(wildcard wtp_integration/*.cpp)
-WTP_APPLICATION_SOURCES += $(wildcard WTP-Server/src/*.cpp)
-WTP_APPLICATION_SOURCES += $(filter-out wtp_endpoint/si5351_bridge.cpp,$(wildcard wtp_endpoint/*.cpp))
-WTP_APPLICATION_SOURCES += $(if $(filter si5351,$(BACKEND_LIST)),wtp_endpoint/si5351_bridge.cpp)
-CPP_SOURCES := $(WTP_APPLICATION_SOURCES) $(LOCAL_CPP_SOURCES) $(wildcard application_storage/*.cpp) $(wildcard application_control/*.cpp) $(wildcard application_recovery/*.cpp) $(COMPONENT_CPP_SOURCES) $(TRANSMITTER_SHARED_CPP_SOURCES) $(SELECTED_BACKEND_CPP_SOURCES)
+MANAGEMENT_SOURCES := $(wildcard device_management/*.cpp)
+MANAGEMENT_SOURCES += $(wildcard NativeExecution/src/*.cpp)
+MANAGEMENT_SOURCES += $(filter-out local_output/si5351_bridge.cpp,$(wildcard local_output/*.cpp))
+MANAGEMENT_SOURCES += $(if $(filter si5351,$(BACKEND_LIST)),local_output/si5351_bridge.cpp)
+CPP_SOURCES := $(MANAGEMENT_SOURCES) $(LOCAL_CPP_SOURCES) $(wildcard application_storage/*.cpp) $(wildcard application_control/*.cpp) $(wildcard application_recovery/*.cpp) $(COMPONENT_CPP_SOURCES) $(TRANSMITTER_SHARED_CPP_SOURCES) $(SELECTED_BACKEND_CPP_SOURCES)
 ifeq ($(BUILD_PROFILE),controller)
 include ../scripts/controller_sources.mk
 CPP_SOURCES := $(CONTROLLER_CPP_SOURCES)
@@ -815,8 +815,8 @@ CXXFLAGS := $(SI5351_TRANSPORT_FLAGS) $(if $(findstring clang,$(CXX_VERSION_LINE
            -DLIB_JOURNALD=$(HAVE_JOURNALD)
 
 # Include paths
-CXXFLAGS += -I$(abspath ./WTP-Client/include)
-CXXFLAGS += -I$(abspath ./WTP-Server/include)
+CXXFLAGS += -I$(abspath ./ByteStream/include)
+CXXFLAGS += -I$(abspath ./NativeExecution/include)
 CXXFLAGS += -I$(abspath .)
 CXXFLAGS += -I$(abspath $(BUILD_METADATA_DIR))
 CXXFLAGS += $(foreach dir,$(COMPONENT_SRCDIRS),-I$(abspath $(dir)))
@@ -1409,21 +1409,21 @@ controller-profile-entry-test:
 .PHONY: controller-identity-store-test
 controller-identity-store-test: $(BIN_DIR)/controller_identity_store_test
 	$(Q)$(BIN_DIR)/controller_identity_store_test
-$(BIN_DIR)/controller_identity_store_test: tests/controller_identity_store_test.cpp application_storage/controller_identity.cpp application_storage/controller_identity_record.hpp native_random.hpp owned_state_directory.cpp wtp_endpoint/identity.cpp wtp_integration/pi_management_journal.cpp WTP-Server/src/sha256.cpp
+$(BIN_DIR)/controller_identity_store_test: tests/controller_identity_store_test.cpp application_storage/controller_identity.cpp application_storage/controller_identity_record.hpp native_random.hpp owned_state_directory.cpp local_output/identity.cpp device_management/pi_management_journal.cpp NativeExecution/src/sha256.cpp
 	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. -IWTP-Server/include $(OPENSSL_CFLAGS) $(filter %.cpp,$^) $(OPENSSL_LIBS) -o $@
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. -INativeExecution/include $(OPENSSL_CFLAGS) $(filter %.cpp,$^) $(OPENSSL_LIBS) -o $@
 
 .PHONY: usb-cdc-windows-metadata-test
 usb-cdc-windows-metadata-test: $(BIN_DIR)/usb_cdc_windows_metadata_test
 	$(Q)$(BIN_DIR)/usb_cdc_windows_metadata_test
-$(BIN_DIR)/usb_cdc_windows_metadata_test: tests/usb_cdc_windows_metadata_test.cpp wtp_integration/usb_cdc_windows_metadata.hpp wtp_integration/usb_cdc_native.hpp wtp_integration/usb_cdc.hpp
+$(BIN_DIR)/usb_cdc_windows_metadata_test: tests/usb_cdc_windows_metadata_test.cpp device_management/usb_cdc_windows_metadata.hpp device_management/usb_cdc_native.hpp device_management/usb_cdc.hpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -I. $(filter %.cpp,$^) -o $@
 
 .PHONY: usb-cdc-descriptors-test
 usb-cdc-descriptors-test: $(BIN_DIR)/usb_cdc_descriptors_test
 	$(Q)$(BIN_DIR)/usb_cdc_descriptors_test
-$(BIN_DIR)/usb_cdc_descriptors_test: tests/usb_cdc_descriptors_test.cpp wtp_integration/usb_cdc_descriptors.cpp
+$(BIN_DIR)/usb_cdc_descriptors_test: tests/usb_cdc_descriptors_test.cpp device_management/usb_cdc_descriptors.cpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. $^ -o $@
 
@@ -1432,9 +1432,9 @@ usb-cdc-native-test: $(BIN_DIR)/usb_cdc_native_test
 	$(Q)$(BIN_DIR)/usb_cdc_native_test
 usb-cdc-native-inventory-test: $(BIN_DIR)/usb_cdc_native_test
 	$(Q)$(BIN_DIR)/usb_cdc_native_test --native-inventory
-$(BIN_DIR)/usb_cdc_native_test: tests/usb_cdc_native_test.cpp $(NATIVE_CDC_SOURCES) wtp_integration/usb_cdc.cpp
+$(BIN_DIR)/usb_cdc_native_test: tests/usb_cdc_native_test.cpp $(NATIVE_CDC_SOURCES) device_management/usb_cdc.cpp
 	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. -IWTP-Client/include $^ $(NATIVE_USB_LIBS) -o $@
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. -IByteStream/include $^ $(NATIVE_USB_LIBS) -o $@
 
 .PHONY: controller-transmitter-boundary-test
 controller-transmitter-boundary-test: $(PROFILE_BIN_DIR)/controller_transmitter_boundary_test
@@ -1452,61 +1452,61 @@ ci-change-scope-test:
 	$(Q)python3 -B ../scripts/tests/ci_change_scope_test.py
 
 # One recursive archive build per parent Make invocation, before any consumers.
-.PHONY: wtp-server-host-build
-wtp-server-host-build:
-	$(Q)$(MAKE) --no-print-directory -C WTP-Server all
+.PHONY: native-execution-host-build
+native-execution-host-build:
+	$(Q)$(MAKE) --no-print-directory -C NativeExecution all
 
 # Portable native ownership model; inhibited engine and injected clock only.
 .PHONY: native-execution-core-test
-native-execution-core-test: wtp-server-host-build
-	$(Q)$(MAKE) --no-print-directory -C WTP-Server test
+native-execution-core-test: native-execution-host-build
+	$(Q)$(MAKE) --no-print-directory -C NativeExecution test
 
 .PHONY: native-output-authority-test
-native-output-authority-test: wtp-server-host-build
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. -IWTP-Server/include \
-		tests/native_output_authority_test.cpp wtp_endpoint/authority.cpp \
-		wtp_endpoint/revocation_journal.cpp \
-		WTP-Server/build/libwtp_server.a -o build/native_output_authority_test
+native-output-authority-test: native-execution-host-build
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. -INativeExecution/include \
+		tests/native_output_authority_test.cpp local_output/authority.cpp \
+		local_output/revocation_journal.cpp \
+		NativeExecution/build/libnative_execution.a -o build/native_output_authority_test
 	$(Q)build/native_output_authority_test
 
 .PHONY: native-authority-journal-test
 native-authority-journal-test:
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. \
 		tests/native_authority_journal_test.cpp \
-		wtp_endpoint/revocation_journal.cpp -o build/native_authority_journal_test
+		local_output/revocation_journal.cpp -o build/native_authority_journal_test
 	$(Q)build/native_authority_journal_test
 
 .PHONY: native-output-quiesce-test
 native-output-quiesce-test:
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. -IWTP-Server/include \
-		tests/native_output_quiesce_test.cpp wtp_endpoint/tone_engine.cpp \
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. -INativeExecution/include \
+		tests/native_output_quiesce_test.cpp local_output/tone_engine.cpp \
 		-o build/native_output_quiesce_test
 	$(Q)build/native_output_quiesce_test
 
 .PHONY: pi-device-identity-test
 pi-device-identity-test:
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. -IWTP-Server/include \
-		tests/pi_device_identity_test.cpp wtp_endpoint/identity.cpp \
-		WTP-Server/src/sha256.cpp -o build/pi_device_identity_test $(if $(filter Windows_NT,$(OS)),-lbcrypt,)
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. -INativeExecution/include \
+		tests/pi_device_identity_test.cpp local_output/identity.cpp \
+		NativeExecution/src/sha256.cpp -o build/pi_device_identity_test $(if $(filter Windows_NT,$(OS)),-lbcrypt,)
 	$(Q)build/pi_device_identity_test
 
 .PHONY: native-output-admission-test
 native-output-admission-test:
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror -I. \
-		tests/native_output_admission_test.cpp wtp_pi_control.cpp \
+		tests/native_output_admission_test.cpp pi_output_control.cpp \
 		-o build/native_output_admission_test
 	$(Q)build/native_output_admission_test
 
-WTP_USB_BUILD_DIR ?= build/wtp-usb
-WTP_USB_CXXFLAGS ?= -O2 -g
-WTP_USB_LDFLAGS ?=
+USB_BUILD_DIR ?= build/management-usb
+USB_CXXFLAGS ?= -O2 -g
+USB_LDFLAGS ?=
 .PHONY: pico-cdc-transport-test
 pico-cdc-transport-test:
-	$(Q)mkdir -p "$(WTP_USB_BUILD_DIR)"
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror $(WTP_USB_CXXFLAGS) $(OPENSSL_CFLAGS) -I. -IWTP-Client/include \
-		tests/pico_cdc_transport_test.cpp wtp_integration/usb_cdc.cpp wtp_integration/usb_discovery.cpp \
-		$(NATIVE_CDC_SOURCES) $(OPENSSL_LIBS) $(NATIVE_USB_LIBS) $(WTP_USB_LDFLAGS) -o "$(WTP_USB_BUILD_DIR)/pico_cdc_transport_test"
-	$(Q)"$(WTP_USB_BUILD_DIR)/pico_cdc_transport_test"
+	$(Q)mkdir -p "$(USB_BUILD_DIR)"
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Wpedantic -Werror $(USB_CXXFLAGS) $(OPENSSL_CFLAGS) -I. -IByteStream/include \
+		tests/pico_cdc_transport_test.cpp device_management/usb_cdc.cpp device_management/usb_discovery.cpp \
+		$(NATIVE_CDC_SOURCES) $(OPENSSL_LIBS) $(NATIVE_USB_LIBS) $(USB_LDFLAGS) -o "$(USB_BUILD_DIR)/pico_cdc_transport_test"
+	$(Q)"$(USB_BUILD_DIR)/pico_cdc_transport_test"
 
 backend-profile-factory-test: $(BACKEND_PROFILE_FACTORY_TEST_BIN)
 	$(Q)./$(BACKEND_PROFILE_FACTORY_TEST_BIN)
@@ -2139,14 +2139,14 @@ calibration-roundtrip-test: $(BIN_DIR)/$(SEMANTICS_TEST_OUT)
 idle-startup-policy-test: $(BIN_DIR)/$(SEMANTICS_TEST_OUT)
 	$(Q)./$(BIN_DIR)/$(SEMANTICS_TEST_OUT) --idle-startup-overrides-only
 
-WTP_CATALOG_BUILD_DIR ?= build/wtp-catalog
+CATALOG_BUILD_DIR ?= build/device-catalog
 .PHONY: pico-management-catalog-test
 pico-management-catalog-test:
-	$(Q)mkdir -p "$(WTP_CATALOG_BUILD_DIR)"
+	$(Q)mkdir -p "$(CATALOG_BUILD_DIR)"
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -O2 $(OPENSSL_CFLAGS) -I. \
-		tests/pico_management_catalog_test.cpp wtp_integration/catalog.cpp wtp_integration/discovery.cpp \
-		$(OPENSSL_LIBS) -o "$(WTP_CATALOG_BUILD_DIR)/pico_management_catalog_test"
-	$(Q)"$(WTP_CATALOG_BUILD_DIR)/pico_management_catalog_test"
+		tests/pico_management_catalog_test.cpp device_management/catalog.cpp device_management/discovery.cpp \
+		$(OPENSSL_LIBS) -o "$(CATALOG_BUILD_DIR)/pico_management_catalog_test"
+	$(Q)"$(CATALOG_BUILD_DIR)/pico_management_catalog_test"
 $(BIN_DIR)/host_configuration_http_test: tests/host_configuration_http_test.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
@@ -2266,7 +2266,7 @@ $(BIN_DIR)/local_control_transport_test: tests/local_control_transport_test.cpp 
 local-control-transport-test: $(BIN_DIR)/local_control_transport_test
 	$(Q)"$(BIN_DIR)/local_control_transport_test"
 .PHONY: pi-managed-catalog-main-test
-$(OBJ_DIR_DEBUG)/tests/pi_managed_production_main.o: main.cpp controller_instance_lock.hpp Singleton/src/installation_lock.hpp wtp_endpoint/runtime.hpp application_control/web_service.hpp application_recovery/maintenance_service.hpp $(BUILD_METADATA_HEADER) $(BACKEND_CAPABILITIES_HEADER)
+$(OBJ_DIR_DEBUG)/tests/pi_managed_production_main.o: main.cpp controller_instance_lock.hpp Singleton/src/installation_lock.hpp local_output/runtime.hpp application_control/web_service.hpp application_recovery/maintenance_service.hpp $(BUILD_METADATA_HEADER) $(BACKEND_CAPABILITIES_HEADER)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Dmain=pi_managed_production_main -MF $(@:.o=.d) -c $< -o $@
 $(CONTROLLER_PRODUCTION_FIXTURE): tests/controller_only_production_fixture.cpp tests/software_control_runtime.hpp $(OBJ_DIR_DEBUG)/tests/pi_managed_production_main.o $(SEMANTICS_TEST_DEPS) $(PROFILE_LINK_INPUTS)
@@ -2280,7 +2280,7 @@ $(BIN_DIR)/native_recurrence_main_fixture: tests/pi_managed_main_fixture.cpp tes
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests -DWSPRRYPI_NATIVE_RECURRENCE_FIXTURE $(filter %.cpp %.o,$^) -o $@ $(LDFLAGS)
 # Two isolated actual-main targets with independent identity and approved typed
 # clock-health fixtures; production identity itself is exercised elsewhere.
-$(BIN_DIR)/scheduling_autonomy_fixture: tests/scheduling_autonomy_fixture.cpp main.cpp $(filter-out %/wtp_endpoint/identity.o,$(SEMANTICS_TEST_DEPS))
+$(BIN_DIR)/scheduling_autonomy_fixture: tests/scheduling_autonomy_fixture.cpp main.cpp $(filter-out %/local_output/identity.o,$(SEMANTICS_TEST_DEPS))
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $(filter %.cpp %.o,$(filter-out main.cpp,$^)) -o $@ $(LDFLAGS)
 
@@ -2334,7 +2334,7 @@ $(BIN_DIR)/pi_managed_startup_test: tests/pi_managed_startup_test.cpp $(SEMANTIC
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 pi-managed-startup-test: $(BIN_DIR)/pi_managed_startup_test
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_managed_startup_test" wtp_integration/contract/control-controller-vectors.json
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_managed_startup_test" device_management/contract/control-controller-vectors.json
 
 $(BIN_DIR)/pi_management_service_test: tests/pi_management_service_test.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
@@ -2523,7 +2523,7 @@ $(BIN_DIR)/pi_managed_store_test: tests/pi_managed_store_test.cpp $(SEMANTICS_TE
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 pi-managed-store-test: $(BIN_DIR)/pi_managed_store_test
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_managed_store_test" wtp_integration/contract/control-controller-vectors.json
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_managed_store_test" device_management/contract/control-controller-vectors.json
 
 .PHONY: database-configuration-runtime-test
 $(BIN_DIR)/database_configuration_runtime_test: tests/database_configuration_runtime_test.cpp $(SEMANTICS_TEST_DEPS)
@@ -2537,21 +2537,21 @@ $(BIN_DIR)/database_managed_startup_test: tests/database_managed_startup_test.cp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $(filter %.cpp %.o,$^) -o $@ $(LDFLAGS)
 database-managed-startup-test: $(BIN_DIR)/database_managed_startup_test
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_managed_startup_test" wtp_integration/contract/control-controller-vectors.json
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_managed_startup_test" wtp_integration/contract/control-controller-vectors.json --native
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_managed_startup_test" device_management/contract/control-controller-vectors.json
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_managed_startup_test" device_management/contract/control-controller-vectors.json --native
 
 .PHONY: database-fresh-startup-test
 $(BIN_DIR)/database_fresh_startup_test: tests/database_fresh_startup_test.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 database-fresh-startup-test: $(BIN_DIR)/database_fresh_startup_test
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json
 ifneq ($(filter rp1-gpclk,$(BACKEND_LIST)),)
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 4
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 20
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 4 pending
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 pending
 else
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" wtp_integration/contract/control-controller-vectors.json 5 4
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
 endif
 
 .PHONY: controller-retirement-storage-binding-test
@@ -2580,13 +2580,13 @@ $(BIN_DIR)/pi_managed_records_test: tests/pi_managed_records_test.cpp $(SEMANTIC
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 pi-managed-records-test: $(BIN_DIR)/pi_managed_records_test
-	$(Q)"$(BIN_DIR)/pi_managed_records_test" wtp_integration/contract/control-controller-vectors.json
+	$(Q)"$(BIN_DIR)/pi_managed_records_test" device_management/contract/control-controller-vectors.json
 
 $(BIN_DIR)/pi_management_journal_test: tests/pi_management_journal_test.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 pi-management-journal-test: $(BIN_DIR)/pi_management_journal_test
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_management_journal_test" wtp_integration/contract/control-controller-vectors.json
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_management_journal_test" device_management/contract/control-controller-vectors.json
 
 $(BIN_DIR)/pi_management_anchor_test: tests/pi_management_anchor_test.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
@@ -2604,7 +2604,7 @@ $(BIN_DIR)/controller_contract_test: tests/controller_contract_test.cpp $(SEMANT
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
 controller-contract-test: $(BIN_DIR)/controller_contract_test
-	$(Q)"$(BIN_DIR)/controller_contract_test" wtp_integration/contract/control-controller-vectors.json
+	$(Q)"$(BIN_DIR)/controller_contract_test" device_management/contract/control-controller-vectors.json
 	$(Q)node ../WsprryPi-UI/tests/controller_contract_test.js
 
 .PHONY: host-configuration-http-test pico-management-http-test pico-management-config-test pico-target-summary-ui-test pico-management-ui-test
@@ -2615,79 +2615,79 @@ pico-management-ui-test:
 
 # Parent network adapters; no physical USB/RF. The explicit interoperability
 # runner starts only the pinned Pico server's loopback host adapter.
-WTP_NETWORK_BUILD_DIR ?= build/wtp-network
-WTP_NETWORK_CXXFLAGS ?= -O2 -g
-WTP_NETWORK_LDFLAGS ?=
-WTP_NETWORK_FLAGS = -std=c++20 -pthread -Wall -Wextra -Wpedantic -Werror $(WTP_NETWORK_CXXFLAGS) -I. -IWTP-Client/include $(OPENSSL_CFLAGS)
+MANAGEMENT_NETWORK_BUILD_DIR ?= build/management-network
+MANAGEMENT_NETWORK_CXXFLAGS ?= -O2 -g
+MANAGEMENT_NETWORK_LDFLAGS ?=
+MANAGEMENT_NETWORK_FLAGS = -std=c++20 -pthread -Wall -Wextra -Wpedantic -Werror $(MANAGEMENT_NETWORK_CXXFLAGS) -I. -IByteStream/include $(OPENSSL_CFLAGS)
 include ../scripts/network_build_rules.mk
-.PHONY: pico-management-http-suite pico-management-config-suite pico-control-client-build pico-control-interop-test wtp-tls-build pico-https-management-interop-test pico-management-loopback-test
+.PHONY: pico-management-http-suite pico-management-config-suite pico-control-client-build pico-control-interop-test management-tls-build pico-https-management-interop-test pico-management-loopback-test
 pico-management-config-test: $(NETWORK_BIN_DIR)/pico_management_config_test
-	$(Q)cp "$<" "$(WTP_NETWORK_BUILD_DIR)/pico_management_config_test.tmp"
-	$(Q)mv "$(WTP_NETWORK_BUILD_DIR)/pico_management_config_test.tmp" "$(WTP_NETWORK_BUILD_DIR)/pico_management_config_test"
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/pico_management_config_test"
+	$(Q)cp "$<" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_config_test.tmp"
+	$(Q)mv "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_config_test.tmp" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_config_test"
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_config_test"
 
 pico-management-config-suite: pico-management-config-test pico-management-ui-test
 pico-management-loopback-test:
 	$(Q)python3 -B tests/pico_management_loopback_test.py
 pico-management-http-test: $(NETWORK_BIN_DIR)/pico_management_http_test
-	$(Q)cp "$<" "$(WTP_NETWORK_BUILD_DIR)/pico_management_http_test.tmp"
-	$(Q)mv "$(WTP_NETWORK_BUILD_DIR)/pico_management_http_test.tmp" "$(WTP_NETWORK_BUILD_DIR)/pico_management_http_test"
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/pico_management_http_test"
+	$(Q)cp "$<" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_http_test.tmp"
+	$(Q)mv "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_http_test.tmp" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_http_test"
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_http_test"
 
 pico-management-http-suite: pico-management-http-test pico-target-summary-ui-test
-wtp-tls-build: wtp-tls-probe-build wtp-network-client-build
+management-tls-build: management-tls-probe-build management-network-client-build
 
-.PHONY: wtp-tls-probe-build wtp-network-client-build
-wtp-tls-probe-build: $(NETWORK_BIN_DIR)/wtp_tls_probe
+.PHONY: management-tls-probe-build management-network-client-build
+management-tls-probe-build: $(NETWORK_BIN_DIR)/management_tls_probe
 	$(Q)pkg-config --atleast-version=3.0 openssl || { echo "OpenSSL 3 development headers/libraries and pkg-config are required" >&2; exit 1; }
-	$(Q)cp "$<" "$(WTP_NETWORK_BUILD_DIR)/wtp_tls_probe.tmp"
-	$(Q)mv "$(WTP_NETWORK_BUILD_DIR)/wtp_tls_probe.tmp" "$(WTP_NETWORK_BUILD_DIR)/wtp_tls_probe"
+	$(Q)cp "$<" "$(MANAGEMENT_NETWORK_BUILD_DIR)/management_tls_probe.tmp"
+	$(Q)mv "$(MANAGEMENT_NETWORK_BUILD_DIR)/management_tls_probe.tmp" "$(MANAGEMENT_NETWORK_BUILD_DIR)/management_tls_probe"
 
-wtp-network-client-build:
+management-network-client-build:
 	$(Q)pkg-config --atleast-version=3.0 openssl
-	$(Q)mkdir -p "$(WTP_NETWORK_BUILD_DIR)"
-	$(Q)$(CXX) $(WTP_NETWORK_FLAGS) tests/pico_https_management_interop_test.cpp wtp_integration/tls.cpp wtp_integration/network_http.cpp \
+	$(Q)mkdir -p "$(MANAGEMENT_NETWORK_BUILD_DIR)"
+	$(Q)$(CXX) $(MANAGEMENT_NETWORK_FLAGS) tests/pico_https_management_interop_test.cpp device_management/tls.cpp device_management/network_http.cpp \
 		WSPR-Transmitter/src/execution_plan_compiler.cpp WSPR-Transmitter/src/transmission_controller.cpp \
-		$(OPENSSL_LIBS) $(WTP_NETWORK_LDFLAGS) -o "$(WTP_NETWORK_BUILD_DIR)/pico_https_management_interop_test"
+		$(OPENSSL_LIBS) $(MANAGEMENT_NETWORK_LDFLAGS) -o "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_https_management_interop_test"
 pico-control-client-build:
 	$(Q)pkg-config --atleast-version=3.0 openssl
-	$(Q)mkdir -p "$(WTP_NETWORK_BUILD_DIR)"
-	$(Q)$(CXX) $(WTP_NETWORK_FLAGS) -IWSPR-Transmitter/src tests/pico_management_config_client.cpp wtp_integration/tls.cpp wtp_integration/network_http.cpp \
-		wtp_integration/configuration.cpp wtp_integration/controller_contract.cpp wtp_integration/pico_usb_settings.cpp wtp_integration/consumer_radio.cpp wtp_integration/plain_tcp.cpp wtp_integration/browser_api.cpp privileged_network_policy.cpp backend_http_guard.cpp support_request_guard.cpp httplib.cpp \
-		$(OPENSSL_LIBS) $(WTP_NETWORK_LDFLAGS) -o "$(WTP_NETWORK_BUILD_DIR)/pico_management_config_client"
+	$(Q)mkdir -p "$(MANAGEMENT_NETWORK_BUILD_DIR)"
+	$(Q)$(CXX) $(MANAGEMENT_NETWORK_FLAGS) -IWSPR-Transmitter/src tests/pico_management_config_client.cpp device_management/tls.cpp device_management/network_http.cpp \
+		device_management/configuration.cpp device_management/controller_contract.cpp device_management/pico_usb_settings.cpp device_management/consumer_radio.cpp device_management/plain_tcp.cpp device_management/browser_api.cpp privileged_network_policy.cpp backend_http_guard.cpp support_request_guard.cpp httplib.cpp \
+		$(OPENSSL_LIBS) $(MANAGEMENT_NETWORK_LDFLAGS) -o "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_config_client"
 # These fixtures share a CMake tree, credentials and loopback TLS port.
 # Serialize an invocation that requests both; parallel recipe builds still use CMake -j.
 ifneq ($(filter pico-control-interop-test pico-https-management-interop-test,$(MAKECMDGOALS)),)
 .NOTPARALLEL:
 endif
 pico-control-interop-test: pico-control-client-build pico-management-config-test
-	$(Q)cmake -S tests/network -B "$(WTP_NETWORK_BUILD_DIR)" -DPICO_SOURCE="$(abspath $(PICO_SOURCE))" -DMBEDTLS_SOURCE="$(abspath $(MBEDTLS_SOURCE))"
-	$(Q)cmake --build "$(WTP_NETWORK_BUILD_DIR)" -j 2
-	$(Q)node ../WsprryPi-UI/tests/pico_configuration_interop_test.js "$(abspath $(WTP_NETWORK_BUILD_DIR))"
-	$(Q)node ../WsprryPi-UI/tests/pico_progress_interop_test.js "$(abspath $(WTP_NETWORK_BUILD_DIR))"
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/consumer_interop" "$(abspath $(PICO_SOURCE))/engineering/protocol/Consumer-Radio-v1-vectors.json"
+	$(Q)cmake -S tests/network -B "$(MANAGEMENT_NETWORK_BUILD_DIR)" -DPICO_SOURCE="$(abspath $(PICO_SOURCE))" -DMBEDTLS_SOURCE="$(abspath $(MBEDTLS_SOURCE))"
+	$(Q)cmake --build "$(MANAGEMENT_NETWORK_BUILD_DIR)" -j 2
+	$(Q)node ../WsprryPi-UI/tests/pico_configuration_interop_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))"
+	$(Q)node ../WsprryPi-UI/tests/pico_progress_interop_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))"
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/consumer_interop" "$(abspath $(PICO_SOURCE))/engineering/protocol/Consumer-Radio-v1-vectors.json"
 	$(Q)$(MAKE) --no-print-directory $(BIN_DIR)/wspr_scheduler_frequency_export BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 ./$(BIN_DIR)/wspr_scheduler_frequency_export --export-native-tests "$(WTP_NETWORK_BUILD_DIR)/scheduler-frequency.jsonl"
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/consumer_interop" --scheduler-frequency "$(WTP_NETWORK_BUILD_DIR)/scheduler-frequency.jsonl"
-	$(Q)node ../WsprryPi-UI/tests/pico_resources_interop_test.js "$(abspath $(WTP_NETWORK_BUILD_DIR))"
-	$(Q)node ../WsprryPi-UI/tests/pico_amplifier_timing_interop_test.js "$(abspath $(WTP_NETWORK_BUILD_DIR))"
-	$(Q)node ../WsprryPi-UI/tests/pico_gpio_drive_interop_test.js "$(abspath $(WTP_NETWORK_BUILD_DIR))"
-	$(Q)node tests/network/consumer_browser_interop.js "$(abspath $(WTP_NETWORK_BUILD_DIR))" "$(abspath $(PICO_SOURCE))"
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 ./$(BIN_DIR)/wspr_scheduler_frequency_export --export-native-tests "$(MANAGEMENT_NETWORK_BUILD_DIR)/scheduler-frequency.jsonl"
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/consumer_interop" --scheduler-frequency "$(MANAGEMENT_NETWORK_BUILD_DIR)/scheduler-frequency.jsonl"
+	$(Q)node ../WsprryPi-UI/tests/pico_resources_interop_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))"
+	$(Q)node ../WsprryPi-UI/tests/pico_amplifier_timing_interop_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))"
+	$(Q)node ../WsprryPi-UI/tests/pico_gpio_drive_interop_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))"
+	$(Q)node tests/network/consumer_browser_interop.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))" "$(abspath $(PICO_SOURCE))"
 	$(Q)$(MAKE) --no-print-directory $(BIN_DIR)/pico_management_pair_client BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-	$(Q)node ../WsprryPi-UI/tests/pico_management_transport_pair_test.js "$(abspath $(WTP_NETWORK_BUILD_DIR))" "$(abspath $(BIN_DIR)/pico_management_pair_client)"
+	$(Q)node ../WsprryPi-UI/tests/pico_management_transport_pair_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))" "$(abspath $(BIN_DIR)/pico_management_pair_client)"
 	$(Q)$(MAKE) --no-print-directory $(BIN_DIR)/pico_controller_pair_fixture BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-	$(Q)node ../WsprryPi-UI/tests/pico_controller_http_pair_test.js "$(abspath $(WTP_NETWORK_BUILD_DIR))" "$(abspath $(BIN_DIR)/pico_controller_pair_fixture)"
-pico-https-management-interop-test: wtp-tls-build pico-management-http-test pico-management-loopback-test
-	$(Q)cmake -S tests/network -B "$(WTP_NETWORK_BUILD_DIR)" -DPICO_SOURCE="$(abspath $(PICO_SOURCE))" -DMBEDTLS_SOURCE="$(abspath $(MBEDTLS_SOURCE))"
-	$(Q)cmake --build "$(WTP_NETWORK_BUILD_DIR)" -j 4
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/pico_execution_fixture_clock_test"
-	$(Q)python3 -B tests/pico_https_management_interop_test.py "$(abspath $(WTP_NETWORK_BUILD_DIR))"
+	$(Q)node ../WsprryPi-UI/tests/pico_controller_http_pair_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))" "$(abspath $(BIN_DIR)/pico_controller_pair_fixture)"
+pico-https-management-interop-test: management-tls-build pico-management-http-test pico-management-loopback-test
+	$(Q)cmake -S tests/network -B "$(MANAGEMENT_NETWORK_BUILD_DIR)" -DPICO_SOURCE="$(abspath $(PICO_SOURCE))" -DMBEDTLS_SOURCE="$(abspath $(MBEDTLS_SOURCE))"
+	$(Q)cmake --build "$(MANAGEMENT_NETWORK_BUILD_DIR)" -j 4
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_execution_fixture_clock_test"
+	$(Q)python3 -B tests/pico_https_management_interop_test.py "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))"
 
 .PHONY: pico-management-tls-test
-pico-management-tls-test: wtp-tls-probe-build $(NETWORK_BIN_DIR)/pico_management_tls_contract_test
-	$(Q)cp "$(NETWORK_BIN_DIR)/pico_management_tls_contract_test" "$(WTP_NETWORK_BUILD_DIR)/pico_management_tls_contract_test.tmp"
-	$(Q)mv "$(WTP_NETWORK_BUILD_DIR)/pico_management_tls_contract_test.tmp" "$(WTP_NETWORK_BUILD_DIR)/pico_management_tls_contract_test"
-	$(Q)python3 -B tests/pico_management_tls_test.py "$(abspath $(WTP_NETWORK_BUILD_DIR))"
+pico-management-tls-test: management-tls-probe-build $(NETWORK_BIN_DIR)/pico_management_tls_contract_test
+	$(Q)cp "$(NETWORK_BIN_DIR)/pico_management_tls_contract_test" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_tls_contract_test.tmp"
+	$(Q)mv "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_tls_contract_test.tmp" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_management_tls_contract_test"
+	$(Q)python3 -B tests/pico_management_tls_test.py "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))"
 
 .PHONY: native-clock-test
 $(BIN_DIR)/native_clock_test: tests/native_clock_test.cpp native_clock.hpp native_calendar_time.hpp native_windows_file.hpp
@@ -2697,7 +2697,7 @@ native-clock-test: $(BIN_DIR)/native_clock_test
 	$(Q)$(BIN_DIR)/native_clock_test
 
 .PHONY: native-socket-test
-$(BIN_DIR)/native_socket_test: tests/native_socket_test.cpp wtp_integration/native_socket.hpp
+$(BIN_DIR)/native_socket_test: tests/native_socket_test.cpp device_management/native_socket.hpp
 	$(Q)mkdir -p "$(dir $@)"
 	$(Q)$(CXX) -std=c++20 -pthread -I. "$<" -o "$@" $(if $(filter Windows_NT,$(OS)),-lws2_32,)
 native-socket-test: $(BIN_DIR)/native_socket_test
@@ -2705,9 +2705,9 @@ native-socket-test: $(BIN_DIR)/native_socket_test
 
 .PHONY: pico-consumer-tcp-test
 pico-consumer-tcp-test: $(NETWORK_BIN_DIR)/pico_consumer_tcp_test
-	$(Q)cp "$<" "$(WTP_NETWORK_BUILD_DIR)/pico_consumer_tcp_test.tmp"
-	$(Q)mv "$(WTP_NETWORK_BUILD_DIR)/pico_consumer_tcp_test.tmp" "$(WTP_NETWORK_BUILD_DIR)/pico_consumer_tcp_test"
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/pico_consumer_tcp_test"
+	$(Q)cp "$<" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_consumer_tcp_test.tmp"
+	$(Q)mv "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_consumer_tcp_test.tmp" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_consumer_tcp_test"
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_consumer_tcp_test"
 
 .PHONY: pi-network-runtime-regression-test
 pi-network-runtime-regression-test: pico-management-tls-test pico-consumer-tcp-test
@@ -2756,26 +2756,26 @@ test-tone-lifecycle-test: $(BIN_DIR)/test_tone_lifecycle_test
 
 .PHONY: pico-usb-management-contract-test
 pico-usb-management-contract-test: $(NETWORK_BIN_DIR)/pico_usb_management_contract_test
-	$(Q)cp "$<" "$(WTP_NETWORK_BUILD_DIR)/pico_usb_management_contract_test.tmp"
-	$(Q)mv "$(WTP_NETWORK_BUILD_DIR)/pico_usb_management_contract_test.tmp" "$(WTP_NETWORK_BUILD_DIR)/pico_usb_management_contract_test"
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/pico_usb_management_contract_test"
+	$(Q)cp "$<" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_management_contract_test.tmp"
+	$(Q)mv "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_management_contract_test.tmp" "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_management_contract_test"
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_management_contract_test"
 
-WTP_USB_PAIR_SOURCES := tests/pico_usb_control_client.cpp wtp_integration/usb_cdc.cpp $(NATIVE_CDC_SOURCES) wtp_integration/usb_management.cpp wtp_integration/configuration.cpp wtp_integration/controller_contract.cpp wtp_integration/pico_usb_settings.cpp wtp_integration/browser_api.cpp wtp_integration/consumer_radio.cpp wtp_integration/plain_tcp.cpp wtp_integration/network_http.cpp wtp_integration/tls.cpp privileged_network_policy.cpp backend_http_guard.cpp support_request_guard.cpp httplib.cpp
-WTP_USB_PAIR_OBJECTS := $(addprefix $(WTP_NETWORK_BUILD_DIR)/usb-pair/,$(WTP_USB_PAIR_SOURCES:.cpp=.o))
+USB_PAIR_SOURCES := tests/pico_usb_control_client.cpp device_management/usb_cdc.cpp $(NATIVE_CDC_SOURCES) device_management/usb_management.cpp device_management/configuration.cpp device_management/controller_contract.cpp device_management/pico_usb_settings.cpp device_management/browser_api.cpp device_management/consumer_radio.cpp device_management/plain_tcp.cpp device_management/network_http.cpp device_management/tls.cpp privileged_network_policy.cpp backend_http_guard.cpp support_request_guard.cpp httplib.cpp
+USB_PAIR_OBJECTS := $(addprefix $(MANAGEMENT_NETWORK_BUILD_DIR)/usb-pair/,$(USB_PAIR_SOURCES:.cpp=.o))
 .PHONY: pico-usb-control-client-build
-pico-usb-control-client-build: $(WTP_NETWORK_BUILD_DIR)/pico_usb_control_client
-$(WTP_NETWORK_BUILD_DIR)/pico_usb_control_client: $(WTP_USB_PAIR_OBJECTS)
-	$(Q)$(CXX) $(WTP_NETWORK_FLAGS) $^ $(OPENSSL_LIBS) $(NATIVE_USB_LIBS) $(WTP_NETWORK_LDFLAGS) -o "$@"
-$(WTP_NETWORK_BUILD_DIR)/usb-pair/%.o: %.cpp
+pico-usb-control-client-build: $(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_control_client
+$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_control_client: $(USB_PAIR_OBJECTS)
+	$(Q)$(CXX) $(MANAGEMENT_NETWORK_FLAGS) $^ $(OPENSSL_LIBS) $(NATIVE_USB_LIBS) $(MANAGEMENT_NETWORK_LDFLAGS) -o "$@"
+$(MANAGEMENT_NETWORK_BUILD_DIR)/usb-pair/%.o: %.cpp
 	$(Q)mkdir -p "$(dir $@)"
-	$(Q)$(CXX) $(WTP_NETWORK_FLAGS) -MMD -MP -c "$<" -o "$@"
--include $(WTP_USB_PAIR_OBJECTS:.o=.d)
+	$(Q)$(CXX) $(MANAGEMENT_NETWORK_FLAGS) -MMD -MP -c "$<" -o "$@"
+-include $(USB_PAIR_OBJECTS:.o=.d)
 
 .PHONY: pico-usb-installer-test pico-usb-installer-cpp-test pico-usb-installer-offline-test
 pico-usb-installer-cpp-test:
-	$(Q)mkdir -p "$(WTP_NETWORK_BUILD_DIR)"
-	$(Q)$(CXX) $(WTP_NETWORK_FLAGS) tests/pico_usb_installer_test.cpp -o "$(WTP_NETWORK_BUILD_DIR)/pico_usb_installer_test"
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/pico_usb_installer_test"
+	$(Q)mkdir -p "$(MANAGEMENT_NETWORK_BUILD_DIR)"
+	$(Q)$(CXX) $(MANAGEMENT_NETWORK_FLAGS) tests/pico_usb_installer_test.cpp -o "$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_installer_test"
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/pico_usb_installer_test"
 
 pico-usb-installer-test: pico-usb-installer-offline-test
 	$(Q)node ../WsprryPi-UI/tests/pico_firmware_test.js
@@ -2795,7 +2795,7 @@ wspr-plan-placement-test: $(BIN_DIR)/wspr_plan_placement_test
 .PHONY: usb-logging-test
 usb-logging-test:
 	$(Q)mkdir -p build/usb-logging
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -pthread -I. -IWTP-Client/include -DLIB_JOURNALD=0 $(OPENSSL_CFLAGS) -IWTP-Server/include tests/usb_logging_test.cpp WTP-Server/src/sha256.cpp wtp_integration/usb_logging.cpp wtp_integration/usb_discovery.cpp wtp_integration/usb_cdc.cpp $(NATIVE_CDC_SOURCES) wtp_integration/catalog.cpp wtp_endpoint/identity.cpp $(OPENSSL_LIBS) $(NATIVE_USB_LIBS) -o build/usb-logging/usb_logging_test
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -pthread -I. -IByteStream/include -DLIB_JOURNALD=0 $(OPENSSL_CFLAGS) -INativeExecution/include tests/usb_logging_test.cpp NativeExecution/src/sha256.cpp device_management/usb_logging.cpp device_management/usb_discovery.cpp device_management/usb_cdc.cpp $(NATIVE_CDC_SOURCES) device_management/catalog.cpp local_output/identity.cpp $(OPENSSL_LIBS) $(NATIVE_USB_LIBS) -o build/usb-logging/usb_logging_test
 	$(Q)build/usb-logging/usb_logging_test
 
 # Dedicated worker is bundled into the verified executable for source and
@@ -2836,7 +2836,7 @@ recovery-capture-backend-test: $(BIN_DIR)/browser_session_backend_fixture
 	$(Q)helper="$$( $(RECOVERY_AGE_BUILD) )" && WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/browser_session_backend_test.py $(BIN_DIR)/browser_session_backend_fixture "$$helper"
 udp-logging-test:
 	$(Q)mkdir -p build/udp-logging
-	$(Q)$(CXX) -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -I. -IWTP-Client/include tests/udp_logging_test.cpp -o build/udp-logging/udp_logging_test
+	$(Q)$(CXX) -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -I. -IByteStream/include tests/udp_logging_test.cpp -o build/udp-logging/udp_logging_test
 	$(Q)build/udp-logging/udp_logging_test
 
 # Actual application and finite read-only load, built without physical backends.
@@ -2847,9 +2847,9 @@ production-browser-regression-test: debug $(BIN_DIR)/pi_managed_main_fixture
 	$(Q)$(TEST_NETNS_RUNNER) python3 -B tests/production_ini_roundtrip_test.py "$(abspath $(PROFILE_DEBUG_BIN))" --fixture "$(abspath $(BIN_DIR)/pi_managed_main_fixture)"
 
 tls-observer-test:
-	$(Q)mkdir -p "$(WTP_NETWORK_BUILD_DIR)"
-	$(Q)$(CC) -std=c11 -shared -fPIC -Wall -Wextra -Werror tests/network/tls_observer.c -o "$(WTP_NETWORK_BUILD_DIR)/tls_observer.so" $(OPENSSL_CFLAGS) $(OPENSSL_LIBS) -ldl -pthread
-	$(Q)python3 -B tests/tls_observer_test.py --observer "$(abspath $(WTP_NETWORK_BUILD_DIR))/tls_observer.so"
+	$(Q)mkdir -p "$(MANAGEMENT_NETWORK_BUILD_DIR)"
+	$(Q)$(CC) -std=c11 -shared -fPIC -Wall -Wextra -Werror tests/network/tls_observer.c -o "$(MANAGEMENT_NETWORK_BUILD_DIR)/tls_observer.so" $(OPENSSL_CFLAGS) $(OPENSSL_LIBS) -ldl -pthread
+	$(Q)python3 -B tests/tls_observer_test.py --observer "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))/tls_observer.so"
 
 .PHONY: linux-i2c-identity-test
 linux-i2c-identity-test:
@@ -2888,11 +2888,11 @@ browser-service-installer-test:
 .PHONY: gpio-line-resolver-test non-wspr-repeat-policy-test
 
 
-.PHONY: wtp-fleet-operations-driver-build
-$(BIN_DIR)/wtp_fleet_operations_driver: tests/fleet_retirement_pair_driver.cpp $(SEMANTICS_TEST_DEPS)
+.PHONY: fleet-operations-driver-build
+$(BIN_DIR)/fleet_operations_driver: tests/fleet_retirement_pair_driver.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
-wtp-fleet-operations-driver-build: $(BIN_DIR)/wtp_fleet_operations_driver
+fleet-operations-driver-build: $(BIN_DIR)/fleet_operations_driver
 
 # Pure geometry: no application, device, networking, or clock acquisition.
 .PHONY: solar-geometry-test
@@ -2912,9 +2912,9 @@ solar-policy-test: $(BIN_DIR)/solar_policy_test
 .PHONY: solar-geometry-pair-test
 solar-geometry-pair-test:
 	$(Q)test -n "$(PICO_SOURCE)" -a -n "$(MBEDTLS_SOURCE)"
-	$(Q)cmake -S tests/network -B "$(WTP_NETWORK_BUILD_DIR)" -DPICO_SOURCE="$(abspath $(PICO_SOURCE))" -DMBEDTLS_SOURCE="$(abspath $(MBEDTLS_SOURCE))"
-	$(Q)cmake --build "$(WTP_NETWORK_BUILD_DIR)" --target pi_solar_geometry_pair -j4
-	$(Q)"$(WTP_NETWORK_BUILD_DIR)/pi_solar_geometry_pair"
+	$(Q)cmake -S tests/network -B "$(MANAGEMENT_NETWORK_BUILD_DIR)" -DPICO_SOURCE="$(abspath $(PICO_SOURCE))" -DMBEDTLS_SOURCE="$(abspath $(MBEDTLS_SOURCE))"
+	$(Q)cmake --build "$(MANAGEMENT_NETWORK_BUILD_DIR)" --target pi_solar_geometry_pair -j4
+	$(Q)"$(MANAGEMENT_NETWORK_BUILD_DIR)/pi_solar_geometry_pair"
 
 .PHONY: recurrence-authority-record-test
 .PHONY: solar-clock-test
@@ -2947,9 +2947,9 @@ history-observation-socket-test: $(BIN_DIR)/history_observation_wire_test
 native-recurrence-main-test: $(BIN_DIR)/native_recurrence_main_fixture
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 tests/native_recurrence_main_test.py --fixture $(BIN_DIR)/native_recurrence_main_fixture
 .PHONY: recurrence-progress-test
-$(BIN_DIR)/recurrence_progress_test: tests/recurrence_progress_test.cpp recurrence_progress.cpp recurrence_progress.hpp wtp_integration/pi_management_journal.cpp wtp_integration/pi_management_journal.hpp
+$(BIN_DIR)/recurrence_progress_test: tests/recurrence_progress_test.cpp recurrence_progress.cpp recurrence_progress.hpp device_management/pi_management_journal.cpp device_management/pi_management_journal.hpp
 	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. $(OPENSSL_CFLAGS) tests/recurrence_progress_test.cpp recurrence_progress.cpp wtp_integration/pi_management_journal.cpp -o $@ $(OPENSSL_LIBS)
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. $(OPENSSL_CFLAGS) tests/recurrence_progress_test.cpp recurrence_progress.cpp device_management/pi_management_journal.cpp -o $@ $(OPENSSL_LIBS)
 recurrence-progress-test: $(BIN_DIR)/recurrence_progress_test
 	$(Q)$(BIN_DIR)/recurrence_progress_test
 
@@ -3077,14 +3077,14 @@ diagnostic-export-test: $(BIN_DIR)/diagnostic_export_test
 	$(Q)$(BIN_DIR)/diagnostic_export_test
 
 .PHONY: recovery-destination-settings-test
-$(BIN_DIR)/recovery_destination_settings_test: tests/recovery_destination_settings_test.cpp application_recovery/destination_settings.cpp application_recovery/destination_settings.hpp application_recovery/definition_adaptation.hpp application_storage/persistent_configuration.cpp wtp_integration/controller_contract.cpp wtp_integration/browser_api.cpp application_storage/sqlite_state_store.cpp
+$(BIN_DIR)/recovery_destination_settings_test: tests/recovery_destination_settings_test.cpp application_recovery/destination_settings.cpp application_recovery/destination_settings.hpp application_recovery/definition_adaptation.hpp application_storage/persistent_configuration.cpp device_management/controller_contract.cpp device_management/browser_api.cpp application_storage/sqlite_state_store.cpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $(filter %.cpp,$^) -o $@ $(LDFLAGS)
 recovery-destination-settings-test: $(BIN_DIR)/recovery_destination_settings_test
 	$(Q)$(BIN_DIR)/recovery_destination_settings_test
 
 .PHONY: recovery-evidence-test
-$(BIN_DIR)/recovery_evidence_test: tests/recovery_evidence_test.cpp application_recovery/evidence.cpp wtp_integration/pi_management_journal.cpp application_control/local_transport.cpp wtp_integration/browser_api.cpp wtp_integration/controller_contract.cpp
+$(BIN_DIR)/recovery_evidence_test: tests/recovery_evidence_test.cpp application_recovery/evidence.cpp device_management/pi_management_journal.cpp application_control/local_transport.cpp device_management/browser_api.cpp device_management/controller_contract.cpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $(filter %.cpp,$^) -o $@ $(LDFLAGS)
 recovery-evidence-test: $(BIN_DIR)/recovery_evidence_test
@@ -3137,7 +3137,7 @@ recovery-state-owner-test:
 	$(Q)python3 -B ../scripts/tests/recovery_windows_service_policy_test.py
 
 .PHONY: management-host-reference-test
-$(BIN_DIR)/management_host_reference_test: tests/management_host_reference_test.cpp host_references.hpp wtp_settings.hpp wtp_settings_json.hpp application_recovery/definition_adaptation.hpp
+$(BIN_DIR)/management_host_reference_test: tests/management_host_reference_test.cpp host_references.hpp device_connection.hpp device_connection_json.hpp application_recovery/definition_adaptation.hpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG -I. $< -o $@
 management-host-reference-test: $(BIN_DIR)/management_host_reference_test
@@ -3152,7 +3152,7 @@ GPIO_QUALIFICATION_SOURCES = $(wildcard qualification/*.cpp) \
     $(GPIO_QUALIFICATION_COMPONENT)/gpio_frequency_plan.cpp \
     $(GPIO_QUALIFICATION_COMPONENT)/legacy_gpio_clock_model.cpp \
     system_clock_frequency_estimate.cpp Mailbox/src/mailbox.cpp Mailbox/src/mailbox_revision.cpp \
-    WTP-Server/src/sha256.cpp
+    NativeExecution/src/sha256.cpp
 GPIO_QUALIFICATION_HEADERS = $(wildcard qualification/*.hpp) \
     $(wildcard $(GPIO_QUALIFICATION_COMPONENT)/*qualification*.hpp) \
     $(GPIO_QUALIFICATION_COMPONENT)/gpio_frequency_plan.hpp
@@ -3163,13 +3163,13 @@ gpio-qualification-owner: $(BIN_DIR)/wsprrypi-gpio-qualification-owner
 $(BIN_DIR)/wsprrypi-gpio-qualification-owner: $(GPIO_QUALIFICATION_SOURCES) $(GPIO_QUALIFICATION_HEADERS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -O2 -pthread \
-		-I. -IWTP-Server/include -IChipset-Offsets/src -IMailbox/src -IPPM-Manager/src \
+		-I. -INativeExecution/include -IChipset-Offsets/src -IMailbox/src -IPPM-Manager/src \
 		-DGPIO_QUALIFICATION_REVISION='"$(shell git rev-parse HEAD)"' $(GPIO_QUALIFICATION_SOURCES) -o $@
 
 $(BIN_DIR)/gpio_qualification_owner_fixture: $(GPIO_QUALIFICATION_SOURCES) $(GPIO_QUALIFICATION_HEADERS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -O2 -pthread \
-		-I. -IWTP-Server/include -IChipset-Offsets/src -IMailbox/src -IPPM-Manager/src \
+		-I. -INativeExecution/include -IChipset-Offsets/src -IMailbox/src -IPPM-Manager/src \
 		-DGPIO_QUALIFICATION_TEST -DGPIO_QUALIFICATION_REVISION='"$(shell git rev-parse HEAD)"' \
 		$(GPIO_QUALIFICATION_SOURCES) -o $@
 

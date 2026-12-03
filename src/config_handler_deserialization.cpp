@@ -580,8 +580,7 @@ void validate_drive_settings_patch(const nlohmann::json &patch)
 
 void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserConfig &target)
 {
-    if (source.contains("WTP") || source.contains("WTP Server"))
-        throw std::runtime_error("Unsupported configuration section.");
+    config_handler_serialization::validate_configuration_sections(source);
 
     default_band_gpio_config(target.band_gpio);
     target.enable_web = true;

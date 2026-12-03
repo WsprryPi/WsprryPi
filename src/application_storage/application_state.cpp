@@ -8,9 +8,9 @@
 #include "config_handler.hpp"
 #include "version.hpp"
 #include "recurrence_authority.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/browser_api.hpp"
 #include "controller_runtime.hpp"
 #include "pi_managed_host_runtime.hpp"
 #include <mutex>
@@ -91,7 +91,7 @@ DatabaseConfigurationInput database_configuration_input(){
     if(!saved.bytes||!saved.record_revision)throw StateStorageError(StateStorageError::Code::Unavailable);
     return {decode_persistent_configuration(*saved.bytes,database->role()),*saved.record_revision};
 }
-WtpCatalog &application_catalog(){
+DeviceCatalog &application_catalog(){
     (void)application_database();
     if(!application_database_selected())throw StateStorageError(StateStorageError::Code::Unavailable);
     if(controller_only_mode())return controller_storage_catalog();
@@ -111,7 +111,7 @@ std::vector<StateChange> initial_application_records(const std::string &configur
     const std::string &identity,StateRole role,const std::string &installation_id,bool rp1_onboard){
     std::vector<StateChange> result{{StateRecord::Configuration,
         encode_persistent_configuration(installed_configuration_draft(rp1_onboard),{},role)},
-        {StateRecord::Catalog,WtpCatalog::initial_storage_image()}};
+        {StateRecord::Catalog,DeviceCatalog::initial_storage_image()}};
     if(role==StateRole::Pi)result.push_back({StateRecord::RecurrenceAuthority,
         recurrence_bootstrap_record(identity,PiManagementJournal::digest(configuration_namespace),installation_id).dump()});
     return result;

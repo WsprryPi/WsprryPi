@@ -18,7 +18,7 @@ struct SolarPeriodPolicy {
     std::optional<std::uint64_t> cw_base_nhz;
 };
 struct SolarPolicyConfig {
-    bool schedule_enabled=true,solar_enabled=false;
+    bool solar_enabled=false;
     std::optional<std::string> locator;
     SolarPeriodPolicy day,night,morning,evening;
     SolarWindow morning_window,evening_window;
@@ -54,7 +54,7 @@ struct SolarFrozenIntent {
     // space/mark or dot/dash. Phase 6 must freeze placement and revalidate launch.
     std::vector<std::uint64_t> nominal_tones_nhz;
 };
-enum class SolarOutcome { Allowed,Skipped,Held,Disabled };
+enum class SolarOutcome { Allowed,Skipped,Held };
 enum class SolarWait { None,Period,Configuration,Clock,Date,Location,UnsupportedLocation,Frequency,Mode };
 struct SolarEvaluation {
     SolarOutcome outcome=SolarOutcome::Held;

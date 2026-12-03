@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/usb_cdc.hpp"
-#include "wtp_integration/usb_discovery.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/usb_cdc.hpp"
+#include "device_management/usb_discovery.hpp"
+#include "device_connection_json.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +22,7 @@
 #include <unistd.h>
 
 using namespace wsprrypi;
-using wtp::IoState;
+using byte_stream::IoState;
 namespace {
 unsigned checks{};
 #define CHECK(x)                                                               \
@@ -685,7 +685,7 @@ void discovery() {
   CHECK(snapshot.at("available") && snapshot.at("candidates").size() == 1);
   const auto candidate = snapshot.at("candidates").at(0);
   const auto id = candidate.at("id").get<std::string>();
-  auto settings = parse_wtp_settings(candidate.at("settings"), true);
+  auto settings = parse_device_connection_settings(candidate.at("settings"), true);
   CHECK(settings.path == port.slave && settings.usb_serial == "PICO123");
   CHECK(settings.vendor_id == 0xcafe && settings.product_id == 0x4012 && settings.device_id.empty());
   validate_discovered_usb(snapshot, id, settings);

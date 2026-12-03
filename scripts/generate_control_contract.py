@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / 'src/wtp_integration/contract'
+DEST = ROOT / 'src/device_management/contract'
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -173,7 +173,7 @@ def main():
         header += '  if(resource=='+json.dumps(resource)+') return '+json.dumps(read)+';\n'
     header += '  return {};\n}\n'
     header += '}\n'
-    generated = ROOT/'src/wtp_integration/control_contract.hpp'
+    generated = ROOT/'src/device_management/control_contract.hpp'
     if args.check:
         if generated.read_text() != header:
             raise ValueError('Stale generated control metadata')

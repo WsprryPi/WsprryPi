@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_managed_records.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_managed_records.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -20,31 +20,33 @@ int main(int argc,char **argv){
   const auto self=request["binding"]["device_id"].get<std::string>();
   const auto route="/api/control/v1/targets/"+self+"/settings";
   const auto private_digest=PiManagementJournal::digest("preserved private INI state");
-  const auto saved=pi_managed_settings_record(self,"1",request["candidate"],private_digest);
+  auto stored_candidate=request.at("candidate");
+  stored_candidate.at("scheduling")["enabled"]=true;
+  const auto saved=pi_managed_settings_record(self,"1",stored_candidate,private_digest);
   check(valid_pi_managed_settings_record(saved,self,private_digest),"Approved private settings shape and canonical digests");
   check(saved.size()==7&&!saved.contains("private_state_digest"),"Private-preservation digest remains outside the saved/public candidate");
-  auto equivalent=request["candidate"],integer=equivalent;
+  auto equivalent=stored_candidate,integer=equivalent;
   equivalent["configuration"]["GPIO"]["Manual PPM"]=1.0;integer["configuration"]["GPIO"]["Manual PPM"]=1;
   check(pi_managed_settings_record(self,"1",equivalent,private_digest)["revision"]==pi_managed_settings_record(self,"1",integer,private_digest)["revision"],"Integral float/integer revision equivalence");
-  auto changed=request["candidate"];changed["configuration"]["CW"]["Message"]="OTHER";
+  auto changed=stored_candidate;changed["configuration"]["CW"]["Message"]="OTHER";
   const auto middle=pi_managed_settings_record(self,"2",changed,private_digest);
-  const auto returned=pi_managed_settings_record(self,"3",request["candidate"],private_digest);
+  const auto returned=pi_managed_settings_record(self,"3",stored_candidate,private_digest);
   check(saved["candidate_digest"]==returned["candidate_digest"]&&saved["revision"]!=returned["revision"]&&middle["revision"]!=returned["revision"],"A/B/A generations do not reuse revisions");
-  const auto private_change=pi_managed_settings_record(self,"1",request["candidate"],PiManagementJournal::digest("different private state"));
+  const auto private_change=pi_managed_settings_record(self,"1",stored_candidate,PiManagementJournal::digest("different private state"));
   check(private_change["candidate_digest"]==saved["candidate_digest"]&&private_change["revision"]!=saved["revision"],"Preserved private fields participate in revision");
-  for(const auto &generation:{"0","01","-1","18446744073709551616"})refuses([&]{(void)pi_managed_settings_record(self,generation,request["candidate"],private_digest);});
-  check(valid_pi_managed_settings_record(pi_managed_settings_record(self,"18446744073709551615",request["candidate"],private_digest),self,private_digest),"Maximum generation stays exact");
+  for(const auto &generation:{"0","01","-1","18446744073709551616"})refuses([&]{(void)pi_managed_settings_record(self,generation,stored_candidate,private_digest);});
+  check(valid_pi_managed_settings_record(pi_managed_settings_record(self,"18446744073709551615",stored_candidate,private_digest),self,private_digest),"Maximum generation stays exact");
   auto corrupt=saved;corrupt["configuration"]["CW"]["Message"]="TAMPER";check(!valid_pi_managed_settings_record(corrupt,self,private_digest),"Stored settings tamper refusal");
   corrupt=saved;corrupt["unexpected"]=false;check(!valid_pi_managed_settings_record(corrupt,self,private_digest),"Closed settings record");
-  for(const auto *section : {"WTP","WTP Server"}){
+  for(const auto *section : {"Unknown Section","Unknown Server"}){
     corrupt=saved;corrupt["configuration"][section]={{"Enabled",false}};
     check(!valid_pi_managed_settings_record(corrupt,self,private_digest),"Retired configuration section refused even when disabled");
   }
   check(!valid_pi_managed_settings_record(saved,std::string(32,'f'),private_digest)&&!valid_pi_managed_settings_record(saved,self,std::string(64,'0')),"Identity/private-state mismatch refusal");
-  auto invalid=request["candidate"];invalid["configuration"]["CW"]["Base Frequency"]=std::numeric_limits<double>::infinity();
+  auto invalid=stored_candidate;invalid["configuration"]["CW"]["Base Frequency"]=std::numeric_limits<double>::infinity();
   refuses([&]{(void)pi_managed_settings_record(self,"1",invalid,private_digest);});
   const auto digest=pi_managed_request_digest(self,self,"1",route,request);
-  auto equivalent_request=request;equivalent_request["candidate"]=integer;auto float_request=request;float_request["candidate"]=equivalent;
+  auto equivalent_request=request;equivalent_request["candidate"]["configuration"]=integer.at("configuration");auto float_request=request;float_request["candidate"]["configuration"]=equivalent.at("configuration");
   check(pi_managed_request_digest(self,self,"1",route,equivalent_request)==pi_managed_request_digest(self,self,"1",route,float_request),"Request hashing follows the same canonical candidate rules");
   check(digest!=pi_managed_request_digest(self,std::string(32,'f'),"1",route,request)&&digest!=pi_managed_request_digest(self,self,"2",route,request),"Request binds principal and authorization generation");
   refuses([&]{(void)pi_managed_request_digest(self,self,"1",route+"?other",request);});

@@ -7,7 +7,7 @@
 #include "transmitter_runtime_bridge.hpp"
 #include "web_server_config_http.hpp"
 #include "web_socket.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 #include <cassert>
 #include <condition_variable>
 #include <future>
@@ -51,7 +51,7 @@ void setup(ModeType mode = ModeType::WSPR) {
     wsprrypi::set_legacy_recurrence_admission({});
     set_test_tone_lifecycle_hook_for_test({});
     (void)stop_transmission_by_user_request(false);
-    clear_wtp_pi_control_hooks();
+    clear_pi_control_hooks();
     init_default_config();
     reset_managed_reload_runtime_for_test();
     exiting_wspr.store(false);
@@ -243,11 +243,11 @@ void events_reload_and_failure() {
     assert(current_test_tone_status().state == "failed");
     assert(current_test_tone_status().message.find("startup failed") != std::string::npos);
 
-    setup(); WtpPiControlHooks hooks; int releases = 0;
-    hooks.begin_test_tone = [] { return false; }; set_wtp_pi_control_hooks(hooks);
+    setup(); PiOutputControlHooks hooks; int releases = 0;
+    hooks.begin_test_tone = [] { return false; }; set_pi_control_hooks(hooks);
     assert(!start_test_tone(request()).started && !web_test_tone.load());
     hooks.begin_test_tone = [] { return true; };
-    hooks.end_local = [&](bool) { ++releases; }; set_wtp_pi_control_hooks(hooks);
+    hooks.end_local = [&](bool) { ++releases; }; set_pi_control_hooks(hooks);
     set_test_tone_lifecycle_hook_for_test([](std::string_view p) {
         if (p == "before_start_async") throw std::runtime_error("partial start");
     });
@@ -255,7 +255,7 @@ void events_reload_and_failure() {
     // launch. The reusable transmitter does not admit simulated TONE jobs.
     const auto failed = start_test_tone(request());
     assert(!failed.started && failed.message == "partial start" && !web_test_tone.load() && releases == 1);
-    set_test_tone_lifecycle_hook_for_test({}); clear_wtp_pi_control_hooks();
+    set_test_tone_lifecycle_hook_for_test({}); clear_pi_control_hooks();
     set_scheduler_execution_suppressed_for_test(true);
 }
 }

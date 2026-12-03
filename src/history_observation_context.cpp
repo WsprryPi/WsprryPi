@@ -204,8 +204,6 @@ std::optional<Context> capture_context(
     if (request.mode != TransmissionMode::WSPR && request.mode != TransmissionMode::QRSS &&
         request.mode != TransmissionMode::FSKCW && request.mode != TransmissionMode::DFCW)
         return {};
-    if (request.output.backend == BackendKind::WTP)
-        return {};
     Context result;
     result.mode = request.mode;
     result.backend = request.output.backend;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "native_windows_fixture.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "application_control/web_bootstrap.hpp"
-#include "wtp_integration/pico_management_journal.hpp"
+#include "device_management/pico_management_journal.hpp"
 #include <cassert>
 #include <iostream>
 #undef assert

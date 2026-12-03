@@ -8,7 +8,7 @@
 #include <unistd.h>
 static void require(bool value,const std::string& why){if(!value)throw std::runtime_error(why);}
 int main(){
-    char directory[]="/tmp/wsprrypi-wtp-config.XXXXXX";
+    char directory[]="/tmp/wsprrypi-config.XXXXXX";
     require(mkdtemp(directory),"temporary directory");
     struct Cleanup{std::string path;~Cleanup(){std::filesystem::remove_all(path);}} cleanup{directory};
     init_default_config();
@@ -29,7 +29,7 @@ int main(){
     require(config.simulated_backend_override && config.transmit_backend==TransmitBackendKind::SIMULATED,
             "early INI validation and regular CLI parsing agree on explicit simulation");
     const auto [saved, revision] = get_public_config_snapshot();
-    for (const auto *section : {"WTP", "WTP Server"})
+    for (const auto *section : {"Unknown Section", "Unknown Server"})
     {
         bool refused = false;
         try {

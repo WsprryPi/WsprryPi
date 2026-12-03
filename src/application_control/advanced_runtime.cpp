@@ -5,7 +5,7 @@
 #include "application_recovery/validation_request.hpp"
 #include "application_recovery/prepare_request.hpp"
 #include "application_recovery/destination_review.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "application_recovery/restore_hold.hpp"
 #include <filesystem>
 #ifdef _WIN32

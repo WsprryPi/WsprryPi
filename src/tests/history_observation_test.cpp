@@ -10,7 +10,7 @@
 #include "runtime_config_bridge.hpp"
 #include "scheduling_internal.hpp"
 #include "wspr_transmit.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -446,8 +446,8 @@ struct Fixture {
         clear_current_wspr_runtime_state_for_test();
         reset_current_transmission_request_for_test();
         reset_managed_reload_runtime_for_test();
-        clear_wtp_pi_control_hooks();
-        set_wtp_pi_management_readiness({});
+        clear_pi_control_hooks();
+        set_pi_management_readiness({});
         set_legacy_recurrence_admission({});
         ini_reload_pending = false;
         ppm_reload_pending = false;
@@ -485,7 +485,7 @@ struct Fixture {
         transmitter_stop_and_join();
         testing::select_native_history_store(nullptr);
         callback_fixture = nullptr;
-        clear_wtp_pi_control_hooks();
+        clear_pi_control_hooks();
         std::filesystem::remove_all(root);
     }
 
@@ -565,9 +565,9 @@ void verify_launch_refusal()
 {
     Fixture fixture(ModeType::QRSS);
     fixture.select();
-    WtpPiControlHooks hooks;
+    PiOutputControlHooks hooks;
     hooks.begin_scheduled = [] { return false; };
-    set_wtp_pi_control_hooks(std::move(hooks));
+    set_pi_control_hooks(std::move(hooks));
     bool refused = false;
     try { start_non_wspr_transmission_now(config); }
     catch (const std::runtime_error &) { refused = true; }

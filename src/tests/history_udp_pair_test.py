@@ -271,5 +271,5 @@ if __name__ == "__main__":
     parser.add_argument("dest")
     parser.add_argument("sync", type=Path)
     args = parser.parse_args()
-    args.pi = hashlib.sha256(b"wsprrypi-wtp-device-v1:" + b"2"*32).hexdigest()[:32]
+    args.pi = hashlib.sha256(b"wsprrypi-device-v1:" + b"2"*32).hexdigest()[:32]
     (receiver if args.role == "receiver" else pico)(args)

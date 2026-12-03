@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #ifdef _WIN32
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #include "support_request_guard.hpp"
 #include <iphlpapi.h>
 #include <netioapi.h>

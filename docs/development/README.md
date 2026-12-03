@@ -40,7 +40,7 @@ make controller-build-profile-test controller-profile-entry-test controller-tran
 
 The profile requires empty `BACKENDS`, `ANCILLARY_GPIO=0`, and no explicit `SI5351_TRANSPORT`. Unset a transport selected in the shell before building this profile. Ordinary transmitter builds retain their backend validation and default role. The controller executable requires `--controller-only` for normal startup; safe `--help`, `--version`, and `--list-backends` do not construct a transmitter. An empty backend listing is intentional. Legacy transmitter run, debugger, install, and uninstall targets refuse this profile before building or operating an ordinary transmitter alias.
 
-Controller objects, generated headers, link maps, license notices, and executables use isolated `controller` paths. Its artifact does not replace the ordinary `build/bin/wsprrypi` or `build/bin/wsprrypi_debug` aliases. The explicit `scripts/controller_sources.mk` manifest admits sources. Parent no-output adapters refuse local transmitter, PPS capture, and RP1 route operations; the controller excludes the local WTP execution runtime while retaining shared identity and private-state validation.
+Controller objects, generated headers, link maps, license notices, and executables use isolated `controller` paths. Its artifact does not replace the ordinary `build/bin/wsprrypi` or `build/bin/wsprrypi_debug` aliases. The explicit `scripts/controller_sources.mk` manifest admits sources. Parent no-output adapters refuse local transmitter, PPS capture, and RP1 route operations; the controller excludes the local transmitter runtime while retaining shared identity and private-state validation.
 
 The [controller browser route inventory](controller-browser-routes.md) records the role bootstrap, navigation, HTTP methods, WebSocket commands, and hardware-free browser checks.
 
@@ -63,13 +63,11 @@ Both production network and USB pairs exercise all four GPIO drive strengths and
 
 ## Maintained contracts and tools
 
-- [Native execution plans](../wtp-execution-plan.md), [Pico management](../wtp-backend.md), [scheduling](../wtp-scheduling.md), [status/recovery](../wtp-status-recovery.md), [USB management](../wtp-usb-management.md) and [network transport](../wtp-network.md).
-- [Pico configuration compatibility](../wtp-configuration-compatibility.md), [browser API](../wtp-browser-api.md), [Pi authority](../wtp-pi-endpoint-contract.md) and [Fleet](../wtp-fleet.md).
+- [Native execution plans](../execution-plans.md), [Pico management](../pico-management.md), [scheduling](../device-scheduling.md), [status/recovery](../configuration-output-recovery.md), [USB management](../pico-usb-management.md) and [network transport](../pico-network-management.md).
+- [Pico configuration compatibility](../pico-configuration-compatibility.md), [browser API](../browser-management.md), [Pi authority](../pi-management.md) and [Fleet](../managed-devices.md).
 - [RP1 installation](../rp1-gpclk-dkms-installation.md), [provider acceptance](../rp1-provider-acceptance.md), [qualification metadata](../rp1-qualification-metadata.md) and [Si5351 support limits](../si5351-support.md).
 - [Installer/support tools](../../scripts/README.md) and [maintainer runbook](../../release_tools/WsprryPi%20Full%20Regression%20Test%20Runbook.md).
 - [Release artifact preparation](../../release_tools/Build%20Orchestration.md) and [calibration authority and scope](../../release_tools/Calibration%20Scope%20Decisions.md).
-
-The CI rollback regression and its imported helper remain at `wtp-reply-routing-results/rollback_test.py` and `live_target.py`. The regression mocks commands and network recovery against a private temporary filesystem; run it with `python3 -B ../docs/development/wtp-reply-routing-results/rollback_test.py` from `src`. The helper contains host-specific service/network operations and is not an ordinary test entry point. Its live commands require separate authorization.
 
 ## CI ownership, synchronization, and build reuse
 
@@ -87,7 +85,7 @@ Compatible network test binaries share object compilation through `scripts/netwo
 
 Software checks do not qualify physical USB, installation, services, GPIO, transmitter timing, or RF. Native inventory delays and historical tracer failures without a demonstrated cause remain diagnostic limitations; a later successful run alone does not establish a repair. Keep manual/component entry points and recovery assets unless their present duties and equivalent replacements are established.
 
-The production TLS pair uses a logical UTC epoch advanced by one monotonic clock; it does not repeatedly correlate independently sampled host wall/steady clocks. Its future scheduled-job case selects a full UTC second at least 60 seconds ahead. The actual Pico dry-run engine retains its UTC-second launch window and 1-ms uncertainty policy. `wtp_fixture_clock_test` checks exact projection, a valid start, and narrow-window, late-start, and inconsistent-clock refusals without sleeping. Host results do not qualify UTC accuracy or physical launch timing.
+The production TLS pair uses a logical UTC epoch advanced by one monotonic clock; it does not repeatedly correlate independently sampled host wall/steady clocks. Its future scheduled-job case selects a full UTC second at least 60 seconds ahead. The actual Pico dry-run engine retains its UTC-second launch window and 1-ms uncertainty policy. `pico_execution_fixture_clock_test` checks exact projection, a valid start, and narrow-window, late-start, and inconsistent-clock refusals without sleeping. Host results do not qualify UTC accuracy or physical launch timing.
 
 The USB pair lane uses the named Ubuntu 24.04 runner's installed CMake, Python, Node, C++ compiler, Make, and OpenSSL development tools. It checks executable availability, records versions and OpenSSL flags, then performs the actual CMake configure, compiled endpoint/client builds, and production pair checks. Missing or unusable tools fail the lane; setup does not silently install alternative CMake or Node packages. These image tools are inventoried inputs, not a claim of byte-reproducible system libraries.
 

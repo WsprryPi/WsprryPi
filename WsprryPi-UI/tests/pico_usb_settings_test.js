@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 "use strict";
 const assert=require("node:assert/strict"), fs=require("node:fs"), vm=require("node:vm"), path=require("node:path");
-const source=fs.readFileSync(path.join(__dirname,"../data/wtp-usb-settings.js"),"utf8");
+const source=fs.readFileSync(path.join(__dirname,"../data/pico-usb-settings.js"),"utf8");
 const target={scope:"member",device_id:"a".repeat(32),boot_id:"b".repeat(32)};
 function browser(exchange) {
     const fields=new Map(), requests=[];
     const element=id=>{if(!fields.has(id))fields.set(id,{value:"",disabled:false,hidden:false,listeners:{},textContent:"",setAttribute(){},addEventListener(name,fn){this.listeners[name]=fn;}});return fields.get(id);};
-    const root={document:{readyState:"complete",getElementById:element},WtpUi:{read:()=>({Transport:"usb"})},AbortSignal,crypto:require("node:crypto").webcrypto,confirm:()=>true,
+    const root={document:{readyState:"complete",getElementById:element},DeviceCatalogUi:{read:()=>({Transport:"usb"})},AbortSignal,crypto:require("node:crypto").webcrypto,confirm:()=>true,
         fetch:async(url,options)=>{requests.push({url,...options});return exchange(url,options);}};
-    root.window=root;vm.runInNewContext(source,root);root.WtpUsbSettings.setAvailability(true);
-    return {root,requests,element,click:async name=>element("wtp-usb-"+name).listeners.click()};
+    root.window=root;vm.runInNewContext(source,root);root.PicoUsbSettings.setAvailability(true);
+    return {root,requests,element,click:async name=>element("pico-usb-"+name).listeners.click()};
 }
 const reply=(body,status=200,etag='"r1"')=>({ok:status>=200&&status<300,status,headers:{get:()=>etag},json:async()=>({...body,contract:"Wsprry-Control/1"})});
 async function unit() {
@@ -24,17 +24,17 @@ async function unit() {
         if(url.endsWith("hostname"))name=body.hostname||"pico-default.local";
         return reply({},200,`"r${revision}"`);
     });
-    await b.click("load");assert.equal(b.element("wtp-usb-hostname").value,name);assert(b.element("wtp-usb-wifi-remove").disabled);
-    b.root.WtpUsbSettings.invalidate();
-    assert(b.element("wtp-usb-name-save").disabled && b.element("wtp-usb-wifi-save").disabled,"cross-editor mutation requires fresh USB reads");
+    await b.click("load");assert.equal(b.element("pico-usb-hostname").value,name);assert(b.element("pico-usb-wifi-remove").disabled);
+    b.root.PicoUsbSettings.invalidate();
+    assert(b.element("pico-usb-name-save").disabled && b.element("pico-usb-wifi-save").disabled,"cross-editor mutation requires fresh USB reads");
     await b.click("load");
-    b.element("wtp-usb-ssid").value="new-network";b.element("wtp-usb-password").value="synthetic-password";b.element("wtp-usb-time-server").value="192.0.2.1";
-    await b.click("wifi-save");assert.equal(b.requests.at(-1).method,"PUT");assert.equal(JSON.parse(b.requests.at(-1).body).wifi.password,"synthetic-password");assert.equal(b.element("wtp-usb-password").value,"");
-    assert(b.element("wtp-usb-wifi-save").disabled);await b.click("load");
-    b.element("wtp-usb-time-server").value="192.0.2.2";await b.click("wifi-save");assert.equal(JSON.parse(b.requests.at(-1).body).wifi.password,null);
+    b.element("pico-usb-ssid").value="new-network";b.element("pico-usb-password").value="synthetic-password";b.element("pico-usb-time-server").value="192.0.2.1";
+    await b.click("wifi-save");assert.equal(b.requests.at(-1).method,"PUT");assert.equal(JSON.parse(b.requests.at(-1).body).wifi.password,"synthetic-password");assert.equal(b.element("pico-usb-password").value,"");
+    assert(b.element("pico-usb-wifi-save").disabled);await b.click("load");
+    b.element("pico-usb-time-server").value="192.0.2.2";await b.click("wifi-save");assert.equal(JSON.parse(b.requests.at(-1).body).wifi.password,null);
     await b.click("load");await b.click("wifi-remove");assert.equal(b.requests.at(-1).method,"DELETE");assert.equal(JSON.parse(b.requests.at(-1).body).wifi,null);
-    await b.click("load");assert.match(b.element("wtp-usb-feedback").textContent,/No saved Wi-Fi/);
-    b.element("wtp-usb-hostname").value="renamed.local";fail=true;const count=b.requests.length;await b.click("name-save");assert.equal(b.requests.length,count+1);assert.equal(b.element("wtp-usb-hostname").value,"renamed.local");
+    await b.click("load");assert.match(b.element("pico-usb-feedback").textContent,/No saved Wi-Fi/);
+    b.element("pico-usb-hostname").value="renamed.local";fail=true;const count=b.requests.length;await b.click("name-save");assert.equal(b.requests.length,count+1);assert.equal(b.element("pico-usb-hostname").value,"renamed.local");
     fail=false;await b.click("load");b.root.confirm=()=>false;const reviewed=b.requests.length;await b.click("name-save");assert.equal(b.requests.length,reviewed);
     b.root.confirm=()=>true;await b.click("name-save");assert.equal(JSON.parse(b.requests.at(-1).body).hostname,"renamed.local");
     await b.click('load');await b.click('restart');assert.deepEqual(JSON.parse(b.requests.at(-1).body),{contract:'Wsprry-Control/1'});assert.equal(b.requests.at(-1).method,'POST');

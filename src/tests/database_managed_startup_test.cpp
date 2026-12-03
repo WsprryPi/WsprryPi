@@ -9,7 +9,7 @@
 #include "scheduling.hpp"
 #include "privileged_network_managed_ini.hpp"
 #include "privileged_network_runtime.hpp"
-#include "wtp_integration/pi_managed_startup.hpp"
+#include "device_management/pi_managed_startup.hpp"
 #include "software_child_process.hpp"
 #include <filesystem>
 #include <fstream>
@@ -31,11 +31,11 @@ int main(int argc,char **argv){
             init_default_config();config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
             config.use_ini=true;config.ini_filename=source;config.transmit=false;
             const auto capture=[&]{
-                WtpCatalog catalog(source+".wtp-devices.json");PiManagedStore owner(source,self,catalog.pi_management_anchor(self,{}));
+                DeviceCatalog catalog(source+".devices.json");PiManagedStore owner(source,self,catalog.pi_management_anchor(self,{}));
                 owner.recover();return owner.database_import_image(internal,{});
             };
             const auto validate=[&](std::shared_ptr<SqliteStateStore> candidate){
-                WtpCatalog catalog(sqlite_catalog_storage(candidate));PiManagedStore owner(candidate,catalog.pi_management_anchor(self,{}));
+                DeviceCatalog catalog(sqlite_catalog_storage(candidate));PiManagedStore owner(candidate,catalog.pi_management_anchor(self,{}));
                 owner.bind_recurrence_storage({},true);owner.recover();
                 check(owner.settings()["configuration"]==config_handler_serialization::saved_configuration_from_internal_json(internal),"Native child candidate validates");
             };
@@ -61,7 +61,7 @@ int main(int argc,char **argv){
         put(source,bytes);put(source+".stock",bytes);
         PiManagedStore::DatabaseImportImage image;
         {
-            WtpCatalog catalog(source+".wtp-devices.json");
+            DeviceCatalog catalog(source+".devices.json");
             PiManagedStore owner(source,self,catalog.pi_management_anchor(self,{}));
             owner.recover();owner.prepare_installation(false);
             nlohmann::json vectors;std::ifstream input(argv[1]);input>>vectors;
@@ -90,12 +90,12 @@ int main(int argc,char **argv){
         }
         const auto destination=root+"/database";
         const auto capture=[&]{
-            WtpCatalog catalog(source+".wtp-devices.json");
+            DeviceCatalog catalog(source+".devices.json");
             PiManagedStore owner(source,self,catalog.pi_management_anchor(self,{}));
             owner.recover();return owner.database_import_image(internal,{});
         };
         const auto validate=[&](std::shared_ptr<SqliteStateStore> candidate){
-            WtpCatalog catalog(sqlite_catalog_storage(candidate));
+            DeviceCatalog catalog(sqlite_catalog_storage(candidate));
             PiManagedStore owner(candidate,catalog.pi_management_anchor(self,{}));
             owner.bind_recurrence_storage({},true);owner.recover();
             check(owner.settings()["configuration"]==config_handler_serialization::saved_configuration_from_internal_json(internal),
@@ -115,6 +115,16 @@ int main(int argc,char **argv){
         check(!std::filesystem::exists(source)&&std::filesystem::exists(source+".sqlite-migrated")&&
             std::filesystem::exists(destination+"/source-configuration"),"Real native migration retires active INI and retains its backup");
         ApplicationStateSelection selected(database);
+        if(!native){
+            DeviceCatalog catalog(sqlite_catalog_storage(database));
+            PiManagedStore old(database,catalog.pi_management_anchor(self,{}));
+            old.bind_recurrence_storage({},true);old.recover();
+            auto previous=internal;
+            previous["Operation"]["Transmit"]=true;
+            previous["Operation"]["Enable on Boot"]="Always";
+            old.persist(previous,[]{});
+            check(old.settings().at("scheduling").at("enabled")==false,"Pre-change 4.x fixture has an independently disabled schedule");
+        }
         const auto name=application_configuration_namespace();
         {
             PiManagedStartup owner(database);owner.prepare();
@@ -122,6 +132,12 @@ int main(int argc,char **argv){
             refuses([&]{owner.activate([](const auto &action){action();});});
             std::string error;
             check(load_json(name,&error,nullptr),error.c_str());
+            if(!native){
+                const auto saved=owner.store().settings();
+                check(!config.transmit&&saved["configuration"]["Operation"]["Transmit"]==false&&
+                    saved["configuration"]["Operation"]["Enable on Boot"]=="Follow"&&saved["scheduling"]["enabled"]==true,
+                    "Disabled 4.x schedule converts to Transmit off before startup policy or output admission");
+            }
             check(owner.configuration_validated()&&!owner.admission_ready(),"Validation remains separate from activation");
             check(owner.draft().has_value(),"Saved database draft is observed without file parsing");
             unsigned gates=0;
@@ -190,20 +206,9 @@ int main(int argc,char **argv){
             refuses([&]{save_selector(view.at("revision"));});
             check(writes.empty(),"Enabled but idle must refuse before output or storage");
             config.transmit=false;
-            if (native && owner.store().settings()["scheduling"]["enabled"]==true) {
-                refuses([&]{save_selector(view.at("revision"));});
-                nlohmann::json vectors; std::ifstream input(argv[1]); input>>vectors;
-                nlohmann::json disable;
-                for (const auto &entry:vectors.at("cases"))
-                    if (entry.value("family",std::string{})=="target-action" && entry.value("valid",false)) {
-                        disable=entry.at("value"); break;
-                    }
-                disable["binding"]["device_id"]=self;
-                disable["expected_revision"]=owner.store().settings()["revision"];
-                disable["operation_id"]=std::string(32,'9');
-                owner.store().persist_scheduling({self,"1","/api/control/v1/targets/"+self+"/disable",disable},false);
-                view=local_band_selector_settings();
-            }
+            const auto saved_schedule = owner.store().settings().at("scheduling");
+            if (native) check(saved_schedule.at("enabled")==true,"Native fixture retains its enabled schedule");
+            check(local_band_selector_settings().at("edit_blocked")=="","Disabled, idle Pi allows editing with its saved schedule intact");
             refuse_before_save=true;
             refuses([&]{save_selector(view.at("revision"));});
             refuse_before_save=false;
@@ -219,6 +224,8 @@ int main(int argc,char **argv){
             check(committed["status"]["active"]==selector && committed["status"]["active_ptt"]==ptt &&
                 !pi_selector::domain().restart.load() && writes.size()==1,"Lost response leaves one confirmed activation");
             check(save_selector(revision)==revision,"Identical save preserves record revision");
+            check(owner.store().settings().at("scheduling")==saved_schedule && !config.transmit,
+                "Applying band selection preserves the saved schedule and leaves Transmit off");
             refuses([&]{save_selector(view.at("revision"));});
             check(local_band_selector_settings().at("ptt")==ptt,"PTT and selector committed together");
             check(!owner.store().settings()["configuration"].contains("band_selector"),"Private selector never enters the shared contract");

@@ -6,12 +6,12 @@
 #include "scheduling.hpp"
 #include "scheduling_internal.hpp"
 #include "transmitter_runtime_bridge.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_pi_control.hpp"
+#include "output_runtime_bridge.hpp"
+#include "pi_output_control.hpp"
 #include "recurrence_admission.hpp"
 #include "runtime_config_operations.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_endpoint/identity.hpp"
+#include "local_output/runtime.hpp"
+#include "local_output/identity.hpp"
 #include <cmath>
 #include <mutex>
 #include <string_view>
@@ -96,16 +96,15 @@ bool current(const std::shared_ptr<NativeOccurrence> &plan,bool accepting){
         if(!plan->snapshot.ordinary.use_ini||plan->ini_signature.empty()||
             configuration_input_signature(plan->snapshot.ordinary.ini_filename)!=plan->ini_signature)return false;
     }
-    if(legacy_recurrence_admission()!=LegacyRecurrenceAdmission::Native||!wtp_pi_management_ready())return false;
+    if(legacy_recurrence_admission()!=LegacyRecurrenceAdmission::Native||!pi_management_ready())return false;
     const auto snapshot=current_native_solar_snapshot();
     if(!snapshot.native||!snapshot.progress||snapshot.progress->held()||snapshot.authority_generation!=plan->snapshot.authority_generation||snapshot.intent_revision!=plan->snapshot.intent_revision)return false;
-    if(accepting&&!snapshot.policy.schedule_enabled)return false;
     if(accepting){
         const auto now=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         if(now<0||plan->starts.empty()||static_cast<std::uint64_t>(now)>=plan->starts.front())return false;
     }
     if(!snapshot.ordinary.transmit||!runtime_transmit_preparation_enabled(snapshot.ordinary)||
-        !wtp_pi_local_effective())return false;
+        !pi_local_effective())return false;
     if(snapshot.policy.solar_enabled){const auto now=clock(true);if(!solar_clock_ready(now)||now.generation!=plan->evaluation.observation.clock.generation)return false;}
     return solar_backend_frequencies(snapshot.ordinary,snapshot.ordinary.mode,plan->realized_tones.empty()?plan->evaluation.intent->nominal_tones_nhz:plan->realized_tones);
 }
@@ -115,8 +114,12 @@ std::shared_ptr<NativeOccurrence> prepare_native_occurrence(const ArgParserConfi
     try{
     plan->snapshot=current_native_solar_snapshot();
     if(!plan->snapshot.native||!plan->snapshot.progress)throw std::runtime_error("native_authority_required");
-    plan->snapshot.ordinary=cfg;plan->starts.assign(starts.begin(),starts.end());plan->id=WtpPiBootIdentity{}.new_boot_id();plan->reload_generation=ini_reload_generation.load();
+    plan->snapshot.ordinary=cfg;plan->starts.assign(starts.begin(),starts.end());plan->id=PiBootIdentity{}.new_boot_id();plan->reload_generation=ini_reload_generation.load();
     if(cfg.use_ini)plan->ini_signature=configuration_input_signature(cfg.ini_filename);
+    if (!cfg.transmit) {
+        publish(plan,"waiting","transmit_off");
+        return plan;
+    }
     lists(plan->snapshot,plan->digests,plan->sizes);
     const auto progress=plan->snapshot.progress->snapshot();std::array<std::size_t,5> cursors{};
     for(std::size_t i=0;i<names.size();++i){
@@ -162,7 +165,7 @@ std::shared_ptr<NativeOccurrence> prepare_native_occurrence(const ArgParserConfi
             {std::lock_guard lock(state_mutex);forecast_key=key;forecast_start=forecast;}
         }
     }
-    publish(plan,"waiting",plan->evaluation.outcome==SolarOutcome::Disabled?"disabled":waiting(plan->evaluation.waiting),forecast);return plan;
+    publish(plan,"waiting",waiting(plan->evaluation.waiting),forecast);return plan;
     }catch(...){publish(plan,"fault","storage");return plan;}
 }
 bool reserve_native_occurrence(const std::shared_ptr<NativeOccurrence> &plan,const Json &intent,std::span<const std::uint64_t> realized){
@@ -173,9 +176,9 @@ bool reserve_native_occurrence(const std::shared_ptr<NativeOccurrence> &plan,con
         if(plan->evaluation.outcome!=SolarOutcome::Skipped&&!current(plan,true)){publish(plan,"waiting","recovery");return false;}
         if(plan->evaluation.outcome==SolarOutcome::Skipped){
             const auto now=current_native_solar_snapshot();
-            if(!now.native||!now.policy.schedule_enabled||now.intent_revision!=plan->snapshot.intent_revision||now.generation!=plan->snapshot.generation)return false;
-            if(!now.ordinary.transmit||!wtp_pi_management_ready()||!runtime_transmit_preparation_enabled(now.ordinary)||
-                !wtp_pi_local_effective())return false;
+            if(!now.native||now.intent_revision!=plan->snapshot.intent_revision||now.generation!=plan->snapshot.generation)return false;
+            if(!now.ordinary.transmit||!pi_management_ready()||!runtime_transmit_preparation_enabled(now.ordinary)||
+                !pi_local_effective())return false;
             if(now.policy.solar_enabled){const auto sampled=clock(true);if(!solar_clock_ready(sampled)||sampled.generation!=plan->evaluation.observation.clock.generation)return false;}
             const auto utc=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             if(utc<0||static_cast<std::uint64_t>(utc)<plan->starts.front()||static_cast<std::uint64_t>(utc)-plan->starts.front()>1'500'000'000ULL)return false;
@@ -203,7 +206,7 @@ void refuse_native_occurrence(const std::shared_ptr<NativeOccurrence> &plan) noe
     {std::lock_guard state(state_mutex);if(active==plan)active.reset();}
     if(!transmitter_output_inactive_confirmed()){
         {std::lock_guard state(state_mutex);pending_refusal=plan;}
-        wtp_pi_end_scheduled(false);
+        pi_end_scheduled(false);
         publish(plan,"fault","recovery");return;
     }
     try{plan->snapshot.progress->resolve(false,plan->digests);plan->resolved=true;publish(plan,"waiting","recovery");}
@@ -273,7 +276,7 @@ void poll_native_recurrence(){
     std::unique_lock lock(test_tone_lifecycle_mutex(),std::try_to_lock);if(!lock.owns_lock()||web_test_tone.load()||exiting_wspr.load())return;
     if(const auto plan=active_native_occurrence()){
         if(plan->terminal_pending){
-            const auto authority=wtp_pi_management_observation();
+            const auto authority=pi_management_observation();
             if(!plan->snapshot.progress->held()&&transmitter_output_inactive_confirmed()&&authority&&
                 !authority->authority.output_unknown&&!authority->authority.stop_reserved&&
                 !authority->authority.remote.output_active&&!authority->authority.remote.owner_id&&
@@ -292,7 +295,7 @@ void poll_native_recurrence(){
         const auto snapshot=current_native_solar_snapshot();const auto progress=snapshot.progress->snapshot();
         if(!progress["in_flight"].is_null()){
             if(!transmitter_output_inactive_confirmed())return;
-            const auto authority=wtp_pi_management_observation();
+            const auto authority=pi_management_observation();
             if(!authority||authority->authority.output_unknown||authority->authority.stop_reserved||authority->authority.remote.output_active||
                 authority->authority.remote.owner_id||authority->authority.local_work_active||authority->authority.revocation_unavailable)return;
             RecurrenceListDigests digests;std::array<std::uint32_t,5> sizes{};lists(snapshot,digests,sizes);
@@ -304,7 +307,7 @@ void poll_native_recurrence(){
         // Accepted work and uncertain output were handled above. Disabled
         // recurrence must not repeatedly enter ordinary backend preparation or
         // emit its disabled-transmission log on every health poll.
-        if(!snapshot.policy.schedule_enabled||!snapshot.ordinary.transmit)return;
+        if(!snapshot.ordinary.transmit)return;
     }catch(...){return;}
     std::shared_ptr<NativeOccurrence> skip;{std::lock_guard state(state_mutex);skip=pending_skip;}
     if(skip){

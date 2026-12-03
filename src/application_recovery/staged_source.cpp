@@ -9,14 +9,14 @@
 #include "application_storage/state_migration.hpp"
 #include "application_storage/sqlite_catalog.hpp"
 #include "recurrence_authority.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/fleet_store.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/pi_pair_history.hpp"
-#include "wtp_integration/pi_pair_history_record.hpp"
-#include "wtp_integration/tls.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/fleet_store.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/pi_pair_history.hpp"
+#include "device_management/pi_pair_history_record.hpp"
+#include "device_management/tls.hpp"
+#include "device_connection_json.hpp"
 #include <array>
 #include <cerrno>
 #include <filesystem>
@@ -50,7 +50,7 @@ void directory(const std::filesystem::path &path){struct stat info{};require(!::
 std::uint64_t maximum(const std::string &name){
     if(const auto bound=recovery_evidence_member_maximum(name))return *bound;
     if(name=="application/state.sqlite3")return 64ULL*1024*1024;
-    if(name=="application/authority.json"||name=="application/configuration.wtp-assignments.json"||name=="application/configuration.wtp-fleet-contexts.json"||
+    if(name=="application/authority.json"||name=="application/configuration.assignments.json"||name=="application/configuration.fleet-contexts.json"||
         name=="pairing/selector.json"||name=="pairing/authority.json"||name=="pairing/operations.json"||name=="pairing/peers.json"||
         name=="retirement/authority.json"||name=="retirement/established.json")return 1048576;
     if(name=="application/configuration.recurrence-progress.json")return 16384;
@@ -150,7 +150,7 @@ RecoverySource validate_staged_recovery_source(const std::string &job_directory)
         database->commit(original.revision,{{StateRecord::RecurrenceAuthority,recurrence_bootstrap_record(self,Journal::digest(database->directory()+"/configuration"),bootstrap["installation_id"].get<std::string>()).dump()}});
     }
     (void)capture_recovery_evidence(database->directory());
-    validate_application_storage(database);WtpCatalog catalog(sqlite_catalog_storage(database));const auto profiles=catalog.snapshot({}).first;
+    validate_application_storage(database);DeviceCatalog catalog(sqlite_catalog_storage(database));const auto profiles=catalog.snapshot({}).first;
     const bool pairing=names.contains("pairing/selector.json");
     for(const auto *name:{"pairing/authority.json","pairing/operations.json","pairing/peers.json"})require(names.contains(name)==pairing);
     if(pairing){
@@ -165,13 +165,13 @@ RecoverySource validate_staged_recovery_source(const std::string &job_directory)
         const auto book=root/"retirement-owner";prepare_companion_directory(text(book));duplicate(root/"retirement/authority.json",book/"authority.json");
         duplicate(root/"retirement/established.json",disk_path(text(book)+".established"));const auto authority=strict_browser_json(read(root/"retirement/authority.json"));
         require(authority.contains("source_binding")&&hex(authority["source_binding"],64));
-        const auto assignments=text(root/"application/configuration.wtp-assignments.json");WtpFleetStore fleet(assignments,self);
+        const auto assignments=text(root/"application/configuration.assignments.json");FleetStore fleet(assignments,self);
         ControllerRetirementBook owner(text(book),assignments,self,fleet.snapshot().first.at("assignments"),{}, {},authority["source_binding"].get<std::string>());
         (void)owner.read("recovery-source-validation",fleet.snapshot().first.at("assignments"));
     }
     std::set<std::string> credential_names;
     for(const auto &row:profiles.at("profiles")){
-        const auto profile=parse_wtp_settings(row.at("settings"),true);if(profile.transport!="network"||profile.tls_ca.empty())continue;
+        const auto profile=parse_device_connection_settings(row.at("settings"),true);if(profile.transport!="network"||profile.tls_ca.empty())continue;
         const auto id=row.at("id").get<std::string>();require(hex(row.at("id"),32));const auto prefix="credentials/"+id+"/";
         for(const auto *name:{"ca.crt","client.crt","client.key"}){require(names.contains(prefix+name));credential_names.insert(prefix+name);}
         TlsCredentials credential(TlsSelection{profile.hostname,profile.tls_identity,text(root/(prefix+"ca.crt")),

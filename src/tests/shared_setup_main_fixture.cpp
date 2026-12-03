@@ -2,12 +2,12 @@
 // Actual native Pi main with explicit simulated output and two exact Pico
 // software management peers. No physical device or RF path can be selected.
 #include "software_control_runtime.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "local_output/runtime.hpp"
+#include "output_runtime_bridge.hpp"
 #include "web_server.hpp"
 #include "version.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/pico_target_controller.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/pico_target_controller.hpp"
 #include <atomic>
 #include <string_view>
 int pi_managed_production_main(int,char **);
@@ -39,14 +39,14 @@ int main(int argc,char **argv){
     if((!selected&&!initialization)||state.empty())return 2;
     wsprrypi::testing::SoftwareControlRuntime control_runtime(argv[1],argc,argv);
     try{
-        wsprrypi::testing::set_wtp_pi_private_state_path(argv[1]);
+        wsprrypi::testing::set_pi_private_state_path(argv[1]);
         // Model the supported operator platform while every execution remains
         // explicitly simulated; the platform hook cannot select hardware.
         set_raspberry_pi_generation_override_for_test(4);
         webServer.bind_loopback_for_test();
     }catch(...){return 2;}
     wsprrypi::testing::set_pico_management_target_fixtures(
-        [credentials](const wsprrypi::WtpCatalogProfile &profile){
+        [credentials](const wsprrypi::DeviceCatalogProfile &profile){
             const auto &p=profile.settings;
             if(p.transport!="network"||(p.device_id!=std::string(32,'a')&&p.device_id!=std::string(32,'b'))||
                 p.tcp_port!=(p.device_id.front()=='a'?18443:18444)||p.hostname!="wsprrypico-"+p.device_id+".local"||

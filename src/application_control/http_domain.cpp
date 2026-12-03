@@ -5,7 +5,7 @@
 #include "backend_services.hpp"
 #include "local_transport.hpp"
 #include "application_recovery/maintenance_service.hpp"
-#include "wtp_integration/management_browser_session.hpp"
+#include "device_management/management_browser_session.hpp"
 #include "config_handler.hpp"
 #include "application_storage/application_state.hpp"
 #include "privileged_network_admin.hpp"
@@ -15,7 +15,7 @@
 #include "support_bundle_intake_production.hpp"
 #include "web_server_routes.hpp"
 #include <algorithm>
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #include <cstring>
 #include <mutex>
 namespace wsprrypi {

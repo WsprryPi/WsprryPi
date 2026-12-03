@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/pi_pair_catalog_store.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_rotation.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/pi_pair_catalog_store.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_rotation.hpp"
+#include "local_output/runtime.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -105,7 +105,7 @@ int main(int argc,char **argv){try{
     char pattern[]="/tmp/pi-pair-records-XXXXXX";const auto tmp=mkdtemp(pattern);check(tmp);
     const std::string root=std::filesystem::canonical(tmp).string(),path=root+"/selection.json";
     struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} cleanup{root};
-    testing::set_wtp_pi_private_state_path(root+"/device");
+    testing::set_pi_private_state_path(root+"/device");
     // This dedicated fixture process never starts the endpoint. Its path seam
     // deliberately cannot be reset to a production location or an empty path.
     check(private_device_state_directory(PrivateDeviceDomain::Pairing,id('a'))==root+"/device.pairing-"+id('a'));

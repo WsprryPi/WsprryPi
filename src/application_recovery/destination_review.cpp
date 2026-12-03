@@ -5,7 +5,7 @@
 #include "application_control/local_transport.hpp"
 #include "application_storage/application_state.hpp"
 #include "application_storage/persistent_configuration.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "config_handler.hpp"
 #include "controller_runtime.hpp"
 #include "native_recurrence.hpp"

@@ -8,7 +8,7 @@
 using namespace wsprrypi;
 void check(bool value){if(!value)throw std::runtime_error("Recovery destination settings assertion failed");}
 int main(){try{
-    std::ifstream input("wtp_integration/contract/control-controller-vectors.json");nlohmann::json vectors;input>>vectors;
+    std::ifstream input("device_management/contract/control-controller-vectors.json");nlohmann::json vectors;input>>vectors;
     nlohmann::json native;
     for(const auto &item:vectors.at("cases"))if(item.at("name")=="Pi closed structural save")native=item.at("value").at("candidate").at("configuration");
     check(native.is_object());PersistentConfiguration source{StateRole::Pi,native,{}},destination=source;

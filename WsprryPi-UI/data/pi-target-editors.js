@@ -2,7 +2,7 @@
 (function(root){
     'use strict';if(!root.document)return;
     const node=id=>root.document.getElementById('pi-target-'+id),control=root.WsprryControl;
-    const entries=new Map(),privateKeys=new Set(['TLS CA File','TLS Client Certificate','TLS Client Key','TLS Server Identity']);
+    const entries=new Map();
     let selected=null,available=new Set(),sequence=0,serial=0;
     const element=(tag,classes,text)=>{const item=root.document.createElement(tag);if(classes)item.className=classes;if(text!==undefined)item.textContent=text;return item;};
     function tell(text){if(node('feedback'))node('feedback').textContent=text;}
@@ -84,7 +84,6 @@
         for(const [section,values]of Object.entries(draft.configuration)){
             const group=element('details','py-3 border-bottom'),title=element('summary','h5 mb-0',section),fields=element('div','mt-3');group.dataset.piSection=section;group.open=['Operation','WSPR'].includes(section);group.append(title,fields);item.panel.append(group);
             for(const [key,value]of Object.entries(values)){
-                if(section==='WTP'&&privateKeys.has(key))continue;
                 const rule=control.controllerPiConfigurationField(section,key);if(!rule)continue;
                 field(item,key,rule,value,fields,next=>item.client.set(section,key,next));
             }
@@ -107,7 +106,7 @@
     }
     root.PiTargetEditors=Object.freeze({
         get state(){return selected?{device:selected.target.device_id,paused:selected.client.paused,pending:!!selected.client.operation}:null;},
-        showTab(index){if(!selected)return;const sections=[['WSPR','CW'],['GPIO','Calibration','Si5351','Band GPIO'],['Operation','WTP','WTP Server']][index]||[];for(const group of selected.panel.children)group.hidden=!sections.includes(group.dataset.piSection);},
+        showTab(index){if(!selected)return;const sections=[['WSPR','CW'],['GPIO','Calibration','Si5351','Band GPIO'],['Operation']][index]||[];for(const group of selected.panel.children)group.hidden=!sections.includes(group.dataset.piSection);},
         retainedTargets(){return [...entries.values()].filter(item=>item.client.dirty||item.client.operation||item.panel.querySelector('[aria-invalid="true"]')).map(item=>structuredClone(item.target));},
         leave(){++sequence;if(selected)selected.client.pause();selected=null;render();},
         targetsChanged(targets){available=new Set(targets.map(target=>target.device_id));if(selected&&!available.has(selected.target.device_id)){selected.client.pause();tell('This paired Pi is unavailable. Its draft is retained.');}render();},
@@ -132,7 +131,7 @@
         node('discard-no').addEventListener('click',()=>{node('discard-confirmation').hidden=true;node('discard').focus();});
         node('discard-yes').addEventListener('click',()=>void run(async item=>{if(item.client.operation)throw Error('operation_pending');const replacement=root.PiTargetClient.create({device:item.target.device_id,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'});await replacement.read();item.client=replacement;item.panel.replaceChildren();node('discard-confirmation').hidden=true;await refresh(item);}));
         node('read-review').addEventListener('click',()=>void run(async item=>{const value=await item.client.readRecovery();if(selected!==item)return;item.review=true;const container=node('review-values');container.replaceChildren();
-            const rows=value.schema==='target-status'?[['Output phase',value.phase],['Output owner',value.observed_output.owner_id||'None'],['Active job',value.observed_output.job_id||'None'],['Effective Transmit',value.transmit_effective?'On':'Off']]:Object.entries(value.saved.configuration).flatMap(([section,values])=>Object.entries(values).filter(([key])=>section!=='WTP'||!privateKeys.has(key)).map(([key,v])=>[section+' · '+key,typeof v==='object'?JSON.stringify(v):String(v)]));
+            const rows=value.schema==='target-status'?[['Output phase',value.phase],['Output owner',value.observed_output.owner_id||'None'],['Active job',value.observed_output.job_id||'None'],['Effective Transmit',value.transmit_effective?'On':'Off']]:Object.entries(value.saved.configuration).flatMap(([section,values])=>Object.entries(values).filter(([key])=>control.controllerPiConfigurationField(section,key)).map(([key,v])=>[section+' · '+key,typeof v==='object'?JSON.stringify(v):String(v)]));
             for(const [key,value]of rows)container.append(element('dt','',key),element('dd','',String(value)));tell('Current saved values are shown for review. The earlier result remains unknown.');}));
         node('confirm-review').addEventListener('click',()=>void run(async item=>{const result=await item.client.review();item.review=null;if(selected===item){node('review-values').replaceChildren();tell(result.state==='earlier_terminal'?'Earlier request reviewed. This draft has not been sent. Read saved settings before continuing.':'Review confirmed. The earlier result remains unknown. Read saved settings before continuing.');}}));
         node('read-output').addEventListener('click',()=>void run(async item=>{const value=await item.client.readStop();if(selected!==item)return;item.output=value;item.outputAt=Date.now();node('output').textContent='Observed output: '+value.phase+'. Effective Transmit: '+(value.transmit_effective?'On':'Off')+'.';}));

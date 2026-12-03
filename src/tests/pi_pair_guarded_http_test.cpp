@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_guarded_http.hpp"
+#include "device_management/pi_pair_guarded_http.hpp"
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>

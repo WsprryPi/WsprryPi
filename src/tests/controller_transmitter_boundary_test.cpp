@@ -27,7 +27,7 @@ int main() {
     refused([] { transmitter_set_callbacks({}); });
     refused([] { transmitter_runtime_status(); });
     refused([] { transmitter_format_frequency_mhz(14097000); });
-    refused([] { transmitter_configure_execution(TransmissionRequest{}); });
+    refused([] { transmitter_configure_execution(TransmissionRequest{}, wsprrypi::BackendKind::SIMULATED); });
     assert(transmitter_state() == WsprTransmitState::DISABLED);
     assert(!transmitter_active_execution_is_tone());
     assert(transmitter_output_inactive_confirmed());

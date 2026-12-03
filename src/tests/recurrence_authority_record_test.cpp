@@ -167,7 +167,7 @@ int main(){
         {"target_id",self},{"target_boot_id",id('4')},{"controller_id",id('b')},{"controller_incarnation",id('c')},{"assignment_id",id('d')},
         {"assignment_revision",std::string(64,'e')},{"transition_id",id('0')},{"retirement_receipt_digest",std::string(64,'8')},{"authority_generation","4"},
         {"disabled_revision",std::string(64,'1')},{"disable_receipt_digest",std::string(64,'d')},{"candidate_digest",std::string(64,'2')},{"grant_digest",std::string(64,'3')},
-        {"wtp_binding",{{"revocation_generation","0"},{"wtp_port",31417},{"management_port",31415}}}};
+        {"peer_binding",{{"revocation_generation","0"},{"output_port",31417},{"management_port",31415}}}};
     pending_resume["management"]["resume"]={{"schema","pi-remote-resume/1"},{"grant",grant},
         {"disabled_snapshot",{{"candidate_digest",std::string(64,'2')},{"configuration_generation","1"},{"receipt",disabled_receipt}}},
         {"retirement",{{"request",requests[0]["request"]},{"response",response}}},{"state","pending"},{"acknowledgement",nullptr},{"transport",nullptr},{"registered",nullptr}};

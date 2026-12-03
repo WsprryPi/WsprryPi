@@ -65,7 +65,6 @@ int main(){
     ordinary.wspr.entries[0].dial_frequency_hz=std::numeric_limits<double>::infinity();assert(evaluate_solar_policy(policy,ordinary,context,cursors,check).waiting==SolarWait::Frequency);
     ordinary.wspr.entries[0].dial_frequency_hz=-1;assert(evaluate_solar_policy(policy,ordinary,context,cursors,check).waiting==SolarWait::Frequency);
     ordinary.wspr.entries[0].dial_frequency_hz=1e30;assert(evaluate_solar_policy(policy,ordinary,context,cursors,check).waiting==SolarWait::Frequency);
-    policy.schedule_enabled=false;assert(evaluate_solar_policy(policy,ordinary,context,cursors,check).outcome==SolarOutcome::Disabled);
     // The complete-pair gate precedes all mutable scheduler work. Even exactly
     // equal inherited tones cannot bridge day/night or gray-line policy identity.
     policy={};policy.solar_enabled=true;policy.locator="JJ00";

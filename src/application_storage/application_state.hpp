@@ -20,8 +20,8 @@ std::string application_configuration_namespace();
 // Stable original namespace identity for independently owned authority whose
 // binding predates migration. It is metadata, never a path to reopen an INI.
 std::string application_origin_namespace();
-class WtpCatalog;
-WtpCatalog &application_catalog();
+class DeviceCatalog;
+DeviceCatalog &application_catalog();
 struct DatabaseConfigurationInput {
     PersistentConfiguration settings;
     std::string record_revision;

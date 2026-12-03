@@ -64,10 +64,10 @@ async function main() {
                 return;
             }
             if (route === "/api/control/v1/status") return json({host:{firmware_maintenance:maintenance}});
-            if (route.endsWith("/host/devices")) return json({scope: "wsprrypi-wtp-catalog/1", profiles: []});
+            if (route.endsWith("/host/devices")) return json({scope: "wsprrypi-device-catalog/1", profiles: []});
             if (route.endsWith("/host/fleet")) {
                 res.setHeader("ETag", '"1"');
-                return json({scope:"wsprrypi-wtp-fleet/1", maximum_outputs:32, controller_incarnation:"a".repeat(32),
+                return json({scope:"wsprrypi-device-fleet/1", maximum_outputs:32, controller_incarnation:"a".repeat(32),
                     publication_revision:"1", now_ms:String(Date.now()), assignments:[], outputs:{}});
             }
             if (route.endsWith("/host/discovery")) return json({available: true, candidates: []});
@@ -359,7 +359,7 @@ async function main() {
             }
         }
         configStatus = 409;
-        const cases = require("../../src/wtp_integration/contract/control-controller-vectors.json").cases;
+        const cases = require("../../src/device_management/contract/control-controller-vectors.json").cases;
         const base = cases.find(c => c.valid && c.family === "configuration-recovery" && c.value.binding).value;
         const backendField = `document.querySelector('[data-recovery-section="Operation"][data-recovery-key="Transmit Backend"]')`;
         const writes = () => requests.filter(r => !["GET","HEAD"].includes(r.method)).length;

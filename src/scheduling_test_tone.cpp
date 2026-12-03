@@ -23,9 +23,9 @@
 #include "test_tone_selector_plan.hpp"
 #include "transmitter_runtime_bridge.hpp"
 #include "version.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_pi_control.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "output_runtime_bridge.hpp"
+#include "pi_output_control.hpp"
+#include "local_output/runtime.hpp"
 
 #include <atomic>
 #include <exception>
@@ -64,7 +64,7 @@ public:
     ~LocalToneReservation()
     {
         if (held_)
-            wtp_pi_end_local(cleanup_confirmed_);
+            pi_end_local(cleanup_confirmed_);
     }
     void transfer_to_running_tone() noexcept { held_ = false; }
 private:
@@ -348,7 +348,7 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         }
     }
 
-    if (!wtp_pi_begin_test_tone())
+    if (!pi_begin_test_tone())
     {
         result.message = "Local output is busy or has not been confirmed idle.";
         return result;
@@ -610,7 +610,7 @@ static TestToneStopResult end_test_tone_locked(std::uint64_t expected_generation
             const bool inactive = stop_tone_output();
             config_lock.lock();
             finalize_transmission_stop_cleanup(&config, false, "Test Tone recovery", true, true);
-            wtp_pi_end_local(inactive);
+            pi_end_local(inactive);
             result.output_inactive = inactive;
             config.transmit = false;
             result.stopped = inactive;
@@ -639,7 +639,7 @@ static TestToneStopResult end_test_tone_locked(std::uint64_t expected_generation
         true);
     clear_committed_execution_request();
     (void)reconcile_tx_led_after_transmitter_stop("test tone stop");
-    wtp_pi_end_local(cleanup_confirmed);
+    pi_end_local(cleanup_confirmed);
 
     result.stopped = true;
     result.output_inactive = cleanup_confirmed;
@@ -803,7 +803,7 @@ TestToneStopResult end_test_tone(std::uint64_t expected_generation, TestToneEndP
         result.message = std::string("Test Tone cleanup or restoration failed: ") + error.what();
         if (!web_test_tone.load()) {
             result.output_inactive = rollback_failed_test_tone_start(lastMode);
-            wtp_pi_end_local(result.output_inactive);
+            pi_end_local(result.output_inactive);
         }
     }
     catch (...) {
@@ -811,7 +811,7 @@ TestToneStopResult end_test_tone(std::uint64_t expected_generation, TestToneEndP
         result.message = "Test Tone cleanup or restoration failed; use End or local recovery.";
         if (!web_test_tone.load()) {
             result.output_inactive = rollback_failed_test_tone_start(lastMode);
-            wtp_pi_end_local(result.output_inactive);
+            pi_end_local(result.output_inactive);
         }
     }
     if (result.restoration_failed) {
@@ -833,7 +833,7 @@ StopTransmissionResult stop_transmission_by_user_request(bool persist_transmit)
     const bool was_test_tone = web_test_tone.load();
     test_tone_restoration_owner = TestToneRestorationOwner::Unknown;
     publish_status("unknown", false, "Operator Stop requested; awaiting cleanup.", "not_resumed");
-    const bool remote_stopped = wsprrypi::wtp_pi_stop_remote_work();
+    const bool remote_stopped = wsprrypi::pi_stop_remote_work();
     bool persist_to_ini = false;
     suppress_cancelled_ws_event_for_user_stop.store(false, std::memory_order_release);
 
@@ -879,7 +879,7 @@ StopTransmissionResult stop_transmission_by_user_request(bool persist_transmit)
         false,
         "scheduler shutdown");
     release_idle_selector_gpio_reservations();
-    wtp_pi_end_local(output_inactive);
+    pi_end_local(output_inactive);
     publish_status(output_inactive && remote_stopped ? "ended" : "unknown", false,
         output_inactive && remote_stopped
             ? "Operator Stop completed; previous work will not resume."

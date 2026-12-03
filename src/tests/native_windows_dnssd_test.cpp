@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_discovery_windows.hpp"
-#include "wtp_integration/control_contract.hpp"
+#include "device_management/pi_pair_discovery_windows.hpp"
+#include "device_management/control_contract.hpp"
 #include <cassert>
 #include <iostream>
 namespace dns=wsprrypi::windows_dnssd;

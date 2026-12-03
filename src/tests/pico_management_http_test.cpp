@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/browser_http.hpp"
-#include "wtp_integration/control_contract.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/browser_http.hpp"
+#include "device_management/control_contract.hpp"
 #include "privileged_network_policy.hpp"
 #include <iostream>
 using namespace wsprrypi;
@@ -12,18 +12,18 @@ int main() {
     query.method="GET";query.path="/api/control/v1/host/fleet/actions";
     query.target=query.path+"?ids="+std::string(32,'a');query.params.emplace("ids",std::string(32,'a'));
     query.headers.emplace("Host","localhost");
-    CHECK(wtp_browser_http_request(query).has_value());
+    CHECK(browser_http_request(query).has_value());
     query.params.emplace("ids",std::string(32,'b'));
-    CHECK(!wtp_browser_http_request(query));
+    CHECK(!browser_http_request(query));
     query.params.erase("ids");query.params.emplace("ids",std::string(32,'a'));
-    query.target+="&";CHECK(!wtp_browser_http_request(query));
-    query.target=query.path+"?ids=%zz";CHECK(!wtp_browser_http_request(query));
+    query.target+="&";CHECK(!browser_http_request(query));
+    query.target=query.path+"?ids=%zz";CHECK(!browser_http_request(query));
     query.target=query.path+"?ids="+std::string(32,'a');query.method="POST";
-    CHECK(!wtp_browser_http_request(query));
+    CHECK(!browser_http_request(query));
     query.method="GET";query.path="/api/control/v1/status";query.target=query.path+"?ids="+std::string(32,'a');
-    CHECK(!wtp_browser_http_request(query));
+    CHECK(!browser_http_request(query));
     int reads = 0, management = 0;
-    WtpBrowserApi api([&] { ++reads; return nlohmann::json{{"transport", "network"}, {"start_utc_ns", "18446744073709551615"}}; },
+    DeviceBrowserApi api([&] { ++reads; return nlohmann::json{{"transport", "network"}, {"start_utc_ns", "18446744073709551615"}}; },
       [&](auto resource, auto method, auto, auto revision, auto) {
         if (resource == "member/management" && method == "GET")
           return PicoHttpResponse{200,R"({"selection_id":"test-selection"})",{}};
@@ -49,7 +49,7 @@ int main() {
     query.target=query.path+"?request_id="+std::string(32,'a');
     query.params.clear();
     query.params.emplace("request_id",std::string(32,'a'));
-    CHECK(!wtp_browser_http_request(query));
+    CHECK(!browser_http_request(query));
     CHECK(!pi_management_route("test-tone/status?request_id="+std::string(32,'a'),"GET"));
     CHECK(!pi_consumer_session_route("test-tone/status?request_id="+std::string(32,'a'),"GET"));
     CHECK(reads == 2 && management == 0);

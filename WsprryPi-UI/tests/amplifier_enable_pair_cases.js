@@ -2,7 +2,7 @@
 // Mandatory production coordinator -> selected carrier -> Pico handler/journal.
 'use strict';
 const assert=require('node:assert/strict');
-const {browser,response}=require('./wtp_management_fixture.js');
+const {browser,response}=require('./pico_management_fixture.js');
 module.exports=async request=>{
  const path='/api/control/v1/member/';
  const read=async()=>{
@@ -47,13 +47,13 @@ module.exports=async request=>{
  });
  const selection=await request({method:'GET',path:path+'management',body:''});assert.equal(selection.status,200);
  ui.root.managementState=selection.body;
- if(selection.body.carrier==='usb_physical')ui.root.WtpUi.read=()=>({Transport:'usb'});
+ if(selection.body.carrier==='usb_physical')ui.root.DeviceCatalogUi.read=()=>({Transport:'usb'});
  for(const [value,polarity] of [[String(pin),'false'],['','true']]){
-  await ui.click('wtp-member-load');
-  ui.element('wtp-member-amplifier').value=value;ui.element('wtp-member-amplifier-polarity').value=polarity;
-  for(const name of ['wtp-member-amplifier','wtp-member-amplifier-polarity'])ui.element(name).listeners.input?.({target:ui.element(name)});
-  await ui.click('wtp-member-validate');
-  const count=uiCalls.length;await ui.click('wtp-member-hardware-save');
+  await ui.click('pico-member-load');
+  ui.element('pico-member-amplifier').value=value;ui.element('pico-member-amplifier-polarity').value=polarity;
+  for(const name of ['pico-member-amplifier','pico-member-amplifier-polarity'])ui.element(name).listeners.input?.({target:ui.element(name)});
+  await ui.click('pico-member-validate');
+  const count=uiCalls.length;await ui.click('pico-member-hardware-save');
   const writes=uiCalls.slice(count).filter(v=>v.command.method==='PUT');
   assert.equal(writes.length,1,'Current Pi amplifier controls must emit exactly one hardware update');
   assert.equal(writes[0].result.status,200,JSON.stringify(writes[0]));

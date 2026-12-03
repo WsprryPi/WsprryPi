@@ -2,11 +2,11 @@
 // Production catalog/WAL storage with synthetic private pairing records.
 // This does not perform pairing or grant a live target authority.
 #include "native_windows_fixture.hpp"
-#include "wtp_integration/pi_pair_catalog_store.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_history_record.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
+#include "device_management/pi_pair_catalog_store.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_history_record.hpp"
+#include "device_management/pi_pair_peers.hpp"
 #include <iostream>
 #include <source_location>
 namespace {

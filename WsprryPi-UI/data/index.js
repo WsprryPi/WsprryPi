@@ -757,14 +757,12 @@ function bindIndexActions() {
     });
     $("#frequency_profile").on("change", refreshBandPreferenceRows);
 
-    $("[data-wtp-key], #wtp_use").on("input change", function () {scheduleAutosave();});
-
     // Bind any text/number/select control changes
     $(document).on(
         "input change",
         '.form-control:not([type="range"], .form-check-input)',
         function () {
-            if (this.closest("#wtp-management, [data-independent-wtp]")) return;
+            if (this.closest("[data-manual-save]")) return;
             validatePage();
             scheduleAutosave();
         }
@@ -774,7 +772,7 @@ function bindIndexActions() {
         "change input",
         'input:not(#transmit, [name="mode_toggle"], [name="qrss_type"]), select:not(#tx_pin), textarea',
         function () {
-            if (!this.closest("#wtp-management, [data-independent-wtp]")) scheduleAutosave();
+            if (!this.closest("[data-manual-save]")) scheduleAutosave();
         }
     );
 
@@ -870,7 +868,7 @@ function requestTransmitEnabledChange(enabled, previousEnabled, options = {}) {
     const interactiveEnable = enabled && window.LocalOutput;
     return (interactiveEnable ? window.LocalOutput.enable() : ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
-        headers: window.WtpUi?.hostRevision ? { "If-Match": window.WtpUi.hostRevision } : {},
+        headers: window.DeviceCatalogUi?.hostRevision ? { "If-Match": window.DeviceCatalogUi.hostRevision } : {},
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
         data: JSON.stringify({
@@ -880,7 +878,7 @@ function requestTransmitEnabledChange(enabled, previousEnabled, options = {}) {
         }),
     }))
         .done(function (data, textStatus, xhr) {
-            window.WtpUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             lastSaveTimestamp = Date.now();
             if (onSuccess) {
                 onSuccess();
@@ -1351,10 +1349,10 @@ function updateCwMessageLengthEstimate() {
         ? `Estimated Message Length: ${formatCwMessageLengthEstimate(estimate.seconds)}`
         : `Estimated Message Length: ${estimate.reason}`;
 
-    if (typeof WtpUi !== "undefined" && WtpUi.selected()) {
+    if (typeof DeviceCatalogUi !== "undefined" && DeviceCatalogUi.selected()) {
         const count = String($("#qrss_message").val() || "").length;
         const plan = picoCwMessagePlan(String($("#qrss_message").val() || ""),mode,currentCwMessageTiming(mode));
-        display.textContent = plan.ok ? `Calculated Message Length: ${formatPicoDuration(plan.duration)} · ${count} / 32 characters · ${plan.events} / ${WtpUi.maximumJobEvents || 512} events · finite-job limit ${formatPicoDuration(picoDurationLimitNs())}` : `Calculated Message Length: ${plan.reason}`;
+        display.textContent = plan.ok ? `Calculated Message Length: ${formatPicoDuration(plan.duration)} · ${count} / 32 characters · ${plan.events} / ${DeviceCatalogUi.maximumJobEvents || 512} events · finite-job limit ${formatPicoDuration(picoDurationLimitNs())}` : `Calculated Message Length: ${plan.reason}`;
     }
     updateCwDurationPolicyLatch();
 
@@ -1391,7 +1389,7 @@ function picoCwMessagePlan(message, mode, timing) {
     } catch(error) {return {ok:false,reason:error.message};}
 }
 function picoDurationLimitNs() {
-    return BigInt(WtpUi.maximumJobDurationNs || Math.round((WtpUi.maximumJobDurationSeconds || 3600)*1e9));
+    return BigInt(DeviceCatalogUi.maximumJobDurationNs || Math.round((DeviceCatalogUi.maximumJobDurationSeconds || 3600)*1e9));
 }
 function formatPicoDuration(ns) {
     const fraction=(ns%1000000000n).toString().padStart(9,"0").replace(/0+$/,"");
@@ -1401,12 +1399,12 @@ function formatPicoDuration(ns) {
 }
 
 function picoCwMessageConstraint() {
-    if (typeof WtpUi === "undefined" || !WtpUi.selected() ||
+    if (typeof DeviceCatalogUi === "undefined" || !DeviceCatalogUi.selected() ||
         !["QRSS", "FSKCW", "DFCW"].includes(selectedConfigMode())) return null;
     const message = String($("#qrss_message").val() || "");
     if ([...message].some(character => character.charCodeAt(0) > 127)) return "Use the supported Morse alphabet; non-ASCII characters are not supported by the Pico.";
     const limit = picoDurationLimitNs();
-    const eventLimit = WtpUi.maximumJobEvents || 512;
+    const eventLimit = DeviceCatalogUi.maximumJobEvents || 512;
     if (message.length > 32) return `Pico messages allow 32 characters including spaces; this message has ${message.length}. Shorten the message.`;
     const plan = picoCwMessagePlan(message,selectedConfigMode(),currentCwMessageTiming(selectedConfigMode()));
     if (!plan.ok) return plan.reason;
@@ -1470,7 +1468,7 @@ function updateCwDurationPolicyLatch(options = {}) {
     cwDurationPolicyLatched = shouldLatch;
     const messageHint = document.getElementById("qrss-message-hint");
     if (messageHint) {
-        const help = typeof WtpUi !== "undefined" && WtpUi.selected()
+        const help = typeof DeviceCatalogUi !== "undefined" && DeviceCatalogUi.selected()
             ? "Pico: up to 32 characters including spaces. Duration and event limits also apply; the message is never split or truncated."
             : "Enter the exact CW message to send. This field cannot be empty.";
         const text = shouldLatch ? `${help} ${cwDurationPolicyDetail(constraint)}` : help;
@@ -1648,7 +1646,7 @@ function persistDisabledModeChange(targetMode, previousMode = currentConfigModeS
 
     return ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
-        headers: window.WtpUi?.hostRevision ? { "If-Match": window.WtpUi.hostRevision } : {},
+        headers: window.DeviceCatalogUi?.hostRevision ? { "If-Match": window.DeviceCatalogUi.hostRevision } : {},
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
         data: JSON.stringify({
@@ -1659,7 +1657,7 @@ function persistDisabledModeChange(targetMode, previousMode = currentConfigModeS
         }),
     })
         .done(function (data, textStatus, xhr) {
-            window.WtpUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             lastSaveTimestamp = Date.now();
             pendingPersistedMode = "";
             configAutosaveNeedsRuntimeRefresh = true;
@@ -2215,7 +2213,7 @@ function si5351UnavailableMessage() {
 }
 
 function selectedBackendUnavailableMessage() {
-    if (window.WtpUi?.selected()) return window.WtpUi.unavailable();
+    if (window.DeviceCatalogUi?.selected()) return window.DeviceCatalogUi.unavailable();
     const platform = window.WSPRRYPI_PLATFORM || {};
     const backend = selectedTransmitBackend();
 
@@ -2293,7 +2291,7 @@ function resolveSupportedTransmitBackend(preferredBackend = null) {
 }
 
 function hasAnySupportedTransmitBackend() {
-    if (window.WtpUi?.selected()) return true;
+    if (window.DeviceCatalogUi?.selected()) return true;
     const platform = window.WSPRRYPI_PLATFORM || {};
     return (
         platform.gpioClockTransmissionSupported !== false ||
@@ -4250,7 +4248,7 @@ function populateI2cBuses(savedBus, savedIdentity = selectedAdapterIdentity()) {
 }
 
 function validateTransmitterHardwareFields() {
-    const wtpValid = window.WtpUi?.validate() ?? true;
+    const deviceCatalogValid = window.DeviceCatalogUi?.validate() ?? true;
     const backend = selectedTransmitBackend();
     const gpioOperatorActive = gpioBackendOperatorActive();
     let invalidCount = 0;
@@ -4376,7 +4374,7 @@ function validateTransmitterHardwareFields() {
         }
     }
 
-    return invalidCount === 0 && wtpValid;
+    return invalidCount === 0 && deviceCatalogValid;
 }
 
 function setLEDPin(gpioNumber) {
@@ -4937,13 +4935,13 @@ function flushAutosave() {
 
     ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
-        headers: window.WtpUi?.hostRevision ? { "If-Match": window.WtpUi.hostRevision } : {},
+        headers: window.DeviceCatalogUi?.hostRevision ? { "If-Match": window.DeviceCatalogUi.hostRevision } : {},
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
         data: payloadJson,
     })
         .done(function (data, textStatus, xhr) {
-            window.WtpUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             configAutosaveNetworkPaused = false;
             lastSaveTimestamp = Date.now();
             lastSavedConfigPayload = payloadJson;

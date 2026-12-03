@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #ifdef _WIN32
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #include "native_windows_arguments.hpp"
 #include "application_recovery/private_json.hpp"
-#include "WTP-Client/include/wtp/transport.hpp"
+#include "ByteStream/include/byte_stream/transport.hpp"
 #include <chrono>
 namespace wsprrypi::testing {
 // Test transport only: raw bytes to the explicitly selected actual software
 // Pico USB endpoint. No physical USB inventory, opening, or protocol substitute.
-class NativeUsbPeerStream final:public wtp::ByteStream {
+class NativeUsbPeerStream final:public byte_stream::ByteStream {
     native_socket::Handle socket_{native_socket::invalid};
     std::string session_;
 public:
@@ -49,15 +49,15 @@ public:
             }
         }catch(...){close();throw;}
     }
-    wtp::IoResult read(std::span<std::uint8_t> bytes)override{
+    byte_stream::IoResult read(std::span<std::uint8_t> bytes)override{
         const auto count=native_socket::receive(socket_,reinterpret_cast<char *>(bytes.data()),std::min<std::size_t>(bytes.size(),17));
-        if(count>0)return {wtp::IoState::Progress,static_cast<std::size_t>(count)};
-        return {count<0&&native_socket::retry(native_socket::error())?wtp::IoState::WouldBlock:wtp::IoState::Closed,0};
+        if(count>0)return {byte_stream::IoState::Progress,static_cast<std::size_t>(count)};
+        return {count<0&&native_socket::retry(native_socket::error())?byte_stream::IoState::WouldBlock:byte_stream::IoState::Closed,0};
     }
-    wtp::IoResult write(std::span<const std::uint8_t> bytes)override{
+    byte_stream::IoResult write(std::span<const std::uint8_t> bytes)override{
         const auto count=native_socket::send(socket_,reinterpret_cast<const char *>(bytes.data()),std::min<std::size_t>(bytes.size(),23));
-        if(count>0)return {wtp::IoState::Progress,static_cast<std::size_t>(count)};
-        return {count<0&&native_socket::retry(native_socket::error())?wtp::IoState::WouldBlock:wtp::IoState::Failed,0};
+        if(count>0)return {byte_stream::IoState::Progress,static_cast<std::size_t>(count)};
+        return {count<0&&native_socket::retry(native_socket::error())?byte_stream::IoState::WouldBlock:byte_stream::IoState::Failed,0};
     }
     void close()noexcept override{native_socket::close(socket_);socket_=native_socket::invalid;}
 };

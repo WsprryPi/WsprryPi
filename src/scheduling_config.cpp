@@ -17,8 +17,8 @@
 #include "wspr_transmit.hpp"
 #endif
 #include "transmitter_runtime_bridge.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_pi_control.hpp"
+#include "output_runtime_bridge.hpp"
+#include "pi_output_control.hpp"
 #include "recurrence_admission.hpp"
 #include "native_recurrence.hpp"
 
@@ -37,11 +37,11 @@ namespace {
 std::uint64_t next_history_pair{};
 std::uint64_t accepted_history_pair{};
 
-class WtpLocalConfigurationReservation {
+class LocalConfigurationReservation {
 public:
-    WtpLocalConfigurationReservation() : held_(wtp_pi_begin_configuration()) {}
-    ~WtpLocalConfigurationReservation() { if (held_) wtp_pi_end_configuration(); }
-    void release() noexcept { if (held_) { wtp_pi_end_configuration(); held_=false; } }
+    LocalConfigurationReservation() : held_(pi_begin_configuration()) {}
+    ~LocalConfigurationReservation() { if (held_) pi_end_configuration(); }
+    void release() noexcept { if (held_) { pi_end_configuration(); held_=false; } }
     explicit operator bool() const noexcept { return held_; }
 private:
     bool held_;
@@ -151,7 +151,7 @@ bool set_config(bool force)
 
             if (!prepared_candidate.valid)
             {
-                WtpLocalConfigurationReservation local_configuration;
+                LocalConfigurationReservation local_configuration;
                 llog.logS(ERROR,
                           "Invalid configuration reload rejected; previous valid configuration remains loaded: ",
                           prepared_candidate.error_reason);
@@ -187,12 +187,12 @@ bool set_config(bool force)
         }
 
         // A valid noninteractive Enable takes local priority before any local
-        // backend reconfiguration. Other changes wait while a WTP owner uses
+        // backend reconfiguration. Other changes wait while another owner uses
         // the same output, including idle time within that ownership lease.
         if (working_config.transmit && managed_candidate_requested &&
             !prepared_candidate.preserve_interactive_takeover)
-            wtp_pi_config_transmit_committed(true);
-        WtpLocalConfigurationReservation local_configuration;
+            pi_config_transmit_committed(true);
+        LocalConfigurationReservation local_configuration;
         if (!local_configuration)
         {
             if (managed_candidate_requested)

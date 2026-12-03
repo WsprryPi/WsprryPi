@@ -34,7 +34,7 @@
 #ifndef CONFIG_TYPES_HPP
 #define CONFIG_TYPES_HPP
 
-#include "wtp_settings.hpp"
+#include "device_connection.hpp"
 #include "band_gpio.hpp"
 #include "band_lookup.hpp"
 #include "rp1_gpio_drive_options.hpp"

@@ -20,7 +20,7 @@
 #include "band_lookup.hpp"
 #include "wspr_transmit_backend_si5351.hpp"
 #include "web_server_config_http.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 
 #include <cmath>
 #include <algorithm>
@@ -937,7 +937,7 @@ void test_idle_startup_overrides()
         config = saved;
     }
 
-    for (const char *flag : {"WSPRRYPI_ROUTE_RESTORE_IDLE", "WSPRRYPI_RP1_REBOOT_IDLE"})
+    for (const char *flag : {"WSPRRYPI_ROUTE_RESTORE_IDLE", "WSPRRYPI_RP1_REBOOT_IDLE", "WSPRRYPI_UPGRADE_IDLE"})
     {
         setenv(flag, "offline-restoration", 1);
         for (auto policy : {EnableOnBootBehavior::Never,
@@ -8406,9 +8406,9 @@ int main(int argc, char *argv[])
         config.rp1_development_confirmation_json = "supplied-but-not-yet-validated";
         set_rp1_route_transaction_inhibited(true);
         bool local_effective = true;
-        WtpPiControlHooks hooks;
+        PiOutputControlHooks hooks;
         hooks.local_effective = [&local_effective]() {return local_effective;};
-        set_wtp_pi_control_hooks(std::move(hooks));
+        set_pi_control_hooks(std::move(hooks));
         for (const auto mode : {ModeType::WSPR, ModeType::QRSS,
                                 ModeType::FSKCW, ModeType::DFCW})
         {
@@ -8474,7 +8474,7 @@ int main(int argc, char *argv[])
         reset_rp1_development_reconcile_invoker_for_test();
         set_scheduler_execution_suppressed_for_test(false);
         reset_current_transmission_request_for_test();
-        clear_wtp_pi_control_hooks();
+        clear_pi_control_hooks();
         set_rp1_route_transaction_inhibited(false);
     }
 

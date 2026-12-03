@@ -20,7 +20,7 @@ if not prefix or not openssl_tool.is_file():
     raise RuntimeError(f'The selected OpenSSL development package needs its fixture tool: {openssl_tool}')
 print('TLS fixture tool:', subprocess.check_output([str(openssl_tool), 'version'], text=True).strip(), flush=True)
 print('TLS fixture server:', ssl.OPENSSL_VERSION, flush=True)
-subprocess.run([str(build / 'wtp_tls_probe'), '--version'], check=True)
+subprocess.run([str(build / 'management_tls_probe'), '--version'], check=True)
 
 def openssl(*args):
     subprocess.run([str(openssl_tool), *args], cwd=credentials, check=True, capture_output=True)
@@ -113,7 +113,7 @@ count = 0
 def probe(server, success, host='127.0.0.1', identity='127.0.0.1', cert='client', key=None, ca='ca', mode='/'):
     global count
     errors_before = len(server.errors)
-    result = subprocess.run([str(build / 'wtp_tls_probe'), host, identity, str(server.port),
+    result = subprocess.run([str(build / 'management_tls_probe'), host, identity, str(server.port),
         str(credentials / (ca + '.crt')), str(credentials / (cert + '.crt')), str(credentials / ((key or cert) + '.key')), mode],
         capture_output=True, text=True, timeout=25)
     assert (result.returncode == 0) == success, (host, identity, cert, result.stderr, server.errors[errors_before:])
@@ -148,7 +148,7 @@ with contextlib.closing(Server(certificate='dns-only')) as server:
 for name in ['cn-only', 'wildcard']:
     with contextlib.closing(Server(certificate=name)) as server:
         probe(server, False, identity='pico-test.local')
-for options in [dict(certificate='expired'), dict(certificate='future'), dict(certificate='rogue'), dict(protocol='wrong'), dict(protocol='wtp/1'), dict(tls12=True), dict(abrupt=True), dict(stall=True)]:
+for options in [dict(certificate='expired'), dict(certificate='future'), dict(certificate='rogue'), dict(protocol='wrong'), dict(protocol='unsupported/1'), dict(tls12=True), dict(abrupt=True), dict(stall=True)]:
     with contextlib.closing(Server(**options)) as server:
         began = time.monotonic()
         probe(server, False)

@@ -17,7 +17,6 @@ struct Domain {
     std::atomic<bool> rf_quiesced{false};
     std::atomic<bool> activation_held{false};
     std::function<bool()> transmitter_idle;
-    std::function<bool()> schedule_enabled;
     std::function<void(const Json &, const Json &, const std::function<void()> &)> apply;
     std::atomic<Route> route{Route::Native};
     std::optional<Json> active;

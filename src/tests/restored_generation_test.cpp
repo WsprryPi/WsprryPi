@@ -6,13 +6,13 @@
 #include "application_control/local_transport.hpp"
 #include "application_recovery/destination_review.hpp"
 #include "application_recovery/restore_hold.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
+#include "local_output/runtime.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/pi_pair_owner.hpp"
 #include "scheduling_internal.hpp"
 #include "scheduling.hpp"
 #include "config_handler.hpp"
-#include "wtp_integration/pi_pair_policy_admission.hpp"
+#include "device_management/pi_pair_policy_admission.hpp"
 #include "test_tone_request.hpp"
 #include "software_child_process.hpp"
 #include <array>
@@ -34,7 +34,7 @@ template<class F>void refuses(F action){bool refused=false;try{action();}catch(.
 
 void check_recovery_review_busy(const std::shared_ptr<SqliteStateStore> &database,const std::string &ledger){
     ApplicationStateSelection selection(database);
-    testing::set_wtp_pi_private_state_path(ledger);
+    testing::set_pi_private_state_path(ledger);
     auto owner=prepare_pi_pair_owner(self);
     const auto before=database->snapshot();
     const auto holds=application_restore_hold_view();

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "companion_capture.hpp"
 #include "sqlite_state_store.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/fleet_store.hpp"
-#include "wtp_integration/pico_management_journal.hpp"
-#include "wtp_integration/usb_logging.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/fleet_store.hpp"
+#include "device_management/pico_management_journal.hpp"
+#include "device_management/usb_logging.hpp"
 #include "udp_logging/contract.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -39,14 +39,14 @@ bool directory_present(const std::string &directory){
 #endif
 }
 }
-std::vector<CompanionFile> capture_application_companions(const std::string &prefix,const std::string &identity,WtpCatalog *catalog){
+std::vector<CompanionFile> capture_application_companions(const std::string &prefix,const std::string &identity,DeviceCatalog *catalog){
     require(identity.size()==32&&identity.find_first_not_of("0123456789abcdef")==std::string::npos);
     std::vector<CompanionFile> result;
     for(const auto kind:{CompanionKind::FleetAssignments,CompanionKind::FleetContexts,CompanionKind::UdpLogging,CompanionKind::UsbLogging}){
         const auto before=inspect_companion_file(prefix,kind);if(!before)continue;
         switch(kind){
-            case CompanionKind::FleetAssignments:{WtpFleetStore owner(companion_source_path(prefix,*before),identity);(void)owner.snapshot();break;}
-            case CompanionKind::FleetContexts:{WtpFleetJournal owner(companion_source_path(prefix,*before),identity);(void)owner.snapshot();break;}
+            case CompanionKind::FleetAssignments:{FleetStore owner(companion_source_path(prefix,*before),identity);(void)owner.snapshot();break;}
+            case CompanionKind::FleetContexts:{FleetJournal owner(companion_source_path(prefix,*before),identity);(void)owner.snapshot();break;}
             case CompanionKind::UdpLogging:(void)udp::saved_host_policy(read_logging_companion(prefix,*before),identity);break;
             case CompanionKind::UsbLogging:validate_saved_usb_logging_policy(read_logging_companion(prefix,*before),identity);break;
             case CompanionKind::TargetManagement:throw StateStorageError(StateStorageError::Code::InvalidInput);

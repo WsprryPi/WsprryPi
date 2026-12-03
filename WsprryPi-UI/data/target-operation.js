@@ -23,7 +23,7 @@
             const phase=pi?item.status?.phase:item.status?.job.state;
             node('State').textContent=item.unknown?'Outcome unconfirmed':hostUnavailable||!available(item)?'Device unavailable':!item.status?'Device state unknown':phase==='empty'?'Idle':phase.charAt(0).toUpperCase()+phase.slice(1).replaceAll('_',' ');
             node('Detail').textContent=hostUnavailable ? 'The host connection is unavailable. Earlier device observations are historical.' : item.readOnly ? 'This Pi has no supported transmitter settings through this connection. Its supported attached Picos can be selected separately.' : item.status ? pi
-                ? `Transmit permission ${item.status.transmit_effective?'on':'off'}. Scheduling ${item.status.schedule_enabled?'enabled':'disabled'}. Waiting reason: ${item.status.waiting_reason}.`
+                ? `Transmit permission ${item.status.transmit_effective?'on':'off'}. Waiting reason: ${item.status.waiting_reason}.`
                 : `Output ${item.status.job.output_active?'active':'inactive'}; ${item.status.job.owner_id?'owned':'unowned'}.`
                 : 'Read this device’s status before operating. Output state is unknown.';
             node('Age').textContent=item.at?'Last read '+new Date(item.at).toLocaleTimeString()+'. Software observation; measured RF is not established.':'';
@@ -32,10 +32,8 @@
             node('Setup').disabled=item.busy||!available(item);
             node('Stop').disabled=!ready||item.readOnly||!item.status||pending(item)||pi&&!item.client?.stopAvailable||!pi&&!item.stop;
             node('Stop').textContent=pi?'Stop transmission':'Stop native schedules';
-            for(const name of ['Enable','Disable','Transmit','Check','ReadReview','Review'])node(name).hidden=!pi;
+            for(const name of ['Transmit','Check','ReadReview','Review'])node(name).hidden=!pi;
             const capable=resource=>!item.readOnly&&item.client?.context?.capabilities.some(value=>value.resource===resource&&value.write);
-            node('Enable').disabled=!ready||pending(item)||!item.status||item.client?.paused||!capable('pi-scheduling')||item.client?.current?.saved.scheduling.enabled!==false;
-            node('Disable').disabled=!ready||pending(item)||!item.status||item.client?.paused||!capable('pi-scheduling')||item.client?.current?.saved.scheduling.enabled!==true;
             node('Transmit').disabled=!ready||pending(item)||!item.status||item.client?.paused||!capable('pi-config')||item.client?.current?.saved.configuration.Operation.Transmit!==false;
             node('Check').hidden=!pi||!item.client?.operation;
             node('Check').disabled=!ready;
@@ -46,7 +44,7 @@
             node('StopRead').hidden=pi||!item.unknown;
             node('StopRead').disabled=!ready;
             node('ReviewValues').textContent=item.review?JSON.stringify(item.review,null,2):'';
-            node('Limit').textContent=pi?'Schedule enablement and Transmit permission are independent. Pausing scheduling allows accepted work to finish; Stop disables Transmit permission.':
+            node('Limit').textContent=pi?'Stop turns Transmit off. The Pi keeps its saved schedule.':
                 'Stop disables both native schedules. Enable or edit WSPR scheduling in Setup; keyed-message enablement uses the Pico’s own controls.';
             node('Summary').replaceChildren();
             const rows=!item.status?[]:pi?[
@@ -129,7 +127,7 @@
     }
     async function command(action){
         const item=selected;if(!item||item.busy||locked()||action!=='Read'&&!available(item))return;
-        const labels={Stop:'Stop output on',Enable:'Enable saved scheduling on',Disable:'Pause scheduling on',Transmit:'Enable transmission on'};
+        const labels={Stop:'Stop output on',Transmit:'Enable transmission on'};
         if(node(action)?.disabled)return;
         if(labels[action]&&!root.confirm(labels[action]+' '+item.target.name+' ('+item.target.device_id+')?'))return;
         await run(item,async()=>{
@@ -146,8 +144,6 @@
                 if(pending(item)||!item.status)failure();
                 let result;
                 if(action==='Stop')result=await item.client.stop(item.status);
-                if(action==='Enable')result=await item.client.enable();
-                if(action==='Disable')result=await item.client.disable();
                 if(action==='Transmit'){item.client.set('Operation','Transmit',true);result=await item.client.save();}
                 item.status=null;
                 if(result?.state==='committed'){await read(item);item.feedback='Change confirmed and current status read. Software status does not establish measured RF output.';}
@@ -181,7 +177,7 @@
         },
         leave(){if(!selected?.busy){selected=null;render();}},refresh:inventory
     });
-    for(const name of ['Read','Stop','StopRead','Enable','Disable','Transmit','Check','ReadReview','Review'])node(name).addEventListener('click',()=>void command(name));
+    for(const name of ['Read','Stop','StopRead','Transmit','Check','ReadReview','Review'])node(name).addEventListener('click',()=>void command(name));
     node('Setup').addEventListener('click',()=>{
         if(!selected||selected.busy)return;
         root.sessionStorage.setItem('wsprrypi.setup.target',JSON.stringify({device_id:selected.target.device_id}));

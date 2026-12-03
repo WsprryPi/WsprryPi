@@ -16,19 +16,19 @@ async function main(){
   return reply(resource(),200,`"r${revision}"`);
  });
  await test.click('logging-read');
- assert.equal(test.element('wtp-usb-logging-save').disabled,false);
- test.element('wtp-usb-logging-enabled').checked=true;test.element('wtp-usb-logging-severity').value='4';
+ assert.equal(test.element('pico-usb-logging-save').disabled,false);
+ test.element('pico-usb-logging-enabled').checked=true;test.element('pico-usb-logging-severity').value='4';
  await test.click('logging-save');assert.equal(enabled,true);assert.equal(severity,4);
  assert.equal(test.requests.at(-1).method,'GET','successful save requires authoritative readback');
- fail=true;test.element('wtp-usb-logging-enabled').checked=false;await test.click('logging-save');
- assert(test.element('wtp-usb-logging-save').disabled);assert.match(test.element('wtp-usb-logging-status').textContent,/unconfirmed/i);
+ fail=true;test.element('pico-usb-logging-enabled').checked=false;await test.click('logging-save');
+ assert(test.element('pico-usb-logging-save').disabled);assert.match(test.element('pico-usb-logging-status').textContent,/unconfirmed/i);
  const attempts=test.requests.length;await test.click('logging-save');assert.equal(test.requests.length,attempts,'uncertain save cannot replay');
- fail=false;await test.click('logging-read');assert.equal(test.element('wtp-usb-logging-enabled').checked,false);
- pending={};const reading=test.click('logging-read');await Promise.resolve();test.root.WtpUsbSettings.setAvailability(false);
+ fail=false;await test.click('logging-read');assert.equal(test.element('pico-usb-logging-enabled').checked,false);
+ pending={};const reading=test.click('logging-read');await Promise.resolve();test.root.PicoUsbSettings.setAvailability(false);
  pending.resolve(reply(resource(),200,'"old"'));await reading;
- assert(test.element('wtp-usb-logging-save').disabled,'retired connection cannot populate an actionable editor');
+ assert(test.element('pico-usb-logging-save').disabled,'retired connection cannot populate an actionable editor');
  const refused=browser(async()=>reply({error:{code:'revision_conflict'}},412));
- await refused.click('logging-read');assert.match(refused.element('wtp-usb-logging-status').textContent,/Read logging settings/);assert.doesNotMatch(refused.element('wtp-usb-logging-status').textContent,/Read name and Wi-Fi/);
+ await refused.click('logging-read');assert.match(refused.element('pico-usb-logging-status').textContent,/Read logging settings/);assert.doesNotMatch(refused.element('pico-usb-logging-status').textContent,/Read name and Wi-Fi/);
  console.log('Pico logging UI: target/revision save, readback, lost reply and connection retirement passed');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

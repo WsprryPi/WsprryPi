@@ -2,11 +2,11 @@
 // Actual controller HTTP/catalog/context/journal stack, no local output.
 // Only the OS identity and loopback transport admission are typed fixture seams.
 #include "controller_runtime.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/runtime.hpp"
 #include "scheduling.hpp"
 #include "version.hpp"
 #include "web_server.hpp"
-#include "wtp_integration/pico_target_controller.hpp"
+#include "device_management/pico_target_controller.hpp"
 #include <chrono>
 #include <csignal>
 #include <filesystem>
@@ -23,11 +23,11 @@ int main(int argc,char **argv) {
     if(argc<3)return 2;
     set_hardware_platform_detection_enabled(false);webServer.bind_loopback_for_test();
     const std::string credentials=argv[1];
-    wsprrypi::testing::set_wtp_pi_private_state_path(credentials+"/fixture-ledger");
+    wsprrypi::testing::set_pi_private_state_path(credentials+"/fixture-ledger");
     try {configure_controller_only(argc-1,argv+1);}catch(...){return 2;}
-    wsprrypi::WtpCatalog catalog(config.ini_filename+".wtp-devices.json");
-    auto controller=std::make_shared<wsprrypi::PicoTargetController>(catalog,[]{return std::optional<WtpSettings>{};},config.ini_filename+".management",std::string(32,'c'),
-        [&](const wsprrypi::WtpCatalogProfile &profile) {
+    wsprrypi::DeviceCatalog catalog(config.ini_filename+".devices.json");
+    auto controller=std::make_shared<wsprrypi::PicoTargetController>(catalog,[]{return std::optional<DeviceConnectionSettings>{};},config.ini_filename+".management",std::string(32,'c'),
+        [&](const wsprrypi::DeviceCatalogProfile &profile) {
             const auto &s=profile.settings;
             const auto credential=[&](const std::string &value,const char *name){
                 return std::filesystem::path(value).make_preferred()==

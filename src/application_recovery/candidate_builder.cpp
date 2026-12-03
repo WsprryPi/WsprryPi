@@ -16,9 +16,9 @@
 #include "config_handler.hpp"
 #include "controller_instance_lock.hpp"
 #include "recurrence_authority.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_integration/pi_managed_store.hpp"
-#include "wtp_settings_json.hpp"
+#include "local_output/identity.hpp"
+#include "device_management/pi_managed_store.hpp"
+#include "device_connection_json.hpp"
 #include <cerrno>
 #include <array>
 #ifdef _WIN32
@@ -67,11 +67,11 @@ Json internal_settings(const PersistentConfiguration &saved){
     value["Experimental"]["Allow Unqualified Frequency"]=saved.private_settings.allow_unqualified_frequency;
     value["Experimental"]["Allow Non-Amateur Frequency"]=saved.private_settings.allow_non_amateur_frequency;return value;
 }
-Json import_definitions(WtpCatalog &catalog,const std::string &source_bytes,bool moving){
-    WtpCatalog source(CatalogStorage{[source_bytes]{return std::optional<std::string>(source_bytes);},[](const auto &,const auto &){throw LocalCommandRefused(LocalRefusal::InvalidRequest);}});
+Json import_definitions(DeviceCatalog &catalog,const std::string &source_bytes,bool moving){
+    DeviceCatalog source(CatalogStorage{[source_bytes]{return std::optional<std::string>(source_bytes);},[](const auto &,const auto &){throw LocalCommandRefused(LocalRefusal::InvalidRequest);}});
     const auto wanted=source.snapshot({}).first;auto unresolved=Json::array();
     for(const auto &row:wanted.at("profiles")){
-        const auto settings=parse_wtp_settings(row.at("settings"),true);const auto current=catalog.snapshot({});
+        const auto settings=parse_device_connection_settings(row.at("settings"),true);const auto current=catalog.snapshot({});
         const auto *match=recovery_definition_match(row,current.first.at("profiles"));
         const auto resolution=recovery_definition_resolution(row,current.first.at("profiles"),moving);
         // Engineering credential paths and unverified historical definitions
@@ -82,7 +82,7 @@ Json import_definitions(WtpCatalog &catalog,const std::string &source_bytes,bool
         }
         auto adapted=settings;
         if(match){
-            const auto local=parse_wtp_settings(match->at("settings"),true);adapted.path=local.path;
+            const auto local=parse_device_connection_settings(match->at("settings"),true);adapted.path=local.path;
             adapted.tls_ca=local.tls_ca;adapted.tls_certificate=local.tls_certificate;adapted.tls_key=local.tls_key;
         }else if(moving&&adapted.transport=="usb"){
             adapted.path=recovery_unresolved_usb_endpoint(row.at("id").get<std::string>());
@@ -102,7 +102,7 @@ Json RecoveryCandidateBuilder::build(const std::string &id){
     const auto root=disk_path(paths.root),jobs=root/"jobs",job=jobs/id;directory(root);directory(jobs);directory(job);
     RecoveryJobLock job_lock(job,paths.backend_owner.has_value());
     const auto active_job=parse_recovery_json(read(job/"job.json"),1048576,16),preview=parse_recovery_json(read(job/"preview.json"),65536,16);
-    const auto identity=wtp_pi_device_id();require(active_job.value("schema",Json(nullptr))=="recovery-job/1"&&active_job.value("job_id",Json(nullptr))==id&&
+    const auto identity=pi_device_id();require(active_job.value("schema",Json(nullptr))=="recovery-job/1"&&active_job.value("job_id",Json(nullptr))==id&&
         active_job.value("identity",Json(nullptr))==identity&&active_job.value("kind",Json(nullptr))=="restore"&&active_job.value("state",Json(nullptr))=="applying"&&
         preview.value("job_id",Json(nullptr))==id&&preview.value("destination_identity",Json(nullptr))==identity&&
         (preview.value("destination_role",Json(nullptr))=="pi"||preview.value("destination_role",Json(nullptr))=="controller"));
@@ -124,7 +124,7 @@ Json RecoveryCandidateBuilder::build(const std::string &id){
     const auto generation=std::to_string(number+1);require(!std::filesystem::exists(disk_path(paths.application_root)/("generation-"+generation)));
     const auto working=job/"candidate-working",candidate=job/"candidate";require(!std::filesystem::exists(working)&&!std::filesystem::exists(candidate));
     prepare_companion_directory(text(working));prepare_companion_directory(text(candidate));
-    WtpCatalog destination_catalog(sqlite_catalog_storage(destination));
+    DeviceCatalog destination_catalog(sqlite_catalog_storage(destination));
     const auto companions=capture_application_companions(destination->directory()+"/configuration",identity,destination_catalog);
     destination->snapshot_to(text(working));
     for(const auto &file:companions){if(file.kind==CompanionKind::TargetManagement)prepare_companion_directory(text(working/"configuration.management"));
@@ -133,7 +133,7 @@ Json RecoveryCandidateBuilder::build(const std::string &id){
     auto staged=std::make_shared<SqliteStateStore>(text(working),identity,role,StateOpen::Existing);
     Json unresolved;
     {
-        WtpCatalog catalog(sqlite_catalog_storage(staged));
+        DeviceCatalog catalog(sqlite_catalog_storage(staged));
         const auto source_catalog=read(job/"source-records/state-catalog.json");unresolved=import_definitions(catalog,source_catalog,preview["purpose"]=="move");
         if(role==StateRole::Pi){
             const auto before=staged->snapshot();
@@ -154,7 +154,7 @@ Json RecoveryCandidateBuilder::build(const std::string &id){
         }
     }
     validate_application_storage(staged);require(staged->record(StateRecord::Configuration).bytes==std::optional<std::string>(saved_bytes));
-    WtpCatalog final_catalog(sqlite_catalog_storage(staged));const auto final_companions=capture_application_companions(text(working/"configuration"),identity,final_catalog);
+    DeviceCatalog final_catalog(sqlite_catalog_storage(staged));const auto final_companions=capture_application_companions(text(working/"configuration"),identity,final_catalog);
     staged->snapshot_to(text(candidate));
     for(const auto &file:final_companions){if(file.kind==CompanionKind::TargetManagement)prepare_companion_directory(text(candidate/"configuration.management"));
         copy_companion_file(companion_source_path(text(working/"configuration"),file),text(candidate/companion_relative_path(file)),file,false);}
@@ -172,7 +172,7 @@ Json RecoveryCandidateBuilder::seal(const std::string &id){
     directory(root);directory(jobs);directory(job);directory(candidate);
     RecoveryJobLock job_lock(job,paths.backend_owner.has_value());
     const auto built=parse_recovery_json(read(job/"candidate-built.json"),65536,16),preview=parse_recovery_json(read(job/"preview.json"),65536,16);
-    const auto active=parse_recovery_json(read(job/"job.json"),1048576,16);const auto identity=wtp_pi_device_id();
+    const auto active=parse_recovery_json(read(job/"job.json"),1048576,16);const auto identity=pi_device_id();
     require(active.value("schema",Json(nullptr))=="recovery-job/1"&&active.value("job_id",Json(nullptr))==id&&active.value("state",Json(nullptr))=="applying"&&
         active.value("kind",Json(nullptr))=="restore"&&active.value("identity",Json(nullptr))==identity&&built.value("schema",Json(nullptr))=="recovery-candidate-built/1"&&
         built.value("job_id",Json(nullptr))==id&&built.value("identity",Json(nullptr))==identity&&built.value("preview_digest",Json(nullptr))==preview["digest"]&&
@@ -196,7 +196,7 @@ Json RecoveryCandidateBuilder::seal(const std::string &id){
         auto database=std::make_shared<SqliteStateStore>(text(candidate),identity,role,StateOpen::Existing);
         validate_application_storage(database);const auto configuration=database->record(StateRecord::Configuration);require(configuration.bytes.has_value()&&
             Journal::digest(*configuration.bytes)==built["settings_sha256"].get<std::string>()&&configuration.bytes==std::optional<std::string>(read(job/"proposed-settings.json")));
-        WtpCatalog catalog(sqlite_catalog_storage(database));
+        DeviceCatalog catalog(sqlite_catalog_storage(database));
         history_keep=recovery_history_dependencies(catalog.snapshot({}).first.at("profiles"),paths.application_root);
         for(const auto &file:capture_application_companions(text(candidate/"configuration"),identity,catalog))files[companion_relative_path(file)]=companion_source_path(text(candidate/"configuration"),file);
         if(const auto progress=Journal::read_private_record(text(candidate/"configuration.recurrence-progress.json"))){

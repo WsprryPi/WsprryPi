@@ -31,7 +31,7 @@ async function main() {
         await waitForSpawn(php);
         await waitForPhp(php, `http://127.0.0.1:${phpPort}/index.php?page=config`, "PHP fixture");
         ({browser: chromium, client, page} = await launchBrowser({executable: process.env.CHROME_BIN || (process.platform==='darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'chromium'), args: ['--headless','--no-sandbox','--disable-gpu','about:blank'], profile: profileDir}));
-        const cases = require("../../src/wtp_integration/contract/control-controller-vectors.json").cases;
+        const cases = require("../../src/device_management/contract/control-controller-vectors.json").cases;
         const readyHost = {...cases.find(v=>v.name==="P209 native recovery readiness").value,
             role:"transmitter", state:"ready", recovery_editable:false};
         await client.send("Page.addScriptToEvaluateOnNewDocument",{source:`

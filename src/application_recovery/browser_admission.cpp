@@ -2,8 +2,8 @@
 #include "browser_admission.hpp"
 #include "application_control/local_transport.hpp"
 #include "backend_http_guard.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include <chrono>
 #include <filesystem>
 #include <mutex>

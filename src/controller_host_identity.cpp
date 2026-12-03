@@ -5,8 +5,8 @@
 #include "native_windows_owners.hpp"
 #include "application_recovery/windows_owner_pipe.hpp"
 #endif
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/identity.hpp"
+#include "local_output/runtime.hpp"
 #include <cerrno>
 #include <mutex>
 #include <stdexcept>
@@ -14,7 +14,7 @@
 namespace wsprrypi {
 void configure_native_controller_identity(){
 #ifndef __linux__
-    if(testing::wtp_pi_device_identity_selected())return;
+    if(testing::pi_device_identity_selected())return;
     static std::once_flag configured;
     std::call_once(configured,[]{
         const auto owner=controller_installation_owner();
@@ -35,7 +35,7 @@ void configure_native_controller_identity(){
         );
         select_controller_identity_source([store,selected=std::optional<std::string>{},had_store=false]() mutable {
             const auto stored=store.read();
-            const auto current=stored?*stored:wtp_legacy_device_id();
+            const auto current=stored?*stored:legacy_device_id();
             if(selected&&((had_store!=stored.has_value())||current!=*selected))
                 throw std::runtime_error("Controller identity is unavailable or changed");
             selected=current;had_store=stored.has_value();return current;
@@ -45,7 +45,7 @@ void configure_native_controller_identity(){
 }
 void initialize_native_controller_identity(const std::string &root){
 #ifndef __linux__
-    if(testing::wtp_pi_device_identity_selected())return;
+    if(testing::pi_device_identity_selected())return;
 #ifdef _WIN32
     const auto path=windows_file::path_from_utf8(root);
     if(::GetFileAttributesW(windows_file::api_path(path).c_str())!=INVALID_FILE_ATTRIBUTES)return;
@@ -64,12 +64,12 @@ void initialize_native_controller_identity(const std::string &root){
         owner.uid
 #endif
     );
-    (void)store.initialize([]{return WtpPiBootIdentity{}.new_boot_id();});
+    (void)store.initialize([]{return PiBootIdentity{}.new_boot_id();});
 #else
     (void)root;
 #endif
 }
 bool controller_identity_matches(const std::string &expected) noexcept{
-    try{return wtp_pi_device_id()==expected;}catch(...){return false;}
+    try{return pi_device_id()==expected;}catch(...){return false;}
 }
 }

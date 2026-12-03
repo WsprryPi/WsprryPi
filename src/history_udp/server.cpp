@@ -5,7 +5,7 @@
 #include "history_udp/receipts.hpp"
 #include "udp_logging/io.hpp"
 #include "udp_logging/network_policy.hpp"
-#include "wtp_integration/pico_usb_management_channel.hpp"
+#include "device_management/pico_usb_management_channel.hpp"
 
 #include <arpa/inet.h>
 #include <algorithm>
@@ -403,7 +403,7 @@ private:
         if (!store || j.size() != 10 || !j[0].is_string() ||
             (j[0] != "enroll" && j[0] != "rotate" && j[0] != "retire"))
             return false;
-        WtpSettings binding;
+        DeviceConnectionSettings binding;
         binding.transport = "usb";
         binding.device_id = field(j[1]);
         binding.path = field(j[2]);

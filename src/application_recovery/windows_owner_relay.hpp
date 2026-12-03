@@ -8,7 +8,7 @@
 #include "native_windows_arguments.hpp"
 #include "worker_protocol.hpp"
 #include "application_storage/controller_identity.hpp"
-#include "wtp_endpoint/identity.hpp"
+#include "local_output/identity.hpp"
 namespace wsprrypi::recovery_windows {
 class OwnerRelay {
 public:

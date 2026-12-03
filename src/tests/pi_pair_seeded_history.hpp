@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <array>
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_history.hpp"
-#include "wtp_integration/management_browser_session.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_history.hpp"
+#include "device_management/management_browser_session.hpp"
+#include "device_management/browser_http.hpp"
 
 namespace wsprrypi::test {
 inline std::unique_ptr<PiPairHistory> seeded_pair_history(const std::string &directory,bool controller){
@@ -23,7 +23,7 @@ inline std::unique_ptr<PiPairHistory> seeded_pair_history(const std::string &dir
     httplib::Response response;require(sessions.establish(request,response));const auto cookie=response.get_header_value("Set-Cookie");
     request.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));request.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
     const auto principal=sessions.authorize_local_mutation(request,{true,"device.local",{},{{"192.168.1.10","255.255.255.0"}}});require(principal.has_value());
-    result->recover_access(*wtp_browser_http_request(request),*principal,sessions);const auto before=result->snapshot();auto catalog=parse_pi_pair_catalog(before.catalog.bytes,self),peers=parse_pi_pair_peers(before.peers->bytes,self);
+    result->recover_access(*browser_http_request(request),*principal,sessions);const auto before=result->snapshot();auto catalog=parse_pi_pair_catalog(before.catalog.bytes,self),peers=parse_pi_pair_peers(before.peers->bytes,self);
     Json pair{{"schema","pi-management-pair/1"},{"self_id",self},{"peer_id",id(controller?'a':'b')},{"pair_id",id('c')},
         {"authorization_generation","1"},{"role","manager"},{"state","active"},{"pending",nullptr},{"previous",nullptr},
         {"current",{{"epoch","1"},{"tls_psk",secret.storage_encoding()},{"service_ms","0"},{"connections","0"}}},{"receipt",nullptr},{"retirement_verifier",secret.storage_encoding()}};

@@ -219,8 +219,8 @@ async function browserTest() {
     };
 
     // Pico limits are independent of the repeat interval and preserve the draft.
-    const realWtpUi = window.WtpUi;
-    window.WtpUi = { selected: () => true, maximumJobDurationSeconds: 3600, maximumJobEvents: 512 };
+    const realDeviceCatalogUi = window.DeviceCatalogUi;
+    window.DeviceCatalogUi = { selected: () => true, maximumJobDurationSeconds: 3600, maximumJobEvents: 512 };
     for (const mode of ["QRSS", "FSKCW", "DFCW"]) {
         reset(mode); field("tx_repeat_every").value = "120";
         for (const count of [31, 32]) {
@@ -244,14 +244,14 @@ async function browserTest() {
         ok(!validateCwMessage(), "Pico duration above 60 minutes rejected");
         includes(field("qrss_message").validationMessage, "This Pico allows", "duration names actual device limit");
         field("dot_length").value = "0.1";field("qrss_message").value = "?".repeat(32);
-        window.WtpUi.maximumJobEvents = 162;
+        window.DeviceCatalogUi.maximumJobEvents = 162;
         ok(!validateCwMessage(), "old event CAPS reject complex message");
         includes(field("qrss_message").validationMessage, "383 events", "event explanation is distinct");
-        window.WtpUi.maximumJobEvents = 512;
-        window.WtpUi.maximumJobDurationSeconds = 110.592;
+        window.DeviceCatalogUi.maximumJobEvents = 512;
+        window.DeviceCatalogUi.maximumJobDurationSeconds = 110.592;
         field("dot_length").value = "111";field("qrss_message").value = "E";
         ok(!validateCwMessage(), "old duration CAPS remain authoritative");
-        window.WtpUi.maximumJobDurationSeconds = 3600;
+        window.DeviceCatalogUi.maximumJobDurationSeconds = 3600;
     }
     reset();field("tx_repeat_every").value="120";
     field("dot_length").value="0.3333333339";field("qrss_message").value="T";
@@ -261,10 +261,10 @@ async function browserTest() {
     field("dot_length").value="3600.000000001";field("qrss_message").value="E";
     ok(!validateCwMessage(),"one ns above duration rejected");
     includes(field("qrss_message").validationMessage,"3600.000000001 s","rejection preserves exact calculated duration");
-    window.WtpUi = { selected: () => false };
+    window.DeviceCatalogUi = { selected: () => false };
     reset();field("tx_repeat_every").value="120";field("qrss_message").value="E".repeat(33);
     ok(validateCwMessage(), "Pico character limit must not affect another backend");
-    window.WtpUi = realWtpUi;
+    window.DeviceCatalogUi = realDeviceCatalogUi;
 
     // 1 and 2: local overlong input and repeated overlong edits.
     reset();
@@ -892,7 +892,7 @@ async function main() {
             for (const viewport of [{name:"desktop",width:1280,height:900},{name:"mobile",width:375,height:812}]) {
                 await client.send("Emulation.setDeviceMetricsOverride", {width:viewport.width,height:viewport.height,deviceScaleFactor:1,mobile:viewport.name==="mobile"});
                 const prepared = await client.send("Runtime.evaluate", {expression:`(() => {
-                    window.WtpUi = {...window.WtpUi,selected:()=>true,maximumJobDurationSeconds:3600,maximumJobEvents:512};
+                    window.DeviceCatalogUi = {...window.DeviceCatalogUi,selected:()=>true,maximumJobDurationSeconds:3600,maximumJobEvents:512};
                     document.getElementById("qrss_mode").checked=true;
                     document.getElementById("mode_qrss").checked=true;
                     document.getElementById("mode_fskcw").checked=false;
@@ -925,7 +925,7 @@ async function main() {
                     const prepared = await client.evaluate(`(() => {
                         document.documentElement.setAttribute('data-bs-theme', ${JSON.stringify(theme)});
                         configAutosaveSuspended = true;
-                        window.WtpUi = {...window.WtpUi, selected:()=>false};
+                        window.DeviceCatalogUi = {...window.DeviceCatalogUi, selected:()=>false};
                         applyConfigModeSelection(${JSON.stringify(state === "identity" ? "WSPR" : "QRSS")});
                         const field = id => document.getElementById(id);
                         field('dot_length').value = ${state === "duration" ? "61" : "1"};

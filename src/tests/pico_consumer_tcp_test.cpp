@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/plain_tcp.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/plain_tcp.hpp"
+#include "device_connection_json.hpp"
 #include <array>
 #include <chrono>
 #include <iostream>
@@ -62,8 +62,8 @@ int main() {
     CHECK(send(client, request.data(), request.size(), 0) == 4);
     for (unsigned i = 0; i < 100; ++i) {
       auto result = stream.read(received);
-      if (result.state == wtp::IoState::Progress) { CHECK(result.count == 4); break; }
-      CHECK(result.state == wtp::IoState::WouldBlock);
+      if (result.state == byte_stream::IoState::Progress) { CHECK(result.count == 4); break; }
+      CHECK(result.state == byte_stream::IoState::WouldBlock);
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       CHECK(i < 99);
     }
@@ -73,20 +73,20 @@ int main() {
     CHECK(!stream.ready());
     ::close(client); ::close(listener);
 
-    WtpSettings settings;
+    DeviceConnectionSettings settings;
     settings.transport = "network_plain";
     settings.hostname = "pico.local";
     settings.tcp_port = 31417;
     settings.device_id = "";
-    CHECK(parse_wtp_settings(wtp_settings_json(settings), true) == settings);
+    CHECK(parse_device_connection_settings(device_connection_settings_json(settings), true) == settings);
     settings.tcp_port = 0;
     bool rejected = false;
-    try { validate_wtp_settings(settings, true); } catch (...) { rejected = true; }
+    try { validate_device_connection_settings(settings, true); } catch (...) { rejected = true; }
     CHECK(rejected);
     settings.tcp_port = 31417;
     settings.transport = "network";
     rejected = false;
-    try { validate_wtp_settings(settings, true); } catch (...) { rejected = true; }
+    try { validate_device_connection_settings(settings, true); } catch (...) { rejected = true; }
     CHECK(rejected); // Existing TLS selection never falls back to plaintext.
     std::cout << "Plain TCP resolver, loopback I/O, config and TLS isolation passed\n";
   } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

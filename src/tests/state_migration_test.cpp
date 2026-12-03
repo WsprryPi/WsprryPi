@@ -4,8 +4,8 @@
 #include "application_storage/generation_selection.hpp"
 #include "application_storage/persistent_configuration.hpp"
 #include "application_storage/sqlite_catalog.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "software_child_process.hpp"
 #include <filesystem>
 #include <fstream>
@@ -26,7 +26,7 @@ StateMigrationCapture fixture(const std::string &source,bool create=true){
     StateMigrationCapture image;
     image.source_namespace=source;image.source_revision=PiManagementJournal::digest(original);
     image.records={{StateRecord::Configuration,encode_persistent_configuration(ports,{},StateRole::Controller)},
-        {StateRecord::Catalog,WtpCatalog::initial_storage_image()}};
+        {StateRecord::Catalog,DeviceCatalog::initial_storage_image()}};
     image.original_records={{StateRecord::Configuration,original}};
     const auto management=source+".management",target=std::string(32,'c');
     if(create){prepare_companion_directory(management);put(management+"/"+target+".json",std::string(2*1048576+31,'r'));}
@@ -36,13 +36,13 @@ StateMigrationCapture fixture(const std::string &source,bool create=true){
 void validate(std::shared_ptr<SqliteStateStore> database){
     check(configuration_from_snapshot(database->snapshot(),StateRole::Controller).configuration["Operation"]["Web Port"]==32001,
         "Actual persistent settings decoder validates the candidate");
-    WtpCatalog catalog(sqlite_catalog_storage(database));
+    DeviceCatalog catalog(sqlite_catalog_storage(database));
     check(catalog.snapshot({}).first["profiles"].empty(),"Actual catalog parser validates the candidate");
 }
 std::vector<StateChange> controller_seed(const std::string &,const std::string &){
     return {{StateRecord::Configuration,encode_persistent_configuration(
         nlohmann::json{{"Operation",{{"Web Port",32001},{"Socket Port",32002}}}},{},StateRole::Controller)},
-        {StateRecord::Catalog,WtpCatalog::initial_storage_image()}};
+        {StateRecord::Catalog,DeviceCatalog::initial_storage_image()}};
 }
 }
 int main(int argc,char **argv){

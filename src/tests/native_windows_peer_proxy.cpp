@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Software peer relay only. No product endpoint, physical carrier, or RF path.
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #include "native_windows_arguments.hpp"
 #include "application_recovery/private_json.hpp"
 #include <array>

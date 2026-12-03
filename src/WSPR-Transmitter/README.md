@@ -18,10 +18,6 @@ Run `make legacy-tone-frequency-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=` 
 
 On Raspberry Pi 5, RP1 output exclusively uses the externally provisioned endpoint `/dev/rp1-gpclk`; it never falls back to the legacy DMA backend. This component does not install or attest the provider. Runtime protocol and capability checks, operation-scoped ownership, bounded one-second DMA chunks, operational readiness, and cleanup remain required. WsprryPi translates every supported product mode into the provider's generic finite-event UAPI; product mode and operator authorization remain application policy and are not sent to the kernel. GPIO4 and GPIO20 are independent routes. The root-owned, mode-0600 endpoint is the production authority. The consumer accepts module `1.0.1` and the distinct `v1.0.1-rp1-gpio4` and `v1.0.1-rp1-gpio20` identities through its typed consumer contract. That compatibility gate does not grant output authorization, publication status, or qualification.
 
-### Parent WTP backend integration
-
-The parent WTP backend and its conversion, worker, and remote dispatch lifecycle are retired. `BackendKind::WTP` remains an internal legacy identifier; the production factory rejects it, and the parent does not advertise or select it. Native local execution retains the shared compiler, backend policies, and [native execution safety rules](../../docs/native-execution-safety.md). No WTP-Client or USB dependency is introduced into this reusable component.
-
 ### Shared chipset clock offsets
 
 The reusable `../Chipset-Offsets` component owns the single intrinsic offset selector: BCM2835 (Pi1) -2.5 ppm, BCM2836/BCM2837 and BCM2711 0 ppm, and RP1 -46.245 ppm. Both physical GPIO backends and the GPIO clock-model API consume it; no offset table is owned by `WSPR-Transmitter`. The live DMA backend distinguishes BCM2835 from the 500 MHz chipsets and applies the Pi1 baseline to RF divider planning. Its separate PWM/DMA timing correction is unchanged.
@@ -231,7 +227,3 @@ Maintainer-only typed options and the standalone backend harness support:
 - `--burst`: burst contiguous parameter bytes within one PLL/MultiSynth block while RF is off/inhibited, and elide unchanged stable clock controls. Active programming retains individual writes after a live burst/readiness failure. Cache elision requires exclusive register ownership; errors invalidate cache.
 
 These three experiments remain opt-in; the application retains fixed-PLL HF planning and full inhibited 2 m transitions. No persisted setting or UI control was added. These options do not qualify a physical board, full encoded WSPR frames, other output paths or temperature extremes. Current limitations are described in the parent Si5351 support guide.
-
-### WTP-facing message validation
-
-For internal legacy plans carrying `BackendKind::WTP`, the execution-plan compiler retains the 32-character QRSS, FSKCW, and DFCW limit, including spaces, and signed nanosecond event-sum overflow checks. The parent no longer constructs or dispatches those plans. Native backends retain their own admission rules. This component neither starts RF nor claims physical qualification.

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_history.hpp"
+#include "device_management/pi_pair_history.hpp"
 #include "privileged_network_runtime.hpp"
-#include "wtp_integration/pi_pair_client.hpp"
-#include "wtp_integration/pi_pair_server.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_contract.hpp"
-#include "wtp_integration/local_browser_principal.hpp"
-#include "wtp_integration/management_browser_session.hpp"
-#include "wtp_integration/browser_http.hpp"
+#include "device_management/pi_pair_client.hpp"
+#include "device_management/pi_pair_server.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_contract.hpp"
+#include "device_management/local_browser_principal.hpp"
+#include "device_management/management_browser_session.hpp"
+#include "device_management/browser_http.hpp"
 #include <atomic>
 #include <csignal>
 #include <spawn.h>
@@ -34,7 +34,7 @@ void recover(PiPairHistory &owner){
     auto bootstrap=request;bootstrap.path="/api/control/v1/host/management-session";bootstrap.target=bootstrap.path;httplib::Response response;check(sessions.establish(bootstrap,response));
     const auto cookie=response.get_header_value("Set-Cookie");request.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));request.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
     const auto principal=sessions.authorize_local_mutation(request,{true,"controller.local",{},{{"192.168.1.10","255.255.255.0"}}});check(principal.has_value());
-    owner.recover_access(*wtp_browser_http_request(request),*principal,sessions);
+    owner.recover_access(*browser_http_request(request),*principal,sessions);
 }
 Json pair(const std::string &self,const std::string &peer){return {{"schema","pi-management-pair/1"},{"self_id",self},{"peer_id",peer},{"pair_id",id('c')},
     {"authorization_generation","7"},{"role","manager"},{"state","active"},{"current",{{"epoch","1"},{"tls_psk",secret(1).storage_encoding()},{"service_ms","0"},{"connections","0"}}},

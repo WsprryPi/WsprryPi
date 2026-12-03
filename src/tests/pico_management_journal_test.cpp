@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pico_management_journal.hpp"
+#include "device_management/pico_management_journal.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>

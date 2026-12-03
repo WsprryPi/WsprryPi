@@ -18,8 +18,8 @@ WsprryPi tracks its first-party web interface and reusable C++ components as ord
 | `src/Singleton` | Single-process ownership through a loopback socket |
 | `src/WSPR-Reference` | WSPR encoding, decoding, and correlation |
 | `src/WSPR-Transmitter` | Transmission planning and backend execution |
-| `src/WTP-Client` | Portable WTP/1 client framing, codecs, and sessions |
-| `src/WTP-Server` | Portable WTP/1 server and job-policy core |
+| `src/ByteStream` | Portable byte-stream interface |
+| `src/NativeExecution` | Typed execution, admission, and cancellation |
 
 Application-private [storage](../../src/application_storage/README.md), [local control](../../src/application_control/README.md), and [recovery](../../src/application_recovery/README.md) retain their own source and focused-test boundaries. They are backend integration, not new shared settings/control protocols.
 

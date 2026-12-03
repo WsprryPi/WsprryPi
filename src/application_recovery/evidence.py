@@ -152,8 +152,8 @@ def retain_source(candidate, validated, records, manifest, archive_sha256):
         sources[item['name']] = records / item['name']
         files.append(item)
     archive.require({'state-configuration.json', 'state-catalog.json', 'state-initialization.json'} <= sources.keys())
-    fixed = {'application/authority.json': 'state-selector.json', 'application/configuration.wtp-assignments.json': 'fleet-assignments.json',
-             'application/configuration.wtp-fleet-contexts.json': 'fleet-contexts.json', 'application/configuration.recurrence-progress.json': 'progress.json'}
+    fixed = {'application/authority.json': 'state-selector.json', 'application/configuration.assignments.json': 'fleet-assignments.json',
+             'application/configuration.fleet-contexts.json': 'fleet-contexts.json', 'application/configuration.recurrence-progress.json': 'progress.json'}
     for original in manifest['files']:
         name, retained = original['name'], None
         if name in fixed:

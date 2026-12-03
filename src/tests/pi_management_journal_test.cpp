@@ -3,9 +3,9 @@
 #include "config_handler.hpp"
 #include "config_handler_serialization.hpp"
 #include "scheduling.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/pi_managed_records.hpp"
-#include "wtp_integration/catalog.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/pi_managed_records.hpp"
+#include "device_management/catalog.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -28,7 +28,7 @@ int main(int argc,char **argv){
    if(std::filesystem::exists(destinations.at("settings"))){
     (void)parse_pi_managed_settings_record(bytes(destinations.at("settings")),self,PiManagementJournal::digest(bytes(destinations.at("ini"))));
     (void)parse_pi_operations_record(bytes(destinations.at("operations")),self);
-    WtpCatalog catalog(destinations.at("authority"));check(catalog.pi_management_anchor(self,{}).read()==std::optional<std::string>(std::string(32,'b')),"Cold settings and history marker share one commit decision");
+    DeviceCatalog catalog(destinations.at("authority"));check(catalog.pi_management_anchor(self,{}).read()==std::optional<std::string>(std::string(32,'b')),"Cold settings and history marker share one commit decision");
    }
    return 0;
   }
@@ -79,12 +79,13 @@ int main(int argc,char **argv){
   cold();check(bytes(ini)==before&&!std::filesystem::exists(settings)&&!journal.decision(),"Prepared recovery restores authoritative absence");
   const auto snapshot=get_public_config_snapshot();
   std::string frozen_settings,frozen_operations;
-  WtpCatalog catalog(destinations.at("authority"));auto anchor=catalog.pi_management_anchor(self,{});
+  DeviceCatalog catalog(destinations.at("authority"));auto anchor=catalog.pi_management_anchor(self,{});
   patch_config_with_persistence_coordinator(nlohmann::json{{"CW",{{"Message","SAVED"}}}},snapshot.second,[&](const auto &internal,const auto &persist){
    const auto after=serialize_config_ini_projection_for_management(internal);
    const nlohmann::json candidate{{"configuration",config_handler_serialization::saved_configuration_from_internal_json(internal)},{"scheduling",request["candidate"]["scheduling"]}};
    request["candidate"]=candidate;
-   const auto saved_record=pi_managed_settings_record(self,"1",candidate,PiManagementJournal::digest(after));
+   auto stored_candidate=candidate;stored_candidate.at("scheduling")["enabled"]=true;
+   const auto saved_record=pi_managed_settings_record(self,"1",stored_candidate,PiManagementJournal::digest(after));
    const auto route="/api/control/v1/targets/"+self+"/settings";
    const auto digest=pi_managed_request_digest(self,self,"1",route,request);
    const nlohmann::json receipt{{"contract","Wsprry-Control/1"},{"schema","target-operation"},{"binding",request["binding"]},{"operation_id",request["operation_id"]},{"request_digest",digest},{"state","committed"},{"revision",saved_record["revision"]},{"error",nullptr}};

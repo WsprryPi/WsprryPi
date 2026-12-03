@@ -2,7 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),{webcrypto}=require('node:crypto');
 const {create}=require('../data/configuration-recovery-client.js');
-const vectors=require('../../src/wtp_integration/contract/control-controller-vectors.json').cases;
+const vectors=require('../../src/device_management/contract/control-controller-vectors.json').cases;
 const sample=family=>structuredClone(vectors.find(item=>item.family===family&&item.valid).value);
 async function main(){
     const intent=sample('controller-retirement'),book=sample('controller-retirements'),receipt=sample('controller-retirement-operation');

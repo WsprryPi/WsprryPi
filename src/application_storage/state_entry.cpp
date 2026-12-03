@@ -4,8 +4,8 @@
 #include "migration_source.hpp"
 #include "state_migration.hpp"
 #include "route_maintenance.hpp"
-#include "wtp_endpoint/identity.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "local_output/identity.hpp"
+#include "local_output/runtime.hpp"
 #include "singleton.hpp"
 #include "controller_instance_lock.hpp"
 #include "controller_identity.hpp"
@@ -119,7 +119,7 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
         // subsequent state inspection and validation retain probe suppression.
         const bool rp1_seed = initialize && !controller && pi_settings_use_rp1_gpio();
         set_hardware_platform_detection_enabled(false);
-        const auto identity=wtp_pi_device_id();const auto role=controller?StateRole::Controller:StateRole::Pi;
+        const auto identity=pi_device_id();const auto role=controller?StateRole::Controller:StateRole::Pi;
         if(route_state){
             auto database=open_application_state(*directory,identity,StateRole::Pi);validate_application_storage(database);
             std::cout<<route_maintenance_state(database,route).dump()<<'\n';
@@ -137,7 +137,7 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
                 const auto recurrence=private_device_state_directory(PrivateDeviceDomain::Recurrence,identity);
                 const auto retirement=private_device_state_directory(PrivateDeviceDomain::ControllerRetirements,identity);
                 const auto pairing=private_device_state_directory(PrivateDeviceDomain::Pairing,identity);
-                if(present(recurrence)||present(retirement)||present(retirement+".established")||present(pairing)||wtp_pi_has_prior_output_history())
+                if(present(recurrence)||present(retirement)||present(retirement+".established")||present(pairing)||pi_has_prior_output_history())
                     throw std::runtime_error("Existing device-owned state requires migration or restore");
             }
             auto database=initialize_application_state(*directory,identity,role,

@@ -21,8 +21,8 @@ async function main() {
     const output = path.resolve(process.argv[3] || path.join(require('node:os').tmpdir(), `wsprrypi-recovery-ui-${process.pid}`));
     fs.mkdirSync(output, { recursive: true });
     const captureScreenshots = process.env.WSPRRYPI_UI_CAPTURE !== '0';
-    const resourceBuild=path.resolve(process.argv[2] || path.join(UI_ROOT,'../src/build/wtp-network'));
-    const resourceFixtures=require('./wtp_recovery_resource_fixtures.js').loadResourceFixtures(resourceBuild);
+    const resourceBuild=path.resolve(process.argv[2] || path.join(UI_ROOT,'../src/build/management-network'));
+    const resourceFixtures=require('./pico_recovery_resource_fixtures.js').loadResourceFixtures(resourceBuild);
     let chrome, client, php, failure;
     const capture = async (name, parameters = {format:'png'}) => {
         if (!captureScreenshots) return;
@@ -40,7 +40,7 @@ async function main() {
         // Navigate the owned target explicitly; startup can expose a blank page.
         await client.send("Page.navigate", {url}, 60000);
         const evaluate = expression => client.evaluate(expression);
-        await waitFor(async () => await evaluate('document.readyState === "complete" && !!window.WtpUi && !!window.WtpManagementEditor'), 'WTP scripts');
+        await waitFor(async () => await evaluate('document.readyState === "complete" && !!window.DeviceCatalogUi && !!window.PicoManagementEditor'), 'Pico management scripts');
         assert.equal(await evaluate('document.getElementById("fleet-tab-item").hidden'), false);
         await waitFor(async () => await evaluate('document.getElementById("fleet-tab").classList.contains("active")'), 'Fleet deep link');
         assert.equal(await evaluate('new URL(location.href).searchParams.get("setup_tab")'), '#fleet-pane');
@@ -88,7 +88,7 @@ async function main() {
                 }
                 if (String(url).endsWith('/member/pins/validate'))return {ok:true,headers:{get:()=>''},json:async()=>({valid:true,operational_supported:true,applied:false})};
                 if (String(url).endsWith('/member/station') || String(url).endsWith('/member/hardware'))return {ok:true,headers:{get:()=> '\"resource-r2\"'},json:async()=>({pending_restart:true})};
-                if (String(url).endsWith('/host/devices')) return {ok:true,headers:{get:()=> '"catalog-r1"'},json:async()=>({scope:'wsprrypi-wtp-catalog/1',version:1,active_id:'c'.repeat(32),active_unmatched:false,profiles:[{id:'c'.repeat(32),name:'Bench Pico',method:'manual',discovery_id:'',legacy_unverified:false,settings:{Transport:'network',Hostname:'wsprrypico-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local','TCP Port':18443,'TLS Server Identity':'pico.local','TLS CA File':'/etc/wsprrypi/pico/ca.crt','TLS Client Certificate':'/etc/wsprrypi/pico/client.crt','TLS Client Key':'/etc/wsprrypi/pico/client.key',Endpoint:'', 'USB Serial':'','USB Vendor ID':0,'USB Product ID':0,'Device ID':'a'.repeat(32),'Start Uncertainty ns':1000000,'Allow Frequency Adjustment':false}}]})};
+                if (String(url).endsWith('/host/devices')) return {ok:true,headers:{get:()=> '"catalog-r1"'},json:async()=>({scope:'wsprrypi-device-catalog/1',version:1,active_id:'c'.repeat(32),active_unmatched:false,profiles:[{id:'c'.repeat(32),name:'Bench Pico',method:'manual',discovery_id:'',legacy_unverified:false,settings:{Transport:'network',Hostname:'wsprrypico-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local','TCP Port':18443,'TLS Server Identity':'pico.local','TLS CA File':'/etc/wsprrypi/pico/ca.crt','TLS Client Certificate':'/etc/wsprrypi/pico/client.crt','TLS Client Key':'/etc/wsprrypi/pico/client.key',Endpoint:'', 'USB Serial':'','USB Vendor ID':0,'USB Product ID':0,'Device ID':'a'.repeat(32),'Start Uncertainty ns':1000000,'Allow Frequency Adjustment':false}}]})};
                 if (String(url).endsWith('/host/discovery')) return {ok:true,json:async()=>({available:true,reason:'',candidates:[{id:'service-nearby',interface:2,protocol:0,instance:'Nearby Pico',domain:'local',target:'nearby.local',port:40123,binding:'plain',state:'online',first_seen_ms:1,last_seen_ms:2}]})};
                 if (String(url).endsWith('/status')) {
                     if (window.__statusFailure) throw new Error('Connection interrupted');
@@ -104,109 +104,109 @@ async function main() {
                 return {ok:true,headers:{get:()=> '"remote-r1"'},json:async()=>({config:{version:1,enabled:false,station:{callsign:'AA0NT',locator:'EM18',power_dbm:20},wifi:{ssid:'Bench Wi-Fi',password:null,ntp_ipv4:'192.0.2.1'},schedules:[{period_s:120,phase_s:0}]}})};
             };
             document.getElementById('fleet-pane').append(document.getElementById('pico-target-template').content.cloneNode(true));
-            WtpManagementEditor.mount(window);WtpUsbSettingsEditor.mount(window);
-            window.WtpUi.populate({Transport:'network',Hostname:window.__snapshot.network.hostname,'TCP Port':18443,'Device ID':'a'.repeat(32),'TLS CA File':'/etc/wsprrypi/pico/ca.crt','TLS Client Certificate':'/etc/wsprrypi/pico/client.crt','TLS Client Key':'/etc/wsprrypi/pico/client.key','TLS Server Identity':'','Start Uncertainty ns':1000000,'Allow Frequency Adjustment':false,Endpoint:'/dev/preserved','USB Serial':'00001234','USB Vendor ID':51966,'USB Product ID':16402});
+            PicoManagementEditor.mount(window);PicoUsbSettingsEditor.mount(window);
+            window.DeviceCatalogUi.populate({Transport:'network',Hostname:window.__snapshot.network.hostname,'TCP Port':18443,'Device ID':'a'.repeat(32),'TLS CA File':'/etc/wsprrypi/pico/ca.crt','TLS Client Certificate':'/etc/wsprrypi/pico/client.crt','TLS Client Key':'/etc/wsprrypi/pico/client.key','TLS Server Identity':'','Start Uncertainty ns':1000000,'Allow Frequency Adjustment':false,Endpoint:'/dev/preserved','USB Serial':'00001234','USB Vendor ID':51966,'USB Product ID':16402});
 
-            WtpManagement.setAvailability(true,true);
+            PicoManagement.setAvailability(true,true);
             document.getElementById('fleet-tab').click();
         })()`);
 
         await waitFor(async () => await evaluate('!window.PicoFirmwareSafety.locked'), 'host firmware maintenance status');
 
         await client.send('Page.enable');
-        await evaluate(`document.getElementById('wtp-management').open=true;document.getElementById('wtp-management-carrier').value='consumer_station';document.getElementById('wtp-management-carrier').dispatchEvent(new Event('change'));document.getElementById('wtp-management-host').value='192.168.1.53';document.getElementById('wtp-management-password').value='synthetic-test-password';document.getElementById('wtp-management-connect').click();`);
-        await waitFor(async()=>await evaluate('document.getElementById("wtp-management").getAttribute("aria-busy")==="false"'),'consumer connected');
-        assert.equal(await evaluate('document.getElementById("wtp-combined-settings").open'),false,
+        await evaluate(`document.getElementById('pico-management').open=true;document.getElementById('pico-management-carrier').value='consumer_station';document.getElementById('pico-management-carrier').dispatchEvent(new Event('change'));document.getElementById('pico-management-host').value='192.168.1.53';document.getElementById('pico-management-password').value='synthetic-test-password';document.getElementById('pico-management-connect').click();`);
+        await waitFor(async()=>await evaluate('document.getElementById("pico-management").getAttribute("aria-busy")==="false"'),'consumer connected');
+        assert.equal(await evaluate('document.getElementById("pico-combined-settings").open'),false,
             'combined settings start collapsed');
-        await evaluate('document.querySelector("#wtp-combined-settings > summary").click()');
-        assert(await evaluate('document.getElementById("wtp-remote-load").getClientRects().length>0'),
+        await evaluate('document.querySelector("#pico-combined-settings > summary").click()');
+        assert(await evaluate('document.getElementById("pico-remote-load").getClientRects().length>0'),
             'opening combined settings exposes its read action');
-        await evaluate(`document.getElementById('wtp-remote-load').click();`);
-        await waitFor(async()=>await evaluate('!document.getElementById("wtp-remote-save").disabled'),'settings loaded');
-        await evaluate(`document.getElementById('wtp-remote-callsign').value='MYDRAFT';window.__mutationFailure='ambiguous';document.getElementById('wtp-remote-save').click();`);
-        await waitFor(async()=>await evaluate('document.getElementById("wtp-management").getAttribute("aria-busy")==="false"'),'uncertain save');
-        assert.equal(await evaluate('document.getElementById("wtp-remote-callsign").value'),'MYDRAFT');
-        assert.equal(await evaluate('document.getElementById("wtp-remote-save").disabled'),true);
+        await evaluate(`document.getElementById('pico-remote-load').click();`);
+        await waitFor(async()=>await evaluate('!document.getElementById("pico-remote-save").disabled'),'settings loaded');
+        await evaluate(`document.getElementById('pico-remote-callsign').value='MYDRAFT';window.__mutationFailure='ambiguous';document.getElementById('pico-remote-save').click();`);
+        await waitFor(async()=>await evaluate('document.getElementById("pico-management").getAttribute("aria-busy")==="false"'),'uncertain save');
+        assert.equal(await evaluate('document.getElementById("pico-remote-callsign").value'),'MYDRAFT');
+        assert.equal(await evaluate('document.getElementById("pico-remote-save").disabled'),true);
         const saves=await evaluate('window.__requests.filter(r=>r.url.endsWith("/member/configuration")&&r.options.method==="POST").length');assert.equal(saves,1);
-        await evaluate(`window.__mutationFailure='';document.getElementById('wtp-remote-load').click();`);
-        await waitFor(async()=>await evaluate('!document.getElementById("wtp-remote-save").disabled'),'fresh readback');
-        assert.equal(await evaluate('document.getElementById("wtp-remote-callsign").value'),'MYDRAFT');
-        assert.match(await evaluate('document.getElementById("wtp-remote-callsign-hint").textContent'),/Saved: AA0NT/);
+        await evaluate(`window.__mutationFailure='';document.getElementById('pico-remote-load').click();`);
+        await waitFor(async()=>await evaluate('!document.getElementById("pico-remote-save").disabled'),'fresh readback');
+        assert.equal(await evaluate('document.getElementById("pico-remote-callsign").value'),'MYDRAFT');
+        assert.match(await evaluate('document.getElementById("pico-remote-callsign-hint").textContent'),/Saved: AA0NT/);
         client.acceptDialogs=false;
-        await evaluate(`document.getElementById('wtp-remote-save').click();`);await waitFor(()=>client.dialogs.length===1,'review confirmation');
+        await evaluate(`document.getElementById('pico-remote-save').click();`);await waitFor(()=>client.dialogs.length===1,'review confirmation');
         assert.equal(await evaluate('window.__requests.filter(r=>r.url.endsWith("/member/configuration")&&r.options.method==="POST").length'),saves);
         for(const theme of ['light','dark'])for(const viewport of [{name:'desktop',width:1280,height:900},{name:'mobile',width:390,height:844}]){
           await client.send('Emulation.setDeviceMetricsOverride',{...viewport,deviceScaleFactor:1,mobile:viewport.name==='mobile'});
           await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
-          await evaluate(`applyThemePreference('${theme}');document.getElementById('wtp-remote-callsign').scrollIntoView({block:'center',behavior:'instant'});new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+          await evaluate(`applyThemePreference('${theme}');document.getElementById('pico-remote-callsign').scrollIntoView({block:'center',behavior:'instant'});new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
           assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'readback overflow');
-          assert(await evaluate('document.getElementById("wtp-remote-callsign").getBoundingClientRect().top>0 && document.getElementById("wtp-remote-callsign").getBoundingClientRect().bottom<innerHeight'),'readback control visible');
+          assert(await evaluate('document.getElementById("pico-remote-callsign").getBoundingClientRect().top>0 && document.getElementById("pico-remote-callsign").getBoundingClientRect().bottom<innerHeight'),'readback control visible');
           await capture(`${viewport.name}-${theme}-readback.png`);
         }
-        await evaluate(`document.getElementById('wtp-management-recovery').open=true;document.getElementById('wtp-management-inspect').focus();`);
+        await evaluate(`document.getElementById('pico-management-recovery').open=true;document.getElementById('pico-management-inspect').focus();`);
         await client.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});await client.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-        await waitFor(async()=>await evaluate('document.getElementById("wtp-management-target").options.length===2'),'keyboard inspection');
-        await evaluate(`document.getElementById('wtp-management-target').value='b'.repeat(32);document.getElementById('wtp-management-target').dispatchEvent(new Event('change'));document.getElementById('wtp-management-password').value='synthetic-test-password';document.getElementById('wtp-management-retire').click();`);
+        await waitFor(async()=>await evaluate('document.getElementById("pico-management-target").options.length===2'),'keyboard inspection');
+        await evaluate(`document.getElementById('pico-management-target').value='b'.repeat(32);document.getElementById('pico-management-target').dispatchEvent(new Event('change'));document.getElementById('pico-management-password').value='synthetic-test-password';document.getElementById('pico-management-retire').click();`);
         await waitFor(()=>client.dialogs.length===2,'retirement decline');
         assert.equal(await evaluate('window.__requests.filter(r=>r.options.body&&JSON.parse(r.options.body).action==="retire_login").length'),0);
         client.acceptDialogs=true;
-        await evaluate(`window.__retireFailure=true;document.getElementById('wtp-management-retire').click();`);
-        await waitFor(async()=>await evaluate('document.getElementById("wtp-management").getAttribute("aria-busy")==="false"'),'retirement failure');
-        assert.equal(await evaluate('document.getElementById("wtp-management-password").value'),'');
-        assert.equal(await evaluate('document.getElementById("wtp-remote-save").disabled'),true);
+        await evaluate(`window.__retireFailure=true;document.getElementById('pico-management-retire').click();`);
+        await waitFor(async()=>await evaluate('document.getElementById("pico-management").getAttribute("aria-busy")==="false"'),'retirement failure');
+        assert.equal(await evaluate('document.getElementById("pico-management-password").value'),'');
+        assert.equal(await evaluate('document.getElementById("pico-remote-save").disabled'),true);
         for(const theme of ['light','dark'])for(const viewport of [{name:'desktop',width:1280,height:900},{name:'mobile',width:390,height:844}]){
           await client.send('Emulation.setDeviceMetricsOverride',{...viewport,deviceScaleFactor:1,mobile:viewport.name==='mobile'});
           await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
-          await evaluate(`applyThemePreference('${theme}');document.getElementById('wtp-management-retirement-status').scrollIntoView({block:'center',behavior:'instant'});new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+          await evaluate(`applyThemePreference('${theme}');document.getElementById('pico-management-retirement-status').scrollIntoView({block:'center',behavior:'instant'});new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
           assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'retirement long error overflow');
-          assert(await evaluate('[...document.querySelectorAll("#wtp-management-recovery select")].every(e=>document.querySelector(`label[for="${e.id}"]`))'),'recovery labels');
+          assert(await evaluate('[...document.querySelectorAll("#pico-management-recovery select")].every(e=>document.querySelector(`label[for="${e.id}"]`))'),'recovery labels');
           await capture(`${viewport.name}-${theme}-retirement.png`);
         }
-        await evaluate(`window.__retireFailure=false;document.getElementById('wtp-management-password').value='synthetic-test-password';document.getElementById('wtp-management-retire').click();`);
-        await waitFor(async()=>await evaluate('document.getElementById("wtp-management").getAttribute("aria-busy")==="false"'),'retirement success');
-        assert.match(await evaluate('document.getElementById("wtp-management-retirement-status").textContent'),/retired or already absent/);
-        assert.equal(await evaluate('document.getElementById("wtp-remote-callsign").value'),'MYDRAFT');
+        await evaluate(`window.__retireFailure=false;document.getElementById('pico-management-password').value='synthetic-test-password';document.getElementById('pico-management-retire').click();`);
+        await waitFor(async()=>await evaluate('document.getElementById("pico-management").getAttribute("aria-busy")==="false"'),'retirement success');
+        assert.match(await evaluate('document.getElementById("pico-management-retirement-status").textContent'),/retired or already absent/);
+        assert.equal(await evaluate('document.getElementById("pico-remote-callsign").value'),'MYDRAFT');
         assert.equal(await evaluate('window.__requests.filter(r=>r.url.endsWith("/member/configuration")&&r.options.method==="POST").length'),1);
         {
-          await evaluate(`document.getElementById('wtp-management-carrier').value='engineering_mtls';document.getElementById('wtp-management-carrier').dispatchEvent(new Event('change'));document.getElementById('wtp-management-connect').click();`);
-          await waitFor(async()=>await evaluate('document.getElementById("wtp-management").getAttribute("aria-busy")==="false"'),'engineering selection');
+          await evaluate(`document.getElementById('pico-management-carrier').value='engineering_mtls';document.getElementById('pico-management-carrier').dispatchEvent(new Event('change'));document.getElementById('pico-management-connect').click();`);
+          await waitFor(async()=>await evaluate('document.getElementById("pico-management").getAttribute("aria-busy")==="false"'),'engineering selection');
           // Reconcile the management selection invalidated by retirement before
           // loading station revisions, following the operator workflow.
-          await evaluate(`window.WtpManagement.setAvailability(true,true)`);
-          await waitFor(async()=>await evaluate('document.getElementById("wtp-management").getAttribute("aria-busy")==="false"'),'fresh engineering management state');
+          await evaluate(`window.PicoManagement.setAvailability(true,true)`);
+          await waitFor(async()=>await evaluate('document.getElementById("pico-management").getAttribute("aria-busy")==="false"'),'fresh engineering management state');
           const scenarios=resourceFixtures.plans.length ? resourceFixtures.plans : [['legacy',resourceFixtures.loaded]];
           for (const [scenario,saved] of scenarios) {
-            await evaluate(`window.__resourceFixtures.loaded=${JSON.stringify(saved)};window.__resourceState='loaded';document.getElementById('wtp-member-load').click();`);
-            await waitFor(async()=>await evaluate('document.getElementById("wtp-management").getAttribute("aria-busy")==="false"'),'versioned station readback');
-            assert.match(await evaluate('document.getElementById("wtp-member-station-feedback").textContent'),scenario==='legacy'?/Type 1 station writes only/:/Saved plan:/);
+            await evaluate(`window.__resourceFixtures.loaded=${JSON.stringify(saved)};window.__resourceState='loaded';document.getElementById('pico-member-load').click();`);
+            await waitFor(async()=>await evaluate('document.getElementById("pico-management").getAttribute("aria-busy")==="false"'),'versioned station readback');
+            assert.match(await evaluate('document.getElementById("pico-member-station-feedback").textContent'),scenario==='legacy'?/Type 1 station writes only/:/Saved plan:/);
             const station=saved.application.station.station;
-            await evaluate(`document.getElementById('wtp-member-callsign').value=${JSON.stringify(station.callsign)};document.getElementById('wtp-member-locator').value=${JSON.stringify(station.locator)};document.getElementById('wtp-member-callsign').dispatchEvent(new Event('input'));document.getElementById('wtp-member-callsign').focus();`);
+            await evaluate(`document.getElementById('pico-member-callsign').value=${JSON.stringify(station.callsign)};document.getElementById('pico-member-locator').value=${JSON.stringify(station.locator)};document.getElementById('pico-member-callsign').dispatchEvent(new Event('input'));document.getElementById('pico-member-callsign').focus();`);
             await client.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
             await client.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
-            assert.equal(await evaluate('document.activeElement.id'),'wtp-member-locator');
+            assert.equal(await evaluate('document.activeElement.id'),'pico-member-locator');
             if(['type3','w1a-type3'].includes(scenario)) {
-              await evaluate(`document.getElementById('wtp-member-locator').value='EM18';document.getElementById('wtp-member-locator').dispatchEvent(new Event('input'));`);
-              assert.match(await evaluate('document.getElementById("wtp-member-station-feedback").textContent'),/six-character/);
-              await evaluate(`document.getElementById('wtp-member-locator').value='EM18IG';document.getElementById('wtp-member-locator').dispatchEvent(new Event('input'));`);
+              await evaluate(`document.getElementById('pico-member-locator').value='EM18';document.getElementById('pico-member-locator').dispatchEvent(new Event('input'));`);
+              assert.match(await evaluate('document.getElementById("pico-member-station-feedback").textContent'),/six-character/);
+              await evaluate(`document.getElementById('pico-member-locator').value='EM18IG';document.getElementById('pico-member-locator').dispatchEvent(new Event('input'));`);
             }
-            assert.match(await evaluate('document.getElementById("wtp-member-station-feedback").textContent'),scenario==='ambiguity'?/ambiguous/:saved.application.wspr_plan?.frame_types.length===2?/Type 2 then Type 3/:['type3','w1a-type3'].includes(scenario)?/Type 3/:scenario==='type2'?/Type 2/:/Type 1/);
+            assert.match(await evaluate('document.getElementById("pico-member-station-feedback").textContent'),scenario==='ambiguity'?/ambiguous/:saved.application.wspr_plan?.frame_types.length===2?/Type 2 then Type 3/:['type3','w1a-type3'].includes(scenario)?/Type 3/:scenario==='type2'?/Type 2/:/Type 1/);
             for (const theme of ['light','dark']) for(const viewport of [{name:'desktop',width:1440,height:1100},{name:'mobile',width:390,height:844}]) for(const textScale of [100,200]) {
               await evaluate(`document.documentElement.style.fontSize='${textScale}%'`);
               await client.send('Emulation.setDeviceMetricsOverride',{...viewport,deviceScaleFactor:1,mobile:viewport.name==='mobile'});
               await evaluate(`applyThemePreference('${theme}');new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
-              await evaluate(`document.getElementById('wtp-member-callsign').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-160);new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
-              assert(await evaluate('document.getElementById("wtp-member-callsign").getBoundingClientRect().top>=100'),'station field framing');
+              await evaluate(`document.getElementById('pico-member-callsign').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-160);new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+              assert(await evaluate('document.getElementById("pico-member-callsign").getBoundingClientRect().top>=100'),'station field framing');
               assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'WSPR plan feedback overflow');
-              assert.match(await evaluate('document.getElementById("wtp-member-station-hint").textContent'),scenario==='legacy'?/Type 1 station writes only/:/automatically selects WSPR Type 1, 2 or 3/);
-              assert.equal(await evaluate('document.getElementById("wtp-member-locator").getAttribute("aria-describedby")'),'wtp-member-station-hint wtp-member-locator-progress');
-              assert(await evaluate('document.getElementById("wtp-member-locator").getAttribute("aria-describedby").split(/\\s+/).every(id=>document.getElementById(id))'),'station descriptions resolve to existing feedback');
-              const bounds=await evaluate(`(() => { const top=document.getElementById('wtp-member-station-hint').getBoundingClientRect().top+scrollY;const bottom=document.getElementById('wtp-member-station-feedback').getBoundingClientRect().bottom+scrollY;return {x:0,y:Math.max(0,top-160),width:innerWidth,height:bottom-Math.max(0,top-160)+320,scale:1}; })()`);
+              assert.match(await evaluate('document.getElementById("pico-member-station-hint").textContent'),scenario==='legacy'?/Type 1 station writes only/:/automatically selects WSPR Type 1, 2 or 3/);
+              assert.equal(await evaluate('document.getElementById("pico-member-locator").getAttribute("aria-describedby")'),'pico-member-station-hint pico-member-locator-progress');
+              assert(await evaluate('document.getElementById("pico-member-locator").getAttribute("aria-describedby").split(/\\s+/).every(id=>document.getElementById(id))'),'station descriptions resolve to existing feedback');
+              const bounds=await evaluate(`(() => { const top=document.getElementById('pico-member-station-hint').getBoundingClientRect().top+scrollY;const bottom=document.getElementById('pico-member-station-feedback').getBoundingClientRect().bottom+scrollY;return {x:0,y:Math.max(0,top-160),width:innerWidth,height:bottom-Math.max(0,top-160)+320,scale:1}; })()`);
               await capture(`${viewport.name}-${theme}-${textScale}-wspr-${scenario}.png`,{format:'png',captureBeyondViewport:true,clip:bounds});
             }
           }
-          await evaluate(`document.documentElement.style.fontSize='100%';document.getElementById('wtp-member-callsign').value='BAD//CALL';document.getElementById('wtp-member-callsign').dispatchEvent(new Event('input'));`);
-          assert.match(await evaluate('document.getElementById("wtp-member-station-feedback").textContent'),resourceFixtures.plans.length?/Pico validates encoding before saving/:/Type 1 station writes only/);
-          assert.equal(await evaluate('document.getElementById("wtp-member-callsign").value'),'BAD//CALL');
+          await evaluate(`document.documentElement.style.fontSize='100%';document.getElementById('pico-member-callsign').value='BAD//CALL';document.getElementById('pico-member-callsign').dispatchEvent(new Event('input'));`);
+          assert.match(await evaluate('document.getElementById("pico-member-station-feedback").textContent'),resourceFixtures.plans.length?/Pico validates encoding before saving/:/Type 1 station writes only/);
+          assert.equal(await evaluate('document.getElementById("pico-member-callsign").value'),'BAD//CALL');
           console.log(resourceFixtures.plans.length?'All eight versioned station plans, unsupported draft, keyboard, desktop/mobile light/dark and 200% text passed':'Historical Type 1 negotiated hint/refusal, preserved draft, keyboard, desktop/mobile light/dark and 200% text passed');
         }
         console.log(JSON.stringify({source:UI_ROOT,browser:(await client.send('Browser.getVersion')).product,readback_preserves_draft:true,decline_sends_nothing:true,keyboard_inspection:true,retirement_error_and_success:true,password_scrubbed:true,no_mutation_replay:true,screenshots:captureScreenshots?(8+Math.max(1,resourceFixtures.plans.length)*8):0,fixture_build:resourceBuild,output}));

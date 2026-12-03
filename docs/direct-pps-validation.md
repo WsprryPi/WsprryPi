@@ -116,15 +116,15 @@ cmake -S pico-reference -B ../direct-pps-calibration-pico-host-20261104 \
   -DCMAKE_BUILD_TYPE=Debug
 cmake --build ../direct-pps-calibration-pico-host-20261104 \
   --target usb_management_driver -j2
-make -C src wtp-usb-pair-client-build wtp-usb-management-test SUDO=
-node WsprryPi-UI/tests/wtp_usb_settings_test.js
-WSPRRYPI_GPIO_DRIVE_REQUIRED=1 node WsprryPi-UI/tests/wtp_usb_pair_test.js \
-  src/build/wtp-network/wtp_usb_pair_client \
+make -C src pico-usb-control-client-build pico-usb-management-contract-test SUDO=
+node WsprryPi-UI/tests/pico_usb_settings_test.js
+WSPRRYPI_GPIO_DRIVE_REQUIRED=1 node WsprryPi-UI/tests/pico_usb_control_pair_test.js \
+  src/build/management-network/pico_usb_control_client \
   ../direct-pps-calibration-pico-host-20261104/usb_management_driver
-make -C src wtp-network-runtime-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-make -C src wtp-network-interop-test SUDO= PICO_SOURCE=../pico-reference \
+make -C src pi-network-runtime-regression-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+make -C src pico-https-management-interop-test SUDO= PICO_SOURCE=../pico-reference \
   MBEDTLS_SOURCE=/home/pi/bounded-response-20261031/mbedtls
-make -C src wtp-config-interop-test SUDO= PICO_SOURCE=../pico-reference \
+make -C src pico-control-interop-test SUDO= PICO_SOURCE=../pico-reference \
   MBEDTLS_SOURCE=/home/pi/bounded-response-20261031/mbedtls
 ```
 

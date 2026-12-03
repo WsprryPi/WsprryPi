@@ -1,7 +1,7 @@
 #include "support_request_guard.hpp"
 #include "privileged_network_policy.hpp"
 
-#include "wtp_integration/native_socket.hpp"
+#include "device_management/native_socket.hpp"
 #ifdef _WIN32
 #include "native_windows_network.hpp"
 #else

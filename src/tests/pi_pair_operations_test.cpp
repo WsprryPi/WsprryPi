@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_integration/pi_pair_rotation.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_management/pi_pair_rotation.hpp"
 #include "pairing_provider/rotation-vector.hpp"
 #include <array>
 #include <iostream>

@@ -1,10 +1,10 @@
 #include "pi_pair_seeded_history.hpp"
-#include "wtp_integration/pi_pair_contract.hpp"
-#include "wtp_integration/pi_pair_retirement_client.hpp"
-#include "wtp_integration/pi_pair_machine_backend.hpp"
-#include "wtp_integration/fleet_test.hpp"
-#include "wtp_integration/fleet_store.hpp"
-#include "wtp_integration/management_identity.hpp"
+#include "device_management/pi_pair_contract.hpp"
+#include "device_management/pi_pair_retirement_client.hpp"
+#include "device_management/pi_pair_machine_backend.hpp"
+#include "device_management/fleet_test.hpp"
+#include "device_management/fleet_store.hpp"
+#include "device_management/management_identity.hpp"
 // SPDX-License-Identifier: MIT
 #include "arg_parser.hpp"
 #include "config_handler_serialization.hpp"
@@ -13,29 +13,29 @@
 #include "scheduling_internal.hpp"
 #include "WSPR-Transmitter/src/simulated_transmit_backend.hpp"
 #include "privileged_network_runtime.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/controller_contract.hpp"
-#include "wtp_integration/pi_management_service.hpp"
-#include "wtp_integration/pi_pair_server.hpp"
-#include "wtp_integration/pi_pair_machine_service.hpp"
-#include "wtp_integration/pi_pair_remote_controller.hpp"
-#include "wtp_integration/pi_pair_local_service.hpp"
-#include "wtp_integration/pico_management_journal.hpp"
-#include "wtp_integration/pi_managed_records.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/controller_contract.hpp"
+#include "device_management/pi_management_service.hpp"
+#include "device_management/pi_pair_server.hpp"
+#include "device_management/pi_pair_machine_service.hpp"
+#include "device_management/pi_pair_remote_controller.hpp"
+#include "device_management/pi_pair_local_service.hpp"
+#include "device_management/pico_management_journal.hpp"
+#include "device_management/pi_managed_records.hpp"
 #include "recurrence_authority.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_settings_json.hpp"
-#include "wtp_integration/pi_pair_client.hpp"
-#include "wtp_integration/pi_pair_history.hpp"
-#include "wtp_integration/pi_pair_operations.hpp"
-#include "wtp_integration/pi_pair_peers.hpp"
-#include "wtp_integration/pi_pair_records.hpp"
-#include "wtp_integration/pi_pair_renewal.hpp"
-#include "wtp_integration/pi_pair_maintenance.hpp"
-#include "wtp_integration/local_browser_principal.hpp"
-#include "wtp_integration/management_browser_session.hpp"
-#include "wtp_integration/browser_http.hpp"
-#include "WTP-Server/include/wtp_server/inhibited_rf_engine.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_connection_json.hpp"
+#include "device_management/pi_pair_client.hpp"
+#include "device_management/pi_pair_history.hpp"
+#include "device_management/pi_pair_operations.hpp"
+#include "device_management/pi_pair_peers.hpp"
+#include "device_management/pi_pair_records.hpp"
+#include "device_management/pi_pair_renewal.hpp"
+#include "device_management/pi_pair_maintenance.hpp"
+#include "device_management/local_browser_principal.hpp"
+#include "device_management/management_browser_session.hpp"
+#include "device_management/browser_http.hpp"
+#include "NativeExecution/include/native_execution/inhibited_rf_engine.hpp"
 #include <atomic>
 #include <future>
 #include <mutex>
@@ -68,9 +68,9 @@ public:
     void reportExecutionProgress(std::size_t) noexcept override {}
     std::chrono::nanoseconds logicalNow() const noexcept override {return {};}
 };
-class Clock final:public wsprrypico::wtp::Clock {public:wsprrypico::wtp::ClockSnapshot snapshot() const override{
-    using namespace wsprrypico::wtp;return {ClockState::Synchronized,1000000000000ULL,10000000000ULL,1000,0,LeapState::Normal,std::nullopt};}};
-class Identity final:public wsprrypico::wtp::IdentitySource {public:std::string new_boot_id() override{return id('f');}};
+class Clock final:public wsprrypico::native_execution::Clock {public:wsprrypico::native_execution::ClockSnapshot snapshot() const override{
+    using namespace wsprrypico::native_execution;return {ClockState::Synchronized,1000000000000ULL,10000000000ULL,1000,0,LeapState::Normal,std::nullopt};}};
+class Identity final:public wsprrypico::native_execution::IdentitySource {public:std::string new_boot_id() override{return id('f');}};
 
 }
 int recover_registration(const std::string &root,unsigned port){
@@ -81,7 +81,7 @@ int recover_registration(const std::string &root,unsigned port){
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
     while(renewal.advance(id('9'))!=PiPairRenewal::Result::Ready&&std::chrono::steady_clock::now()<deadline)std::this_thread::sleep_for(std::chrono::milliseconds(150));
     check(!history->outgoing_renewal_due(id('9')));
-    WtpCatalog catalog(root+"/remote-controller-devices.json");
+    DeviceCatalog catalog(root+"/remote-controller-devices.json");
     PiPairRemoteController owner([&]{return history;},outgoing,id('b'),catalog,root+"/remote-management",PiPairRemoteController::LoopbackTest{{"127.0.0.1",port}});
     unsigned source_reads=0;owner.authority_source([&]{++source_reads;return controller_target_error(503,"storage_unavailable");});
     owner.receipt_eviction_observer([&]{sessions.retire();});check(owner.observe(id('9')));
@@ -99,10 +99,10 @@ int recover_handover(const std::string &root,unsigned port){
     init_default_config();set_scheduler_execution_suppressed_for_test(true);set_patch_all_from_web_runtime_apply_suppressed_for_test(true);
     initialize_privileged_network_runtime("enforced");
     PiPairHistory keys(root+"/handover-recovery-pairing",id('a'));check(keys.available()&&keys.unclean_start()&&keys.begin_service());
-    const auto ini=root+"/remote-handover-target.ini";WtpCatalog catalog(ini+".wtp-devices.json");
+    const auto ini=root+"/remote-handover-target.ini";DeviceCatalog catalog(ini+".devices.json");
     PiManagedStore store(ini,id('a'),catalog.pi_management_anchor(id('a'),{}));store.recover();
     check(store.remote_handover()->at("requests")[0]["state"]=="awaiting_receipt");
-    Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;wsprrypico::wtp::JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);
+    Clock clock;Identity identity;wsprrypico::native_execution::InhibitedRfEngine engine;wsprrypico::native_execution::JobService jobs(clock,engine,identity);PiOutputAuthority authority(jobs,false);
     PiLocalManagementService native(store,id('a'),"Handover target",[&]()->std::optional<PiManagementObservation>{auto state=authority.management_snapshot(id('a'));
         return PiManagementObservation{id('a'),state.first,state.second,[&]{return authority.begin_configuration();},[&]{authority.end_configuration();},{},{},{}};});
     PiPairAdmission admission;PiPairRetirementClient client(keys,admission,PiPairRetirementClient::LoopbackTest{{"127.0.0.1",port}});
@@ -124,13 +124,13 @@ int main(int argc,char **argv){try{
     {std::ofstream file(ini);file<<"[Security]\nPrivileged Network Safety = enforced\n";}check(!chmod(ini.c_str(),0600));
     iniFile.set_filename(ini);iniFile.set_raw_passthrough_keys({{"Security","Privileged Network Safety"}});json_to_ini();
     patch_all_from_web({{"WSPR",{{"Grid Square","EM18"},{"Call Sign","AA0NT"}}}});initialize_privileged_network_runtime("enforced");
-    WtpCatalog catalog(ini+".wtp-devices.json");PiManagedStore store(ini,id('a'),catalog.pi_management_anchor(id('a'),{}));store.recover();store.initialize(jConfig);
+    DeviceCatalog catalog(ini+".devices.json");PiManagedStore store(ini,id('a'),catalog.pi_management_anchor(id('a'),{}));store.recover();store.initialize(jConfig);
     set_config_persistence_owner([&](const auto &internal,const auto &writer){store.persist(internal,writer);},[&](const auto &internal){store.validate_snapshot(internal);},
         [&](const auto &internal,const auto &image){store.persist_stock(internal,image);});
     iniFile.set_file_writer([&](const auto &path,const auto &image){check(path==ini);store.write_committed_ini(image);});
     struct Clear {~Clear(){iniFile.set_file_writer({});set_config_persistence_owner({},{},{});}} clear;
-    auto paired=provision_pair_history(root+"/pairing");std::shared_ptr<PiPairHistory> controller=provision_pair_history(root+"/controller",true);Clock clock;Identity identity;wsprrypico::wtp::InhibitedRfEngine engine;
-    wsprrypico::wtp::JobService jobs(clock,engine,identity);WtpPiAuthority authority(jobs,false);bool turn_off=false,revoke=false;
+    auto paired=provision_pair_history(root+"/pairing");std::shared_ptr<PiPairHistory> controller=provision_pair_history(root+"/controller",true);Clock clock;Identity identity;wsprrypico::native_execution::InhibitedRfEngine engine;
+    wsprrypico::native_execution::JobService jobs(clock,engine,identity);PiOutputAuthority authority(jobs,false);bool turn_off=false,revoke=false;
     ManagementBrowserSessions removal_sessions;Json removal_receipt;
     Json station_status{{"package","installed"},{"enrollment","ready"},{"requested",false},{"workers","stopped"},
         {"producer",false},{"startup",false},{"collector","https://fixture.invalid"},{"pending",nullptr},{"revision",std::string(64,'e')},{"upload",false},{"remote",nullptr},{"ack",nullptr},{"ack_origin",nullptr},{"reassignment",true}};
@@ -146,9 +146,9 @@ int main(int argc,char **argv){try{
                 httplib::Response response;check(removal_sessions.establish(request,response));const auto cookie=response.get_header_value("Set-Cookie");
                 request.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));request.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
                 const auto principal=removal_sessions.authorize_local_mutation(request,{true,"device.local",{},{{"192.168.1.10","255.255.255.0"}}});check(principal.has_value());
-                const auto removed=paired->remove_access(*wtp_browser_http_request(request),*principal,removal_sessions,id('f'));
+                const auto removed=paired->remove_access(*browser_http_request(request),*principal,removal_sessions,id('f'));
                 check(removed.status==200&&!removal_sessions.owns(*principal));removal_receipt=Json::parse(removed.body);
-                check(paired->remove_access(*wtp_browser_http_request(request),*principal,removal_sessions,id('f')).status==403);
+                check(paired->remove_access(*browser_http_request(request),*principal,removal_sessions,id('f')).status==403);
             }
             return authority.begin_configuration();},[&]{authority.end_configuration();},
             [&,boot=state.first.remote.boot_id](const auto &expected){return authority.reserve_observed_stop(id('a'),boot,expected);},
@@ -180,7 +180,7 @@ int main(int argc,char **argv){try{
     const auto make_machine=[&]{return std::make_unique<PiPairMachineService>(*paired,sessions,id('a'),
         [&](const auto &,const auto &){return PicoHttpResponse{200,Json{{"contract","Wsprry-Control/1"},{"schema","targets"},{"targets",Json::array({service.target()})}}.dump(),{}};},
         [&](const auto &principal,const httplib::Request &request,const auto &){
-            const auto browser=wtp_browser_http_request(request);check(browser.has_value());if(request.method!="GET")check(!browser->mutation_context);
+            const auto browser=browser_http_request(request);check(browser.has_value());if(request.method!="GET")check(!browser->mutation_context);
             PiPairHttpReply reply;reply.payload=service.handle(*browser,principal,*paired,&reply.readback_revision);return reply;
         });};
     auto machine=make_machine();
@@ -209,7 +209,7 @@ int main(int argc,char **argv){try{
             }
             return response;
         },PiPairServer::Access::LoopbackTest);check(server.start());
-    WtpCatalog remote_catalog(root+"/remote-controller-devices.json");
+    DeviceCatalog remote_catalog(root+"/remote-controller-devices.json");
     auto remote_journal=std::make_unique<PicoManagementJournal>(root+"/remote-management",id('b'),id('a'),remote_catalog.management_history_authority({}));
     {
         check(remote_catalog.remote_management({}).empty());
@@ -243,7 +243,7 @@ int main(int argc,char **argv){try{
             check(station_restarts==0&&authority.snapshot().local_work_active);
         };
         // A scheduled frame starts after the browser preview and owns the output until cleanup.
-        check(authority.enable_noninteractive()==WtpPiAuthority::EnableResult::Enabled&&authority.begin_scheduled_work());
+        check(authority.enable_noninteractive()==PiOutputAuthority::EnableResult::Enabled&&authority.begin_scheduled_work());
         wsprrypi::SimulatedBackendConfig simulated;simulated.virtual_time=false;
         wsprrypi::SimulatedTransmitBackend backend(frame,simulated);
         wsprrypi::ExecutionPlan plan;plan.id.value=1;plan.request_id.value=1;
@@ -387,7 +387,7 @@ int main(int argc,char **argv){try{
                 if(!authorized)return PiPairHttpReply{controller_target_error(403,"unauthorized"),{},{}};
                 if(actual_handover_source){
                     if(!status&&verify_target_handoff)verify_target_handoff(body);
-                    auto response=wtp_fleet_retirement(*authorized,*controller,cancelled);
+                    auto response=fleet_retirement(*authorized,*controller,cancelled);
                     if(!status&&response.status==200){++accepted;if(drop_callback.exchange(false))throw std::runtime_error("Lost actual source retirement reply");}
                     return PiPairHttpReply{std::move(response),{},{}};
                 }
@@ -466,13 +466,13 @@ int main(int argc,char **argv){try{
             // actual retirement TLS owner. The callback's positive idle proof
             // is a software fixture; no output/carrier is opened here.
             const auto source_ini=root+"/handover-real-source",source_directory=source_ini+".retirements";
-            WtpSettings source_settings;source_settings.transport="network_plain";source_settings.hostname="old-target.local";source_settings.device_id=id('a');
+            DeviceConnectionSettings source_settings;source_settings.transport="network_plain";source_settings.hostname="old-target.local";source_settings.device_id=id('a');
             source_settings.tcp_port=31417;source_settings.allow_frequency_adjustment=true;
-            const Json source_row={{"device_id",id('a')},{"name","Handover source"},{"settings",wtp_settings_json(source_settings)},
+            const Json source_row={{"device_id",id('a')},{"name","Handover source"},{"settings",device_connection_settings_json(source_settings)},
                 {"product","WsprryPi"},{"revocation_generation","7"},{"management_port",31415},{"enabled",false},{"last_start_ns","0"},{"in_flight",false},
                 {"schedule",{{"mode","tone"},{"frequency_hz",14097100},{"duration_ms",1000},{"period_seconds",60},{"phase_seconds",0}}}};
-            {WtpFleetStore saved(source_ini+".wtp-assignments.json",id('b'));saved.update({},[&](Json &data){data["assignments"].push_back(source_row);});}
-            {ControllerRetirementBook book(source_directory,source_ini+".wtp-assignments.json",id('b'),Json::array({source_row}));
+            {FleetStore saved(source_ini+".assignments.json",id('b'));saved.update({},[&](Json &data){data["assignments"].push_back(source_row);});}
+            {ControllerRetirementBook book(source_directory,source_ini+".assignments.json",id('b'),Json::array({source_row}));
                 const auto before=book.read(id('d'),Json::array({source_row}));
                 const Json intent={{"contract","Wsprry-Control/1"},{"schema","controller-retirement"},{"controller_id",id('b')},{"controller_incarnation",id('d')},
                     {"operation_id",id('1')},{"transition_id",id('2')},{"target_id",id('a')},{"assignment_id",before["assignments"][0]["assignment_id"]},
@@ -481,17 +481,17 @@ int main(int argc,char **argv){try{
                 book.confirm_idle(id('a'),{{"device_id",id('a')},{"boot_id",id('f')},{"owner_id",nullptr},{"job_id",nullptr},{"output_active",false},
                     {"state","empty"},{"submitted_job_id",nullptr},{"session_id",nullptr},{"controller_owner_id",nullptr}});
             }
-            WtpFleetTestHooks source_hooks;source_hooks.retirement_directory=source_directory;unsigned source_contacts=0;
+            FleetTestHooks source_hooks;source_hooks.retirement_directory=source_directory;unsigned source_contacts=0;
             source_hooks.before_execution_contact=[&] {++source_contacts;throw std::runtime_error("Retired execution contact");};
             source_hooks.retirement_signer=[&](const Json &request,const Json &receipt){return controller->retirement_response(request,receipt);};
-            start_wtp_fleet_for_test(source_ini,id('b'),source_hooks);struct StopHandoverSource{~StopHandoverSource(){stop_wtp_fleet();}} stop_handover_source;
-            actual_handover_source=true;const auto source_before=Json::parse(wtp_fleet_api("GET",{},{},"retirements").body);
+            start_fleet_for_test(source_ini,id('b'),source_hooks);struct StopHandoverSource{~StopHandoverSource(){device_stop_fleet();}} stop_handover_source;
+            actual_handover_source=true;const auto source_before=Json::parse(fleet_api("GET",{},{},"retirements").body);
             const auto target_ini=root+"/remote-handover-target.ini";
-            WtpCatalog target_catalog(target_ini+".wtp-devices.json");
+            DeviceCatalog target_catalog(target_ini+".devices.json");
             auto target_store=std::make_unique<PiManagedStore>(target_ini,id('a'),target_catalog.pi_management_anchor(id('a'),{}));
             target_store->recover();target_store->prepare_installation(false);check(target_store->installation_pending());
             auto internal=jConfig;internal["Meta"]["INI Filename"]=target_ini;internal["Operation"]["Transmit"]=false;internal["Operation"]["Enable on Boot"]="Never";
-            Json setup;{std::ifstream input("wtp_integration/contract/control-controller-vectors.json");const auto vectors=Json::parse(input);
+            Json setup;{std::ifstream input("device_management/contract/control-controller-vectors.json");const auto vectors=Json::parse(input);
                 for(const auto &entry:vectors["cases"])if(entry["name"]=="P209 complete recovery save")setup=entry["value"];}
             check(setup.is_object());setup["binding"]["device_id"]=id('a');setup["operation_id"]=id('d');setup["expected_revision"]=target_store->recovery_revision();
             setup["configuration"]=config_handler_serialization::saved_configuration_from_internal_json(internal);
@@ -503,7 +503,7 @@ int main(int argc,char **argv){try{
             ManagementBrowserSessions target_sessions;PiPairAdmission target_admission;
             PiPairMachineService native_machine(*paired,target_sessions,id('a'),[&](const auto &,const auto &){return PicoHttpResponse{200,
                 Json{{"contract","Wsprry-Control/1"},{"schema","targets"},{"targets",Json::array({native->target()})}}.dump(),{}};},
-                [&](const auto &principal,const auto &request,const auto &){const auto browser=wtp_browser_http_request(request);check(bool(browser));
+                [&](const auto &principal,const auto &request,const auto &){const auto browser=browser_http_request(request);check(bool(browser));
                     auto response=native->handle(*browser,principal,*paired);
                     return PiPairHttpReply{std::move(response),{},{}};});
             PiPairServer native_server(target_admission,[&](const auto &identity){return paired->management_credential(identity);},
@@ -584,11 +584,11 @@ int main(int argc,char **argv){try{
             auto source_retired_scope=parse_pi_pair_peers(controller->snapshot().peers->bytes,id('b'))["profiles"][0]["pair"];
             source_retired_scope["state"]="revoked";source_retired_scope["current"]=nullptr;source_retired_scope["pending"]=nullptr;source_retired_scope["previous"]=nullptr;
             const auto closed_migration=Json::parse(native_request("GET",prefix+"migration").reply->payload.body);
-            check(wtp_fleet_retirement_scope_closed(source_retired_scope,closed_migration));
+            check(fleet_retirement_scope_closed(source_retired_scope,closed_migration));
             auto wrong_closure=closed_migration;wrong_closure["retirements"][0]["receipt_digest"]=std::string(64,'0');
-            check(!wtp_fleet_retirement_scope_closed(source_retired_scope,wrong_closure));
+            check(!fleet_retirement_scope_closed(source_retired_scope,wrong_closure));
             wrong_closure=closed_migration;wrong_closure["state"]="retiring";
-            check(!wtp_fleet_retirement_scope_closed(source_retired_scope,wrong_closure));
+            check(!fleet_retirement_scope_closed(source_retired_scope,wrong_closure));
             // Another explicit migration before any resumption retains the
             // exact permanent fence, without inventing a new signed proof.
             const auto repeat_view=Json::parse(native_request("GET",prefix+"migration").reply->payload.body);
@@ -607,14 +607,14 @@ int main(int argc,char **argv){try{
                 {"resume_controller_id",id('b')},{"resume_assignment_id",source_before["assignments"][0]["assignment_id"]}};
             const auto prior_authority=target_store->recurrence_authority();
             const auto prior_settings=target_store->settings();
-            const auto prior_source=Json::parse(wtp_fleet_api("GET",{},{},"retirements").body);
+            const auto prior_source=Json::parse(fleet_api("GET",{},{},"retirements").body);
             const auto refusal=native_request("POST",prefix+"migration/rollback",restore);
             check(refusal.reply&&refusal.reply->payload.status==409);
             check(Json::parse(refusal.reply->payload.body)["error"]["code"]=="unsupported_resource");
             const auto readback=native_request("GET",prefix+"migration");
             check(readback.reply&&readback.reply->payload.status==200);
             const auto migration_after_refusal=Json::parse(readback.reply->payload.body);
-            check(valid_controller_document(migration_after_refusal,"target-migration-read")&&!migration_after_refusal.contains("wtp_binding"));
+            check(valid_controller_document(migration_after_refusal,"target-migration-read")&&!migration_after_refusal.contains("peer_binding"));
             const auto retired_read=native_request("GET","/api/pair/v1/resume");
             const auto retired_ack=native_request("POST","/api/pair/v1/resume/ack",Json::object());
             for(const auto *retired:{&retired_read,&retired_ack}){
@@ -623,30 +623,30 @@ int main(int argc,char **argv){try{
             }
             check(target_store->recurrence_authority()==prior_authority&&target_store->settings()==prior_settings);
             check(!target_store->receipt(id('c'),"1",id('7')));
-            check(Json::parse(wtp_fleet_api("GET",{},{},"retirements").body)==prior_source&&source_contacts==0);
+            check(Json::parse(fleet_api("GET",{},{},"retirements").body)==prior_source&&source_contacts==0);
             check(PiManagementJournal::read_ini_input(target_ini).signature==ini_observation.signature);
             check(!engine.output_active());actual_handover_source=false;
             native_server.stop();
         }
         verifier.stop();
         {
-            const auto ini=root+"/retirement-source-fleet";WtpSettings settings;settings.transport="network_plain";settings.hostname="wspr4.local";
+            const auto ini=root+"/retirement-source-fleet";DeviceConnectionSettings settings;settings.transport="network_plain";settings.hostname="wspr4.local";
             settings.tcp_port=31417;settings.device_id=id('a');settings.allow_frequency_adjustment=true;
-            const Json row={{"device_id",id('a')},{"name","Retirement source"},{"settings",wtp_settings_json(settings)},
+            const Json row={{"device_id",id('a')},{"name","Retirement source"},{"settings",device_connection_settings_json(settings)},
                 {"product","WsprryPi"},{"revocation_generation","7"},{"management_port",31415},{"enabled",false},
                 {"last_start_ns","0"},{"in_flight",false},{"schedule",{{"mode","tone"},{"frequency_hz",14097100},
                 {"duration_ms",1000},{"period_seconds",60},{"phase_seconds",0}}}};
-            {WtpFleetStore saved(ini+".wtp-assignments.json",id('b'));saved.update(saved.snapshot().second,[&](Json &data){data={{"version",1},{"assignments",Json::array({row})},{"removals",Json::array()}};});}
-            std::atomic_uint attempted_carrier{};WtpFleetTestHooks hooks;hooks.retirement_directory=ini+".retirements";
+            {FleetStore saved(ini+".assignments.json",id('b'));saved.update(saved.snapshot().second,[&](Json &data){data={{"version",1},{"assignments",Json::array({row})},{"removals",Json::array()}};});}
+            std::atomic_uint attempted_carrier{};FleetTestHooks hooks;hooks.retirement_directory=ini+".retirements";
             hooks.before_execution_contact=[&]{++attempted_carrier;throw std::runtime_error("Retired execution contact");};
 
-            start_wtp_fleet_for_test(ini,id('b'),hooks);struct StopFleet{~StopFleet(){stop_wtp_fleet();}} stop_fleet;
-            const auto before=strict_browser_json(wtp_fleet_api("GET",{},{},"retirements").body);
+            start_fleet_for_test(ini,id('b'),hooks);struct StopFleet{~StopFleet(){device_stop_fleet();}} stop_fleet;
+            const auto before=strict_browser_json(fleet_api("GET",{},{},"retirements").body);
             auto command=unsigned_request;command["assignment_id"]=before["assignments"][0]["assignment_id"];
             command["assignment_revision"]=before["assignments"][0]["assignment_revision"];
             const auto signed_command=paired->retirement_request(command);check(bool(signed_command));
-            WtpCatalog retirement_catalog(ini+".devices.json");
-            const auto active=[] {return std::optional<WtpSettings>{};};
+            DeviceCatalog retirement_catalog(ini+".devices.json");
+            const auto active=[] {return std::optional<DeviceConnectionSettings>{};};
             auto picos=std::make_shared<PicoTargetController>(retirement_catalog,active,ini+".picos",id('b'));
             PiPairMachineBackend backend([&]{return controller;},retirement_catalog,picos,active);
             PiPairMachineService scoped(*controller,callback_sessions,id('b'),[&](const auto &,const auto &){++ordinary_calls;return controller_target_error(503,"authority_pending");},
@@ -664,12 +664,12 @@ int main(int argc,char **argv){try{
             const auto stale_signed=paired->retirement_request(stale_command);check(bool(stale_signed));
             const auto stale_reply=send("POST","/api/pair/v1/retirement",*stale_signed);
             check(stale_reply.reply&&stale_reply.reply->payload.status==409&&valid_pi_pair_document(strict_browser_json(stale_reply.reply->payload.body),"result"));
-            check(strict_browser_json(wtp_fleet_api("GET",{},{},"retirements").body)==before);
+            check(strict_browser_json(fleet_api("GET",{},{},"retirements").body)==before);
             const auto accepted_reply=send("POST","/api/pair/v1/retirement",*signed_command);
             check(accepted_reply.reply&&accepted_reply.reply->payload.status==409);
             const auto held_result=parse_pi_pair_document(accepted_reply.reply->payload.body,"result");
             check(held_result["code"]=="busy"&&held_result["retryable"]==false);
-            check(strict_browser_json(wtp_fleet_api("GET",{},{},"retirements").body)==before);
+            check(strict_browser_json(fleet_api("GET",{},{},"retirements").body)==before);
             auto status=command;status["schema"]="retirement-status";status.erase("assignment_revision");status.erase("retirement_generation");
             const auto signed_status=paired->retirement_request(status);check(bool(signed_status));
             const auto readback=send("POST","/api/pair/v1/retirement/status",*signed_status);
@@ -678,22 +678,22 @@ int main(int argc,char **argv){try{
                 const auto denied=send("POST",path,*signed_command);check(denied.reply&&denied.reply->payload.status==403);
             }
             check(ordinary_calls==0);
-            source_server.stop();stop_wtp_fleet();
-            start_wtp_fleet_for_test(ini,id('b'),hooks);
-            auto restarted=strict_browser_json(wtp_fleet_api("GET",{},{},"retirements").body);
+            source_server.stop();device_stop_fleet();
+            start_fleet_for_test(ini,id('b'),hooks);
+            auto restarted=strict_browser_json(fleet_api("GET",{},{},"retirements").body);
             check(restarted["controller_incarnation"]!=before["controller_incarnation"]);
             check(restarted["revision"]!=before["revision"]);
             auto prior=before;prior.erase("controller_incarnation");restarted.erase("controller_incarnation");
             prior.erase("revision");restarted.erase("revision");
             check(restarted==prior);
             check(attempted_carrier==0); // Current software never starts legacy cleanup or signs a guessed idle proof.
-            stop_wtp_fleet();
+            device_stop_fleet();
             // Existing source-side browser retirement must not strand a later
             // authenticated machine handover. Keep its old receipt intact.
             const auto retired_ini=root+"/already-retired-source",retired_directory=retired_ini+".retirements";
-            {WtpFleetStore saved(retired_ini+".wtp-assignments.json",id('b'));saved.update({},[&](Json &data){data["assignments"].push_back(row);});}
+            {FleetStore saved(retired_ini+".assignments.json",id('b'));saved.update({},[&](Json &data){data["assignments"].push_back(row);});}
             Json old_receipt,old_book;
-            {ControllerRetirementBook book(retired_directory,retired_ini+".wtp-assignments.json",id('b'),Json::array({row}));
+            {ControllerRetirementBook book(retired_directory,retired_ini+".assignments.json",id('b'),Json::array({row}));
              const auto snapshot=book.read(id('d'),Json::array({row}));
              const Json intent={{"contract","Wsprry-Control/1"},{"schema","controller-retirement"},{"controller_id",id('b')},{"controller_incarnation",id('d')},
                 {"operation_id",id('1')},{"transition_id",id('2')},{"target_id",id('a')},{"assignment_id",snapshot["assignments"][0]["assignment_id"]},
@@ -703,7 +703,7 @@ int main(int argc,char **argv){try{
                 {"state","empty"},{"submitted_job_id",nullptr},{"session_id",nullptr},{"controller_owner_id",nullptr}});
              old_book=book.read(id('d'),Json::array({row}));old_receipt=old_book["assignments"][0]["receipt"];}
             hooks.retirement_directory=retired_directory;const auto contacts_before=attempted_carrier.load();
-            start_wtp_fleet_for_test(retired_ini,id('b'),hooks);check(source_server.start());
+            start_fleet_for_test(retired_ini,id('b'),hooks);check(source_server.start());
             auto request=unsigned_request;request["transition_id"]=id('e');request["retirement_generation"]="8";
             request["assignment_id"]=old_book["assignments"][0]["assignment_id"];request["assignment_revision"]=old_book["assignments"][0]["assignment_revision"];
             const auto frozen=paired->retirement_request(request);check(bool(frozen));
@@ -716,11 +716,11 @@ int main(int argc,char **argv){try{
                 if(!handoff.inspect("recurrence")){handoff.prepare({{"recurrence",std::nullopt,frozen->dump()}});handoff.commit();handoff.recover();}return true;});
             check(result.state==State::Retired&&result.proof&&handoffs>0);
             check(result.proof->document()["transition_id"]==id('e')&&result.proof->document()["receipt_digest"]==PiManagementJournal::digest(canonical_pi_management_json(old_receipt)));
-            const auto saved=strict_browser_json(wtp_fleet_api("GET",{},{},"retirements").body);
+            const auto saved=strict_browser_json(fleet_api("GET",{},{},"retirements").body);
             check(saved["assignments"][0]["receipt"]==old_receipt&&saved["assignments"][0]["state"]=="retired"&&attempted_carrier==contacts_before);
             const auto count=handoffs;const auto recovered=retired_client.exchange(registered,*frozen,Mode::Status,verify_only);
             check(recovered.state==State::Retired&&recovered.proof&&handoffs==count&&attempted_carrier==contacts_before);
-            source_server.stop();stop_wtp_fleet();
+            source_server.stop();device_stop_fleet();
         }
     }
     {
@@ -729,7 +729,7 @@ int main(int argc,char **argv){try{
         // alone, while a known remote can never fall through to them.
         std::shared_ptr<PiPairHistory> web_history=provision_pair_history(root+"/web-controller",true);
         PiPairAdmission web_admission;ManagementBrowserSessions web_sessions;PiPairDiscovery discovery(id('b'));
-        WtpCatalog web_catalog(root+"/web-controller-devices.json");
+        DeviceCatalog web_catalog(root+"/web-controller-devices.json");
         auto remote=std::make_shared<PiPairRemoteController>([&]{return web_history;},web_admission,id('b'),web_catalog,root+"/web-management",
             PiPairRemoteController::LoopbackTest{{"127.0.0.1",server.port()}});
         check(remote->observe(id('9')));web_history->finish_service();
@@ -795,8 +795,8 @@ int main(int argc,char **argv){try{
         check(exchange("/api/pair/v1/authorities/register","POST",wrong).reply->payload.status==409&&store.settings()==after);
     }
     {
-        WtpSettings settings;settings.transport="network_plain";settings.hostname="target.local";settings.tcp_port=31417;settings.device_id=id('a');
-        Json rows=Json::array({{{"device_id",id('a')},{"name","Actual legacy assignment"},{"settings",wtp_settings_json(settings)},{"product","WsprryPi"},
+        DeviceConnectionSettings settings;settings.transport="network_plain";settings.hostname="target.local";settings.tcp_port=31417;settings.device_id=id('a');
+        Json rows=Json::array({{{"device_id",id('a')},{"name","Actual legacy assignment"},{"settings",device_connection_settings_json(settings)},{"product","WsprryPi"},
             {"revocation_generation","0"},{"management_port",31415},{"enabled",false},{"last_start_ns","0"},{"in_flight",false},
             {"schedule",{{"mode","tone"},{"frequency_hz",14097100},{"duration_ms",1000},{"period_seconds",60},{"phase_seconds",0}}}}});
         ControllerRetirementBook source(root+"/actual-source-book",root+"/actual-source-assignments.json",id('b'),rows);
@@ -894,14 +894,14 @@ int main(int argc,char **argv){try{
     httplib::Request read;read.method="GET";read.path="/api/control/v1/host/pairing/operations/"+id('5');read.target=read.path;read.remote_addr="192.168.1.20";read.headers={{"Host","device.local"}};
     const auto local_read=authorize_local_pairing_read(read,{true,"device.local",{},{{"192.168.1.10","255.255.255.0"}}});check(local_read.has_value());
     const auto before_read=paired->snapshot().authority->signature;
-    const auto receipt=paired->local_pairing_receipt(*wtp_browser_http_request(read),*local_read);
+    const auto receipt=paired->local_pairing_receipt(*browser_http_request(read),*local_read);
     check(receipt.status==200&&Json::parse(receipt.body)==removal_receipt&&paired->snapshot().authority->signature==before_read);
     check(removal_receipt["binding"]==Json{{"device_id",id('a')},{"boot_id",id('f')},{"profile_generation","1"},{"connection_generation","1"}}&&removal_receipt["state"]=="committed");
     const auto revoked=parse_pi_pair_catalog(paired->snapshot().catalog.bytes,id('a'));
     check(revoked["authorization_generation"]=="2"&&revoked["active"].is_null()&&revoked["retired"].size()==1&&
         revoked["retired"][0]["current"].is_null()&&revoked["retired"][0]["pending"].is_null()&&revoked["retired"][0]["previous"].is_null()&&!revoked["retired"][0]["retirement_verifier"].is_null());
     set_privileged_network_runtime_mode(PrivilegedNetworkMode::insecure_disabled);
-    check(paired->local_pairing_receipt(*wtp_browser_http_request(read),*local_read).status==403&&paired->snapshot().authority->signature==before_read);
+    check(paired->local_pairing_receipt(*browser_http_request(read),*local_read).status==403&&paired->snapshot().authority->signature==before_read);
     set_privileged_network_runtime_mode(PrivilegedNetworkMode::enforced);
     retirement_keys(); // Removal keeps only the separately purposed verifier.
     check(exchange("context").state==PiPairClientResult::State::Unavailable);

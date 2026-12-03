@@ -18,7 +18,7 @@ async function main(){
             window.__writes=[];window.__confirms=[];window.__refuse=false;
             window.__outputUnknown=true;window.__holdOutputRead=false;
             window.__outputReads=[];window.__outputRecoveries=0;
-            window.__catalog={scope:'wsprrypi-wtp-catalog/1',profiles:[],active_id:'',active_unmatched:false};
+            window.__catalog={scope:'wsprrypi-device-catalog/1',profiles:[],active_id:'',active_unmatched:false};
             window.confirm=message=>{window.__confirms.push(message);return true;};
             window.fetch=async(url,options={})=>{
                 const resource=String(url),write=options.method&&options.method!=='GET';
@@ -44,7 +44,7 @@ async function main(){
             };
         })()`});
         await client.send("Page.navigate",{url},60000);
-        await waitFor(()=>evaluate('document.readyState==="complete"&&!!window.WtpUi&&window.ControllerMode?.transmitter'),"native path controls and verified host loaded");
+        await waitFor(()=>evaluate('document.readyState==="complete"&&!!window.DeviceCatalogUi&&window.ControllerMode?.transmitter'),"native path controls and verified host loaded");
         await evaluate(`(()=>{
             configAutosaveSuspended=true;clearPendingPopulateConfigRetry();clearWebSocketReconnectTimer();
             backendCurrentlyConnected=true;websocketCurrentlyConnected=true;syncConnectionAlert();clearBackendStatus('runtime');clearConfigLoadFailureState();
@@ -52,7 +52,7 @@ async function main(){
             bootstrap.Tab.getOrCreateInstance(document.getElementById('fleet-tab')).show();
             window.dispatchEvent(new Event('pageshow'));
         })()`);
-        await waitFor(()=>evaluate("WtpUi.catalogReady&&!document.getElementById('fleet-device').disabled"),"empty device catalog loaded");
+        await waitFor(()=>evaluate("DeviceCatalogUi.catalogReady&&!document.getElementById('fleet-device').disabled"),"empty device catalog loaded");
         const set=async values=>evaluate(`(()=>{for(const [id,value]of Object.entries(${JSON.stringify(values)})){const e=document.getElementById(id);e.value=value;e.dispatchEvent(new Event('change',{bubbles:true}));}})()`);
         await evaluate("document.getElementById('fleet-add').click()");
         const usb=String.raw`\\?\usb#vid_cafe&pid_4012&mi_04#opaque-interface`;

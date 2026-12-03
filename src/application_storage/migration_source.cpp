@@ -5,14 +5,14 @@
 #include "controller_settings.hpp"
 #include "sqlite_catalog.hpp"
 #include "config_handler.hpp"
-#include "wtp_integration/catalog.hpp"
-#include "wtp_integration/pi_managed_store.hpp"
-#include "wtp_integration/controller_retirement.hpp"
-#include "wtp_integration/fleet_store.hpp"
-#include "wtp_integration/pi_pair_owner.hpp"
-#include "wtp_endpoint/runtime.hpp"
+#include "device_management/catalog.hpp"
+#include "device_management/pi_managed_store.hpp"
+#include "device_management/controller_retirement.hpp"
+#include "device_management/fleet_store.hpp"
+#include "device_management/pi_pair_owner.hpp"
+#include "local_output/runtime.hpp"
 #include "recurrence_authority.hpp"
-#include "wtp_integration/browser_api.hpp"
+#include "device_management/browser_api.hpp"
 #include <cerrno>
 #include <filesystem>
 #ifdef _WIN32
@@ -39,7 +39,7 @@ bool present(const std::string &path){struct stat info{};if(!::lstat(path.c_str(
 struct StateMigrationSource::Impl {
     std::string source,self;StateRole role;
     std::vector<std::string> warnings;
-    std::unique_ptr<WtpCatalog> catalog;
+    std::unique_ptr<DeviceCatalog> catalog;
     std::unique_ptr<PiManagedStore> native;
     std::unique_ptr<ControllerRetirementBook> retirement;
     Impl(std::string input,std::string identity,StateRole selected):self(std::move(identity)),role(selected){
@@ -51,11 +51,11 @@ struct StateMigrationSource::Impl {
         const auto input_bytes=PiManagementJournal::read_ini_input(source).bytes;
         (void)saved_ini_private_configuration(input_bytes,role==StateRole::Pi);
         const auto retirement_root=private_device_state_directory(PrivateDeviceDomain::ControllerRetirements,self);
-        if(present(source+".wtp-devices.json"))catalog=std::make_unique<WtpCatalog>(source+".wtp-devices.json");
+        if(present(source+".devices.json"))catalog=std::make_unique<DeviceCatalog>(source+".devices.json");
         else{
             require(!present(source+".management")&&!present(source+".pi-management")&&!present(source+".managed-settings.json")&&
                 !present(source+".management-operations.json")&&!present(source+".pi-management.json")&&!present(retirement_root)&&!present(retirement_root+".established"));
-            if(role==StateRole::Pi)catalog=std::make_unique<WtpCatalog>(source+".wtp-devices.json");
+            if(role==StateRole::Pi)catalog=std::make_unique<DeviceCatalog>(source+".devices.json");
         }
         if(role==StateRole::Pi){
             native=std::make_unique<PiManagedStore>(source,self,catalog->pi_management_anchor(self,{}));
@@ -72,11 +72,11 @@ struct StateMigrationSource::Impl {
         }
         if(present(retirement_root)||present(retirement_root+".established")){
             require(catalog!=nullptr);
-            WtpFleetStore assignments(source+".wtp-assignments.json",self);
+            FleetStore assignments(source+".assignments.json",self);
             std::function<void(PiPairInitializationProof)> pairing;
             const auto owner=prepare_pi_pair_owner(self);
             pairing=[owner](PiPairInitializationProof proof){owner->provision(std::move(proof));};
-            retirement=std::make_unique<ControllerRetirementBook>(retirement_root,source+".wtp-assignments.json",self,
+            retirement=std::make_unique<ControllerRetirementBook>(retirement_root,source+".assignments.json",self,
                 assignments.snapshot().first.at("assignments"),std::function<void(RetirementWritePoint)>{},std::move(pairing));
         }
     }
@@ -94,15 +94,15 @@ StateMigrationCapture StateMigrationSource::capture(){
     if(source.role==StateRole::Pi)result=source.native->database_import_image(decoded.internal,decoded.private_settings);
     else{
         result.source_namespace=source.source;result.original_records[StateRecord::Configuration]=input.bytes;
-        auto catalog=WtpCatalog::initial_storage_image();std::string original;
-        if(source.catalog){original=source.catalog->current_storage_image();catalog=WtpCatalog::database_import_image(original);result.original_records[StateRecord::Catalog]=original;}
+        auto catalog=DeviceCatalog::initial_storage_image();std::string original;
+        if(source.catalog){original=source.catalog->current_storage_image();catalog=DeviceCatalog::database_import_image(original);result.original_records[StateRecord::Catalog]=original;}
         result.records={{StateRecord::Configuration,encode_persistent_configuration(decoded.internal,decoded.private_settings,StateRole::Controller)},
             {StateRecord::Catalog,catalog}};
         result.source_revision=PiManagementJournal::digest(input.signature+":"+original);
     }
     result.companions=capture_application_companions(source.source,source.self,source.catalog.get());
     if(source.retirement){
-        WtpFleetStore assignments(source.source+".wtp-assignments.json",source.self);
+        FleetStore assignments(source.source+".assignments.json",source.self);
         (void)source.retirement->read("sqlite-migration",assignments.snapshot().first.at("assignments"));
     }
     require(PiManagementJournal::read_ini_input(source.source).signature==input.signature);
@@ -110,7 +110,7 @@ StateMigrationCapture StateMigrationSource::capture(){
 }
 void validate_application_storage(std::shared_ptr<SqliteStateStore> database){
     require(database!=nullptr);
-    WtpCatalog catalog(sqlite_catalog_storage(database));(void)catalog.snapshot({});
+    DeviceCatalog catalog(sqlite_catalog_storage(database));(void)catalog.snapshot({});
     if(database->role()==StateRole::Pi){
         PiManagedStore owner(database,catalog.pi_management_anchor(database->identity(),{}));
         owner.bind_recurrence_storage({},true);owner.recover();

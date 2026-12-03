@@ -67,7 +67,6 @@ The Setup **Device** selector lists local settings, saved Pico profiles, paired 
 
 The Setup > Fleet tab groups saved devices, nearby management advertisements, and read-only legacy controller schedules. It is available without a console command or visibility preference. Browsing does not select a transmitter backend, apply settings, or enable transmission. Each device owns its native schedule. Manage a selected Pico through its target-bound settings editor.
 
-Legacy controller rows preserve saved enable and in-flight history without reconnecting, dispatching, or performing cleanup. Complete outstanding duties with WTP-capable software before replacement. Retirement receipt review is read-only. Fleet Operations retains historical observations and the native local Operations view.
 
 ### Pico native schedules and stop
 

@@ -10,12 +10,12 @@
 #include "standalone/progress.hpp"
 #include "provisioning/consumer_profile.hpp"
 #include "provisioning/hostname.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/management_identity.hpp"
-#include "wtp_integration/configuration.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/management_identity.hpp"
+#include "device_management/configuration.hpp"
 #include "privileged_network_policy.hpp"
 #include "protected_browser_fixture.hpp"
-#include "wtp_integration/consumer_radio.hpp"
+#include "device_management/consumer_radio.hpp"
 #include <cassert>
 #include <fstream>
 #include <filesystem>
@@ -68,18 +68,6 @@ struct HostClock {
     return 1800000000000000000ULL;
   }
   void wait_ms(std::uint64_t ms) { now += ms; }
-};
-struct NoWtp : pi::wtp::ByteStream {
-  unsigned io{};
-  pi::wtp::IoResult read(std::span<std::uint8_t>) override {
-    ++io;
-    return {pi::wtp::IoState::Failed};
-  }
-  pi::wtp::IoResult write(std::span<const std::uint8_t>) override {
-    ++io;
-    return {pi::wtp::IoState::Failed};
-  }
-  void close() noexcept override {}
 };
 struct FixtureEngine : pico::execution::RfEngine {
   pico::standalone::DryRunEngine dry;
@@ -208,7 +196,6 @@ struct Test {
   Media media;
   Random random;
   HostClock host;
-  NoWtp wtp;
   pico::provisioning::ProfileStore profiles{media};
   pico::provisioning::RuntimeProfile runtime;
   pico::provisioning::LocalSettings local_settings{
@@ -223,7 +210,7 @@ struct Test {
                                         f.service.status().boot_id
                                         , &crypto[3]
                                         };
-  WtpSettings settings;
+  DeviceConnectionSettings settings;
   std::string authority = "192.168.1.53", origin = "http://192.168.1.53";
   pico::network::ConsumerInterface interface =
       pico::network::ConsumerInterface::Station;
@@ -360,7 +347,6 @@ struct Test {
               c.generation());
         },
         true));
-    assert(wtp.io == 0);
     return result;
   }
 };
@@ -468,13 +454,13 @@ void session_policy_cases() {
     assert(c->login(device, carrier, "test-password").status == 200);
     --t.host.now;
     assert(!c->active());
-    assert(t.mutations == 0 && t.wtp.io == 0);
+    assert(t.mutations == 0);
   }
   // Historical peers refuse at negotiation; they cannot regain mutation authority.
   for (const auto old : {1U,2U,3U,4U,5U}) {
     Test t;for (auto &crypto:t.crypto) crypto.version=old;
     auto c=t.client();assert(c->login(device,"consumer_station","test-password").status==409);
-    assert(!c->active() && t.mutations==0 && t.wtp.io==0);
+    assert(!c->active() && t.mutations==0);
   }
   // Even authentic encrypted discovery cannot extend an unsupported policy.
   for (unsigned fault = 0; fault < 8; ++fault) {
@@ -493,7 +479,7 @@ void session_policy_cases() {
     const auto result = c->login(device, "consumer_station", "test-password");
     assert(result.status == 409 && !c->active());
     assert(Json::parse(result.body)["error"]["code"] == "unsupported_management_contract");
-    assert(t.mutations == 0 && t.wtp.io == 0);
+    assert(t.mutations == 0);
   }
   std::cout << "Native authenticated bounded policy selection: short "
                "and default boundaries plus historical-peer refusal passed\n";
@@ -519,7 +505,7 @@ void recovery_cases() {
   assert(a->request("status","GET").status==200);
   auto stale=scope;stale["boot_id"]=std::string(32,'f');t.host.now+=1000;
   assert(b->retire(device,"consumer_station",t.authority,"test-password",stale).status==409);
-  assert(t.mutations==0&&t.wtp.io==0);
+  assert(t.mutations==0);
 }
 
 // Current closed configuration resources retain independent standalone WSPR
@@ -604,7 +590,7 @@ void hostname_progress_preservation_cases() {
                        {"config", {{"allow_non_amateur_frequency", true}}}};
     assert(t.coordinated(*c, "POST", edit.dump(), config.etag).status == 200);
     assert(t.runtime.consumer_profile()->tls.hostname == "pico-a.local");
-    assert(t.f.store.watermark() == 1791970000000000000ULL && t.wtp.io == 0);
+    assert(t.f.store.watermark() == 1791970000000000000ULL);
     assert(progress.fields() == saved_draft &&
            progress.sequence() == saved_sequence);
     assert(t.f.store.config()->callsign != "BB1BB");
@@ -661,7 +647,7 @@ void configuration_write_preservation_cases() {
     candidate["expires_utc_s"] = 1900000010;
     t.f.flash.fail = true;
     assert(c->request(resource, method, payload(candidate).dump(), fresh.etag).status == 503);
-    assert(*t.f.store.config() == expected && t.f.store.watermark() == watermark && t.wtp.io == 0);
+    assert(*t.f.store.config() == expected && t.f.store.watermark() == watermark);
   }
   std::cout << "Current merge updates preserve independent WSPR dial and unrelated settings; target, revision and atomic-save checks passed\n";
 }
@@ -800,7 +786,7 @@ void retirement_job_authority_cases() {
     assert(victim->request("status","GET").status!=200 && peer->request("status","GET").status==200);
     assert(t.f.service.status()==before && t.f.flash.bytes==flash && t.media.data==profile);
     assert(t.f.scheduler.status()==scheduler && t.f.store.watermark()==watermark && t.f.service.output_inhibited()==inhibit);
-    assert(t.f.engine.disables==disables && t.f.engine.prepares==prepares && t.mutations==0 && t.wtp.io==0);
+    assert(t.f.engine.disables==disables && t.f.engine.prepares==prepares && t.mutations==0);
   }
 }
 
@@ -823,7 +809,7 @@ void local_retirement_refusal_cases() {
   t.random.fail=false;
   assert(native->active() && native->request("status","GET").status==200 && peer->request("status","GET").status==200);
   assert(t.handler_calls["/api/consumer/v1/recovery/start"]==starts+1 && t.handler_calls["/api/consumer/v1/recovery/finish"]==finishes);
-  assert(t.mutations==0 && t.wtp.io==0);
+  assert(t.mutations==0);
 }
 
 // Test-only outer request adapter. The clients, AEAD, strict resource adapters,
@@ -831,7 +817,7 @@ void local_retirement_refusal_cases() {
 struct NativeManagementFixture {
   Test &test;
   std::unique_ptr<pi::ConsumerRadioClient> client;
-  std::string carrier,selection{pi::wtp_random_identity()};
+  std::string carrier,selection{pi::device_random_identity()};
   explicit NativeManagementFixture(Test &value):test(value){}
   Json state() const {return {{"carrier",carrier},{"host",test.authority},{"selection_id",selection},
       {"connected",client&&client->active()},{"session",client?client->lost_session():Json(nullptr)}};}
@@ -842,13 +828,13 @@ struct NativeManagementFixture {
     if(resource=="member/management") {
       if(method=="GET")return {200,state().dump(),{}};
       const auto input=pi::strict_browser_json(body);const auto action=input.value("action","");
-      if(action=="disconnect"){if(client)client->logout();client.reset();selection=pi::wtp_random_identity();return {200,"{}",{}};}
+      if(action=="disconnect"){if(client)client->logout();client.reset();selection=pi::device_random_identity();return {200,"{}",{}};}
       if(action=="connect") {
         if(input.size()!=4||!input.contains("password")||!input["password"].is_string())return refused(400,"invalid_management_selection");
         if(client&&client->active())return refused(409,"management_session_already_selected");
         if(input.value("host","")!=test.authority)return refused(400,"invalid_consumer_endpoint");
         carrier=input.value("carrier","");client=test.client();
-        const auto reply=client->login(device,carrier,input["password"].get_ref<const std::string&>());selection=pi::wtp_random_identity();return reply;
+        const auto reply=client->login(device,carrier,input["password"].get_ref<const std::string&>());selection=pi::device_random_identity();return reply;
       }
       if(action!="inspect_logins"&&action!="retire_login")return refused(400,"invalid_management_selection");
       if(input.value("host","")!=test.authority)return refused(400,"invalid_consumer_endpoint");
@@ -865,7 +851,7 @@ struct NativeManagementFixture {
       },[&]{return test.host.now;});
       auto result=retiring?proof.retire(device,input.value("carrier",""),test.authority,input.value("password",""),scope):
           proof.recovery(device,input.value("carrier",""),test.authority);
-      if(result.status==200){if(retiring)selection=pi::wtp_random_identity();auto value=Json::parse(result.body);value["selection_id"]=selection;result.body=value.dump();}
+      if(result.status==200){if(retiring)selection=pi::device_random_identity();auto value=Json::parse(result.body);value["selection_id"]=selection;result.body=value.dump();}
       return result;
     }
     if(!client||!client->active())return refused(401,"consumer_login_required");
@@ -942,7 +928,7 @@ void runtime_recovery_continuity_cases() {
     // Only the dedicated five-second proof is expired; ordinary sessions stay live.
     t.host.now+=5000;assert(management(retire).status==200);
     assert(state().at("connected")==false && healthy->request("status","GET").status==200);
-    assert(t.mutations==0 && t.wtp.io==0);
+    assert(t.mutations==0);
   }
 }
 
@@ -959,7 +945,7 @@ void runtime_recovery_admission_cases() {
   assert(owner.request("member/application","GET").status==200);
   const auto after=t.f.service.status();
   assert(before.owner_id==after.owner_id&&before.state==after.state&&before.output_active==after.output_active);
-  assert(t.wtp.io==0&&t.mutations==0);
+  assert(t.mutations==0);
 }
 
 void gray_line_cases() {
@@ -1043,7 +1029,7 @@ void resource_admission_cases() {
     if (phase==4) {t.f.engine.can_disable=false;(void)invoke("ABORT",pico::execution::AbortBody{std::string(32,'c')});assert(t.f.service.status().state==pico::execution::State::Failed);}
     const auto bytes=t.f.flash.bytes;const auto status=t.f.service.status();
     const auto result=request("PUT",edit.dump(),loaded.etag);
-    assert(result.status==409 && t.f.flash.bytes==bytes && t.f.service.status()==status && t.mutations==0 && t.wtp.io==0);
+    assert(result.status==409 && t.f.flash.bytes==bytes && t.f.service.status()==status && t.mutations==0);
   }
 }
 void type23_profile_cases() {
@@ -1064,7 +1050,7 @@ void type23_profile_cases() {
     const auto application=Json::parse(resources.body)["application"];
     assert(application["schema"]=="application" && application["station"]["station"]["callsign"]==call && application["wspr_plan"]["supported"]==true);
     assert(application["wspr_plan"]["frames"]==(grid.size()==4 || std::string(call).starts_with('<') ? 1 : 2));
-    assert(t.f.flash.bytes==before && t.profiles.sequence()==profile && t.wtp.io==0 && t.mutations==0);
+    assert(t.f.flash.bytes==before && t.profiles.sequence()==profile && t.mutations==0);
     c->logout();
   }
   std::cout<<"Type 2/3 profile readback through native station/AP crypto and strict resource adapters passed\n";
@@ -1073,7 +1059,7 @@ void interactive(bool ap,bool configured=true) {
   Test t(configured);
   if (ap) { t.authority="192.168.4.1"; t.origin="http://192.168.4.1"; t.interface=pico::network::ConsumerInterface::AccessPoint; }
   NativeManagementFixture owner(t);
-  pi::WtpBrowserApi api([]{return Json{{"selected",false},{"ready",false}};},
+  pi::DeviceBrowserApi api([]{return Json{{"selected",false},{"ready",false}};},
       [&](auto r,auto m,auto b,auto e,auto selected){return owner.request(r,m,b,e,selected);});
   std::cout<<"READY consumer"<<std::endl;
   std::string line;
@@ -1114,13 +1100,13 @@ void interactive(bool ap,bool configured=true) {
           {"bytes_sha256",pico::network::bootstrap_hex(pico::execution::sha256(t.f.flash.bytes))},
           {"inhibit",t.f.service.output_inhibited()},{"pending_restart",t.f.scheduler.hardware_restart_required()},
           {"application_error",t.f.scheduler.hardware_application_failed()},{"scheduler",Json::parse(t.f.scheduler.status())},
-          {"disables",t.f.engine.disables},{"prepares",t.f.engine.prepares},{"mutations",t.mutations},{"wtp_io",t.wtp.io}}.dump()<<std::endl;
+          {"disables",t.f.engine.disables},{"prepares",t.f.engine.prepares},{"mutations",t.mutations}}.dump()<<std::endl;
       } else std::cout<<"{}"<<std::endl;
       continue;
     }
     const auto result=protected_browser_fixture(api,command);
     std::cout<<Json{{"status",result.status},{"body",pi::strict_browser_json(result.body)},{"etag",result.etag},
-      {"wtp_io",t.wtp.io},{"mutations",t.mutations}}.dump()<<std::endl;
+      {"mutations",t.mutations}}.dump()<<std::endl;
   }
 }
 void scheduler_frequency_interop(const char *path) {
@@ -1461,7 +1447,7 @@ int main(int argc, char **argv) {
           j["limits"]["idle_ms"]=300000;
           j["limits"]["absolute_ms"]=900000;
         }
-        if(variant==12)j["unsupported"]={"plain_wtp_json","tls_wtp_json","ble_json"};
+        if(variant==12)j["unsupported"]={"unknown_plain","unknown_tls","ble_json"};
         response.body=j.dump();
       }
       return response;

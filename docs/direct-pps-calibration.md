@@ -1,6 +1,6 @@
 # Direct PPS RF calibration
 
-The optional Raspberry Pi 5 adapter measures RP1 `clk_sys` against an existing GPS PPS input. It supplies the RP1 RF parent estimate independently of Chrony's host-frequency estimate. Chrony remains the UTC authority. Pi 1–4, Si5351, outbound WTP, symbol timing, alternative parents, and new GPIO routing are outside this adapter's measurement scope.
+The optional Raspberry Pi 5 adapter measures RP1 `clk_sys` against an existing GPS PPS input. It supplies the RP1 RF parent estimate independently of Chrony's host-frequency estimate. Chrony remains the UTC authority. Pi 1–4, Si5351, symbol timing, alternative parents, and new GPIO routing are outside this adapter's measurement scope.
 
 ## Pi 1–4 host-clock calibration
 
@@ -48,7 +48,7 @@ The Chrony frequency estimate is replaced, never added again. Configured manual 
 
 Acquisition errors retire the result immediately and restart with an empty qualification history. A result expires after 30 monotonic seconds, dated conservatively from trigger time plus the ten-second measurement span rather than delayed readback. No expired estimate is retained for holdover. Until qualified, or after loss/expiry, the existing manual/zero-additional policy applies. Zero additional correction still retains the intrinsic term.
 
-Selection occurs at the existing request preparation/commit boundary for scheduled work, Test Tone, and inbound Pi WTP. Candidate status can refresh while running; committed correction, provenance, and divider/event programs remain immutable. The direct input worker neither mutates a request nor controls RF output. Disable/backend changes stop its acquisition. The saved host-estimate preference is retained, and explicit CLI host/manual choices override direct selection for that invocation.
+Selection occurs at the existing request preparation/commit boundary for scheduled work and Test Tone. Candidate status can refresh while running; committed correction, provenance, and divider/event programs remain immutable. The direct input worker neither mutates a request nor controls RF output. Disable/backend changes stop its acquisition. The saved host-estimate preference is retained, and explicit CLI host/manual choices override direct selection for that invocation.
 
 ## Validation boundaries
 

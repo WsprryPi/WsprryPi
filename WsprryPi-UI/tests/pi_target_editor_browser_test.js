@@ -5,7 +5,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {freePort,spawnFixtureChild,waitForSpawn,waitForPhp,createBrowserProfile,launchBrowser,waitFor,finishFixture,closeServer}=require('./browser_harness.js');
 const control=require('../data/control-contract.js');
-const vectors=require('../../src/wtp_integration/contract/control-controller-vectors.json').cases;
+const vectors=require('../../src/device_management/contract/control-controller-vectors.json').cases;
 const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
 (async()=>{
  const ui=path.resolve(__dirname,'..'),port=await freePort(),device='a'.repeat(32),host='b'.repeat(32),contract='Wsprry-Control/1';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/management_browser_session.hpp"
-#include "wtp_integration/browser_http.hpp"
-#include "wtp_integration/pi_pair_http_principals.hpp"
+#include "device_management/management_browser_session.hpp"
+#include "device_management/browser_http.hpp"
+#include "device_management/pi_pair_http_principals.hpp"
 #include "pairing_provider/profile_vector.hpp"
 #include <type_traits>
 #include <iostream>
@@ -28,7 +28,7 @@ int main(){try{
     command.headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));
     command.headers.emplace("X-WsprryPi-CSRF",response.get_header_value("X-WsprryPi-CSRF"));
     const auto principal=sessions.authorize_local_mutation(command,network);check(principal.has_value());
-    const auto parsed=wtp_browser_http_request(command);check(parsed&&principal->matches(*parsed)&&!principal->session_scope().empty());
+    const auto parsed=browser_http_request(command);check(parsed&&principal->matches(*parsed)&&!principal->session_scope().empty());
     for(const auto field:{"body","method","path","revision","member_context","mutation_context"}){
         auto changed=*parsed;
         if(std::string(field)=="body")changed.body+=" ";
@@ -70,17 +70,17 @@ int main(){try{
     check(fresh->session_scope()!=principal->session_scope()&&!principal->matches(*parsed));
     auto state=request();state.method="GET";state.path="/api/control/v1/host/pairing";state.target=state.path;state.body.clear();
     const auto read=authorize_local_pairing_read(state,network);check(read.has_value());
-    check(read->matches(*wtp_browser_http_request(state))&&!read->matches(*parsed));
+    check(read->matches(*browser_http_request(state))&&!read->matches(*parsed));
     auto discovery=state;discovery.path+="/discovery";discovery.target=discovery.path;
     const auto discovered=authorize_local_pairing_read(discovery,network);check(discovered.has_value());
-    check(discovered->matches(*wtp_browser_http_request(discovery))&&!discovered->matches(*wtp_browser_http_request(state)));
-    check(!read->matches(*wtp_browser_http_request(discovery)));
+    check(discovered->matches(*browser_http_request(discovery))&&!discovered->matches(*browser_http_request(state)));
+    check(!read->matches(*browser_http_request(discovery)));
     discovery.path+="/extra";discovery.target=discovery.path;check(!authorize_local_pairing_read(discovery,network));
     check(!authorize_pi_pair_bootstrap(state,network));state.body="{}";check(!authorize_local_pairing_read(state,network));
     auto bootstrap_request=request();bootstrap_request.path="/api/pair/v1/hello";bootstrap_request.target=bootstrap_request.path;
     bootstrap_request.headers.erase("Origin");auto hello=nlohmann::json::parse(context);hello.erase("target_nonce");bootstrap_request.body=hello.dump();
     const auto public_request=authorize_pi_pair_bootstrap(bootstrap_request,network);check(public_request.has_value());
-    check(public_request->matches(*wtp_browser_http_request(bootstrap_request))&&!public_request->matches(*parsed));
+    check(public_request->matches(*browser_http_request(bootstrap_request))&&!public_request->matches(*parsed));
     check(!sessions.authorize_local_mutation(bootstrap_request,network));check(!authorize_local_pairing_read(bootstrap_request,network));
     for(const auto *header:{"Host","Origin","Content-Type","Content-Length","Transfer-Encoding"}){
         auto wrong=bootstrap_request;wrong.headers.emplace(header,"wrong");check(!authorize_pi_pair_bootstrap(wrong,network));
@@ -100,8 +100,8 @@ int main(){try{
     auto receipt=bootstrap_request;receipt.method="GET";receipt.body.clear();receipt.headers.erase("Content-Length");
     receipt.path="/api/control/v1/host/pairing/operations/"+std::string(32,'a');receipt.target=receipt.path;
     const auto read_receipt=authorize_local_pairing_read(receipt,network);check(read_receipt.has_value());
-    check(read_receipt->matches(*wtp_browser_http_request(receipt)));
-    auto other_receipt=receipt;other_receipt.path.back()='b';other_receipt.target=other_receipt.path;check(!read_receipt->matches(*wtp_browser_http_request(other_receipt)));
+    check(read_receipt->matches(*browser_http_request(receipt)));
+    auto other_receipt=receipt;other_receipt.path.back()='b';other_receipt.target=other_receipt.path;check(!read_receipt->matches(*browser_http_request(other_receipt)));
     for(const auto &id:{std::string(),std::string(31,'a'),std::string(32,'A'),std::string(33,'a'),std::string(32,'a')+"/extra"}){
         auto invalid=receipt;invalid.path="/api/control/v1/host/pairing/operations/"+id;invalid.target=invalid.path;check(!authorize_local_pairing_read(invalid,network));
     }

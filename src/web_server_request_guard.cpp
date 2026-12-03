@@ -12,12 +12,12 @@
 #include "web_server_config_http.hpp"
 #include "config_types.hpp"
 #include "privileged_network_runtime.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "output_runtime_bridge.hpp"
 #include "pico_usb_runtime_ownership.hpp"
 #include "controller_runtime.hpp"
 #include "pi_managed_host_runtime.hpp"
 #include "json.hpp"
-#include "wtp_integration/controller_contract.hpp"
+#include "device_management/controller_contract.hpp"
 
 #include <optional>
 #include <charconv>
@@ -142,7 +142,7 @@ void register_request_guard(
                     response.set_content(result.body,"application/json");
                     return httplib::Server::HandlerResponse::Handled;
                 }
-                if(wtp_runtime_firmware_busy() && wsprrypi::pico_usb_http_mutation(request.method,request.path)) {
+                if(runtime_firmware_busy() && wsprrypi::pico_usb_http_mutation(request.method,request.path)) {
                     response.status=409;
                     response.set_content(R"({"error":{"code":"pico_firmware_maintenance","message":"Pico firmware maintenance is active. Continue or recover the update before making changes."}})","application/json");
                     return httplib::Server::HandlerResponse::Handled;

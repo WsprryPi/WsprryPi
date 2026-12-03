@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Actual collector policy, with its existing no-device fixture selection.
 #include "native_windows_fixture.hpp"
-#include "wtp_integration/usb_logging.hpp"
-#include "wtp_integration/usb_discovery.hpp"
-#include "wtp_integration/pi_management_journal.hpp"
-#include "wtp_settings_json.hpp"
+#include "device_management/usb_logging.hpp"
+#include "device_management/usb_discovery.hpp"
+#include "device_management/pi_management_journal.hpp"
+#include "device_connection_json.hpp"
 #include <iostream>
 #include <source_location>
 namespace {
@@ -21,10 +21,10 @@ void test_native_windows_logging_policy(const std::filesystem::path &root){
     const auto machine=text(root/L"logging-machine-id"),ini=text(root/L"logging.ini"),disk=ini+".usb-logs.json";
     PiManagementJournal::publish_private_record(machine,{},std::string(32,'1'));
     const std::string device(32,'a'),catalog_id(32,'c');
-    WtpSettings settings;settings.path="\\\\?\\USB#VID_2E8A&PID_000A#policy-fixture";settings.usb_serial="1234567890ABCDEF";
+    DeviceConnectionSettings settings;settings.path="\\\\?\\USB#VID_2E8A&PID_000A#policy-fixture";settings.usb_serial="1234567890ABCDEF";
     settings.vendor_id=0x2e8a;settings.product_id=0xa;settings.device_id=device;
     const Json catalog{{"version",1},{"profiles",{{{"id",catalog_id},{"name","Policy fixture Pico"},{"method","manual"},
-        {"discovery_id",""},{"legacy_unverified",false},{"settings",wtp_settings_json(settings)}}}}};
+        {"discovery_id",""},{"legacy_unverified",false},{"settings",device_connection_settings_json(settings)}}}}};
     const auto start=[&]{testing::start_usb_logging_policy(ini,machine,[catalog]{return catalog;});};
     struct Stop {~Stop(){stop_usb_logging();}} stop;
     start();auto response=usb_logging_api("GET","","");check(response.status==200);
