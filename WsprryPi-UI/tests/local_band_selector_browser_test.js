@@ -46,17 +46,23 @@ async function main() {
         assert.equal(await evaluate(noticeHidden), false);
         await reloadConfig();
         assert.equal(await evaluate(noticeHidden), false);
-        const dismissNotice = 'document.getElementById("selector-dismiss-notice").click()';
-        await evaluate('SetupTargets.localLoaded(); document.getElementById("wsprform").inert=false');
-        await evaluate(dismissNotice);
+        async function dismissNotice() {
+            await waitFor(()=>evaluate('ControllerMode.transmitter && !PicoFirmwareSafety.locked && !ConfigurationRecovery.active'), "local transmitter ready");
+            await evaluate('SetupTargets.localLoaded(); document.getElementById("pi-hardware-tab").click()');
+            await waitFor(()=>evaluate(`(() => {
+                const button = document.getElementById("selector-dismiss-notice");
+                return button.getClientRects().length > 0 && !button.matches(":disabled") && !button.closest("[inert]");
+            })()`), "dismissal control available");
+            await evaluate('document.getElementById("selector-dismiss-notice").click()');
+            assert.equal(await evaluate(noticeHidden), true);
+        }
+        await dismissNotice();
         await reloadConfig();
         assert.equal(await evaluate(noticeHidden), true);
         const storageBlock = await client.send("Page.addScriptToEvaluateOnNewDocument", {source:`Object.defineProperty(window, "localStorage", {get() { throw new DOMException("Storage unavailable", "SecurityError"); }});`});
         await reloadConfig();
         assert.equal(await evaluate(noticeHidden), false);
-        await evaluate('SetupTargets.localLoaded(); document.getElementById("wsprform").inert=false');
-        await evaluate(dismissNotice);
-        assert.equal(await evaluate(noticeHidden), true);
+        await dismissNotice();
         await client.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:storageBlock.identifier});
         await reloadConfig();
         await evaluate('localStorage.removeItem("wsprrypi.bandSelector.saveNoticeDismissed")');
