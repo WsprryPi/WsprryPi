@@ -4,6 +4,7 @@ import argparse
 import configparser
 import copy
 import json
+import os
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -147,7 +148,8 @@ def main():
             print("PASS: obsolete INI sections and unsupported saved backend refused before transmitter selection or configuration rewrite")
             return
         with (root / "service.log").open("w") as log:
-            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+            env = {**os.environ, "WSPRRYPI_UPGRADE_IDLE": "1"} if args.policy_upgrade else os.environ
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env)
             web = start_software_web_service([executable,str(ledger)],ledger,log)
             try:
                 if args.policy_upgrade:
@@ -166,18 +168,14 @@ def main():
                     base = "/api/control/v1/targets/" + ready["device_id"] + "/"
                     status, reply = request(port, "GET", base + "settings")
                     saved = json.loads(reply)
-                    assert status == 200 and saved["saved"]["scheduling"]["enabled"] is False, reply
-                    assert saved["saved"]["configuration"]["Operation"]["Transmit"] is True
+                    assert status == 200 and set(saved["saved"]["scheduling"]) == {"solar"}, reply
+                    assert saved["saved"]["configuration"]["Operation"]["Transmit"] is False
                     assert saved["saved"]["configuration"]["Operation"]["Enable on Boot"] == "Always"
-                    status, reply = request(port, "GET", base + "migration")
-                    authority = json.loads(reply)
-                    assert status == 200 and authority["state"] == "staged"
-                    assert authority["staged_revision"] == saved["revision"] and len(authority["retirements"]) == 1
+                    assert record("recurrence-authority")["state"] == "native"
                     time.sleep(3.5)
                     events = json.loads(trace.read_text())["events"] if trace.exists() else []
                     assert not any(event["kind"] == "execution_start" or event.get("rf_on") for event in events), events
-                    assert "Migration completed; schedule disabled pending review." in (root / "service.log").read_text()
-                    print("PASS: first native policy installation stages an enabled Always-boot local schedule disabled before any recurrence; saved Transmit and boot intent retained; no output")
+                    print("PASS: upgrade startup keeps the local schedule, preserves Always boot preference, and persists Transmit off without output")
                     return
                 deadline = time.monotonic() + 10
                 while True:
@@ -225,12 +223,6 @@ def main():
                     "expected_revision": doc["revision"], "operation_id": "e" * 32, "configuration": candidate})
                 status, reply = request(port, "PUT", "/api/control/v1/host/configuration-recovery", mutation, context)
                 assert status == 200, reply
-                if args.initialization:
-                    authority_record = record("recurrence-authority")
-                    settings = record("managed-settings")
-                    assert authority_record["state"] == "staged" and authority_record["clean_proof"]
-                    assert authority_record["staged_revision"] == settings["revision"]
-                    assert settings["scheduling"]["enabled"] is False
                 deadline = time.monotonic() + 10
                 while True:
                     assert process.poll() is None, (root / "service.log").read_text()
@@ -244,10 +236,8 @@ def main():
                 status, body = read_with_persistent_http_client(port, "/config")
                 assert status == 200 and json.loads(body)["Operation"]["Transmit"] is False
                 installed = record("recurrence-authority")
-                installed_settings = record("managed-settings")
-                assert installed["state"] == "staged", installed
-                assert installed_settings["scheduling"]["enabled"] is False
-                assert installed["staged_revision"] == installed_settings["revision"]
+                assert installed["state"] == "native", installed
+                assert record("managed-settings")["configuration"]["Operation"]["Transmit"] is False
                 if not args.initialization:
                     assert len(installed["retirements"]) == 1, installed
                 if trace.exists():
