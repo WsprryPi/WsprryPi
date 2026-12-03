@@ -100,6 +100,7 @@ PiManagedStartup::~PiManagedStartup(){
     // Teardown/failure is never permission to revert to an unguarded output
     // lane. A new explicitly prepared owner or process restart replaces this.
     set_wtp_pi_management_readiness([]{return false;});
+    pi_selector::domain().schedule_enabled = {};
     installed_owner=nullptr;
 }
 void PiManagedStartup::prepare(){
@@ -107,6 +108,11 @@ void PiManagedStartup::prepare(){
     require(!installed_owner&&state_->phase==State::Phase::Unprepared);
     installed_owner=state_.get();state_->phase=State::Phase::Held;
     const auto state=state_;
+    pi_selector::domain().schedule_enabled = [state] {
+        const auto authority = state->store.recurrence_authority().at("state");
+        return (authority == "native" || authority == "rollback") &&
+               state->store.settings().at("scheduling").at("enabled") == true;
+    };
     iniFile.set_file_reader([state](const std::string &path){
         require(!state->database);
         require(state->phase==State::Phase::Bootstrapping||state->phase==State::Phase::Ready);
@@ -190,11 +196,19 @@ void PiManagedStartup::prepare(){
             state->source(internal);
             state->guarded([&] {
                 auto &domain = pi_selector::domain();
-                std::lock_guard lock(domain.mutex);
-                if (domain.output_owned()) throw std::runtime_error("output_busy");
-                // Keep the local gate closed from the first possibly durable write.
-                if (before != after) domain.restart.store(true);
-                state->store.persist_selector(internal,before,after);
+                const auto candidate = decode_persistent_configuration(after,StateRole::Pi);
+                if (config.transmit || candidate.configuration.at("Operation").at("Transmit") != false ||
+                    domain.schedule_enabled())
+                    throw std::runtime_error("Disable transmissions to edit band selection.");
+                if (local_restore_output_held() || restore_maintenance_active()) throw std::runtime_error("Finish recovery before editing band selection.");
+                if (!domain.apply) throw std::runtime_error("Band selection runtime is unavailable.");
+                domain.apply(*candidate.private_settings.band_selector,pi_selector::saved_ptt(candidate.configuration),[&] {
+                    state->store.persist_selector(internal,before,after);
+                    if (state->database->record(StateRecord::Configuration).bytes != after)
+                        throw std::runtime_error("Band selection save could not be confirmed.");
+                    for (const auto *key : {"Use Amp","Amp Pin","Amp Pin Active High"})
+                        jConfig["Operation"][key] = candidate.configuration.at("Operation").at(key);
+                });
             });
         });
     // Recover committed images before the component or application reads INI.

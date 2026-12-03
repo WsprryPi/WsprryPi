@@ -107,6 +107,19 @@ int main(int argc,char **argv) try {
     }
     require(run_startup_quiesce_gate_for_test(config),"Startup quiesce before selector idle");
     require(events==std::vector<int>{-2,255},"Startup completed exactly one idle write");
+    if (scenario=="live-apply") {
+        profile["binary"]["20m"]=9;
+        bool committed=false;
+        domain().apply(profile,domain().ptt,[&]{
+            require(!wsprTransmitter.outputReservationReplaceable(),"Reservation must stay closed during commit");
+            bool refused=false;
+            try { wsprTransmitter.startAsync(); } catch(const std::runtime_error &) { refused=true; }
+            require(refused,"Start admitted during activation");
+            committed=true;
+        });
+        require(committed && !config.transmit && domain().active==profile,"Saved profile did not activate");
+        events.clear();
+    }
     if (scenario=="backend-prepare") {
         config.mode=ModeType::QRSS;config.transmit=true;
         auto preparing=std::async(std::launch::async,[&] {
@@ -119,6 +132,7 @@ int main(int argc,char **argv) try {
         const bool entered=configuring.get_future().wait_for(2s)==std::future_status::ready;
         auto stop=std::async(std::launch::async,[]{wsprTransmitter.requestStopTx();});
         const bool independent=stop.wait_for(500ms)==std::future_status::ready;
+        require(!wsprTransmitter.outputReservationReplaceable(),"Replacement admitted during backend preparation");
         const bool held=selector_status()["output"]["owned"]==true;
         unblock_configure.set_value();
         stop.get();
@@ -234,6 +248,7 @@ int main(int argc,char **argv) try {
     {
         std::lock_guard lock(log_mutex);
         if (blocked) require(events==std::vector<int>{-2,255,-2,250,255},"Late transfer asserted PTT or ran stale work");
+        else if (scenario=="live-apply") require(events==std::vector<int>{-2,246,-1,-2,255},"Next job used the wrong filter");
         else require(events==std::vector<int>{-2,255,-2,250,-1,-2,255},"Unexpected selector and PTT order");
     }
     transmitter_shutdown_for_process_exit();

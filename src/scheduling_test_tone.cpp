@@ -228,6 +228,10 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         result.message="Restored settings require destination review in Maintenance before local output can resume.";
         return result;
     }
+    if (wsprrypi::pi_selector::domain().activation_held.load()) {
+        result.message = "Band selection activation is incomplete.";
+        return result;
+    }
     if (wsprrypi::pi_selector::domain().restart.load()) {
         result.message = "Restart the application to activate saved band selection.";
         return result;

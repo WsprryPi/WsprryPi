@@ -47,12 +47,14 @@ async function main() {
         await reloadConfig();
         assert.equal(await evaluate(noticeHidden), false);
         const dismissNotice = 'document.getElementById("selector-dismiss-notice").click()';
+        await evaluate('SetupTargets.localLoaded(); document.getElementById("wsprform").inert=false');
         await evaluate(dismissNotice);
         await reloadConfig();
         assert.equal(await evaluate(noticeHidden), true);
         const storageBlock = await client.send("Page.addScriptToEvaluateOnNewDocument", {source:`Object.defineProperty(window, "localStorage", {get() { throw new DOMException("Storage unavailable", "SecurityError"); }});`});
         await reloadConfig();
         assert.equal(await evaluate(noticeHidden), false);
+        await evaluate('SetupTargets.localLoaded(); document.getElementById("wsprform").inert=false');
         await evaluate(dismissNotice);
         assert.equal(await evaluate(noticeHidden), true);
         await client.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:storageBlock.identifier});
@@ -76,12 +78,22 @@ async function main() {
                 address:33,speed:{adapter,source:"declared",hz:100000},simple:{"20m":0,"40m":null},
                 binary:{"20m":0,"40m":5},inversion_mask:255,idle:0,intermediate:null,
                 between_jobs:"idle",release_ms:50,dwell_ms:0,settle_ms:50,lead_ms:200,tail_ms:200,confirmation:{}};
-            const view = {revision:"7",band_selector:p,ptt:{enabled:true,pin:17,active_high:false},
-                status:{active:{...p,address:32},active_route:"i2c",restart_required:true,output:{fault:"Adapter unavailable.",commanded_state_known:false,intended_pattern:5,last_written_byte:250}}};
+            const view = window.selectorView = {edit_blocked:"",revision:"7",band_selector:p,ptt:{enabled:true,pin:17,active_high:false},
+                status:{active:{...p,address:32},active_route:"i2c",restart_required:false,output:{fault:"Adapter unavailable.",commanded_state_known:false,intended_pattern:5,last_written_byte:250}}};
             const originalFetch=window.fetch.bind(window);
             window.fetch=async (url,options={})=>{
                 if(!String(url).endsWith("/config/band-selector"))return originalFetch(url,options);
-                if(options.method==="POST"){selectorPosts.push(JSON.parse(options.body));return new Response("{}",{status:412});}
+                if(options.method==="POST"){
+                    const request=JSON.parse(options.body);
+                    selectorPosts.push(request);
+                    if(window.commitThenDisconnect){
+                        view.band_selector=request.band_selector;view.ptt=request.ptt;
+                        view.revision=String(Number(view.revision)+1);
+                        view.status={active:request.band_selector,active_route:request.band_selector.route,active_ptt:request.ptt,output:{}};
+                        throw Error("Connection lost after commit");
+                    }
+                    return new Response("{}",{status:412});
+                }
                 if (window.refuseRead) return new Response("{}",{status:503});
                 if (window.firstSelectorRead) {window.firstSelectorRead=false;await readGate;}
                 return new Response(JSON.stringify(view));
@@ -160,11 +172,24 @@ async function main() {
         await client.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
         assert.equal(await evaluate(noticeHidden), true);
         assert.equal(await evaluate('document.activeElement === sel("route") && sel("lead_ms").value === "801" && selectorPosts.length === 1'), true);
+        await evaluate('selectorView.edit_blocked="Disable transmissions to edit band selection."; LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('sel("save").disabled && sel("route").disabled && sel("edit-lock").textContent.includes("Disable transmissions")'),"enabled lock");
+        assert.equal(await evaluate('sel("lead_ms").value'),"801");
+        await evaluate('selectorView.edit_blocked=""; LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('!sel("route").disabled'),"idle unlock");
+        await evaluate('changeSelector("route","manual");changeSelector("lead_ms","200");changeSelector("settle_ms","50");window.commitThenDisconnect=true;sel("save").click()');
+        await waitFor(()=>evaluate('sel("feedback").textContent.includes("Connection lost")'),"lost acknowledgement");
+        await evaluate('LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('sel("feedback").textContent.includes("saved and active")'),"verified readback after lost response");
+        await evaluate('selectorView.revision="9";LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('sel("save").disabled && sel("edit-lock").textContent.includes("changed elsewhere")'),"external revision conflict");
+        await evaluate('selectorView.status.startup_output_recovery=true;selectorView.status.active_route="i2c";selectorView.status.output.fault="Adapter unavailable.";sel("reload").click()');
+        await waitFor(()=>evaluate('!sel("save").disabled'),"explicit conflict reload");
         const outputRecovery = {...cases.find(v=>v.valid && v.family==="configuration-recovery" && v.value.binding).value,
             writable:false,validation:"unvalidated"};
         await evaluate(`window.refuseRead=false; ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)})`);
         await waitFor(()=>evaluate('sel("route").closest("#configurationRecoveryPanel") && !sel("save").disabled'),"offline selector editor");
-        assert.equal(await evaluate('document.getElementById("wsprform").inert && !sel("reload").disabled && selectorPosts.length===1'),true);
+        assert.equal(await evaluate('document.getElementById("wsprform").inert && !sel("reload").disabled && selectorPosts.length===2'),true);
         for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
             await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:device==="mobile"});
             await evaluate('document.getElementById("local-band-selector").scrollIntoView({block:"start",behavior:"instant"})');

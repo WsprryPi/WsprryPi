@@ -57,9 +57,9 @@ void apply_runtime_config_side_effects()
                 : config.transmit_backend == TransmitBackendKind::RP1_GPCLK
                     ? wsprrypi::BackendKind::RP1_GPCLK
                     : wsprrypi::BackendKind::RPI_CLOCK_GPIO;
-    if (wsprrypi::pi_selector::domain().restart.load()) return;
+    if (wsprrypi::pi_selector::domain().restart.load() || wsprrypi::pi_selector::domain().activation_held.load()) return;
     wsprrypi::pi_selector::bind_outputs(config,wsprTransmitter);
-    if (wsprrypi::pi_selector::domain().restart.load()) return;
+    if (wsprrypi::pi_selector::domain().restart.load() || wsprrypi::pi_selector::domain().activation_held.load()) return;
     if (wsprrypi::pi_selector::uses_i2c() && !wsprrypi::pi_selector::hardware_error().empty()) return;
     WsprTransmitter::Si5351RuntimeConfig si5351_config;
     si5351_config.i2c_bus = config.si5351_i2c_bus;

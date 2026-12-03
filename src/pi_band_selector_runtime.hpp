@@ -39,6 +39,7 @@ public:
     void shutdown(bool rf_inactive);
     Json status() const;
     bool owned() const;
+    bool retiredSafely() const;
     bool cleaning() const;
 private:
     using Lock = std::unique_lock<std::mutex>;

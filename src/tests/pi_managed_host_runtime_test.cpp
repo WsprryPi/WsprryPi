@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pi_managed_host_runtime.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "arg_parser.hpp"
 #include "wtp_endpoint/runtime.hpp"
 #include "config_handler.hpp"
@@ -226,6 +227,14 @@ int main(int argc,char **argv){
                     "Final ordinary handler refuses a held owner without disclosing a draft or stale settings");
             }catch(...){direct.stop();worker.join();throw;}
             direct.stop();worker.join();
+            pi_selector::domain().route.store(pi_selector::Route::I2c);
+            pi_selector::hardware_fault("Fixture selector startup fault");
+            host->hold_output();
+            check(pi_managed_host_http_allowed("POST","/config/band-selector"),"Restricted selector repair admitted");
+            pi_selector::domain().route.store(pi_selector::Route::Native);
+            pi_selector::hardware_fault("");
+            check(pi_managed_host_http_allowed("GET","/config/band-selector") &&
+                !pi_managed_host_http_allowed("POST","/control/stop"),"Corrected route retains readback without reopening unrelated controls");
         }
         host.reset();check(!pi_managed_host()&&readiness()["state"]=="storage_recovery"&&!wtp_pi_management_ready(),"An expired owner cannot reopen ordinary admission");
     }

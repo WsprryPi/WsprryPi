@@ -255,6 +255,7 @@ WsprTransmitter::TransmissionScheduler::nextEvent() const
 
 void WsprTransmitter::TransmissionScheduler::run()
 {
+    ReservationUse reservation_use(*parent_);
     std::chrono::system_clock::time_point last_when{};
 
     while (!stop_requested_.load(std::memory_order_acquire) &&
@@ -443,6 +444,7 @@ void WsprTransmitter::selectBackend(
     const Si5351RuntimeConfig &runtime_config,
     const SimulatedRuntimeConfig &simulated_config)
 {
+    ReservationUse reservation_use(*this);
     std::unique_lock preparation(output_configuration_mutex_,std::defer_lock);
     if (reserve_output_) preparation.lock();
     if (!backend_is_compiled(backend_kind))
@@ -708,6 +710,7 @@ void WsprTransmitter::clearExecutionStateAfterStop() noexcept
 void WsprTransmitter::configureExecution(
     const TransmissionRequest &request)
 {
+    ReservationUse reservation_use(*this,true);
     std::unique_lock preparation(output_configuration_mutex_,std::defer_lock);
     if (reserve_output_) preparation.lock();
     if (!hasSelectedBackend())
@@ -863,6 +866,7 @@ void WsprTransmitter::configureExecution(
     const TransmissionRequest& legacy_request,
     std::function<bool()> launch_guard)
 {
+    ReservationUse reservation_use(*this,true);
     std::unique_lock preparation(output_configuration_mutex_,std::defer_lock);
     if (reserve_output_) preparation.lock();
     if (!hasSelectedBackend())
@@ -986,6 +990,7 @@ void WsprTransmitter::clearSoftOff() noexcept
 
 void WsprTransmitter::startAsync()
 {
+    ReservationUse reservation_use(*this,true);
     stop_requested_.store(false, std::memory_order_release);
 
     if (!activeExecutionIsTone() && current_request_.actual_rf_frequency_hz == 0.0)
@@ -1098,6 +1103,7 @@ void WsprTransmitter::startAsync()
 
 void WsprTransmitter::shutdown()
 {
+    ReservationUse reservation_use(*this);
     if (auto job = outputJob()) job->cancel();
     // Set the stop flag first so a newly spawned transmit thread
     // will abort before it touches DMA/PWM state.
@@ -1255,12 +1261,14 @@ bool WsprTransmitter::recover_from_watchdog_fault_locked()
 
 void WsprTransmitter::stopAndJoin()
 {
+    ReservationUse reservation_use(*this);
     shutdown();
     observeBackendCleanup("explicit stop");
 }
 
 void WsprTransmitter::shutdownForProcessExit()
 {
+    ReservationUse reservation_use(*this);
     shutdown();
     observeBackendCleanup("process shutdown");
     backend_.reset();
@@ -1564,6 +1572,7 @@ void WsprTransmitter::backendFireTransmitCallback(
 
 bool WsprTransmitter::backendRestartCurrentConfiguration()
 {
+    ReservationUse reservation_use(*this);
     if (reserve_output_) return false;
     const TransmissionRequest request = current_request_;
 
@@ -2111,6 +2120,44 @@ void WsprTransmitter::prepareCanonicalOutput(const wsprrypi::TransmissionRequest
         current_execution_plan_.reference_frequency_hz;
 }
 
+bool WsprTransmitter::reservationIdleLocked() const
+{
+    return !replacing_reservation_ && reservation_users_ == 0 && getState() == State::DISABLED &&
+           !output_cleanup_failed_.load() && !outputJob() && lastCleanupResult().ok;
+}
+
+bool WsprTransmitter::outputReservationReplaceable() const
+{
+    std::unique_lock lock(reservation_mutex_, std::try_to_lock);
+    return lock && reservationIdleLocked();
+}
+
+void WsprTransmitter::changeOutputReservation(const std::function<OutputReservation()> &prepare)
+{
+    std::unique_lock lock(reservation_mutex_, std::try_to_lock);
+    if (!lock || !reservationIdleLocked())
+        throw std::runtime_error("output_busy");
+    replacing_reservation_ = true;
+    lock.unlock();
+    try {
+        auto replacement = prepare();
+        lock.lock();
+        reserve_output_ = std::move(replacement);
+    } catch (...) {
+        lock.lock();
+        replacing_reservation_ = false;
+        reservation_changed_.notify_all();
+        throw;
+    }
+    replacing_reservation_ = false;
+    reservation_changed_.notify_all();
+}
+
+void WsprTransmitter::setOutputReservation(OutputReservation reserve)
+{
+    changeOutputReservation([&] { return std::move(reserve); });
+}
+
 void WsprTransmitter::requireOutputReplaceable() const
 {
     const auto job = outputJob();
@@ -2249,6 +2296,7 @@ inline double WsprTransmitter::convert_mw_dbm(double mw)
 
 void WsprTransmitter::thread_entry() try
 {
+    ReservationUse reservation_use(*this);
     const int ncpu = cpu_count();
 
     if (ncpu > 1)

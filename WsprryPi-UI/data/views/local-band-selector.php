@@ -1,8 +1,8 @@
 <fieldset class="config-panel" id="local-band-selector">
     <legend tabindex="-1">Band selection</legend>
-    <p class="config-panel__summary">Choose how this Pi selects a filter before transmitting. Save the complete configuration here, then restart WsprryPi to activate it.</p>
+    <p class="config-panel__summary">Choose how this Pi selects a filter before transmitting. Disable transmissions to edit these settings.</p>
     <aside id="selector-save-notice" class="alert alert-info col-lg-6" aria-label="How band selection is saved" hidden>
-        <p>The selection route, filter assignments, and timing work together, so this section saves them as a group. When you’ve finished editing, choose <strong>Save band selection</strong>. Restart WsprryPi to activate the saved settings.</p>
+        <p>The selection route, filter assignments, and timing work together, so this section saves them as a group. Once local output is idle, choose <strong>Save band selection</strong> to apply your changes. Transmissions stay disabled until you enable them.</p>
         <button type="button" id="selector-dismiss-notice" class="btn btn-link text-body-emphasis ps-0">Got it</button>
     </aside>
     <div class="row g-3">
@@ -12,6 +12,7 @@
             </select>
         </div>
     </div>
+    <p id="selector-edit-lock" role="status" hidden></p>
     <p id="selector-inhibited" class="alert alert-warning mt-3 mb-0" role="status" hidden></p>
     <details class="mt-3" id="selector-active" hidden><summary>Compare saved and active settings</summary>
         <dl id="selector-differences" class="mt-2 text-break"></dl>

@@ -1847,11 +1847,13 @@ static wsprrypi::StartupQuiesceResult invoke_startup_quiesce()
 bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
 {
     wsprrypi::StartupQuiesceResult result;
+    wsprrypi::pi_selector::domain().rf_quiesced.store(false);
     try {
         wsprrypi::pi_selector::require_local_admission();
         if (wsprrypi::pi_selector::uses_i2c() && !wsprrypi::pi_selector::hardware_error().empty())
             throw std::runtime_error(wsprrypi::pi_selector::hardware_error());
         result = invoke_startup_quiesce();
+        wsprrypi::pi_selector::domain().rf_quiesced.store(result.ok);
 #if !WSPRRYPI_CONTROLLER_ONLY
         if (result.ok) wsprrypi::pi_selector::initialize_outputs();
 #endif
@@ -1873,7 +1875,7 @@ bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
 
 bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept
 {
-    if(wsprrypi::pi_selector::domain().restart.load() || wsprrypi::local_restore_output_held())return false;
+    if(wsprrypi::pi_selector::domain().activation_held.load() || wsprrypi::pi_selector::domain().restart.load() || wsprrypi::local_restore_output_held())return false;
     if (!cfg.use_ini)
     {
         if (cfg.mode == ModeType::TONE &&

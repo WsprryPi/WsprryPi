@@ -143,7 +143,9 @@ public:
         virtual bool finish(bool normal, bool output_inactive) = 0;
     };
     using OutputReservation = std::function<std::shared_ptr<OutputJob>(std::chrono::system_clock::time_point)>;
-    void setOutputReservation(OutputReservation reserve) { reserve_output_ = std::move(reserve); }
+    void setOutputReservation(OutputReservation reserve);
+    bool outputReservationReplaceable() const;
+    void changeOutputReservation(const std::function<OutputReservation()> &prepare);
 
     struct RuntimeExecutionStatus
     {
@@ -833,6 +835,30 @@ private:
      *   internal timing scheduler and transmit thread.
      */
     TransmissionRequest current_request_{};
+    // Multiple lifecycle operations can overlap (notably cancellation with
+    // preparation). Replacement alone requires exclusive, idle ownership.
+    mutable std::mutex reservation_mutex_;
+    std::condition_variable reservation_changed_;
+    unsigned reservation_users_{};
+    bool replacing_reservation_{};
+    class ReservationUse {
+    public:
+        explicit ReservationUse(WsprTransmitter &owner, bool refuse_replacement = false) : owner_(owner) {
+            std::unique_lock lock(owner_.reservation_mutex_);
+            if (refuse_replacement && owner_.replacing_reservation_)
+                throw std::runtime_error("output_busy");
+            owner_.reservation_changed_.wait(lock,[&] { return !owner_.replacing_reservation_; });
+            ++owner_.reservation_users_;
+        }
+        ~ReservationUse() {
+            std::lock_guard lock(owner_.reservation_mutex_);
+            --owner_.reservation_users_;
+        }
+        ReservationUse(const ReservationUse &) = delete;
+    private:
+        WsprTransmitter &owner_;
+    };
+    bool reservationIdleLocked() const;
     OutputReservation reserve_output_;
     std::optional<wsprrypi::TransmissionRequest> repeat_request_;
     void prepareCanonicalOutput(const wsprrypi::TransmissionRequest &request);

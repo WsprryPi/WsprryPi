@@ -337,7 +337,8 @@ def main(fixture, recovery_helper=None):
                 status, body = browser_http("GET", selector_path)
                 confirmed = json.loads(body)
                 assert status == 200 and confirmed["revision"] == revision and confirmed["band_selector"] == profile
-                assert confirmed["status"]["restart_required"] and confirmed["status"]["active_route"] == "native"
+                assert not confirmed["status"]["restart_required"] and confirmed["status"]["active_route"] == "manual"
+                assert confirmed["status"]["active"] == profile and confirmed["edit_blocked"] == ""
                 status, body = browser_http("POST", selector_path, payload, headers)
                 assert status == 412, (status, body)
                 expected = json.loads(original_saved)

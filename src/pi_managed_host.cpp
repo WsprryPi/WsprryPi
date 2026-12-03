@@ -1,6 +1,7 @@
 #include "application_recovery/restore_hold.hpp"
 // SPDX-License-Identifier: MIT
 #include "pi_managed_host.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "application_storage/application_state.hpp"
 #include "config_handler.hpp"
 #include "wtp_integration/pi_pair_history.hpp"
@@ -98,6 +99,7 @@ bool PiManagedHost::ready_for_native_startup(){
 }
 void PiManagedHost::hold_output(){
     if(!parsed_||!owner_.configuration_validated()||state()!=PiHostReadiness::Starting)throw std::runtime_error("host_startup_not_ready");
+    pi_selector::domain().startup_output_recovery.store(pi_selector::uses_i2c() && !pi_selector::hardware_error().empty());
     state_.store(PiHostReadiness::OutputRecovery);
 }
 PicoHttpResponse PiManagedHost::recovery(const BrowserRequest &request,bool authorized){

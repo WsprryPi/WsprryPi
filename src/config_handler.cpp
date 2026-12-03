@@ -31,6 +31,7 @@
 #include "wtp_runtime_bridge.hpp"
 #include "config_handler.hpp"
 #include "pi_band_selector_domain.hpp"
+#include "application_recovery/restore_hold.hpp"
 #include "pi_band_selector_allocation.hpp"
 #include "wtp_integration/browser_api.hpp"
 #include "application_storage/application_state.hpp"
@@ -3113,6 +3114,7 @@ std::string persist_owned_network_safety_setting(const std::string &expected_rev
 nlohmann::json local_band_selector_settings()
 {
     using namespace wsprrypi;
+    std::lock_guard tone(test_tone_lifecycle_mutex());
     std::lock_guard lock(config_update_mutex());
     if (!application_database_selected() || application_database()->role() != StateRole::Pi)
         throw std::runtime_error("The local Pi configuration is unavailable.");
@@ -3121,7 +3123,22 @@ nlohmann::json local_band_selector_settings()
     const auto saved = decode_persistent_configuration(*record.bytes, StateRole::Pi);
     auto profile = saved.private_settings.band_selector.value_or(pi_selector::draft());
     if (!saved.private_settings.band_selector) profile["route"] = "native";
-    return {{"revision", *record.record_revision}, {"band_selector", profile},
+    auto &domain = pi_selector::domain();
+    const auto tone_status = current_test_tone_status();
+    const bool enabled = config.transmit || saved.configuration.at("Operation").at("Transmit") != false ||
+        !domain.schedule_enabled || domain.schedule_enabled();
+    std::string blocked;
+    {
+        std::lock_guard guard(domain.mutex);
+        if (enabled) blocked = "Disable transmissions to edit band selection.";
+        else if (local_restore_output_held() || restore_maintenance_active()) blocked = "Finish recovery before editing band selection.";
+        else if (domain.restart.load()) blocked = "Restart WsprryPi to resolve the existing output hold.";
+        else if (!domain.rf_quiesced.load()) blocked = "RF output inactivity is unconfirmed. Check output recovery.";
+        else if (!domain.transmitter_idle || !domain.transmitter_idle() || domain.output_owned() ||
+                 tone_status.owned || tone_status.state == "unknown" || exiting_wspr.load())
+            blocked = "Wait for local output and cleanup to finish.";
+    }
+    return {{"edit_blocked",blocked},{"revision", *record.record_revision}, {"band_selector", profile},
             {"ptt", pi_selector::saved_ptt(saved.configuration)}, {"status", pi_selector::selector_status()}};
 }
 
@@ -3138,7 +3155,9 @@ std::string persist_owned_band_selector(const nlohmann::json &request)
     if (!application_database_selected() || !config_selector_coordinator || !config.use_ini ||
         config.ini_filename != application_configuration_namespace())
         throw std::runtime_error("The local Pi settings owner is unavailable.");
-    if (exiting_wspr.load() || current_test_tone_status().owned) throw std::runtime_error("output_busy");
+    const auto tone_status = current_test_tone_status();
+    if (exiting_wspr.load() || tone_status.owned || tone_status.state == "unknown")
+        throw std::runtime_error("output_busy");
     validate_config_ini_input(config.ini_filename);
     const auto db = application_database();
     const auto record = db->record(StateRecord::Configuration);
@@ -3161,10 +3180,6 @@ std::string persist_owned_band_selector(const nlohmann::json &request)
     const auto committed = db->record(StateRecord::Configuration);
     if (committed.bytes != after || !committed.record_revision)
         throw std::runtime_error("Band selector save could not be confirmed. Check saved settings.");
-    // Generic reads and autosaves must see the new saved PTT allocation. The
-    // process-owned GPIO and immutable selector snapshot change only at restart.
-    for (const auto *key : {"Use Amp","Amp Pin","Amp Pin Active High"})
-        jConfig["Operation"][key] = saved.configuration.at("Operation").at(key);
     return *committed.record_revision;
 }
 

@@ -661,6 +661,7 @@ void PiManagedStore::persist_scheduling(const Operation &operation,bool enabled,
         operation.route=="/api/control/v1/targets/"+self_+(enabled?"/enable":"/disable")&&!replay(operation));
     if(operation.request["expected_revision"]!=settings_["revision"])throw std::runtime_error("revision_conflict");
     if(enabled){
+        if (pi_selector::domain().activation_held.load()) throw std::runtime_error("Band selection activation is incomplete.");
         if(recurrence_.contains("management"))for(const auto &authority:recurrence_["management"]["authorities"])for(const auto &assignment:authority["assignments"]){
             const auto controller=authority["registration"]["controller_id"];bool known=false,retired=false;
             for(const auto &row:recurrence_["controllers"])if(row["controller_id"]==controller&&row["assignment_id"]==assignment["assignment_id"]&&row["assignment_revision"]==assignment["assignment_revision"])known=true;
@@ -914,6 +915,8 @@ void PiManagedStore::persist(const Json &internal,const std::function<void()> &w
         if(operation->request["expected_revision"]!=settings_["revision"])throw std::runtime_error("revision_conflict");
         require(canonical_pi_management_json(candidate)==canonical_pi_management_json(operation->request.at("candidate")));
     }
+    if (candidate.at("configuration").at("Operation").at("Transmit") == true && pi_selector::domain().activation_held.load())
+        throw std::runtime_error("Band selection activation is incomplete.");
     publish(candidate,configuration_bytes(internal),writer,operation);
 }
 void PiManagedStore::restore_configuration(const Json &internal,const std::string &saved,const Json &scheduling,const std::string &job){

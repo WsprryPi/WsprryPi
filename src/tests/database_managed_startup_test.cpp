@@ -3,6 +3,8 @@
 #include "application_storage/sqlite_catalog.hpp"
 #include "config_handler.hpp"
 #include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_hardware.hpp"
+#include "wspr_transmit.hpp"
 #include "config_handler_serialization.hpp"
 #include "scheduling.hpp"
 #include "privileged_network_managed_ini.hpp"
@@ -164,6 +166,14 @@ int main(int argc,char **argv){
             check(database_configuration_input().settings.configuration["CW"]["Message"]=="HYBRID SQL SETTINGS"&&
                 database_configuration_input().settings.private_settings.network_safety==SavedNetworkSafety::InsecureDisabled,
                 "Stop excludes transient runtime edits and preserves private policy");
+            std::vector<unsigned> writes;
+            std::atomic<bool> reject_first_write{false};
+            pi_selector::set_selector_simulation_fixture({
+                [&](std::uint8_t byte,auto,const auto &) { writes.push_back(byte); return !reject_first_write.exchange(false); },
+                [](bool on) { return !on; },true,{}});
+            pi_selector::bind_outputs(config,wsprTransmitter);
+            wsprTransmitter.selectBackend(BackendKind::SIMULATED);
+            check(run_startup_quiesce_gate_for_test(config),"Simulated backend confirms RF idle");
             auto view = local_band_selector_settings();
             auto selector = view.at("band_selector");
             auto ptt = view.at("ptt");
@@ -176,6 +186,24 @@ int main(int argc,char **argv){
             selector["idle"]=0;selector["binary"]["20m"]=0;
             ptt={{"enabled",true},{"pin",21},{"active_high",true}};
             selector["confirmation"]=pi_selector::confirmation_for(selector,ptt);
+            config.transmit=true;
+            refuses([&]{save_selector(view.at("revision"));});
+            check(writes.empty(),"Enabled but idle must refuse before output or storage");
+            config.transmit=false;
+            if (native && owner.store().settings()["scheduling"]["enabled"]==true) {
+                refuses([&]{save_selector(view.at("revision"));});
+                nlohmann::json vectors; std::ifstream input(argv[1]); input>>vectors;
+                nlohmann::json disable;
+                for (const auto &entry:vectors.at("cases"))
+                    if (entry.value("family",std::string{})=="target-action" && entry.value("valid",false)) {
+                        disable=entry.at("value"); break;
+                    }
+                disable["binding"]["device_id"]=self;
+                disable["expected_revision"]=owner.store().settings()["revision"];
+                disable["operation_id"]=std::string(32,'9');
+                owner.store().persist_scheduling({self,"1","/api/control/v1/targets/"+self+"/disable",disable},false);
+                view=local_band_selector_settings();
+            }
             refuse_before_save=true;
             refuses([&]{save_selector(view.at("revision"));});
             refuse_before_save=false;
@@ -188,7 +216,8 @@ int main(int argc,char **argv){
             const auto revision=committed.at("revision").get<std::string>();
             check(committed.at("band_selector")==selector && committed.at("ptt")==ptt &&
                 revision!=view.at("revision").get<std::string>(),"After a lost acknowledgement both fields read back at the new revision");
-            check(pi_selector::domain().restart.load(),"Selector change latches restart before admission");
+            check(committed["status"]["active"]==selector && committed["status"]["active_ptt"]==ptt &&
+                !pi_selector::domain().restart.load() && writes.size()==1,"Lost response leaves one confirmed activation");
             check(save_selector(revision)==revision,"Identical save preserves record revision");
             refuses([&]{save_selector(view.at("revision"));});
             check(local_band_selector_settings().at("ptt")==ptt,"PTT and selector committed together");
@@ -199,7 +228,28 @@ int main(int argc,char **argv){
             view=local_band_selector_settings();
             selector["route"]="native";ptt["enabled"]=false;selector["confirmation"]=nullptr;
             save_selector(view.at("revision"));
-            check(pi_selector::domain().restart.load(),"Returning to native does not clear restart inhibition");
+            check(!pi_selector::domain().restart.load() && pi_selector::uses_native() &&
+                !config.transmit,"Returning to native activates the saved route with output disabled");
+            for (const auto *route : {"manual","i2c","manual","native","i2c","native"}) {
+                selector["route"]=route;
+                selector["confirmation"]=selector["route"]=="i2c" ? pi_selector::confirmation_for(selector,ptt) : nlohmann::json(nullptr);
+                save_selector(local_band_selector_settings()["revision"]);
+                check(local_band_selector_settings()["status"]["active"]==selector && !config.transmit,"Live transition readback");
+            }
+            selector["route"]="i2c";
+            selector["confirmation"]=pi_selector::confirmation_for(selector,ptt);
+            reject_first_write=true;
+            refuses([&]{save_selector(local_band_selector_settings()["revision"]);});
+            auto failed=local_band_selector_settings();
+            check(failed["band_selector"]==selector && failed["status"]["active_route"].is_null() &&
+                failed["status"]["activation_held"]==true,"Failed activation distinguishes durable and active profiles");
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            while (local_band_selector_settings()["status"]["output"].value("owned",false) &&
+                   std::chrono::steady_clock::now()<deadline) std::this_thread::yield();
+            check(save_selector(failed["revision"])==failed["revision"].get<std::string>() && !config.transmit &&
+                local_band_selector_settings()["status"]["active"]==selector,"Retry reinitializes the exact committed candidate");
+            selector["route"]="native"; selector["confirmation"]=nullptr;
+            save_selector(local_band_selector_settings()["revision"]);
             const auto repaired=database_configuration_input().settings;
             persist_stock_configuration(true);
             check(database_configuration_input().settings==repaired,"Repair preserves every current supported saved field");

@@ -8,9 +8,21 @@
     const numbers = ["address", "inversion_mask", "idle", "intermediate", ...holds];
     const bound = ["board", "chip", "mapping", "adapter", "address", "speed", "inversion_mask", "idle", "intermediate", ...holds];
     let recoveryEditor = false;
-    const eligible = () => recoveryEditor || (window.SetupTargets?.localWritable === true &&
-        !window.PicoFirmwareSafety?.locked && !window.ConfigurationRecovery?.active);
+    const eligible = () => !window.PicoFirmwareSafety?.locked && (recoveryEditor
+        ? window.ConfigurationRecovery?.active === true
+        : window.SetupTargets?.localWritable === true && !window.ConfigurationRecovery?.active);
     let saved, draft, pending = false, reading = false;
+    let blocked = "Reading local band settings…", generation = 0;
+    let attempted = null;
+    const same = (left,right) => {
+        if (left === right) return true;
+        if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+        const keys = Object.keys(left);
+        return keys.length === Object.keys(right).length && keys.every(key => same(left[key],right[key]));
+    };
+    const matches = (data,req) => same(data.band_selector,req.band_selector) && same(data.ptt,req.ptt);
+    const active = data => !data.status.activation_held && !data.status.restart_required &&
+        !data.status.output.fault && same(data.band_selector,data.status.active) && same(data.ptt,data.status.active_ptt);
     const notice = field("save-notice");
     const dismissalKey = "wsprrypi.bandSelector.saveNoticeDismissed";
     if (notice) {
@@ -44,7 +56,15 @@
         for (const label of root.querySelectorAll("[data-relay-channel]")) label.hidden = value("board") !== "relay";
         document.getElementById("native-band-table").hidden = value("route") !== "native";
         if (value("route") === "i2c") field("details").open = true;
-        field("save").disabled = !eligible() || !saved || pending;
+        syncControls();
+    }
+    function syncControls() {
+        lockInputs(!eligible() || !saved || pending || Boolean(blocked));
+        // This picker only inspects assignments in the current draft.
+        field("band").disabled = !saved || !eligible() || pending;
+        const lockNotice = field("edit-lock");
+        if (lockNotice.textContent !== blocked) lockNotice.textContent = blocked;
+        lockNotice.hidden = !blocked;
     }
     function displayBand() {
         const band = value("band"), simple = value("mode") === "simple";
@@ -79,20 +99,26 @@
         field("ptt-polarity").checked = data.ptt.active_high;
         field("band").replaceChildren(...Object.keys(draft.simple).sort((a,b) => parseFloat(b)*(b.endsWith("cm")?.01:1) - parseFloat(a)*(a.endsWith("cm")?.01:1)).map(b => new Option(b,b)));
         field("confirm-idle").checked = field("confirm-timing").checked = Boolean(draft.confirmation);
+        renderStatus(data);
+        budget(); displayBand(); updateRoute();
+    }
+    function renderStatus(data) {
+        blocked = typeof data.edit_blocked === "string" ? data.edit_blocked : "Local output status is unknown.";
         const out = data.status.output, active = data.status.active_route;
         const labels = {i2c:"I²C expander", native:"Native Band GPIO", manual:"Manual selection"};
         const alert = field("inhibited");
-        alert.hidden = !(data.status.restart_required || out.fault);
+        alert.hidden = !(data.status.restart_required || data.status.startup_output_recovery || out.fault);
         alert.textContent = alert.hidden ? "" : "Local transmission inhibited. " +
-            (data.status.restart_required ? "Restart WsprryPi to activate the saved settings. " : "") + (out.fault || "");
+            (data.status.restart_required ? "Restart WsprryPi to resolve the existing output hold. " : "") +
+            (data.status.startup_output_recovery ? "Startup output recovery is active. " : "") + (out.fault || "");
         const differences = field("differences");
         differences.replaceChildren();
         const actual = data.status.active;
         if (actual) {
             const display = item => typeof item === "object" ? JSON.stringify(item) : String(item);
-            for (const key of [...Object.keys(draft).filter(k=>k!=="confirmation"),"ptt"]) {
+            for (const key of [...Object.keys(data.band_selector).filter(k=>k!=="confirmation"),"ptt"]) {
                 const before = key === "ptt" ? data.status.active_ptt : actual[key];
-                const after = key === "ptt" ? data.ptt : draft[key];
+                const after = key === "ptt" ? data.ptt : data.band_selector[key];
                 if (display(before) === display(after)) continue;
                 const dt=document.createElement("dt"), dd=document.createElement("dd");
                 dt.textContent=key.replaceAll("_"," ");
@@ -102,16 +128,17 @@
         }
         field("active").querySelector("summary").textContent = "Compare saved and active settings";
         field("active").hidden = !differences.children.length;
-        field("status").textContent = "Saved route: " + labels[draft.route] + ". Active route: " + (labels[active] || "unknown") + "." +
+        field("status").textContent = "Saved route: " + labels[data.band_selector.route] + ". Active route: " + (labels[active] || "unknown") + "." +
             (active === "i2c" ? " Intended pattern: " + (out.intended_pattern ?? "unknown") +
                 ". Last written byte: " + (out.last_written_byte ?? "unknown") +
                 ". Commanded state: " + (out.commanded_state_known ? "known." : "unknown.") +
                 (out.ptt_configured === false ? " No Pi Amp Control output is configured." : "") +
                 (out.cleanup_pending ? " Cleanup pending." : "") : "");
-        lockInputs(false);
-        budget(); displayBand(); updateRoute();
+        syncControls();
     }
     function markStale() {
+        blocked = "Local output status is unknown. Reload saved settings to check.";
+        syncControls();
         if (!saved) return;
         const alert = field("inhibited");
         alert.hidden = false;
@@ -119,20 +146,40 @@
         field("active").querySelector("summary").textContent = "Last observed saved and active settings";
         field("status").textContent = "Last observation is stale. Reload to check the current output state.";
     }
-    async function load() {
-        if (!eligible() || reading || pending) return;
+    async function read() {
+        const response = await fetch(path,{cache:"no-store",credentials:"same-origin",redirect:"error",signal:AbortSignal.timeout(5000)});
+        if (!response.ok) throw Error("Local band settings are unavailable.");
+        return response.json();
+    }
+    async function load(replace = true) {
+        if (!eligible() || pending || reading) return;
+        const id = ++generation;
         reading = true;
-        feedback("Reading local band settings…");
+        if (replace) feedback("Reading local band settings…");
         try {
-            const response = await fetch(path,{cache:"no-store",credentials:"same-origin",redirect:"error"});
-            if (!response.ok) throw Error("Local band settings are unavailable.");
-            const data = await response.json();
-            if (eligible()) { populate(data); feedback(""); }
+            const data = await read();
+            if (id !== generation || !eligible()) return;
+            if (replace || !saved) {
+                populate(data);
+                attempted = null;
+                feedback("");
+            } else {
+                renderStatus(data);
+                if (attempted && matches(data,attempted) && (data.revision === attempted.expected_revision ||
+                    (/^\d+$/.test(data.revision) && BigInt(data.revision) === BigInt(attempted.expected_revision) + 1n))) {
+                    saved = {...data};
+                    if (active(data)) {
+                        feedback("Band selection saved and active.");
+                        attempted = null;
+                    } else feedback(data.status.output.fault || "Settings saved. Retry activation when local output is idle.");
+                } else if (saved.revision !== data.revision) {
+                    blocked = "Settings changed elsewhere. Reload saved settings to review.";
+                    syncControls();
+                }
+            }
         } catch (error) {
-            markStale();
-            feedback(error.message);
-        }
-        finally { reading = false; }
+            if (id === generation && eligible()) { markStale(); feedback(error.message); }
+        } finally { if (id === generation) reading = false; }
     }
     function request() {
         const p = structuredClone(draft);
@@ -148,7 +195,7 @@
         return {expected_revision:saved.revision, band_selector:p, ptt};
     }
     async function save() {
-        if (!saved || !eligible() || pending) return;
+        if (!saved || !eligible() || pending || blocked) return;
         const invalid = [...root.querySelectorAll("input[type=number]")].find(el=>!el.validity.valid);
         if (invalid) { invalid.closest("details").open = true; invalid.reportValidity(); return; }
         const data = request();
@@ -161,6 +208,9 @@
             feedback("Confirm the idle outputs and timing before saving this circuit.");
             field("details").open = true; field("confirm-idle").focus(); return;
         }
+        const id = ++generation;
+        reading = false;
+        attempted = data;
         pending = true;
         root.disabled = true;
         feedback("Saving band selection…");
@@ -168,14 +218,25 @@
             const response = await fetch(path,{method:"POST",credentials:"same-origin",redirect:"error",
                 headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
             const result = await response.json();
-            if (!response.ok) throw Error(response.status === 412 ? "Settings changed elsewhere. Your draft is preserved. Reload saved settings to review." : result.message);
-            const read = await fetch(path,{cache:"no-store",credentials:"same-origin",redirect:"error"});
-            if (!read.ok) throw Error("Save outcome is uncertain. Reload saved settings to verify.");
-            const current = await read.json();
-            if (current.revision !== result.revision) throw Error("Saved settings changed again. Reload to review.");
-            populate(current); feedback("Band selection saved.");
-        } catch (error) { markStale(); feedback(error.message); }
-        finally { pending = false; root.disabled = false; updateRoute(); }
+            if (id !== generation || !eligible()) return;
+            if (!response.ok) {
+                if (response.status === 412) {
+                    attempted = null;
+                    throw Error("Settings changed elsewhere. Your draft is preserved. Reload saved settings to review.");
+                }
+                throw Error(result.message || "Band selection save failed.");
+            }
+            const current = await read();
+            if (id !== generation || !eligible()) return;
+            if (current.revision !== result.revision || !matches(current,data) || !active(current))
+                throw Error("Activation is unconfirmed. Check saved and active settings.");
+            attempted = null;
+            populate(current); feedback("Band selection saved and active.");
+        } catch (error) {
+            if (id === generation && eligible()) { markStale(); feedback(error.message); }
+        } finally {
+            pending = false; root.disabled = false; updateRoute();
+        }
     }
     root.addEventListener("input", event => {
         event.stopPropagation();
@@ -208,7 +269,7 @@
         field("inversion_mask").value = button.dataset.mask;
         field("inversion_mask").dispatchEvent(new Event("input",{bubbles:true}));
     });
-    field("reload").addEventListener("click",load);
+    field("reload").addEventListener("click",() => load(true));
     field("save").addEventListener("click",save);
     window.LocalBandSelector = {
         async openOutputRecovery(panel) {
@@ -216,10 +277,10 @@
             // The local owner permits this read only for its held selector.
             // Storage and ordinary configuration recovery keep the editor closed.
             try {
-                const response = await fetch(path,{cache:"no-store",credentials:"same-origin",redirect:"error"});
+                const response = await fetch(path,{cache:"no-store",credentials:"same-origin",redirect:"error",signal:AbortSignal.timeout(5000)});
                 if (!response.ok) return;
                 const data = await response.json();
-                if (recoveryEditor || data.status.active_route !== "i2c" || !data.status.output.fault) return;
+                if (!window.ConfigurationRecovery?.active || recoveryEditor || !data.status.startup_output_recovery) return;
                 recoveryEditor = true;
                 panel.prepend(root);
                 populate(data);
@@ -227,12 +288,17 @@
             } catch (_) { /* General recovery remains available. */ }
         },
         refresh() {
-            if (!eligible()) return;
-            if (saved) field("save").disabled = pending;
-            else if (document.getElementById("pi-hardware-tab")?.classList.contains("active")) void load();
+            if (!eligible()) {
+                ++generation; reading = false;
+                blocked = "Local settings are unavailable."; syncControls();
+                return;
+            }
+            if (recoveryEditor || document.getElementById("pi-hardware-tab")?.classList.contains("active"))
+                void load(false);
         },
         get savedPtt() { return saved && boundPtt() ? saved.ptt : null; },
         get nativeTableActive() { return !saved || saved.band_selector.route === "native"; }
     };
+    window.setInterval(() => { if (!document.hidden && eligible() && root.getClientRects().length) void load(false); }, 2000);
     document.getElementById("pi-hardware-tab")?.addEventListener("shown.bs.tab", () => window.LocalBandSelector.refresh());
 })();

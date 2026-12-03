@@ -102,8 +102,8 @@ void register_config(
             }
         } catch (const std::exception &error) {
             const std::string message = error.what();
-            response.status = message == "revision_conflict" ? 412 : message == "output_busy" ? 409 : 400;
-            response.set_content(nlohmann::json{{"message",message}}.dump(),"application/json");
+            response.status = message == "revision_conflict" ? 412 : (message == "output_busy" || message == "Disable transmissions to edit band selection.") ? 409 : 400;
+            response.set_content(nlohmann::json{{"message",message == "output_busy" ? "Wait for local output and cleanup to finish." : message}}.dump(),"application/json");
         }
     };
     server.Get("/config/band-selector", selector);

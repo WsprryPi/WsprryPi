@@ -4,6 +4,7 @@
 #include "pi_band_selector_allocation.hpp"
 #include "application_storage/application_state.hpp"
 #include "config_types.hpp"
+#include "scheduling_internal.hpp"
 #include "gpio_output.hpp"
 #include "wspr_transmit.hpp"
 #if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
@@ -64,6 +65,109 @@ Outputs physical(const Profile &profile,const ArgParserConfig &cfg) {
     throw std::runtime_error("Physical I²C band selection requires Linux i2c-dev.");
 #endif
 }
+WsprTransmitter::OutputReservation selector_reservation() {
+    return [](Wall::time_point slot) -> std::shared_ptr<WsprTransmitter::OutputJob> {
+        auto &state = domain();
+        std::lock_guard admission(state.mutex);
+        require_local_admission();
+        require(state.fault.empty() && runtime && !state.busy,"Local band selector is unavailable or busy.");
+        auto job = std::make_shared<Job>(runtime,slot);
+        state.busy = true;
+        return job;
+    };
+}
+
+void apply_profile(WsprTransmitter &tx, const Json &document, const Json &ptt,
+                   const std::function<void()> &persist) {
+    auto &d = domain();
+    // The scheduler owns native GPIO selection before a job reaches the RF
+    // controller. Never wait for it while holding managed configuration admission.
+    std::unique_lock scheduler(set_config_mtx,std::try_to_lock);
+    if (!scheduler) throw std::runtime_error("output_busy");
+    if (config.transmit || !d.rf_quiesced.load())
+        throw std::runtime_error("Disable transmissions and confirm local output is idle.");
+    auto candidate = config;
+    candidate.band_selector_profile = document.dump();
+    const auto profile = decode(document,ptt);
+    candidate.native_selector_enabled = profile.route == Route::Native;
+    candidate.use_amp = ptt.at("enabled");
+    candidate.amp_pin = ptt.at("pin");
+    candidate.amp_pin_active_high = ptt.at("active_high");
+    const bool simulate = candidate.transmit_backend == TransmitBackendKind::SIMULATED;
+    if (!simulate) check_allocation(document,ptt,candidate);
+    tx.changeOutputReservation([&]() -> WsprTransmitter::OutputReservation {
+        std::unique_lock lock(d.mutex);
+        if (d.restart.load() || d.output_owned()) throw std::runtime_error("output_busy");
+        const bool retiring_native = !runtime;
+        const bool unchanged = d.active == document && d.ptt == ptt &&
+            !d.activation_held.load() && d.fault.empty() &&
+            (!runtime || runtime->status().at("fault") == "");
+        d.busy = true;
+        d.activation_held.store(true);
+        lock.unlock();
+        try {
+            persist();
+            if (!unchanged) {
+                if (runtime) {
+                    runtime->shutdown(true);
+                    if (!runtime->retiredSafely())
+                        throw std::runtime_error("Previous filter output could not be confirmed idle.");
+                }
+                if (!simulate && retiring_native) {
+                    std::string error;
+                    if (!sync_configured_selector_gpio_idle_state(config,false,&error))
+                        throw std::runtime_error(error);
+                    if (ampControl.isEnabled() && !ampControl.toggleGPIO(false))
+                        throw std::runtime_error("Cannot release Amp Control.");
+                    ampControl.stop();
+                }
+                lock.lock();
+                d.status = {};
+                d.cancel = {};
+                runtime.reset();
+                lock.unlock();
+                if (profile.route == Route::I2c) {
+                    if (simulate && !simulated) throw std::runtime_error("Selector simulation fixture is unavailable.");
+                    auto owner = std::make_shared<Runtime>(profile,simulate ? *simulated : physical(profile,candidate));
+                    lock.lock();
+                    runtime = owner;
+                    d.status = [owner] { return owner->status(); };
+                    d.cancel = [owner] { owner->cancel_current(); };
+                    lock.unlock();
+                    owner->initialize();
+                } else if (!simulate) {
+                    if (candidate.use_amp && !ampControl.enableGPIOPin(candidate.amp_pin,candidate.amp_pin_active_high))
+                        throw std::runtime_error("Cannot acquire the configured Amp Control GPIO.");
+                    if (candidate.native_selector_enabled) {
+                        std::string error;
+                        if (!sync_configured_selector_gpio_idle_state(candidate,runtime_should_hold_selector_gpios_initialized(candidate),&error))
+                            throw std::runtime_error(error);
+                    }
+                }
+            }
+            lock.lock();
+            config.band_selector_profile = candidate.band_selector_profile;
+            config.native_selector_enabled = candidate.native_selector_enabled;
+            config.use_amp = candidate.use_amp;
+            config.amp_pin = candidate.amp_pin;
+            config.amp_pin_active_high = candidate.amp_pin_active_high;
+            d.active = document;
+            d.ptt = ptt;
+            simulated_owner = simulate;
+            d.route.store(profile.route);
+            d.fault.clear();
+            d.busy = false;
+            d.activation_held.store(false);
+            return profile.route == Route::I2c ? selector_reservation() : WsprTransmitter::OutputReservation{};
+        } catch (const std::exception &error) {
+            if (!lock.owns_lock()) lock.lock();
+            d.busy = false;
+            d.fault = error.what();
+            throw;
+        }
+    });
+}
+
 }
 void set_selector_simulation_fixture(Outputs outputs) {
     std::lock_guard lock(domain().mutex);
@@ -77,11 +181,16 @@ void bind_outputs(const ArgParserConfig &cfg,WsprTransmitter &transmitter) {
         : std::optional(Json::parse(cfg.band_selector_profile));
     const Json ptt = {{"enabled",cfg.use_amp},{"pin",cfg.amp_pin},{"active_high",cfg.amp_pin_active_high}};
     if (d.booted) {
+        if (d.activation_held.load()) return;
         const bool simulate = cfg.transmit_backend == TransmitBackendKind::SIMULATED;
         if (profile_json != d.active || (uses_i2c() && (d.ptt != ptt || simulate != simulated_owner)))
             d.restart.store(true);
         return;
     }
+    d.transmitter_idle = [&transmitter] { return transmitter.outputReservationReplaceable(); };
+    d.apply = [&transmitter](const Json &document,const Json &ptt,const std::function<void()> &persist) {
+        apply_profile(transmitter,document,ptt,persist);
+    };
     d.booted = true;
     d.active = profile_json;
     d.ptt = ptt;
@@ -90,15 +199,7 @@ void bind_outputs(const ArgParserConfig &cfg,WsprTransmitter &transmitter) {
     d.route.store(profile.route);
     if (!uses_i2c()) return;
     simulated_owner = cfg.transmit_backend == TransmitBackendKind::SIMULATED;
-    transmitter.setOutputReservation([](Wall::time_point slot) -> std::shared_ptr<WsprTransmitter::OutputJob> {
-        auto &state = domain();
-        std::lock_guard admission(state.mutex);
-        require_local_admission();
-        require(state.fault.empty() && runtime && !state.busy,"Local band selector is unavailable or busy.");
-        auto job = std::make_shared<Job>(runtime,slot);
-        state.busy = true;
-        return job;
-    });
+    transmitter.setOutputReservation(selector_reservation());
     d.busy = true;
     const auto fixture = simulated;
     const bool simulate = simulated_owner;

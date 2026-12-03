@@ -240,6 +240,11 @@ void Runtime::shutdown(bool rf_inactive) {
     initialized_ = false;
     if (!pending_) owner_ = 0;
 }
+bool Runtime::retiredSafely() const {
+    std::lock_guard lock(mutex_);
+    return !owner_ && !pending_ && ptt_inactive_ && !ptt_release_failed_ &&
+           known_ && last_byte_ == profile_.port_byte(*profile_.idle);
+}
 bool Runtime::cleaning() const { std::lock_guard lock(mutex_); return owner_ && finishing_; }
 bool Runtime::owned() const { std::lock_guard lock(mutex_); return owner_ != 0; }
 Json Runtime::status() const {

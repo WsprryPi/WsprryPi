@@ -84,8 +84,7 @@ bool pi_managed_host_held(){return pi_managed_host_selected()&&pi_managed_host_s
 bool pi_managed_host_http_allowed(std::string_view method,std::string_view path){
     if(!pi_managed_host_held())return true;
     if (path=="/config/band-selector" && (method=="GET" || method=="POST"))
-        return pi_managed_host_state()==PiHostReadiness::OutputRecovery && pi_selector::uses_i2c() &&
-            !pi_selector::hardware_error().empty();
+        return pi_managed_host_state()==PiHostReadiness::OutputRecovery && pi_selector::domain().startup_output_recovery.load();
     if(method=="GET"&&(path=="/"||path=="/version"||path=="/config"||
         path=="/api/control/v1/host/readiness"||path=="/api/control/v1/host/configuration-recovery"))return true;
     if(path=="/api/control/v1/host/management-session")return method=="POST";
