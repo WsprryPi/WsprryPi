@@ -614,7 +614,7 @@ std::optional<PiManagementObservation> pi_management_observation(){
             {std::lock_guard lock(runtime_mutex);if(runtime!=current||pending_settings)
                 throw std::runtime_error("native_stop_owner_changed");}
             // Durable acceptance already saved Transmit=false. The existing
-            // cleanup path does not save again or change scheduling.enabled.
+            // cleanup path leaves the saved schedule intact.
             (void)stop_transmission_by_user_request(false);
         }};
 

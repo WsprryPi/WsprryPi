@@ -148,7 +148,13 @@ def main():
             print("PASS: obsolete INI sections and unsupported saved backend refused before transmitter selection or configuration rewrite")
             return
         with (root / "service.log").open("w") as log:
-            env = {**os.environ, "WSPRRYPI_UPGRADE_IDLE": "1"} if args.policy_upgrade else os.environ
+            env = os.environ.copy()
+            if args.policy_upgrade:
+                unit = configparser.ConfigParser(interpolation=None)
+                unit.read(Path(__file__).resolve().parents[2] / "systemd/upgrade-idle.conf")
+                flags = dict(entry.split("=", 1) for entry in unit["Service"]["Environment"].split())
+                assert flags == {"WSPRRYPI_UPGRADE_IDLE": "1"}, flags
+                env.update(flags)
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env)
             web = start_software_web_service([executable,str(ledger)],ledger,log)
             try:
@@ -173,6 +179,7 @@ def main():
                     assert saved["saved"]["configuration"]["Operation"]["Enable on Boot"] == "Always"
                     assert record("recurrence-authority")["state"] == "native"
                     time.sleep(3.5)
+                    assert process.poll() is None, (root / "service.log").read_text()
                     events = json.loads(trace.read_text())["events"] if trace.exists() else []
                     assert not any(event["kind"] == "execution_start" or event.get("rf_on") for event in events), events
                     print("PASS: upgrade startup keeps the local schedule, preserves Always boot preference, and persists Transmit off without output")

@@ -2537,6 +2537,7 @@ $(BIN_DIR)/database_managed_startup_test: tests/database_managed_startup_test.cp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $(filter %.cpp %.o,$^) -o $@ $(LDFLAGS)
 database-managed-startup-test: $(BIN_DIR)/database_managed_startup_test
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 WSPRRYPI_UPGRADE_IDLE=1 "$(BIN_DIR)/database_managed_startup_test" device_management/contract/control-controller-vectors.json
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_managed_startup_test" device_management/contract/control-controller-vectors.json
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_managed_startup_test" device_management/contract/control-controller-vectors.json --native
 

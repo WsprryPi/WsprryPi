@@ -19,6 +19,7 @@
 #include "native_recurrence.hpp"
 #include "local_output/runtime.hpp"
 #include <charconv>
+#include <cstdlib>
 #include <stdexcept>
 #include <filesystem>
 #include <atomic>
@@ -209,7 +210,7 @@ void PiManagedStartup::prepare(){
     if(state->database) {
         state->store.bind_recurrence_storage({},true);
         state->store.recover();
-        if(state->store.initialized())state->store.adopt_saved_schedule(false);
+        if(state->store.initialized())state->store.adopt_saved_schedule(std::getenv("WSPRRYPI_UPGRADE_IDLE") != nullptr);
         else state->store.prepare_installation(pi_has_prior_output_history(),state->pairing);
         require(state->store.initialized()||state->store.installation_pending());
     } else {

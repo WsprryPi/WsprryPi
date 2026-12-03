@@ -224,6 +224,28 @@ mv "$LOCAL_REPO_DIR/docs/licenses/botan/BSD-2-Clause.txt" "$fixture/held-notice"
 expect_failure manage_exe wsprrypi
 [[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == old && ! -e "$fixture/services" ]]
 mv "$fixture/held-notice" "$LOCAL_REPO_DIR/docs/licenses/botan/BSD-2-Clause.txt"
+printf WSPRRYPI_ROUTE_RESTORE_IDLE > "$BINARY_STAGE/wsprrypi"
+expect_failure manage_exe wsprrypi
+[[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == old && ! -e "$fixture/services" ]]
+[[ -z "$BINARY_PREVIOUS" ]]
+printf WSPRRYPI_UPGRADE_IDLE > "$BINARY_STAGE/wsprrypi"
+mkdir -p "$fixture/upgrade-unit"
+policy="$fixture/upgrade-unit/90-wsprrypi-upgrade-idle.conf"
+printf '[Service]\nEnvironment=CUSTOM=1\n' > "$policy"
+expect_failure test_arm_upgrade_idle "$fixture/upgrade-unit"
+grep -Fxq 'Environment=CUSTOM=1' "$policy"
+printf '%s\n' '[Service]' 'Environment=WSPRRYPI_UPGRADE_IDLE=1 WSPRRYPI_ROUTE_RESTORE_IDLE=1' > "$policy"
+test_arm_upgrade_idle "$fixture/upgrade-unit"
+cmp "$policy" "$LOCAL_SYSTEMD_DIR/upgrade-idle.conf"
+(
+    LOCAL_SYSTEMD_DIR="$fixture/removed-checkout"
+    printf 'Environment=CUSTOM=1\n' >> "$policy"
+    expect_failure finish_upgrade_idle
+    grep -Fxq 'Environment=CUSTOM=1' "$policy"
+    cp "$SCRIPT_DIR/../../systemd/upgrade-idle.conf" "$policy"
+    finish_upgrade_idle
+    [[ ! -e "$policy" && -z "$UPGRADE_IDLE_POLICY" ]]
+)
 manage_exe wsprrypi
 cmp "$fixture/licenses/BOTAN-LICENSE.txt" "$LOCAL_REPO_DIR/docs/licenses/botan/BSD-2-Clause.txt"
 [[ $(cat "$BINARY_INSTALL_DIR/wsprrypi") == WSPRRYPI_UPGRADE_IDLE ]]

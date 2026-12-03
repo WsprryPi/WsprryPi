@@ -152,7 +152,7 @@ if rp1_gpclk_dkms_installation_selected; then printf selected; else printf exclu
                         notice = (ROOT/'docs/licenses/botan/BSD-2-Clause.txt').read_bytes()
                         (root/'repo/docs/licenses/botan/BSD-2-Clause.txt').write_bytes(notice)
                         old = b'older application without restoration markers'
-                        new = b'WSPRRYPI_ROUTE_RESTORE_IDLE WSPRRYPI_RP1_REBOOT_IDLE'
+                        new = b'WSPRRYPI_UPGRADE_IDLE WSPRRYPI_ROUTE_RESTORE_IDLE WSPRRYPI_RP1_REBOOT_IDLE'
                         (root/'bin/wsprrypi').write_bytes(old)
                         (root/'stage/wsprrypi').write_bytes(new)
                         (root/'repo/executables/wsprrypi').write_bytes(new)
@@ -187,7 +187,7 @@ if rp1_gpclk_dkms_installation_selected; then printf selected; else printf exclu
                         messages = (root/'messages').read_text()
                         self.assertIn('failed with status 17', messages)
                         self.assertEqual((root/'active').read_text(), '0')
-                        self.assertIn('previous executable remains stopped', messages)
+                        self.assertIn('Automatic restart of the previous executable is withheld', messages)
                         self.assertNotIn('Restart wsprrypi', messages)
                         self.assertEqual((root/'upgrade-unit/90-wsprrypi-upgrade-idle.conf').read_bytes(),
                                          (ROOT/'systemd/upgrade-idle.conf').read_bytes())

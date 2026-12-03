@@ -11,6 +11,7 @@
 #include "privileged_network_runtime.hpp"
 #include "device_management/pi_managed_startup.hpp"
 #include "software_child_process.hpp"
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -135,7 +136,7 @@ int main(int argc,char **argv){
             if(!native){
                 const auto saved=owner.store().settings();
                 check(!config.transmit&&saved["configuration"]["Operation"]["Transmit"]==false&&
-                    saved["configuration"]["Operation"]["Enable on Boot"]=="Follow"&&saved["scheduling"]["enabled"]==true,
+                    saved["configuration"]["Operation"]["Enable on Boot"]==(std::getenv("WSPRRYPI_UPGRADE_IDLE")?"Always":"Follow")&&saved["scheduling"]["enabled"]==true,
                     "Disabled 4.x schedule converts to Transmit off before startup policy or output admission");
             }
             check(owner.configuration_validated()&&!owner.admission_ready(),"Validation remains separate from activation");
