@@ -112,7 +112,7 @@ int main(){
         refuses([&]{validate_config_ini_input(blocked);});
     }
     const auto policy_ini=root+"/policy.ini";fixture(policy_ini);
-    bool uncertain=true;Json migrated,enabled;
+    bool uncertain=true;Json installed;
     const auto policy_observe=[&]()->std::optional<PiManagementObservation>{
         auto current=observe();current->authority.output_unknown=uncertain;return current;
     };
@@ -132,28 +132,21 @@ int main(){
         check(load_json(policy_ini,&error,nullptr),"Held policy can be read on a safe restart");host.parsed();host.activate([](const auto &action){action();});
         const auto prefix="/api/control/v1/targets/"+self+"/";
         const auto read=[&](const char *resource){const auto reply=host.management({"GET",prefix+resource},true);check(reply.status==200,"Policy resource read");return Json::parse(reply.body);};
-        const auto migration=read("migration");migrated=read("settings");
-        check(migration["state"]=="staged"&&migration["staged_revision"]==migrated["revision"]&&
-            migrated["saved"]["scheduling"]["enabled"]==false&&migration["retirements"].size()==1&&bytes(policy_ini)==original_policy,
-            "First safe native startup retires local recurrence and atomically saves it disabled without rewriting INI");
-        check(legacy_recurrence_admission()==LegacyRecurrenceAdmission::Held&&!config.transmit,
-            "Disabled staging cannot admit recurrence or turn on transmission");
-        const auto context=read("context");
-        Json enable{{"contract","Wsprry-Control/1"},{"schema","target-enable"},{"binding",context["binding"]},
-            {"capability_revision",context["capability_revision"]},{"operation_id",std::string(32,'9')},
-            {"expected_revision",migrated["revision"]},{"candidate_digest",migrated["candidate_digest"]}};
-        const auto result=host.management({"POST",prefix+"enable",enable.dump(),"\""+migrated["revision"].get<std::string>()+"\"",true},true);
-        check(result.status==200&&read("migration")["state"]=="native","Operator explicitly enables the confirmed saved native policy");
-        enabled=read("settings");
+        installed=read("settings");
+        check(read("migration")["state"]=="staged"&&legacy_recurrence_admission()==LegacyRecurrenceAdmission::Held,
+            "An INI migration source stays held until SQLite owns the schedule");
+        check(!config.transmit&&installed["saved"]["configuration"]["Operation"]["Transmit"]==false&&
+            !installed["saved"]["scheduling"].contains("enabled")&&bytes(policy_ini)==original_policy,
+            "Inspecting the migration source preserves the idle transmitter and the saved INI");
     }
     {
         PiManagedHost host(policy_ini,self,boot,policy_observe);host.prepare();std::string error;
         check(load_json(policy_ini,&error,nullptr),"Enabled native policy survives restart");host.parsed();host.activate([](const auto &action){action();});
         const auto reply=host.management({"GET","/api/control/v1/targets/"+self+"/settings"},true);
         const auto saved=Json::parse(reply.body);
-        check(reply.status==200&&saved["saved"]==enabled["saved"]&&saved["revision"]==enabled["revision"]&&
-            saved["saved"]["scheduling"]["enabled"]==true&&legacy_recurrence_admission()==LegacyRecurrenceAdmission::Native,
-            "Later startup preserves explicit native enable and does not repeat migration");
+        check(reply.status==200&&saved["saved"]==installed["saved"]&&saved["revision"]==installed["revision"]&&
+            legacy_recurrence_admission()==LegacyRecurrenceAdmission::Held,
+            "Reopening the migration source retains its saved settings, revision, and output hold");
     }
     check(!config.transmit&&!authority.snapshot().remote.owner_id&&!authority.snapshot().remote.output_active,"Fixture never enabled or acquired RF");
     std::cout<<"PASS: process-owned protected recovery, staged save, automatic saved readback, explicit native readiness, durable receipt continuity, unchanged-input retry bound, output/storage holds, and no controller-role fallback\n";
