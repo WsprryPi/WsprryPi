@@ -46,6 +46,10 @@ BINARY_SOURCE="$SELECTION"
 BINARY_INSTALL_DIR="$FIXTURE/bin"
 BINARY_STAGE="$FIXTURE/stage"
 LOCAL_REPO_DIR="$FIXTURE/repo"
+LOCAL_SYSTEMD_DIR="$SOURCE/systemd"
+# Exercise the production override writer against the isolated unit directory.
+eval "$(declare -f arm_upgrade_idle | sed '1s/arm_upgrade_idle/fixture_arm_upgrade_idle/')"
+arm_upgrade_idle() { fixture_arm_upgrade_idle "$FIXTURE/upgrade-unit"; }
 FGGLD= RESET= FGGRN= FGRED= MOVE_UP= CLEAR_LINE=
 logD() { :; }
 logI() { printf '%s\n' "$1" >>"$FIXTURE/messages"; }
@@ -77,6 +81,7 @@ systemctl() {
     case "$1" in
         is-active) [[ "${!#}" == "$WSPR_SERVICE" && $(cat "$FIXTURE/active") == 1 ]];;
         stop) printf 0 >"$FIXTURE/active";;
+        daemon-reload) return 0;;
         list-unit-files) printf 'wsprrypi.service enabled\n';;
         start)
             hook || return $?
@@ -142,7 +147,7 @@ if rp1_gpclk_dkms_installation_selected; then printf selected; else printf exclu
                 for recovery_fail in (0, 1):
                     with self.subTest(backend=backend, selection=selection, recovery_fail=recovery_fail), tempfile.TemporaryDirectory() as raw:
                         root = Path(raw)
-                        for name in ('bin', 'stage', 'repo/executables', 'repo/docs/licenses/botan'):
+                        for name in ('bin', 'stage', 'repo/executables', 'repo/docs/licenses/botan', 'upgrade-unit'):
                             (root/name).mkdir(parents=True)
                         notice = (ROOT/'docs/licenses/botan/BSD-2-Clause.txt').read_bytes()
                         (root/'repo/docs/licenses/botan/BSD-2-Clause.txt').write_bytes(notice)
@@ -181,12 +186,11 @@ if rp1_gpclk_dkms_installation_selected; then printf selected; else printf exclu
                         self.assertEqual((root/'drop-in.conf').read_bytes(), (ROOT/'systemd/92-rp1-reconcile.conf').read_bytes())
                         messages = (root/'messages').read_text()
                         self.assertIn('failed with status 17', messages)
-                        failed = backend == 'rp1-gpclk' or recovery_fail == 1
-                        self.assertEqual((root/'active').read_text(), '0' if failed else '1')
-                        if failed:
-                            self.assertIn('Unable to restart', messages)
-                        else:
-                            self.assertEqual((root/'startup.env').read_bytes(), b'')
+                        self.assertEqual((root/'active').read_text(), '0')
+                        self.assertIn('previous executable remains stopped', messages)
+                        self.assertNotIn('Restart wsprrypi', messages)
+                        self.assertEqual((root/'upgrade-unit/90-wsprrypi-upgrade-idle.conf').read_bytes(),
+                                         (ROOT/'systemd/upgrade-idle.conf').read_bytes())
 
 
 if __name__ == '__main__':

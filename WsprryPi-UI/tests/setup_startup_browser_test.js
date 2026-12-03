@@ -312,7 +312,8 @@ async function main() {
         const beforeFleet = count("GET", fleetPath);
         assert.equal(beforeFleet, 0, "Unopened local Fleet schedules do not compete with settings");
         await run("document.getElementById('fleet-tab').click()");
-        await h.waitFor(() => count("GET", fleetPath) > beforeFleet, "opening Fleet reads its schedules");
+        await h.waitFor(() => run("document.getElementById('fleet-catalog-title').getClientRects().length > 0"), "opening Fleet shows device management");
+        assert.equal(count("GET", fleetPath), 0, "Device management does not request a separate fleet schedule");
         await run("document.getElementById('radio-tab').click()");
         await refresh(403);
         assert.equal(await run(formVisible), false);
