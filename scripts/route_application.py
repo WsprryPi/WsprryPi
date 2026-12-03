@@ -12,6 +12,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 
 STATE = Path('/var/lib/wsprrypi/application-state')
 BINARY = Path('/usr/local/bin/wsprrypi')
@@ -101,7 +102,7 @@ def inspect_service():
 
 
 
-def state(route=None):
+def state(route=None, *, wait_for_backend=False):
     if route is not None and route not in ('gpio4', 'gpio20'):
         raise ValueError('invalid route')
     binary, unused = trusted(BINARY)
@@ -112,8 +113,16 @@ def state(route=None):
         arguments += ['--configure-route', route]
         result = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=True)
     else:
-        result = subprocess.run([str(BINARY), '--route-observation'], stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=10, check=False)
+        deadline = time.monotonic() + 10
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError('running backend route observation unavailable')
+            result = subprocess.run([str(BINARY), '--route-observation'], stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=remaining, check=False)
+            if result.returncode != 3 or not wait_for_backend:
+                break
+            time.sleep(0.25)
         if result.returncode == 3:
             # Only explicit backend unavailability selects stopped maintenance.
             # Its exclusive backend admission still refuses a startup race.

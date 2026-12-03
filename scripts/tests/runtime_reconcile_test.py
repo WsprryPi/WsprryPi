@@ -6,6 +6,7 @@ import copy
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -45,7 +46,8 @@ class System:
         self.interrupt = None
 
     def inspect_service_command(self): pass
-    def backend(self): return self.config["backend"]
+    def backend(self, *, wait_for_backend=False): return self.config["backend"]
+    def installation_editing_state(self): return 'ready'
     def bootstrap_capable(self): pass
     def lock(self, wait=False): return contextlib.nullcontext()
     def ownership(self): return copy.deepcopy(self.record)
@@ -68,7 +70,7 @@ class System:
                 'routes': {'active': self.active, **{key: self.config['route'] for key in
                     ('requested', 'configured', 'persisted')}},
                 'manager': {'query': {'state': {'outputEnabled': False}}},
-                'safety': {'owner': False, 'lease': False, 'operationalReady': True,
+                'safety': {'owner': False, 'lease': False, 'operationalReady': self.state == 'exact_ready', 'endpointOpen': False,
                            'clock': 'quiescent', 'gpio': 'quiescent', 'dma': 'quiescent'}}
         if operation == 'activation-plan':
             return {'activationPlan': dict(self.plan, planSha256=self.plan_hash)}
@@ -96,6 +98,76 @@ class System:
 
 
 class Tests(unittest.TestCase):
+    def test_clean_install_waits_for_setup_without_selecting_a_route(self):
+        system = System()
+        system.state = 'neutral_ready'
+        with patch.object(system, 'installation_editing_state', return_value='setup_required'):
+            self.assertIn('initial transmitter setup', recovery.restore_installation(system))
+            self.assertEqual(system.calls, [('inspect', ())])
+            self.assertIsNone(system.saved)
+            system.state = 'exact_ready'
+            system.active = 'gpio4'
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.restore_installation(system)
+
+    def test_fresh_setup_requires_confirmed_idle_provider(self):
+        for field in ('outputEnabled', 'clock', 'gpio', 'dma', 'active', 'endpointOpen', 'operationalReady'):
+            with self.subTest(field=field):
+                system = System()
+                system.state = 'neutral_ready'
+                observation = system.call('inspect')
+                if field == 'outputEnabled':
+                    observation['manager']['query']['state'][field] = True
+                elif field == 'active':
+                    del observation['routes'][field]
+                else:
+                    observation['safety'][field] = 'unknown'
+                with patch.object(system, 'installation_editing_state', return_value='setup_required'), \
+                        patch.object(system, 'call', return_value=observation) as call, \
+                        self.assertRaises(recovery.installer.ContractError):
+                    recovery.restore_installation(system)
+                call.assert_called_once_with('inspect')
+
+    def test_setup_readback_waits_for_startup_and_refuses_other_holds(self):
+        def readback(state, role='pi'):
+            value = {'schema': 'advanced-settings/1', 'role': role, 'editing': state}
+            return subprocess.CompletedProcess([], 0, json.dumps(value))
+
+        system = recovery.Linux()
+        with patch.object(recovery.subprocess, 'run', side_effect=[
+                subprocess.CompletedProcess([], 3), readback('starting'), readback('setup_required')]), \
+                patch.object(recovery.time, 'sleep'):
+            self.assertEqual(system.installation_editing_state(), 'setup_required')
+        for state in ('ready', 'output_recovery', 'configuration_recovery', 'storage_recovery', 'stopping'):
+            with patch.object(recovery.subprocess, 'run', return_value=readback(state)):
+                self.assertEqual(system.installation_editing_state(), state)
+        for state, role in [('unknown', 'pi'),
+                            ('setup_required', 'controller')]:
+            with patch.object(recovery.subprocess, 'run', return_value=readback(state, role)), \
+                    self.assertRaises(recovery.installer.ContractError):
+                system.installation_editing_state()
+
+    def test_setup_change_before_completion_is_refused(self):
+        system = System()
+        system.state = 'neutral_ready'
+        with patch.object(system, 'installation_editing_state', side_effect=['setup_required', 'ready']), \
+                self.assertRaisesRegex(recovery.installer.ContractError, 'state changed'):
+            recovery.restore_installation(system)
+        self.assertEqual(system.calls, [])
+        self.assertIsNone(system.saved)
+
+    def test_unknown_or_unavailable_setup_readback(self):
+        system = recovery.Linux()
+        for data in ('null', '[]', '{"schema":1,"schema":2}'):
+            with patch.object(recovery.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, data)), \
+                    self.assertRaises(recovery.installer.ContractError):
+                system.installation_editing_state()
+        with patch.object(recovery.time, 'monotonic', side_effect=[0, 1, 11]), \
+                patch.object(recovery.time, 'sleep'), \
+                patch.object(recovery.subprocess, 'run', return_value=subprocess.CompletedProcess([], 3)), \
+                self.assertRaisesRegex(recovery.installer.ContractError, 'unavailable'):
+            system.installation_editing_state()
+
     def setUp(self):
         scratch=tempfile.TemporaryDirectory();self.addCleanup(scratch.cleanup)
         checkpoint=patch.object(recovery,'CHECKPOINT',Path(scratch.name)/'checkpoint.json')
@@ -655,7 +727,7 @@ class Tests(unittest.TestCase):
             system.saved = {'phase': 'pending'}
             before = copy.deepcopy(system.config)
             with self.subTest(backend=backend), contextlib.ExitStack() as stack:
-                for name in ('bootstrap_capable', 'ownership', 'checkpoint',
+                for name in ('bootstrap_capable', 'ownership', 'checkpoint', 'installation_editing_state',
                              'activation_journal', 'configuration', 'lock', 'call'):
                     stack.enter_context(patch.object(system, name,
                         side_effect=AssertionError('non-RP1 called '+name)))

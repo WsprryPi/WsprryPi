@@ -64,8 +64,30 @@ class Linux:
     def inspect_service_command(self):
         companion.inspect_service_command()
 
-    def backend(self):
-        return companion.state()['backend']
+    def backend(self, *, wait_for_backend=False):
+        return companion.state(wait_for_backend=wait_for_backend)['backend']
+
+    def installation_editing_state(self):
+        # Type=simple can be active before the local administrator socket opens.
+        deadline = time.monotonic() + 10
+        while True:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, 'application setup state unavailable')
+            result = subprocess.run([str(companion.BINARY), '--settings', 'read'],
+                                    stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=min(5, remaining), check=False)
+            if result.returncode != 3:
+                result.check_returncode()
+                view = strict_json(result.stdout)
+                require(isinstance(view, dict) and view.get('schema') == 'advanced-settings/1' and view.get('role') == 'pi',
+                        'unexpected application settings readback')
+                state = view.get('editing')
+                if state != 'starting':
+                    require(state in ('ready', 'output_recovery', 'setup_required', 'stopping',
+                                      'storage_recovery', 'configuration_recovery'),
+                            'unexpected application editing state')
+                    return state
+            time.sleep(0.25)
 
     def bootstrap_capable(self):
         companion.inspect_service()
@@ -212,7 +234,9 @@ def restore_installation(system):
     This is an installer action, never a general startup default. The public
     provider owns the overlay, module and idle application transaction.
     """
-    if system.backend() != 'rp1-gpclk':
+    # Wait for the running backend before reading its route. During startup an
+    # offline inspection competes with the daemon for exclusive admission.
+    if system.backend(wait_for_backend=True) != 'rp1-gpclk':
         return 'configured backend does not require an RP1 route'
     with system.lock(wait=True):
         config = system.configuration()
@@ -233,14 +257,31 @@ def restore_installation(system):
                 service.get('ActiveState') == 'active' and
                 service.get('UnitFileState') not in ('masked', 'masked-runtime'),
                 'installation route restoration preserves stopped or masked application')
+        editing = system.installation_editing_state()
+        require(editing in ('ready', 'output_recovery', 'setup_required'),
+                'application settings are unavailable for route restoration')
+        if editing == 'setup_required':
+            require(system.configuration() == config and system.installation_editing_state() == editing and
+                    system.ownership() == record and system.boot() == boot and system.service() == service,
+                    'installation state changed during initial setup inspection')
         initial = bound_inspection(system, record)
         require(initial.get('result') in ('neutral_ready', 'exact_ready'),
                 'provider refuses installation route restoration: '+str(initial.get('result')))
-        require(initial.get('routes', {}).get('active') in (None, route),
+        routes = initial.get('routes')
+        require(isinstance(routes, dict) and 'active' in routes and routes['active'] in (None, route),
                 'active RP1 route differs from configured installation route')
         require(initial.get('safety', {}).get('owner') is False and
                 initial.get('safety', {}).get('lease') is False,
                 'installation route restoration requires an unowned provider')
+        if editing == 'setup_required':
+            require(initial['result'] == 'neutral_ready' and
+                    routes['active'] is None and
+                    initial['safety'].get('endpointOpen') is False and
+                    initial['safety'].get('operationalReady') is False and
+                    initial.get('manager', {}).get('query', {}).get('state', {}).get('outputEnabled') is False and
+                    all(initial['safety'].get(name) == 'quiescent' for name in ('clock', 'gpio', 'dma')),
+                    'initial setup requires a neutral provider with idle output')
+            return 'Awaiting initial transmitter setup; RP1 remains neutral with output disabled.'
         args = ['--route', route, '--requested-route', route,
                 '--configured-route', route, '--persisted-route', route]
         planned = system.call('route-plan', args)
@@ -471,6 +512,6 @@ if __name__ == '__main__':
             print('RP1 reconciliation already in progress')
         else:
             sys.exit('RP1 installation route restoration timed out waiting for reconciliation')
-    except (OSError, ValueError, KeyError, TypeError, companion.configparser.Error,
+    except (OSError, ValueError, KeyError, TypeError,
             installer.ContractError, subprocess.SubprocessError) as error:
         sys.exit('RP1 startup recovery refused: '+str(error))

@@ -63,6 +63,23 @@ class Tests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):app.state()
             self.assertEqual(run.call_count,1)
 
+    def test_installation_waits_for_live_backend_without_offline_admission(self):
+        unavailable = subprocess.CompletedProcess([], 3)
+        success = subprocess.CompletedProcess([], 0, json.dumps(self.snapshot()).encode())
+        with patch.object(app, 'trusted', return_value=(b'--route-maintenance', None)), \
+                patch.object(app.time, 'sleep'), \
+                patch.object(app.subprocess, 'run', side_effect=[unavailable, success]) as run:
+            self.assertEqual(app.state(wait_for_backend=True), self.snapshot())
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [[str(app.BINARY), '--route-observation']] * 2)
+        with patch.object(app, 'trusted', return_value=(b'--route-maintenance', None)), \
+                patch.object(app.time, 'monotonic', side_effect=[0, 1, 11]), \
+                patch.object(app.time, 'sleep'), \
+                patch.object(app.subprocess, 'run', return_value=unavailable) as run, \
+                self.assertRaisesRegex(ValueError, 'backend route observation unavailable'):
+            app.state(wait_for_backend=True)
+        run.assert_called_once()
+
     def test_installed_service_layouts_and_old_binary_rejection(self):
         for suffix in ('', ' --no-web', ' --history-observation',
                        ' --no-web --history-observation', ' --history-observation --no-web'):
