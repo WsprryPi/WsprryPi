@@ -656,7 +656,8 @@ bool stop_active_transmission_selectors(
     const ArgParserConfig *runtime_cfg,
     bool keep_initialized,
     std::string *error_message,
-    bool *deasserted) noexcept
+    bool *deasserted,
+    bool retain_on_release_failure) noexcept
 {
     if (deasserted)
         *deasserted = true;
@@ -677,6 +678,8 @@ bool stop_active_transmission_selectors(
             *deasserted = false;
         llog.logS(WARN,
                   "Band GPIO deassert request did not complete during selector teardown.");
+        if (retain_on_release_failure)
+            return false;
     }
 
     std::unique_ptr<GPIOOutput> active_gpio =

@@ -84,7 +84,8 @@ void commit_band_gpio_snapshot_to_request(
     BandGPIOPrepareStatus) noexcept;
 bool stop_active_transmission_selectors(
     const ArgParserConfig * = nullptr, bool = false,
-    std::string * = nullptr, bool *deasserted = nullptr) noexcept;
+    std::string * = nullptr, bool *deasserted = nullptr,
+    bool retain_on_release_failure = false) noexcept;
 void release_idle_selector_gpio_reservations() noexcept;
 bool runtime_should_hold_selector_gpios_initialized(
     const ArgParserConfig &) noexcept;

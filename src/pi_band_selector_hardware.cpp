@@ -114,12 +114,12 @@ void apply_profile(WsprTransmitter &tx, const Json &document, const Json &ptt,
                         throw std::runtime_error("Previous filter output could not be confirmed idle.");
                 }
                 if (!simulate && retiring_native) {
-                    std::string error;
-                    if (!sync_configured_selector_gpio_idle_state(config,false,&error))
-                        throw std::runtime_error(error);
                     if (ampControl.isEnabled() && !ampControl.toggleGPIO(false))
                         throw std::runtime_error("Cannot release Amp Control.");
                     ampControl.stop();
+                    if (!stop_active_transmission_selectors(&config,false,nullptr,nullptr,true))
+                        throw std::runtime_error("Cannot confirm the previous native band GPIO is inactive.");
+                    release_idle_selector_gpio_reservations();
                 }
                 lock.lock();
                 d.status = {};
