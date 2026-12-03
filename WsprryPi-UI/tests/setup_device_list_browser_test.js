@@ -17,13 +17,11 @@ const h = require('./browser_harness.js');
         await h.waitForPhp(php, `http://127.0.0.1:${port}/index.php?page=config`);
         ({browser, client, profile} = await h.launchBrowser({args: ['--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run']}));
         await client.send('Page.navigate', {url: `http://127.0.0.1:${port}/index.php?page=config`});
-        await h.waitFor(() => client.evaluate("document.readyState === 'complete' && !!window.SetupTargets && window.ControllerMode?.transmitter"), 'Setup initialized on a verified host');
+        await h.waitFor(() => client.evaluate("document.readyState === 'complete' && !!window.SetupTargets && window.ControllerMode?.transmitter && window.PicoFirmwareSafety?.locked === false"), 'Verified transmitter and firmware status before Device selection');
         // Keep the real Setup renderer and templates; isolate synthetic inventory
         // from application recovery and editor requests, all refused by this router.
         await client.evaluate(`
             window.ConfigurationRecovery = {active:false};
-            window.ControllerMode = {active:false};
-            window.PicoFirmwareSafety = {locked:false};
             window.DeviceCatalogUi = {catalogReady:true,explore(){}};
             window.PicoTargetEditors = {leave(){},retainedProfiles(){return []}};
             window.PiTargetEditors = {leave(){},retainedTargets(){return []}};
@@ -57,7 +55,7 @@ const h = require('./browser_harness.js');
         assert.equal(list.filter(option => option.text.startsWith('Bench Pico')).length, 2);
         assert.match(list[1].text, /bench.local/);
         assert.match(list[3].text, /other.local/);
-        await client.evaluate("document.getElementById('setup-device').focus()");
+        assert.equal(await client.evaluate("document.getElementById('setup-device').focus(); document.activeElement.id"), 'setup-device', 'Device receives focus before catalog refresh');
         await catalog([], observations);
         assert.equal(await client.evaluate("document.activeElement.id"), 'setup-device');
         // Prefer a selected link observation over another observation of that endpoint.
