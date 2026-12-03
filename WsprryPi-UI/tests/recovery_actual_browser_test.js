@@ -157,14 +157,14 @@ const { freePort, spawnFixtureChild, waitForPhp, createBrowserProfile, launchBro
         assert.equal(mutations.filter(item => item.endsWith('/confirm')).length, 1, 'Lost confirmation is not replayed');
         await reloadDocument(client);
         await waitFor(() => run("document.getElementById('recoveryStatus')?.textContent.includes('Restore verified')"), 'Reload reads durable result', 20000);
-        const acquireConfigurationLock = async operation => {
+        const acquireReviewLock = async operation => {
             assert(!fs.existsSync(lockPath(operation, 'held')), 'Configuration lock acknowledgement belongs to this request');
             fs.writeFileSync(lockPath(operation, 'requested'), '', { flag: 'wx', mode: 0o600 });
-            await waitFor(() => fs.existsSync(lockPath(operation, 'held')), `Destination configuration lock acquired for ${operation}`, 5000);
+            await waitFor(() => fs.existsSync(lockPath(operation, 'held')), `Destination review lock acquired for ${operation}`, 5000);
         };
-        const releaseConfigurationLock = async operation => {
+        const releaseReviewLock = async operation => {
             fs.unlinkSync(lockPath(operation, 'requested'));
-            await waitFor(() => !fs.existsSync(lockPath(operation, 'held')), `Destination configuration lock released for ${operation}`, 5000);
+            await waitFor(() => !fs.existsSync(lockPath(operation, 'held')), `Destination review lock released for ${operation}`, 5000);
         };
         const assertDestinationBusy = async () => {
             assert.equal(await run("document.getElementById('destinationFeedback').textContent"),
@@ -187,7 +187,7 @@ const { freePort, spawnFixtureChild, waitForPhp, createBrowserProfile, launchBro
                 if (attempt === 0) {
                     assert(await run("document.getElementById('destinationReview').hidden && document.getElementById('destinationRelease').disabled"),
                         'The first busy read leaves destination holds unavailable');
-                    await releaseConfigurationLock('read');
+                    await releaseReviewLock('read');
                 }
                 await refreshResults();
                 return false;
@@ -196,7 +196,7 @@ const { freePort, spawnFixtureChild, waitForPhp, createBrowserProfile, launchBro
             assert(await run("!document.getElementById('destinationReview').hidden"), 'Successful read shows the current destination');
             return true;
         };
-        await acquireConfigurationLock('read');
+        await acquireReviewLock('read');
         await waitFor(readDestination, 'Destination review after an explicit busy reply', 15000);
         assert.equal(mutations.filter(item => item.endsWith('/confirm')).length, 1);
         assert.equal(mutations.filter(item => item === '/api/recovery/review').length, 0, 'Reading never releases holds');
@@ -205,7 +205,7 @@ const { freePort, spawnFixtureChild, waitForPhp, createBrowserProfile, launchBro
             assert(await run("document.getElementById('destinationLocalRow').hidden && document.getElementById('destinationLocal').disabled"), 'Controller role has no local-output resumption control');
         }
         const hold = controllerOnly ? 'destinationRemote' : 'destinationLocal';
-        await acquireConfigurationLock('release');
+        await acquireReviewLock('release');
         await waitFor(async () => {
             const attempt = reviewReleases.length;
             assert(await run(`!document.getElementById('${hold}').disabled && !document.getElementById('${hold}').checked`),
@@ -213,10 +213,10 @@ const { freePort, spawnFixtureChild, waitForPhp, createBrowserProfile, launchBro
             await run(`document.getElementById('${hold}').click();document.getElementById('destinationRelease').click()`);
             await settled();
             assert.equal(reviewReleases.length, attempt + 1, 'One hold release per click');
-            if (attempt === 0) assert.equal(reviewReleases[attempt], 409, 'A held configuration lock refuses the hold release');
+            if (attempt === 0) assert.equal(reviewReleases[attempt], 409, 'A contended runtime lock refuses the hold release');
             if (reviewReleases[attempt] === 409) {
                 await assertDestinationBusy();
-                if (attempt === 0) await releaseConfigurationLock('release');
+                if (attempt === 0) await releaseReviewLock('release');
                 // An explicit pre-effect refusal permits another operator attempt
                 // after a fresh review. An uncertain result must fail the fixture.
                 await refreshResults();

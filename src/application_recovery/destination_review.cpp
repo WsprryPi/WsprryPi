@@ -37,6 +37,10 @@ nlohmann::json recovery_destination_review(const nlohmann::json &request,const s
     if(request["digest"]!=view["digest"])throw LocalCommandRefused(LocalRefusal::RevisionConflict);
     require(!held["revision"].is_null()&&(request["release_local"]==true||request["release_remote"]==true));
     if(request["release_local"]==true&&database->role()==StateRole::Pi){
+        // The scheduler can hold the lifecycle lock while reading configuration.
+        // Refuse before stopping output if it owns that lock.
+        std::unique_lock lifecycle(test_tone_lifecycle_mutex(),std::try_to_lock);
+        if(!lifecycle.owns_lock())throw LocalCommandRefused(LocalRefusal::Busy);
         (void)stop_transmission_by_user_request(false);
         require(transmitter_output_inactive_confirmed()&&!native_occurrence_active()&&!current_test_tone_status().owned);
     }

@@ -18,16 +18,16 @@
 int pi_managed_production_main(int,char **);
 
 namespace {
-// Publish the acknowledgement only under the real configuration lock and
+// Publish the acknowledgement only under the requested runtime lock and
 // remove it after release so the browser can distinguish both transitions.
-void hold_review_lock(std::stop_token stop,const std::filesystem::path &directory,const std::string &operation){
+void hold_review_lock(std::stop_token stop,const std::filesystem::path &directory,const std::string &operation,std::recursive_mutex &mutex){
     using namespace std::chrono_literals;
     const auto requested=directory/("review-"+operation+"-lock-requested"),held=directory/("review-"+operation+"-lock-held");
     std::error_code ignored;
     while(!stop.stop_requested()&&!std::filesystem::exists(requested,ignored))
         std::this_thread::sleep_for(10ms);
     {
-        std::unique_lock lock(config_update_mutex(),std::defer_lock);
+        std::unique_lock lock(mutex,std::defer_lock);
         while(!stop.stop_requested()&&std::filesystem::exists(requested,ignored)&&!lock.try_lock())
             std::this_thread::sleep_for(10ms);
         if(!lock.owns_lock())return;
@@ -123,9 +123,9 @@ int main(int argc,char *argv[]){
     std::jthread contention;
     if(review_lock&&!early){
         const auto directory=std::filesystem::path(argv[1]).parent_path();
-        contention=std::jthread([directory](std::stop_token stop){
-            hold_review_lock(stop,directory,"read");
-            hold_review_lock(stop,directory,"release");
+        contention=std::jthread([directory,controller](std::stop_token stop){
+            hold_review_lock(stop,directory,"read",config_update_mutex());
+            hold_review_lock(stop,directory,"release",controller?config_update_mutex():test_tone_lifecycle_mutex());
         });
     }
     return pi_managed_production_main(static_cast<int>(forwarded.size())-1,forwarded.data());
