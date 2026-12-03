@@ -171,7 +171,13 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   };
   inventory=[context.target,...churn.slice(0,63)];
   await waitFor(()=>run(`!!document.querySelector('#setup-device option[value="pi:${churn[62].device_id}"]')`),'snapshot-valid churn inventory');
-  for(const target of churn.slice(0,63)){await chooseChurn(target);await waitFor(()=>run(`SchedulingEditor.state?.device===${JSON.stringify(target.device_id)}&&!SchedulingEditor.state.paused&&PiTargetEditors.state?.device===${JSON.stringify(target.device_id)}&&!PiTargetEditors.state.paused`),'shared Device churn target');await field('Target-site locator','EM18JJ');}
+  for(const target of churn.slice(0,63)){
+   await chooseChurn(target);
+   const id=JSON.stringify(target.device_id);
+   // The client resumes after reading settings. The form becomes editable after the status read.
+   await waitFor(()=>run(`SchedulingEditor.state?.device===${id}&&!SchedulingEditor.state.paused&&PiTargetEditors.state?.device===${id}&&!PiTargetEditors.state.paused&&document.querySelector('#schedule-fields:not([inert]) fieldset:enabled')!==null`),'editable scheduling form for '+target.device_id);
+   await field('Target-site locator','EM18JJ');
+  }
   const retained=await run('SchedulingEditor.retainedTargets().length');assert.equal(retained,64);
   inventory=[context.target,...churn.slice(1,64)];await waitFor(()=>run(`!!document.querySelector('#setup-device option[value="pi:${churn[63].device_id}"]')`),'next churn snapshot');await chooseChurn(churn[63]);
   await waitFor(()=>run("SchedulingEditor.state===null&&document.getElementById('schedule-feedback').textContent.includes('draft limit reached')"),'graceful Scheduling capacity');
