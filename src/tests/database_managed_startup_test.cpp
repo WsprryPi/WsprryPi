@@ -11,10 +11,12 @@
 #include "privileged_network_runtime.hpp"
 #include "device_management/pi_managed_startup.hpp"
 #include "software_child_process.hpp"
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -183,10 +185,17 @@ int main(int argc,char **argv){
             check(database_configuration_input().settings.configuration["CW"]["Message"]=="HYBRID SQL SETTINGS"&&
                 database_configuration_input().settings.private_settings.network_safety==SavedNetworkSafety::InsecureDisabled,
                 "Stop excludes transient runtime edits and preserves private policy");
-            std::vector<unsigned> writes;
-            std::atomic<bool> reject_first_write{false};
+            // A failed activation can leave a cleanup write running after this scope exits.
+            struct SelectorFixture {
+                std::atomic<unsigned> writes{0};
+                std::atomic<bool> reject_next_write{false};
+            };
+            const auto fixture = std::make_shared<SelectorFixture>();
             pi_selector::set_selector_simulation_fixture({
-                [&](std::uint8_t byte,auto,const auto &) { writes.push_back(byte); return !reject_first_write.exchange(false); },
+                [fixture](std::uint8_t,auto,const auto &) {
+                    ++fixture->writes;
+                    return !fixture->reject_next_write.exchange(false);
+                },
                 [](bool on) { return !on; },true,{}});
             pi_selector::bind_outputs(config,wsprTransmitter);
             wsprTransmitter.selectBackend(BackendKind::SIMULATED);
@@ -205,7 +214,7 @@ int main(int argc,char **argv){
             selector["confirmation"]=pi_selector::confirmation_for(selector,ptt);
             config.transmit=true;
             refuses([&]{save_selector(view.at("revision"));});
-            check(writes.empty(),"Enabled but idle must refuse before output or storage");
+            check(fixture->writes.load()==0,"Enabled but idle must refuse before output or storage");
             config.transmit=false;
             const auto saved_schedule = owner.store().settings().at("scheduling");
             if (native) check(saved_schedule.at("enabled")==true,"Native fixture retains its enabled schedule");
@@ -223,7 +232,7 @@ int main(int argc,char **argv){
             check(committed.at("band_selector")==selector && committed.at("ptt")==ptt &&
                 revision!=view.at("revision").get<std::string>(),"After a lost acknowledgement both fields read back at the new revision");
             check(committed["status"]["active"]==selector && committed["status"]["active_ptt"]==ptt &&
-                !pi_selector::domain().restart.load() && writes.size()==1,"Lost response leaves one confirmed activation");
+                !pi_selector::domain().restart.load() && fixture->writes.load()==1,"Lost response leaves one confirmed activation");
             check(save_selector(revision)==revision,"Identical save preserves record revision");
             check(owner.store().settings().at("scheduling")==saved_schedule && !config.transmit,
                 "Applying band selection preserves the saved schedule and leaves Transmit off");
@@ -246,7 +255,7 @@ int main(int argc,char **argv){
             }
             selector["route"]="i2c";
             selector["confirmation"]=pi_selector::confirmation_for(selector,ptt);
-            reject_first_write=true;
+            fixture->reject_next_write=true;
             refuses([&]{save_selector(local_band_selector_settings()["revision"]);});
             auto failed=local_band_selector_settings();
             check(failed["band_selector"]==selector && failed["status"]["active_route"].is_null() &&

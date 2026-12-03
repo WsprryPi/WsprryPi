@@ -1540,7 +1540,7 @@ test-oneshot: debug
 legacy-tone-frequency-test:
 	$(Q)$(MAKE) -C WSPR-Transmitter/src legacy-tone-frequency-test SUDO=
 
-semantics-test-full semantics-test-portable-profile: pi-band-selector-test pi-band-selector-orchestration-test management-host-reference-test native-controller-owners-test recovery-context-busy-test legacy-tone-frequency-test sqlite-state-store-test persistent-configuration-test sqlite-catalog-test state-migration-test companion-files-test application-companion-capture-test sqlite-state-entry-test recovery-capture-backend-test recovery-age-unit-test recovery-archive-test recovery-publication-test restored-generation-test recovery-maintenance-test recovery-evidence-test recovery-destination-settings-test recovery-browser-admission-test recovery-jobs-test recovery-worker-process-test diagnostic-export-test browser-http-resource-test web-bootstrap-test local-control-transport-test local-event-feed-test database-configuration-runtime-test database-managed-startup-test database-fresh-startup-test controller-settings-test controller-retirement-storage-binding-test database-controller-runtime-test
+semantics-test-full semantics-test-portable-profile: pi-band-selector-test pi-band-selector-orchestration-test management-host-reference-test native-controller-owners-test recovery-context-busy-test legacy-tone-frequency-test sqlite-state-store-test persistent-configuration-test sqlite-catalog-test state-migration-test companion-files-test application-companion-capture-test sqlite-state-entry-test recovery-capture-backend-test recovery-age-unit-test recovery-archive-test recovery-publication-test restored-generation-test recovery-maintenance-test recovery-evidence-test recovery-destination-settings-test recovery-browser-admission-test recovery-jobs-test recovery-worker-process-test diagnostic-export-test browser-http-resource-test web-bootstrap-test local-control-transport-test local-event-feed-test database-configuration-runtime-test $(BIN_DIR)/database_managed_startup_test database-fresh-startup-test controller-settings-test controller-retirement-storage-binding-test database-controller-runtime-test
 ifeq ($(HOST_OS),Linux)
 semantics-test-portable-profile: si5351-inventory-process-test
 endif
@@ -1563,8 +1563,8 @@ semantics-test:
 		BACKENDS=$(DEFAULT_BACKENDS) ANCILLARY_GPIO=1
 
 semantics-test-full: solar-clock-test linux-i2c-lease-test recurrence-progress-test $(BIN_DIR)/native_recurrence_test $(BIN_DIR)/native_recurrence_main_fixture scheduled-launch-test recurrence-authority-record-test solar-geometry-test solar-policy-test linux-i2c-identity-test linux-i2c-identity-config-test wspr-plan-placement-test test-tone-lifecycle-test si5351-inventory-process-test si5351-inventory-isolation-test calibration-roundtrip-test i2c-bus-inventory-test i2c-bus-selection-test chipset-offsets-test mailbox-memory-flag-test legacy-gpio-clock-model-test gpio-frequency-correction-test rp1-web-backend-persistence-test websocket-lifecycle-test web-server-network-lifecycle-test $(BIN_DIR)/$(SEMANTICS_TEST_OUT) $(BIN_DIR)/$(CLEANUP_LIFECYCLE_TEST_OUT) $(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT) $(BIN_DIR)/$(GPIO_BAND_POLICY_TEST_OUT)
-	# Run deadline-sensitive launch checks after all parallel builds/tests finish.
-	$(Q)$(MAKE) --no-print-directory -j1 native-recurrence-test native-recurrence-main-test history-observation-test history-observation-wire-test history-observation-packaging-test
+	# Run deadline-sensitive selector and launch checks after all parallel builds/tests finish.
+	$(Q)$(MAKE) --no-print-directory -j1 database-managed-startup-test native-recurrence-test native-recurrence-main-test history-observation-test history-observation-wire-test history-observation-packaging-test
 	$(Q)echo "Running runtime semantics tests."
 	$(Q)./$(BIN_DIR)/$(SEMANTICS_TEST_OUT)
 	$(Q)echo "Running cleanup lifecycle tests."
@@ -1593,8 +1593,8 @@ semantics-test-portable:
 		BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
 
 semantics-test-portable-profile: solar-clock-test recurrence-progress-test $(BIN_DIR)/native_recurrence_test $(BIN_DIR)/native_recurrence_main_fixture scheduled-launch-test recurrence-authority-record-test solar-geometry-test solar-policy-test linux-i2c-identity-config-test wspr-plan-placement-test test-tone-lifecycle-test si5351-inventory-isolation-test calibration-roundtrip-test idle-startup-policy-test i2c-bus-inventory-test i2c-bus-selection-test backend-capabilities-make-regression-test debug band-lookup-correlation-test gpio-frequency-correction-test websocket-lifecycle-test web-server-network-lifecycle-test $(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT) $(BIN_DIR)/$(GPIO_BAND_POLICY_TEST_OUT)
-	# Run deadline-sensitive launch checks after all parallel builds/tests finish.
-	$(Q)$(MAKE) --no-print-directory -j1 native-recurrence-test native-recurrence-main-test history-observation-test history-observation-wire-test
+	# Run deadline-sensitive selector and launch checks after all parallel builds/tests finish.
+	$(Q)$(MAKE) --no-print-directory -j1 database-managed-startup-test native-recurrence-test native-recurrence-main-test history-observation-test history-observation-wire-test
 	$(Q)echo "Running portable UI/source regression tests."
 	$(Q)./$(BIN_DIR)/$(UI_SOURCE_REGRESSION_TEST_OUT)
 	$(Q)echo "Running portable GPIO band fail-closed policy tests."
