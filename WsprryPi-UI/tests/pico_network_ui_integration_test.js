@@ -163,7 +163,7 @@ async function main() {
                     if (window.__statusFailure) throw new Error('Connection interrupted');
                     return {ok:true, json:async()=>({host:window.__snapshot})};
                 }
-                if (String(url).endsWith('/jobs')) throw Error('Retired execution route contacted');
+                if (String(url).endsWith('/jobs')) throw Error('Settings workflow attempted to submit a job');
                 if (String(url).endsWith('/network')) return {ok:true,headers:{get:()=> '\"network-r1\"'},json:async()=>({enabled:true,ipv4:'192.0.2.27',configured_hostname:window.__snapshot.network.hostname,advertised_hostname:window.__discoveryState==='active'?window.__snapshot.network.hostname:'',mdns_state:window.__discoveryState,mdns_reason:window.__discoveryState==='conflict'?'name_conflict':''})};
                 if (window.__remoteFailure) return {ok:false,status:412,json:async()=>({error:{code:'revision_conflict'}})};
                 if (String(url).endsWith('/member/configuration')) {
@@ -440,7 +440,7 @@ async function main() {
             }
             assert(await evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'horizontal overflow');
         }
-        assert.equal(await evaluate("window.__requests.filter(r=>r.url.endsWith('/jobs')).length"),0,'Settings workflows cannot submit retired jobs');
+        assert.equal(await evaluate("window.__requests.filter(r=>r.url.endsWith('/jobs')).length"),0,'Settings workflows must not submit jobs');
         await evaluate(`document.getElementById('fleet-tab').click(); document.getElementById('pico-management').hidden=false; document.getElementById('pico-management').open=true; PicoManagement.setAvailability(true,true); document.getElementById('amplifier-timing-read').click()`);
         await waitFor(()=>evaluate('document.getElementById("amplifier-lead-ms").value === "200"'),'member amplifier timing readback');
         assert.equal(await evaluate('document.getElementById("amplifier-tail-ms").value'),'200');

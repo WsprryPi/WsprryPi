@@ -94,7 +94,7 @@ async function main() {
                     if (window.__statusFailure) throw new Error('Connection interrupted');
                     return {ok:true, json:async()=>({host:window.__snapshot})};
                 }
-                if (String(url).endsWith('/jobs')) throw Error('Retired execution route contacted');
+                if (String(url).endsWith('/jobs')) throw Error('Settings workflow attempted to submit a job');
                 if (String(url).endsWith('/network')) return {ok:true,headers:{get:()=> '\"network-r1\"'},json:async()=>({enabled:true,ipv4:'192.0.2.27',configured_hostname:window.__snapshot.network.hostname,advertised_hostname:window.__discoveryState==='active'?window.__snapshot.network.hostname:'',mdns_state:window.__discoveryState,mdns_reason:window.__discoveryState==='conflict'?'name_conflict':''})};
                 if (window.__remoteFailure) return {ok:false,status:412,json:async()=>({error:{code:'revision_conflict'}})};
                 if (String(url).endsWith('/member/configuration')) {

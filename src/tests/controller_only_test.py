@@ -334,10 +334,9 @@ def main():
                 assert request(port, "POST", retirement_path, '{}', authorized)[0] == 400
                 assert request(port, "GET", retirement_path + "?proof=forged")[0] == 400
                 assert request(port, "GET", retirement_path, headers={"X-WsprryPi-Client-Address": "not-an-address"})[0] == 403
-                # Removed jobs are outside the mutation allowlist, even for
-                # an otherwise valid controller browser session.
-                assert request(port, "POST", "/api/control/v1/jobs", '{}', intent)[0] == 403
-                code, payload = request(port, "POST", "/api/control/v1/jobs", '{}', authorized)
+                # A browser session can mutate only registered resources.
+                assert request(port, "POST", "/api/control/v1/unregistered", '{}', intent)[0] == 403
+                code, payload = request(port, "POST", "/api/control/v1/unregistered", '{}', authorized)
                 assert code == 403 and payload == b"Forbidden", (code, payload)
                 # A valid CSRF session grants no target identity or enrollment.
                 assert request(port, "POST", target_path, '{}', authorized)[0] == 400

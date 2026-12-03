@@ -25,14 +25,14 @@ int main() {
     auto *fake = resolver.get();
     PlainTcpStream stream([&] { return now; }, PlainTcpStream::Access::LoopbackTest,
                           std::move(resolver));
-    CHECK(!stream.begin_open("bad/path", 31417) && fake->calls == 0);
-    CHECK(stream.begin_open("PICO.LOCAL.", 31417));
+    CHECK(!stream.begin_open("bad/path", 48123) && fake->calls == 0);
+    CHECK(stream.begin_open("PICO.LOCAL.", 48123));
     CHECK(fake->host == "pico.local");
     now += PlainTcpStream::resolve_timeout_ms;
     stream.poll_open();
     CHECK(!stream.opening() && stream.observation().state == "failed");
     fake->result = std::vector<std::string>{"192.0.2.1"};
-    CHECK(stream.begin_open("pico.local", 31417)); stream.poll_open();
+    CHECK(stream.begin_open("pico.local", 48123)); stream.poll_open();
     CHECK(stream.observation().diagnostic.find("loopback") != std::string::npos);
 
     const int listener = socket(AF_INET, SOCK_STREAM, 0);
@@ -76,14 +76,14 @@ int main() {
     DeviceConnectionSettings settings;
     settings.transport = "network_plain";
     settings.hostname = "pico.local";
-    settings.tcp_port = 31417;
+    settings.tcp_port = 48123;
     settings.device_id = "";
     CHECK(parse_device_connection_settings(device_connection_settings_json(settings), true) == settings);
     settings.tcp_port = 0;
     bool rejected = false;
     try { validate_device_connection_settings(settings, true); } catch (...) { rejected = true; }
     CHECK(rejected);
-    settings.tcp_port = 31417;
+    settings.tcp_port = 48123;
     settings.transport = "network";
     rejected = false;
     try { validate_device_connection_settings(settings, true); } catch (...) { rejected = true; }

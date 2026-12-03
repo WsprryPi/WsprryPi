@@ -459,7 +459,7 @@ int main(int argc,char **argv){try{
             result=retired_client.exchange(registered,*absent,Mode::Status,no_handoff);check(result.state==State::Unknown&&accepted==2&&handoffs==after_handoff);
             auto wrong=registered;wrong.host="arbitrary.local";
             check(retired_client.exchange(wrong,*frozen,Mode::Request,prepare).state==State::Refused&&handoffs==after_handoff);
-            wrong=registered;wrong.port=31417;check(retired_client.exchange(wrong,*frozen,Mode::Request,prepare).state==State::Refused);
+            wrong=registered;wrong.port=48123;check(retired_client.exchange(wrong,*frozen,Mode::Request,prepare).state==State::Refused);
         }
         {
             // A real first-installation target, actual normal TLS admission and
@@ -467,7 +467,7 @@ int main(int argc,char **argv){try{
             // is a software fixture; no output/carrier is opened here.
             const auto source_ini=root+"/handover-real-source",source_directory=source_ini+".retirements";
             DeviceConnectionSettings source_settings;source_settings.transport="network_plain";source_settings.hostname="old-target.local";source_settings.device_id=id('a');
-            source_settings.tcp_port=31417;source_settings.allow_frequency_adjustment=true;
+            source_settings.tcp_port=48123;source_settings.allow_frequency_adjustment=true;
             const Json source_row={{"device_id",id('a')},{"name","Handover source"},{"settings",device_connection_settings_json(source_settings)},
                 {"product","WsprryPi"},{"revocation_generation","7"},{"management_port",31415},{"enabled",false},{"last_start_ns","0"},{"in_flight",false},
                 {"schedule",{{"mode","tone"},{"frequency_hz",14097100},{"duration_ms",1000},{"period_seconds",60},{"phase_seconds",0}}}};
@@ -482,7 +482,7 @@ int main(int argc,char **argv){try{
                     {"state","empty"},{"submitted_job_id",nullptr},{"session_id",nullptr},{"controller_owner_id",nullptr}});
             }
             FleetTestHooks source_hooks;source_hooks.retirement_directory=source_directory;unsigned source_contacts=0;
-            source_hooks.before_execution_contact=[&] {++source_contacts;throw std::runtime_error("Retired execution contact");};
+            source_hooks.before_execution_contact=[&] {++source_contacts;throw std::runtime_error("Unexpected transmitter contact during management");};
             source_hooks.retirement_signer=[&](const Json &request,const Json &receipt){return controller->retirement_response(request,receipt);};
             start_fleet_for_test(source_ini,id('b'),source_hooks);struct StopHandoverSource{~StopHandoverSource(){device_stop_fleet();}} stop_handover_source;
             actual_handover_source=true;const auto source_before=Json::parse(fleet_api("GET",{},{},"retirements").body);
@@ -631,14 +631,14 @@ int main(int argc,char **argv){try{
         verifier.stop();
         {
             const auto ini=root+"/retirement-source-fleet";DeviceConnectionSettings settings;settings.transport="network_plain";settings.hostname="wspr4.local";
-            settings.tcp_port=31417;settings.device_id=id('a');settings.allow_frequency_adjustment=true;
+            settings.tcp_port=48123;settings.device_id=id('a');settings.allow_frequency_adjustment=true;
             const Json row={{"device_id",id('a')},{"name","Retirement source"},{"settings",device_connection_settings_json(settings)},
                 {"product","WsprryPi"},{"revocation_generation","7"},{"management_port",31415},{"enabled",false},
                 {"last_start_ns","0"},{"in_flight",false},{"schedule",{{"mode","tone"},{"frequency_hz",14097100},
                 {"duration_ms",1000},{"period_seconds",60},{"phase_seconds",0}}}};
             {FleetStore saved(ini+".assignments.json",id('b'));saved.update(saved.snapshot().second,[&](Json &data){data={{"version",1},{"assignments",Json::array({row})},{"removals",Json::array()}};});}
             std::atomic_uint attempted_carrier{};FleetTestHooks hooks;hooks.retirement_directory=ini+".retirements";
-            hooks.before_execution_contact=[&]{++attempted_carrier;throw std::runtime_error("Retired execution contact");};
+            hooks.before_execution_contact=[&]{++attempted_carrier;throw std::runtime_error("Unexpected transmitter contact during management");};
 
             start_fleet_for_test(ini,id('b'),hooks);struct StopFleet{~StopFleet(){device_stop_fleet();}} stop_fleet;
             const auto before=strict_browser_json(fleet_api("GET",{},{},"retirements").body);
@@ -795,7 +795,7 @@ int main(int argc,char **argv){try{
         check(exchange("/api/pair/v1/authorities/register","POST",wrong).reply->payload.status==409&&store.settings()==after);
     }
     {
-        DeviceConnectionSettings settings;settings.transport="network_plain";settings.hostname="target.local";settings.tcp_port=31417;settings.device_id=id('a');
+        DeviceConnectionSettings settings;settings.transport="network_plain";settings.hostname="target.local";settings.tcp_port=48123;settings.device_id=id('a');
         Json rows=Json::array({{{"device_id",id('a')},{"name","Actual legacy assignment"},{"settings",device_connection_settings_json(settings)},{"product","WsprryPi"},
             {"revocation_generation","0"},{"management_port",31415},{"enabled",false},{"last_start_ns","0"},{"in_flight",false},
             {"schedule",{{"mode","tone"},{"frequency_hz",14097100},{"duration_ms",1000},{"period_seconds",60},{"phase_seconds",0}}}}});

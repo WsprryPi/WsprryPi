@@ -39,8 +39,7 @@
 
 namespace {
 std::optional<DeviceConnectionSettings> selected_device_connection() {
-    return {}; // Retired execution selection is never an authority for management.
-
+    return {};
 }
 wsprrypi::DeviceCatalog &catalog() {
     if(wsprrypi::application_database_selected())return wsprrypi::application_catalog();

@@ -50,8 +50,7 @@ inline DeviceConnectionSettings parse_device_connection_settings(const nlohmann:
   return s;
 }
 
-// Current management connection projection. Retired execution policy remains
-// recognizable only in private INI/catalog records, never in new API input.
+// The management API exposes connection settings from the saved profile.
 inline nlohmann::json management_profile_settings_json(const DeviceConnectionSettings &settings) {
     auto value=device_connection_settings_json(settings);
     value.erase("Start Uncertainty ns");value.erase("Allow Frequency Adjustment");

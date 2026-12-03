@@ -27,7 +27,7 @@ for(const value of [undefined,17,"COM1",String.raw`\\.\COM1`,String.raw`\\?\C:\p
     assert(errors({...settings,Endpoint:value},true).Endpoint,String(value));
 assert(errors({...windows,"TLS Client Key":"C:/"+"Ω".repeat(255)},true)["TLS Client Key"],"UTF-8 byte bound matches the server");
 assert(errors({...windows,"TLS Client Key":"C:/private/\ud800.key"},true)["TLS Client Key"],"Invalid Unicode is rejected without changing the draft");
-const plain = { ...settings, Transport: "network_plain", Hostname: "pico.local", "TCP Port": 31417, "Device ID": "" };
+const plain = { ...settings, Transport: "network_plain", Hostname: "pico.local", "TCP Port": 48123, "Device ID": "" };
 assert(errors(plain,true)["Device ID"]);
 assert.deepEqual(errors({...plain,"Device ID":"a".repeat(32),"TLS Server Identity":"stale:invalid"},true),{});
 assert(errors({ ...plain, "TCP Port": 0 }, true)["TCP Port"]);

@@ -74,9 +74,7 @@ public:
             expected["in_flight"]=false;actual["in_flight"]=false;
             if(expected!=actual){c.binding_conflict=true;c.message="Retained assignment binding conflicts; explicit maintenance review required";}
         }
-        // Legacy rows and crash records are retained for operator recovery.
-        // No carrier owner, inspection, reconnect, cleanup, or dispatch thread
-        // is created by retired software, including for disabled assignments.
+        // Publish unresolved assignments for operator review without contacting a transmitter.
         const auto retirement_view=retirement_book_->read(incarnation_,config_.at("assignments"));
         for (auto& [id,c] : contexts_) {
             for(const auto &row:retirement_view.at("assignments"))

@@ -27,7 +27,6 @@ PicoHttpResponse DeviceBrowserApi::handle(const BrowserRequest &request) {
 }
 PicoHttpResponse DeviceBrowserApi::handle_impl(const BrowserRequest &request,bool paired) {
   if (!request.path.starts_with("/api/control/v1/")) return error(404,"not_found");
-  if (request.path == "/api/control/v1/jobs" || request.path.starts_with("/api/control/v1/jobs/")) return error(404,"not_found");
   if (request.body.size() > 32768) return error(413,"body_too_large");
   if (request.method != "GET" && !paired && !request.mutation_context) return error(403,"origin_or_content_type");
   auto selected = request;

@@ -78,7 +78,7 @@ int main(int argc,char** argv){
   struct Cleanup{std::string path;~Cleanup(){device_stop_fleet();std::filesystem::remove_all(path);}}cleanup{root};
   FleetStore store(ini+".assignments.json",self);
   store.update({},[&](Json& document){for(char id:{'a','b'}){
-   DeviceConnectionSettings settings;settings.device_id=std::string(32,id);settings.transport="network_plain";settings.hostname="preserved.local";settings.tcp_port=31417;
+   DeviceConnectionSettings settings;settings.device_id=std::string(32,id);settings.transport="network_plain";settings.hostname="preserved.local";settings.tcp_port=48123;
    document["assignments"].push_back({{"device_id",settings.device_id},{"settings",device_connection_settings_json(settings)},{"name","Duplicate name"},
     {"schedule",{{"mode","tone"},{"frequency_hz",14097100},{"duration_ms",1000},{"period_seconds",120},{"phase_seconds",0}}},
     {"enabled",id=='a'},{"product",id=='a'?"WsprryPico":"WsprryPi"},{"management_port",31415},
@@ -86,7 +86,7 @@ int main(int argc,char** argv){
   }});
   const auto original=bytes(ini+".assignments.json");unsigned contacts=0;
   FleetTestHooks hooks;
-  hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
+  hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Unexpected transmitter contact during management");};
 
   start_fleet_for_test(ini,self,hooks);std::cout<<"READY"<<std::endl;
   std::string line;while(std::getline(std::cin,line)){

@@ -32,7 +32,7 @@ void found(bool removed=false){
 DNS_SERVICE_INSTANCE *instance(){
     const std::vector<std::wstring> keys{L"txtvers",L"binding",L"id",L"boot",L"http-port",L"suite",L"control-sha256"};
     const std::wstring digest(wsprrypi::control_schema_sha256.begin(),wsprrypi::control_schema_sha256.end());
-    const std::vector<std::wstring> values{L"1",L"Wsprry-Pair/1",std::wstring(32,L'a'),std::wstring(32,L'b'),L"31417",L"SPAKE2+-P256-SHA256-HKDF-HMAC",digest};
+    const std::vector<std::wstring> values{L"1",L"Wsprry-Pair/1",std::wstring(32,L'a'),std::wstring(32,L'b'),L"48123",L"SPAKE2+-P256-SHA256-HKDF-HMAC",digest};
     std::vector<const wchar_t *> key_pointers,value_pointers;for(const auto &key:keys)key_pointers.push_back(key.c_str());for(const auto &value:values)value_pointers.push_back(value.c_str());
     IP4_ADDRESS address{};assert(::inet_pton(AF_INET,"10.88.0.1",&address)==1);
     auto *result=::DnsServiceConstructInstance(fullname.c_str(),L"wsprry-management-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local.",&address,nullptr,31418,0,0,7,key_pointers.data(),value_pointers.data());assert(result);result->dwInterfaceIndex=7;return result;
@@ -57,7 +57,7 @@ int main(){try{
     DNS_SERVICE_RESOLVE_REQUEST *pending{};
     {dns::Browser browser(fixture::api());fixture::found();browser.poll();pending=fixture::resolves.back();}
     assert(dns::registry.size()==1);fixture::finish(pending,fixture::instance());assert(dns::registry.empty()); // Completion after owner destruction only retires OS data.
-    const auto fields=wsprrypi::pi_pair_discovery_txt(std::string(32,'a'),std::string(32,'b'),31417);
+    const auto fields=wsprrypi::pi_pair_discovery_txt(std::string(32,'a'),std::string(32,'b'),48123);
     const std::vector<wsprrypi::WindowsLanAddress> addresses{{7,AF_INET,"10.88.0.1"}};
     {
         dns::Publisher publisher("Fixture","wsprry-management-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local.",fields,addresses,fixture::api());assert(!publisher.published());

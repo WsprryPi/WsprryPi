@@ -27,7 +27,7 @@ void check(bool yes,const char* why){if(!yes)throw std::runtime_error(why);}
 template<class F> void rejects(F f,const char* why){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}check(rejected,why);}
 Json assignment(char id) {
     DeviceConnectionSettings settings;settings.transport="network_plain";settings.hostname="wspr4.local";
-    settings.tcp_port=31417;settings.device_id=std::string(32,id);settings.allow_frequency_adjustment=true;
+    settings.tcp_port=48123;settings.device_id=std::string(32,id);settings.allow_frequency_adjustment=true;
     return {{"device_id",settings.device_id},{"name",std::string("Output ")+id},{"settings",device_connection_settings_json(settings)},
         {"product","WsprryPi"},{"revocation_generation","7"},{"management_port",31415},
         {"enabled",true},{"last_start_ns","0"},{"in_flight",false},
@@ -38,14 +38,14 @@ void concurrent_pause_publication(const std::string& ini,const std::string& self
     FleetStore disk(ini+".assignments.json",self);
     const auto saved=disk.update({},[&](Json& data){data["assignments"]=Json::array({a,b});});
     std::atomic<unsigned> contacts{0},writes{0};FleetTestHooks hooks;
-    hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
+    hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Unexpected transmitter contact during management");};
 
     hooks.before_persist=[&]{++writes;};
     start_fleet_for_test(ini,self,hooks);struct Stop{~Stop(){device_stop_fleet();}}stop;
     const auto read=fleet_api("GET","","");const auto data=Json::parse(read.body);
     for(const auto op:{"assign","enable","pause","schedule","recover","remove"}) {
         const auto result=fleet_api("POST",Json{{"operation",op},{"device_id",std::string(32,'a')}}.dump(),read.etag);
-        check(result.status==409&&Json::parse(result.body)["error"]["code"]=="migration_required","retired actions refuse before writes or carrier contact");
+        check(result.status==409&&Json::parse(result.body)["error"]["code"]=="migration_required","assignment mutations refuse before writes or carrier contact");
     }
     for(const auto &output:data.at("outputs"))check(output.at("state")=="migration_required"&&output.at("can_resume")==false&&output.at("can_pause")==false&&output.at("can_reconcile")==false,"all legacy rows held read-only");
     check(contacts==0&&writes==0,"startup and refused commands neither reconnect nor rewrite history");
@@ -55,7 +55,7 @@ void unbound_takeover_observation(const std::string& ini,const std::string& self
     auto row=assignment('a');row["enabled"]=false;
     FleetStore store(ini+".assignments.json",self);const auto saved=store.update({},[&](Json& d){d["assignments"].push_back(row);});
     unsigned contacts=0;FleetTestHooks hooks;
-    hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
+    hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Unexpected transmitter contact during management");};
 
     start_fleet_for_test(ini,self,hooks);struct Stop{~Stop(){device_stop_fleet();}}stop;
     const auto read=fleet_api("GET","","");
@@ -179,7 +179,7 @@ void resume_book_transactions(){
         int status{};check(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==77,"Crash occurred at exact three-image decision boundary");
         if(point==RetirementWritePoint::Committed){
             FleetTestHooks hooks;hooks.retirement_directory=directory;
-            hooks.before_execution_contact=[&]{throw std::runtime_error("Retired execution contact");};
+            hooks.before_execution_contact=[&]{throw std::runtime_error("Unexpected transmitter contact during management");};
 
             hooks.before_persist=[] {throw std::runtime_error("Preserve committed after-image during startup-order fixture");};
             start_fleet_for_test(root+"/crash-source-"+label,self,hooks);
@@ -553,7 +553,7 @@ int main(){
         if(scenario==2)saved.update({},[](Json& d){d["assignments"][0]["settings"]["Hostname"]="substituted.local";});
         if(scenario==3){std::ofstream corrupt(ini+".fleet-contexts.json");corrupt<<"{broken";}
         std::atomic<unsigned> contacts{0};FleetTestHooks hooks;
-        hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Retired execution contact");};
+        hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Unexpected transmitter contact during management");};
 
         start_fleet_for_test(ini,self,hooks);
         struct StopFleet {~StopFleet(){device_stop_fleet();}} stop;

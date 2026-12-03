@@ -18,7 +18,7 @@ const {freePort,createBrowserProfile,spawnFixtureChild,waitForSpawn,waitForPhp,l
   await run(`(()=>{
    configAutosaveSuspended=true;clearPendingPopulateConfigRetry();clearWebSocketReconnectTimer();
    window.__generation='1';window.__editorCalls=[];window.__reviews=0;
-   window.__profiles=Object.fromEntries(['a','b'].map(id=>[id,{id:id.repeat(32),name:'Consumer '+id,settings:{Transport:'network_plain',Endpoint:'',Hostname:'pico-'+id+'.local','Device ID':id.repeat(32),'TCP Port':31417}}]));
+   window.__profiles=Object.fromEntries(['a','b'].map(id=>[id,{id:id.repeat(32),name:'Consumer '+id,settings:{Transport:'network_plain',Endpoint:'',Hostname:'pico-'+id+'.local','Device ID':id.repeat(32),'TCP Port':48123}}]));
    window.__profiles.a.name='A'.repeat(80);
    // Inject at construction, rather than adding a production transport setter.
    window.PicoTargetClient={create:()=>({operations:()=>[],reviewed:()=>{++window.__reviews;},open:async profile=>{

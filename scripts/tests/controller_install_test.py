@@ -138,13 +138,13 @@ class ControllerInstall(unittest.TestCase):
             self.assertIn('CapabilityBoundingSet=\n', definition)
             self.assertIn('NoNewPrivileges=yes', definition)
             self.assertNotIn('AmbientCapabilities=', definition)
-        rendered = installer.apache_config(31417, 31418)
-        self.assertIn('http://127.0.0.1:31417/api/recovery', rendered)
-        self.assertIn('ws://127.0.0.1:31418/socket', rendered)
+        rendered = installer.apache_config(48123, 48124)
+        self.assertIn('http://127.0.0.1:48123/api/recovery', rendered)
+        self.assertIn('ws://127.0.0.1:48124/socket', rendered)
         self.assertIn('RequestHeader unset X-WsprryPi-Client-Address', rendered)
         self.assertNotIn('/api/support-bundles', rendered)
         with self.assertRaises(ValueError):
-            installer.apache_config(31417, 31417)
+            installer.apache_config(48123, 48123)
         self.assertIn('ENV{ID_USB_INTERFACE_NUM}=="04"', installer.USB_RULE)
         self.assertIn('MODE:="0660"', installer.USB_RULE)
 

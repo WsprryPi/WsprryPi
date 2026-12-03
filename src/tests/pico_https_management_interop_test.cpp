@@ -121,6 +121,6 @@ int main(int argc, char **argv) {
     stop=http("schedules/stop");CHECK(stop.status==200);
     CHECK(http("schedules/stop","POST",stop_body,stop.etag).status==409);
     CHECK(nlohmann::json::parse(http("status").body).at("job").at("owner_id").is_null());
-    std::cout<<"Actual Pico HTTPS identities, address changes, strict revisions, retired routes, native stop, and stale-boot refusal passed\n";
+    std::cout<<"Actual Pico HTTPS identities, address changes, strict revisions, unknown routes, native stop, and stale-boot refusal passed\n";
   } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }

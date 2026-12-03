@@ -77,13 +77,12 @@ int main() {
     CHECK(classify_privileged_http_operation("GET", "/api/control/v1/member/configuration") == PrivilegedOperationClass::protected_operation);
     CHECK(classify_privileged_http_operation("POST", "/api/control/v1/member/configuration") == PrivilegedOperationClass::protected_operation);
     CHECK(classify_privileged_http_operation("PUT", "/api/control/v1/member/configuration") == PrivilegedOperationClass::reject);
-    nlohmann::json body{{"contract","Wsprry-Control/1"},{"session_id", std::string(32, '1')}, {"request_id", std::string(32, '2')}, {"operation", "ABORT"}, {"body", {{"job_id", std::string(32, 'a')}}}};
-    BrowserRequest request{"POST", "/api/control/v1/jobs/" + std::string(32, 'a') + "/abort", body.dump(), {}, true};
+    BrowserRequest request{"POST", "/api/control/v1/unregistered/example", R"({"contract":"Wsprry-Control/1"})", {}, true};
     const auto first = api.handle(request);
     CHECK(first.status == 404 && api.handle(request).body == first.body);
-    body["body"]["job_id"] = std::string(32, 'b'); request.path = "/api/control/v1/jobs"; request.body = body.dump();
+    request.path = "/api/control/v1/unregistered";
     CHECK(api.handle(request).status == 404);
-    request.body = std::string(32769, 'a'); CHECK(api.handle(request).status == 404);
+    request.body = std::string(32769, 'a'); CHECK(api.handle(request).status == 413);
     for (const auto path : {"/api/control/v1/config", "/api/control/v1/network", "/api/control/v1/schedules", "/api/control/v1/host/config"}) {
       CHECK(classify_privileged_http_operation("GET", path) == PrivilegedOperationClass::protected_operation);
       CHECK(classify_privileged_http_operation("PUT", path) == PrivilegedOperationClass::protected_operation);
@@ -97,8 +96,8 @@ int main() {
       CHECK(classify_privileged_http_operation("POST", path) == PrivilegedOperationClass::protected_operation);
       CHECK(classify_privileged_http_operation("GET", std::string(path) + "/other") == PrivilegedOperationClass::reject);
     }
-    CHECK(classify_privileged_http_operation("POST", "/api/control/v1/jobs/" + std::string(32, 'a') + "/abort") == PrivilegedOperationClass::reject);
+    CHECK(classify_privileged_http_operation("POST", "/api/control/v1/unregistered/example") == PrivilegedOperationClass::reject);
     CHECK(classify_privileged_http_operation("GET", "/api/control/v1/unknown") == PrivilegedOperationClass::reject);
-    std::cout << "Shared API shapes, precision, revisions, bounded parsing, cancellation replay and route classification passed\n";
+    std::cout << "Shared API shapes, precision, revisions, bounded parsing and route classification passed\n";
   } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }

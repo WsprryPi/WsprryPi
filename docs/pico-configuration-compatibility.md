@@ -9,7 +9,7 @@ Software source-pair checks and image planning do not qualify physical USB, inst
 
 ## Current control contract
 
-Pi and Pico use one current `Wsprry-Control/1` settings/control contract under `/api/control/v1`. Earlier beta settings APIs and resource views are unsupported; update both applications together. External finite-job compatibility is not supported.
+Pi and Pico use one current `Wsprry-Control/1` settings/control contract under `/api/control/v1`. Earlier beta settings APIs and resource views are unsupported; update both applications together.
 
 Pico’s direct browser controls provide **Wi-Fi/Host → Advanced → Recovery and reset…**. Infrastructure recovery requires the current Pico password and the encrypted consumer session; the public recovery page remains AP-only. Both reset choices require two acknowledgments and an exact typed phrase. These actions use Pico’s existing reset coordinator and are independent of native schedule stop and Pi configuration saves. A lost reset reply is uncertain and must not be replayed. The network-pair checks exercise the selected Pico’s production recovery routes and browser confirmations in addition to the independent USB-pair checks.
 

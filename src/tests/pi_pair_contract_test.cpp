@@ -75,8 +75,8 @@ int main(){
             {"controller_incarnation",id('e')},{"assignment_id",id('4')},{"assignment_revision",std::string(64,'5')},
             {"transition_id",id('2')},{"retirement_receipt_digest",std::string(64,'6')},{"authority_generation","7"},
             {"disabled_revision",std::string(64,'8')},{"disable_receipt_digest",std::string(64,'9')},{"candidate_digest",std::string(64,'a')},
-            {"peer_binding",{{"revocation_generation","0"},{"output_port",31417},{"management_port",31415}}},
-            {"grant_digest","54d2646620636461b28d49bbc5b5fd802bd8a8a9b2298e21058321314a259052"}};
+            {"peer_binding",{{"revocation_generation","0"},{"output_port",48123},{"management_port",31415}}},
+            {"grant_digest","5ab1728bb73a4285f1544366592d11461c726803470c286eaf1972cee9f248f3"}};
         // Public digest independently calculated with Python hashlib/canonical JSON.
         check(valid_pi_pair_document(grant,"resume-grant"));
         for(const auto &change:{Json{{"target_boot_id",id('0')}},Json{{"disabled_revision",std::string(64,'0')}},
