@@ -15,6 +15,8 @@ import tempfile
 STATE='/var/lib/wsprrypi/application-files.json'
 CODE='/usr/local/lib/wsprrypi/route_application.py'
 HISTORY_CONTROL='/usr/local/lib/wsprrypi/history_install.py'
+# Historical receipt entries remain bound to their original file and policy.
+LEGACY_FLEET='/usr/local/etc/wsprrypi.ini.wtp-devices.json'
 FILES={CODE:'code', HISTORY_CONTROL:'code',
        '/usr/local/etc/wsprrypi.ini.pre_migration.bak':'backup',
        '/usr/local/etc/wsprrypi.ini.devices.json':'fleet',
@@ -72,9 +74,10 @@ def load(root):
         cache=(name.startswith('/usr/local/lib/wsprrypi/__pycache__/') and
                Path(name).name.startswith(('route_application.','rp1_gpclk_dkms_install.','runtime_reconcile.'))
                and name.endswith('.pyc'))
-        if (name not in FILES and not cache) or not isinstance(item,dict) or set(item)!={'preserve','sha256','kind'}:
+        expected_kind='fleet' if name==LEGACY_FLEET else FILES.get(name,'code' if cache else None)
+        if expected_kind is None or not isinstance(item,dict) or set(item)!={'preserve','sha256','kind'}:
             raise ValueError('application ownership path outside fixed scope')
-        if (type(item['preserve']) is not bool or item['kind'] != FILES.get(name,'code')
+        if (type(item['preserve']) is not bool or item['kind'] != expected_kind
                 or not valid_digest(item['sha256'])):
             raise ValueError('invalid application ownership policy')
     if set(value['directories'])!=set(DIRECTORIES) or any(type(v) is not bool for v in value['directories'].values()):raise ValueError('application directory ownership differs')
@@ -134,7 +137,9 @@ def complete(root, *, collect_route_cache=True):
             if path.name.startswith(('route_application.','rp1_gpclk_dkms_install.','runtime_reconcile.')) and path.suffix=='.pyc':
                 name='/'+str(path.relative_to(root))
                 value['files'].setdefault(name,{'preserve':False,'sha256':None,'kind':'code'})
-    for name,item in value['files'].items():item['sha256']=digest(read(physical(root,name)))
+    for name,item in value['files'].items():
+        # This installer does not write the retired sidecar. Keep its original digest.
+        if name!=LEGACY_FLEET:item['sha256']=digest(read(physical(root,name)))
     value['phase']='complete';value['iniSha256']=digest(read(physical(root,'/usr/local/etc/wsprrypi.ini')))
     save(root,value)
 

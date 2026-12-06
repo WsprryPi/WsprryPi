@@ -176,6 +176,7 @@ source "$RUNTIME_SCRIPT"
 FGGLD= RESET= FGGRN= FGRED= MOVE_UP= CLEAR_LINE=
 DRY_RUN=true
 SUDO_USER=fixture-user
+id() { echo users; }
 usermod() { printf invoked >"$TMPDIR/unexpected-usermod"; }
 pico_usb_runtime_provision install "$REPOSITORY"
 '''],text=True,capture_output=True,timeout=30,env={**os.environ,
@@ -184,13 +185,13 @@ pico_usb_runtime_provision install "$REPOSITORY"
                 'REPOSITORY':str(root),'TMPDIR':str(root)})
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn('Complete: (dry) Deploy identified shared Pico USB installer.',result.stdout)
-            self.assertIn('Complete: (dry) Add invoking user to Pico USB access group.',result.stdout)
+            self.assertIn('Complete: (dry) Add USB group membership.',result.stdout)
             self.assertNotIn('your user has been added',result.stdout)
             self.assertEqual(list(root.iterdir()),[])
 
     def test_install_adds_invoking_user_and_uninstall_preserves_membership(self):
-        for action in ('install','uninstall'):
-            with self.subTest(action=action), tempfile.TemporaryDirectory() as name:
+        for action, groups in [('install','users dialout-extra'), ('install','users dialout video'), ('uninstall','users')]:
+            with self.subTest(action=action, groups=groups), tempfile.TemporaryDirectory() as name:
                 root=Path(name)
                 (root/'scripts').mkdir()
                 (root/'scripts/pico_usb_deploy.py').write_text('print("deployment fixture")\n')
@@ -200,6 +201,7 @@ source "$RUNTIME_SCRIPT"
 FGGLD= RESET= FGGRN= FGRED= MOVE_UP= CLEAR_LINE=
 DRY_RUN=false
 SUDO_USER=george
+id() { [[ $# == 3 && $1 == -nG && $2 == -- && $3 == george ]] || return 1; echo "$USER_GROUPS"; }
 logI() { printf '%s\n' "$1"; }
 usermod() { printf '%s\n' "$@" >>"$TMPDIR/membership"; }
 udevadm() { printf reloaded >"$TMPDIR/reload"; }
@@ -207,15 +209,18 @@ pico_usb_runtime_provision "$ACTION" "$REPOSITORY"
 '''],text=True,capture_output=True,timeout=30,env={**os.environ,
                     'INSTALL_SCRIPT':str(SCRIPTS/'install.sh'),
                     'RUNTIME_SCRIPT':str(SCRIPTS/'pico_usb_runtime_install.sh'),
-                    'REPOSITORY':str(root),'TMPDIR':str(root),'ACTION':action})
+                    'REPOSITORY':str(root),'TMPDIR':str(root),'ACTION':action,'USER_GROUPS':groups})
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 self.assertTrue((root/'reload').exists())
-                if action == 'install':
-                    self.assertIn('your user has been added to that group',result.stdout)
+                self.assertNotIn('your user has been added',result.stdout)
+                if action == 'install' and 'dialout' not in groups.split():
+                    line = next(line for line in result.stdout.splitlines() if 'Complete: Add USB group membership.' in line)
+                    self.assertIn('✔', line)
+                    self.assertLess(len(line), 80)
                     self.assertEqual((root/'membership').read_text().splitlines(),
                                      ['-aG','dialout','--','george'])
                 else:
-                    self.assertNotIn('your user has been added',result.stdout)
+                    self.assertNotIn('Add USB group membership',result.stdout)
                     self.assertFalse((root/'membership').exists())
 
     def test_membership_failure_fails_install_and_does_not_reload_rules(self):
@@ -229,6 +234,7 @@ source "$RUNTIME_SCRIPT"
 FGGLD= RESET= FGGRN= FGRED= MOVE_UP= CLEAR_LINE=
 DRY_RUN=false
 SUDO_USER=george
+id() { echo users; }
 usermod() { return 17; }
 udevadm() { printf reloaded >"$TMPDIR/reload"; }
 pico_usb_runtime_provision install "$REPOSITORY"
@@ -237,7 +243,7 @@ pico_usb_runtime_provision install "$REPOSITORY"
                 'RUNTIME_SCRIPT':str(SCRIPTS/'pico_usb_runtime_install.sh'),
                 'REPOSITORY':str(root),'TMPDIR':str(root)})
             self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertIn('Failed: Add invoking user to Pico USB access group.',result.stdout)
+            self.assertIn('Failed: Add USB group membership.',result.stdout)
             self.assertNotIn('your user has been added',result.stdout)
             self.assertFalse((root/'reload').exists())
 

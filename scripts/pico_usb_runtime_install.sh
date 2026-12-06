@@ -20,10 +20,11 @@ pico_usb_runtime_provision() {
     [[ -z "$diagnostics" ]] || rm -rf -- "$diagnostics"
     [[ "$status" -eq 0 ]] || return "$status"
     if [[ "$action" == "install" ]]; then
-        exec_command "Add invoking user to Pico USB access group" \
-            usermod -aG dialout -- "$invoking_user" "$debug" || return 1
-        if [[ "$DRY_RUN" != "true" ]]; then
-            logI 'Group membership in dialout was necessary for USB access; your user has been added to that group.'
+        local user_groups
+        user_groups=$(id -nG -- "$invoking_user") || return 1
+        if [[ " $user_groups " != *" dialout "* ]]; then
+            exec_command "Add USB group membership" \
+                usermod -aG dialout -- "$invoking_user" "$debug" || return 1
         fi
     fi
     exec_command "Reload Pico USB permission rules" udevadm control --reload-rules "$debug"

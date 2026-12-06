@@ -274,6 +274,23 @@ void refused_committed_launch_and_file_fence(){
     assert(accept_native_occurrence(next,[]{}));finish_native_occurrence(true);
     assert(!native_occurrence_active());
 }
+void disabled_managed_station_can_correct_its_grid()
+{
+    Fixture f;
+    config.use_ini = true;
+    config.transmit = false;
+    config.grid_square = config.wspr.grid_square = "ZZ99";
+    const auto progress = f.snapshot.progress->snapshot();
+    assert(set_config(false));
+    assert(config.wspr.grid_square == "ZZ99");
+    assert(current_transmission_request.payload.empty() && !native_occurrence_active());
+    assert(f.snapshot.progress->snapshot() == progress);
+
+    config.grid_square = config.wspr.grid_square = "EM18IG";
+    assert(set_config(false));
+    assert(!native_occurrence_active() && f.snapshot.progress->snapshot() == progress);
+    assert(prepared_wspr_occurrence_frame_count(config) == 2);
+}
 void disabled_poll_has_no_preparation(){
     Fixture f;unsigned preparations=0;
     PiOutputControlHooks hooks;hooks.begin_configuration=[&]{++preparations;return false;};
@@ -523,4 +540,4 @@ void complete_pair_refusal_before_effects(){
     assert(native_recurrence_observation(f.self)["waiting_reason"]=="solar");
 }
 }
-int main(){pair_and_disable();completed_pair_history();holds_and_generations();refused_committed_launch_and_file_fence();disabled_poll_has_no_preparation();state_matrix();real_message_launch(true);real_message_launch(false);assert(!real_message(true,true));assert(!real_message(true,false,true));for(auto mode:{ModeType::QRSS,ModeType::FSKCW,ModeType::DFCW})scheduled_override(mode);real_wspr_launch();assert(!real_wspr(true));rotations_skip_and_fault();explicit_skip();queued_callback_binding();complete_pair_refusal_before_effects();std::cout<<"PASS: native production planner, pair freeze/drain/refusal before effects, state matrix, reservation races, bounded writes, rotations/skips/faults, callback binding, and virtual/real-time simulated launch\n";}
+int main(){disabled_managed_station_can_correct_its_grid();pair_and_disable();completed_pair_history();holds_and_generations();refused_committed_launch_and_file_fence();disabled_poll_has_no_preparation();state_matrix();real_message_launch(true);real_message_launch(false);assert(!real_message(true,true));assert(!real_message(true,false,true));for(auto mode:{ModeType::QRSS,ModeType::FSKCW,ModeType::DFCW})scheduled_override(mode);real_wspr_launch();assert(!real_wspr(true));rotations_skip_and_fault();explicit_skip();queued_callback_binding();complete_pair_refusal_before_effects();std::cout<<"PASS: native production planner, pair freeze/drain/refusal before effects, state matrix, reservation races, bounded writes, rotations/skips/faults, callback binding, and virtual/real-time simulated launch\n";}

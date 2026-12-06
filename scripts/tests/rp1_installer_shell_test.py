@@ -479,6 +479,10 @@ source "$INSTALL_SCRIPT"
 python3() {
     { printf '%s\t' "$@"; printf '\n'; } >>"$CAPTURE"
     if [[ "$1" == -I ]]; then command python3 "$@"; return; fi
+    if [[ "${4:-}" == prepare-runtime-removal || "${4:-}" == remove ]]; then
+        cmp -- "$LOCAL_REPO_DIR/config/rp1-provider-requirements.json" \
+            "${1%/*}/rp1-provider-requirements.json" || return 1
+    fi
     local index
     for ((index=1; index<$#; index++)); do
         if [[ "${!index}" == --result-file ]]; then

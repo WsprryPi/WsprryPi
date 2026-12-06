@@ -555,6 +555,12 @@ bool set_config(bool force)
                 native_start=std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::nanoseconds(native_plan->starts[next_active_wspr_frame_index])));
             }
         }
+        else if (native && working_config.use_ini && !working_config.transmit)
+        {
+            // Commit disabled managed settings through the ordinary idle path.
+            // A station awaiting setup has no WSPR message to encode.
+            do_config = true;
+        }
         else
         {
             if(native){

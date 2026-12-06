@@ -138,13 +138,15 @@ def main():
         assert not database.exists() and not source.exists()
         native_source, native_state, native_ledger = root / "native.ini", root / "native-state", root / "native-ledger"
         template = (Path(__file__).resolve().parents[2] / "config/wsprrypi.ini").read_text()
-        template = template.replace("Call Sign = NXXX", "Call Sign = AA0NT").replace("Grid Square = ZZ99", "Grid Square = EM18")
+        # Keep the stock station identity through migration and disabled daemon startup.
         template = template.replace("debug_logging = False", "debug_logging = True\nLoop TX = true\nTX Iterations = 27")
         template = template.replace("TX Output = CLK0", "TX Output = CLK2").replace("Fade In Ms = 20", "Fade In Ms = 27")
         native_source.write_text(template)
         native_source.chmod(0o600)
         run(native_ledger, "--migrate-state", "--state-directory", native_state, "--ini-source", native_source)
         native_saved = configuration(native_state)
+        assert native_saved["configuration"]["WSPR"]["Grid Square"] == "ZZ99"
+        assert native_saved["configuration"]["Operation"]["Transmit"] is False
         assert native_saved["role"] == "pi" and native_saved["configuration"]["CW"]["Fade In Ms"] == 27
         assert native_saved["configuration"]["Si5351"]["TX Output"] == "CLK2"
         assert native_saved["private"]["startup_loop_tx"] is True and native_saved["private"]["startup_tx_iterations"] == 27

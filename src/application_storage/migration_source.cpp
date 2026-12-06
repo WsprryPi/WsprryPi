@@ -100,7 +100,7 @@ StateMigrationCapture StateMigrationSource::capture(){
             {StateRecord::Catalog,catalog}};
         result.source_revision=PiManagementJournal::digest(input.signature+":"+original);
     }
-    result.companions=capture_application_companions(source.source,source.self,source.catalog.get());
+    result.companions=capture_application_companions(source.source,source.self,source.catalog.get(),source.role==StateRole::Pi);
     if(source.retirement){
         FleetStore assignments(source.source+".assignments.json",source.self);
         (void)source.retirement->read("sqlite-migration",assignments.snapshot().first.at("assignments"));

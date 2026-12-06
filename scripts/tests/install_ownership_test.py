@@ -72,6 +72,36 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'incomplete'):owner.remove(self.root)
         owner.begin(self.root,self.source);owner.complete(self.root);owner.remove(self.root)
         self.assertFalse(owner.physical(self.root,owner.CODE).exists())
+    def test_prior_fleet_receipt_survives_upgrade_without_claiming_a_changed_file(self):
+        self.install()
+        path=owner.physical(self.root,owner.STATE)
+        receipt=json.loads(path.read_text())
+        current='/usr/local/etc/wsprrypi.ini.devices.json'
+        legacy='/usr/local/etc/wsprrypi.ini.wtp-devices.json'
+        entry=receipt['files'].pop(current)
+        receipt['files'].pop(owner.HISTORY_CONTROL)
+        receipt['files'][legacy]={**entry,'sha256':None}
+        path.write_text(json.dumps(receipt))
+        old_file=self.write(legacy,b'{"version":1,"profiles":[]}')
+        owner.begin(self.root,self.source,preflight_retirement=True)
+        self.assertEqual(json.loads(path.read_text()),receipt)
+        owner.begin(self.root,self.source)
+        owner.complete(self.root)
+        self.assertEqual(owner.load(self.root)['files'][legacy],receipt['files'][legacy])
+        owner.remove(self.root)
+        self.assertTrue(old_file.exists())
+        self.assertTrue(owner.physical(self.root,current).exists())
+
+    def test_fresh_receipts_omit_retired_path_and_reject_wrong_legacy_kind(self):
+        self.install()
+        path=owner.physical(self.root,owner.STATE)
+        receipt=json.loads(path.read_text())
+        self.assertNotIn(owner.LEGACY_FLEET,receipt['files'])
+        receipt['files'][owner.LEGACY_FLEET]={'kind':'code','sha256':None,'preserve':False}
+        path.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError,'invalid application ownership policy'):
+            owner.begin(self.root,self.source)
+
     def test_unrecognized_ownership_paths_are_rejected(self):
         self.install();path=owner.physical(self.root,owner.STATE);value=json.loads(path.read_text())
         value['files']['/etc/foreign']={'preserve':False,'sha256':None,'kind':'code'}

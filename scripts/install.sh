@@ -2612,6 +2612,14 @@ validate_rp1_gpclk_build_dependencies() {
     return 0
 }
 
+stage_rp1_provider_requirements() {
+    local directory="$1"
+    shift
+    exec_command "Stage consumer interface requirements" install -m 0600 \
+        "$LOCAL_REPO_DIR/config/rp1-provider-requirements.json" \
+        "$directory/rp1-provider-requirements.json" "$@"
+}
+
 # -----------------------------------------------------------------------------
 # @brief Remove only the fresh RP1 provider planning directory from this run.
 # @details The independently owned installed provider and its operational record
@@ -2693,9 +2701,7 @@ prepare_rp1_gpclk_dkms_installation() {
     fi
 
     if [[ "$DRY_RUN" != "true" ]]; then
-        exec_command "Stage consumer interface requirements" install -m 0600 \
-            "$LOCAL_REPO_DIR/config/rp1-provider-requirements.json" \
-            "$RP1_GPCLK_DKMS_STATE_DIR/rp1-provider-requirements.json" "$debug" || return 1
+        stage_rp1_provider_requirements "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || return 1
     fi
     local prepare_args=(
         --provider-repository "$RP1_GPCLK_DKMS_REPOSITORY"
@@ -2914,6 +2920,7 @@ prepare_owned_rp1_gpclk_runtime_removal() {
         fi
         exec_command "Protect RP1 installer helper" chmod 0700 "$helper" "$debug" || return 1
     fi
+    stage_rp1_provider_requirements "$state_dir" "$debug" || { rm -rf -- "$state_dir"; return 1; }
     local update_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" prepare-runtime-removal)
     local failure_output_file="$state_dir/runtime-removal-output.log"
     if [[ "$debug" == "debug" ]]; then
@@ -2990,6 +2997,9 @@ remove_owned_rp1_gpclk_dkms_provider() {
         fi
     fi
 
+    if [[ "$DRY_RUN" != "true" ]]; then
+        stage_rp1_provider_requirements "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || { cleanup_rp1_gpclk_dkms_state; return 1; }
+    fi
     local remove_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" remove --remove "$REMOVE_RP1_GPCLK_DKMS")
     local removal_output_file=""
     if [[ "$debug" == "debug" ]]; then

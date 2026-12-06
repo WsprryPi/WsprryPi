@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "application_storage/state_migration.hpp"
+#include "application_storage/legacy_udp_policy.hpp"
 #include "application_storage/provenance_path.hpp"
 #include "application_storage/generation_selection.hpp"
 #include "application_storage/persistent_configuration.hpp"
@@ -19,6 +20,35 @@ void check(bool value,const char *message){if(!value)throw std::runtime_error(me
 template<class F>void refuses(F action){bool rejected=false;try{action();}catch(...){rejected=true;}check(rejected,"Expected initialization refusal");}
 void put(const std::string &path,const std::string &value){std::ofstream out(path);out<<value;out.close();check(bool(out)&&!chmod(path.c_str(),0600),"Private fixture source");}
 std::string read(const std::string &path){std::ifstream in(path);return {std::istreambuf_iterator<char>(in),{}};}
+void check_udp_binding(const std::string &root) {
+    const std::string machine(32, '1'), other_machine(32, '2');
+    const auto path = root + "/machine-id";
+    put(path, machine + "\n");
+    auto id = [](const std::string &prefix, const std::string &value) {
+        return PiManagementJournal::digest(prefix + value).substr(0, 32);
+    };
+    const std::string current = "wsprrypi-device-v1:", previous = "wsprrypi-wtp-device-v1:";
+    const auto self = id(current, machine);
+    auto policy = udp::defaults();
+    policy["schema"] = "host-udp-logging/1";
+    policy["collector_id"] = id(previous, machine);
+    policy["revision"] = "fixture-revision";
+    policy["collector"]["port"] = 15514;
+    auto expected = policy;
+    expected["collector_id"] = self;
+    check(udp::saved_host_policy(migrate_pi_udp_policy(policy.dump(), self, path), self) == expected,
+          "Same-Pi migration changes only the collector identity");
+    check(migrate_pi_udp_policy(expected.dump(2), self, path) == expected.dump(2), "Current policy retains exact bytes");
+    refuses([&]{ udp::saved_host_policy(policy.dump(), self); });
+    refuses([&]{ migrate_pi_udp_policy(policy.dump(), id(current, other_machine), path); });
+    auto malformed = policy;
+    malformed["collector"]["port"] = 0;
+    refuses([&]{ migrate_pi_udp_policy(malformed.dump(), self, path); });
+    for (const auto &prefix : {previous, current}) {
+        policy["collector_id"] = id(prefix, other_machine);
+        refuses([&]{ migrate_pi_udp_policy(policy.dump(), self, path); });
+    }
+}
 StateMigrationCapture fixture(const std::string &source,bool create=true){
     const std::string original="[Operation]\nWeb Port=32001\nSocket Port=32002\n";
     if(create)put(source,original);else check(read(source)==original,"Existing source fixture required");
@@ -75,6 +105,7 @@ int main(int argc,char **argv){
         char pattern[]="/tmp/state-migration-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary,"Private fixture root");
         const auto root=std::filesystem::canonical(temporary).string();
         struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}}remove{root};
+        check_udp_binding(root);
         const auto missing=root+"/missing";
         refuses([&]{open_application_state(missing,self,StateRole::Controller);});
         check(!std::filesystem::exists(missing),"Normal startup cannot initialize a missing namespace");

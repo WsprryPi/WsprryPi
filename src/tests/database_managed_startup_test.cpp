@@ -57,7 +57,7 @@ int main(int argc,char **argv){
         set_patch_all_from_web_runtime_apply_suppressed_for_test(true);
         config.use_ini=true;config.ini_filename=source;config.transmit=false;
         config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
-        config.callsign="AA0NT";config.grid_square="EM18";config.power_dbm=20;config.frequencies="20m";
+        config.callsign="AA0NT";config.grid_square=native?"EM18":"ZZ99";config.power_dbm=20;config.frequencies="20m";
         resolve_backend_specific_config(config);config_to_json();
         const auto internal=jConfig;
         const auto bytes=serialize_config_ini_projection_for_management(internal);
@@ -152,6 +152,15 @@ int main(int argc,char **argv){
                 if (lose_response) throw std::runtime_error("Fixture lost save acknowledgement");
             });
             check(owner.admission_ready(),"Explicit startup activation opens only owner readiness");
+            if (!native) {
+                const auto saved=database_configuration_input().settings.configuration;
+                check(saved["WSPR"]["Grid Square"]=="ZZ99" && !config.transmit,
+                    "Disabled migrated station retains its original grid until edited");
+                patch_all_from_web({{"WSPR",{{"Grid Square","EM18"}}}});
+                const auto edited=database_configuration_input().settings.configuration;
+                check(edited["WSPR"]["Grid Square"]=="EM18" && edited["Operation"]["Transmit"]==false,
+                    "Operator can save a valid grid while remaining idle");
+            }
             patch_all_from_web({{"CW",{{"Message","HYBRID SQL SETTINGS"}}}});
             check(gates>0&&owner.store().settings()["configuration"]["CW"]["Message"]=="HYBRID SQL SETTINGS",
                 "Production local save uses the native lifecycle gate and SQL owner");

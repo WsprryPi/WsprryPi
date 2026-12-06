@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "companion_capture.hpp"
+#include "legacy_udp_policy.hpp"
 #include "sqlite_state_store.hpp"
 #include "device_management/catalog.hpp"
 #include "device_management/fleet_store.hpp"
@@ -39,7 +40,7 @@ bool directory_present(const std::string &directory){
 #endif
 }
 }
-std::vector<CompanionFile> capture_application_companions(const std::string &prefix,const std::string &identity,DeviceCatalog *catalog){
+std::vector<CompanionFile> capture_application_companions(const std::string &prefix,const std::string &identity,DeviceCatalog *catalog,bool importing_pi_ini){
     require(identity.size()==32&&identity.find_first_not_of("0123456789abcdef")==std::string::npos);
     std::vector<CompanionFile> result;
     for(const auto kind:{CompanionKind::FleetAssignments,CompanionKind::FleetContexts,CompanionKind::UdpLogging,CompanionKind::UsbLogging}){
@@ -47,7 +48,12 @@ std::vector<CompanionFile> capture_application_companions(const std::string &pre
         switch(kind){
             case CompanionKind::FleetAssignments:{FleetStore owner(companion_source_path(prefix,*before),identity);(void)owner.snapshot();break;}
             case CompanionKind::FleetContexts:{FleetJournal owner(companion_source_path(prefix,*before),identity);(void)owner.snapshot();break;}
-            case CompanionKind::UdpLogging:(void)udp::saved_host_policy(read_logging_companion(prefix,*before),identity);break;
+            case CompanionKind::UdpLogging:{
+                const auto bytes=read_logging_companion(prefix,*before);
+                if(importing_pi_ini)(void)migrate_pi_udp_policy(bytes,identity);
+                else (void)udp::saved_host_policy(bytes,identity);
+                break;
+            }
             case CompanionKind::UsbLogging:validate_saved_usb_logging_policy(read_logging_companion(prefix,*before),identity);break;
             case CompanionKind::TargetManagement:throw StateStorageError(StateStorageError::Code::InvalidInput);
         }
