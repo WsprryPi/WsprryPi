@@ -5677,7 +5677,10 @@ git_clone() {
         logD "Would stage installation source in a private temporary directory."
         return 0
     fi
-    INSTALL_SOURCE_DIR=$(runuser -u "$SUDO_USER" -- mktemp -d /tmp/wsprrypi-install.XXXXXXXX) || return 1
+    # On a Zero 2 W, /tmp can be a small tmpfs. Keep compiler outputs on disk.
+    local staging_parent=/tmp
+    [[ "$BINARY_SOURCE" != build ]] || staging_parent=/var/tmp
+    INSTALL_SOURCE_DIR=$(runuser -u "$SUDO_USER" -- mktemp -d "$staging_parent/wsprrypi-install.XXXXXXXX") || return 1
     LOCAL_REPO_DIR="$INSTALL_SOURCE_DIR/source"
     LOCAL_SOURCE_DIR="$LOCAL_REPO_DIR/src"
     LOCAL_SYSTEMD_DIR="$LOCAL_REPO_DIR/systemd"

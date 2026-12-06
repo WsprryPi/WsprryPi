@@ -94,6 +94,9 @@ rollback_executable() { record rollback; }
 
 runuser() {
     if [[ "$4" == mktemp ]]; then
+        local expected_parent=/tmp
+        [[ "$BINARY_SOURCE" != build ]] || expected_parent=/var/tmp
+        [[ "$5" == -d && "$6" == "$expected_parent/wsprrypi-install.XXXXXXXX" ]] || return 96
         command mktemp -d "$USER_HOME/wsprrypi-install.XXXXXXXX"
         return
     fi
