@@ -179,6 +179,10 @@ If the user cannot or chooses not to use GitHub, the application SHALL require a
 
 Dropbox's required name and email fields SHALL NOT replace support context inside the encrypted bundle because their owner-side availability may depend on Dropbox plan or interface behavior.
 
+## Standalone SSH intake
+
+The standalone Pi client supports existing GitHub issues through a separately deployed link issuer. A digest-pinned download includes the collector and encryption recipient. The operator reviews the archive and approves direct Dropbox delivery of the ciphertext and receipt. The issuer enforces issue expiration and quotas. Its configuration controls this route independently of the signed browser File Request manifest. See [Direct support uploads from a Pi](../support/dropbox-issuer/README.md) for setup, closure, and inspection. The File Request and signed route requirements below describe the application browser workflow.
+
 ## Dynamic Support Intake Configuration
 
 The application MUST obtain its upload destination from a remotely published, cryptographically signed intake manifest. It MUST NOT treat a build-time Dropbox URL as permanently valid.

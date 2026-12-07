@@ -1126,6 +1126,36 @@ for identifier in "${SYSLOG_IDENTIFIERS[@]}"; do
 done
 
 log "Collecting UDP logging counters and service metadata..."
+copy_if_exists /sys/fs/cgroup/cgroup.controllers "${OUT_DIR}/system"
+# The selected namespace can be unavailable after a failed install. Report only
+# the two enable flags in generation 1, independently of backend availability.
+if [[ -x "$RP1_PYTHON" ]]; then
+  "$RP1_PYTHON" -I - > "${OUT_DIR}/logs/generation-1-udp-enable-flags.txt" <<'PY_FLAGS'
+import json
+import os
+import stat
+
+path = "/var/lib/wsprrypi/application-state/generation-1/configuration.udp-logs.json"
+try:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as policy:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError()
+        data = policy.read(16385)
+        if len(data) > 16384:
+            raise ValueError()
+        settings = json.loads(data)
+        flags = [settings[group]["enabled"] for group in ("sender", "collector")]
+        if any(type(flag) is not bool for flag in flags):
+            raise ValueError()
+        print("UDP sender enabled:", flags[0])
+        print("UDP collector enabled:", flags[1])
+except FileNotFoundError:
+    print("No generation-1 UDP policy")
+except (OSError, ValueError, KeyError, TypeError, RecursionError):
+    print("Generation-1 UDP settings unavailable")
+PY_FLAGS
+fi
 systemctl show wsprrypi-log.service -p ActiveState -p SubState -p User -p MemoryCurrent -p TasksCurrent > "${OUT_DIR}/logs/udp-logging-service.txt" 2>&1 || true
 if [[ -f /usr/local/lib/wsprrypi/udp_log_control.py && -x "$RP1_PYTHON" ]]; then
   logging_namespace=$(diagnostic_value namespace) || logging_namespace=""

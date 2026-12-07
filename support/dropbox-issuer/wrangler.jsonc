@@ -1,0 +1,15 @@
+{
+  "name": "wsprrypi-support",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "assets": { "directory": "./public" },
+  "durable_objects": {
+    "bindings": [{ "name": "QUOTAS", "class_name": "UploadQuotas" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UploadQuotas"] }],
+  "vars": {
+    "OPEN_ISSUES": { "490": { "destination": "app-folder", "limit": 5, "expires": "2026-12-14T23:59:59Z" } },
+    "DAILY_LIMIT": "8"
+  }
+}

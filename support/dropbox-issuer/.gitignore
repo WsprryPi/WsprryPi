@@ -1,0 +1,6 @@
+/public/
+/.wrangler/
+/.dev.vars*
+/node_modules/
+!/package.json
+!/package-lock.json
