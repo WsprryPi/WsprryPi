@@ -15,3 +15,5 @@ Remaining feature items:
 5. ▧ Add an “Output and Band Limits” page to the WsprryPi operator documentation and list it in the table of contents, following the WsprryPico example.
 
 6. ▧ Review cross-project pins that force coordinated releases when an interface is unchanged. Start with [Insights station package selection](scripts/history_install.py) and its [manifest](config/history-station.json). Allow a trusted, compatible station update without editing or releasing WsprryPi. Verify the selected artifact’s integrity and its supported observation contract. For each remaining pin, identify the failure it prevents and remove or narrow pins that only duplicate release bookkeeping.
+
+7. ▧ Verify that WsprryPi installs successfully on an original Raspberry Pi Zero W running stock 32-bit Raspberry Pi OS with UDP log sending and collection disabled. Use the OS image’s default cgroup boot settings. See [issue #490](https://github.com/WsprryPi/WsprryPi/issues/490).
