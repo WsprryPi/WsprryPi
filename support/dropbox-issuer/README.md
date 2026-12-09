@@ -2,6 +2,31 @@
 
 A maintainer can post one command in a WsprryPi issue. The operator runs it from an interactive SSH terminal on each affected Pi. The command checks the downloaded program against the SHA-256 printed in the issue and runs the collector with sudo so it can read installation logs and private configuration metadata. WsprryPi can be stopped, missing, or partially installed. Each run gets a fresh case ID. The Pi retains its readable archive in a private directory under `/var/tmp`.
 
+## Send a support command for a GitHub issue
+
+Use this procedure with the deployed Worker whenever a reporter needs to send diagnostics. On the maintainer Mac, open Terminal and substitute the reporter’s actual WsprryPi issue number for the example number.
+
+```bash
+cd ~/GitHub/WsprryPi/support/dropbox-issuer
+ISSUE=1234
+ORIGIN=https://wsprrypi-support.lee-7e8.workers.dev
+```
+
+1. Open [wrangler.jsonc](wrangler.jsonc). Inside `vars.OPEN_ISSUES`, add an entry for the same issue number alongside any existing entries. For example, `"1234": { "limit": 4, "expires": "YYYY-MM-DDT23:59:59Z" }` allows four attempts. Replace the date with a future UTC date and separate entries with commas. Omitting `destination` selects the shared Dropbox intake folder. Each attempt uses one allowance for a bundle and receipt pair.
+2. Run the following in the same Terminal window. It builds the download, deploys the allowance, verifies the publicly hosted bytes, and prints the reporter’s command. On a fresh checkout, run `npm ci` first. If Wrangler asks you to sign in, run `npx wrangler login`.
+
+```bash
+python3 build.py "$ORIGIN" "$ISSUE" >/dev/null &&
+  npx wrangler deploy &&
+  python3 build.py "$ORIGIN" "$ISSUE" --verify-hosted
+```
+
+3. Copy the complete final line beginning with `bash -c` into a code block in the GitHub issue. Suggested reply follows.
+
+> Please run the command below in an SSH terminal on each affected Pi. It collects diagnostics locally and asks before uploading the encrypted bundle. When it finishes, reply here with the case ID from each Pi and which Pi it belongs to. No reinstall is needed.
+
+4. In Dropbox, open `Support Bundle Intake/WsprryPi/Incoming`. Match the reported case ID in the receipt to the encrypted file with the same filename prefix, then follow the [inspection procedure](../../docs/support-bundle-maintainer-runbook.md#receiving-and-inspecting-a-bundle). To close the issue allowance early, remove just that issue from `OPEN_ISSUES` and run `npx wrangler deploy`. Previously issued links can remain usable for up to 30 minutes.
+
 ## Set up Dropbox once
 
 1. Sign in to the Dropbox account that should receive the bundles. In the [Dropbox App Console](https://www.dropbox.com/developers/apps), choose **Create app**, **Scoped access**, and **Full Dropbox**. Give it a unique name.
@@ -10,7 +35,7 @@ A maintainer can post one command in a WsprryPi issue. The operator runs it from
 
 ## Switch an existing App Folder deployment
 
-Create a new scoped Full Dropbox app, enable `files.content.write`, then run `python3 authorize.py` from this directory against the existing Worker. The helper provisions secrets prefixed with `INTAKE_DROPBOX_` so the live App Folder Worker continues using its original credentials during setup. Run `npm test`, deploy with `npx wrangler deploy`, and verify a synthetic upload and receipt in the shared intake folder. The existing #490 allowance explicitly selects `"destination": "app-folder"` and continues using the original Dropbox credentials and directory. Preserve that setting and the original credentials while the allowance is open. Previous uploads and already-issued temporary links keep their original destinations.
+Create a new scoped Full Dropbox app, enable `files.content.write`, then run `python3 authorize.py` from this directory against the existing Worker. The helper provisions secrets prefixed with `INTAKE_DROPBOX_` so the live App Folder Worker continues using its original credentials during setup. Run `npm test`, deploy with `npx wrangler deploy`, and verify a synthetic upload and receipt in the shared intake folder. To switch an existing issue to the shared folder, remove its `destination` override and redeploy. Keep its issue number, limit, and expiration to preserve the posted command and allowance. Previous uploads and already-issued temporary links keep their original destinations.
 
 ## Deploy the Worker
 
@@ -30,26 +55,6 @@ python3 authorize.py
 ```
 
 The settings in `OPEN_ISSUES` determine which uploads are open. Compare the URL Wrangler prints with `ORIGIN`. If they differ, set `ORIGIN` to the deployed URL and run the build command again. The authorization helper prints a Dropbox approval URL, accepts the single-use code in the terminal, and writes the refresh token and app credentials to Wrangler secrets through standard input. Keep the Dropbox credentials and bundle decryption identity private. The Worker needs only the Dropbox credentials. [Dropbox OAuth](https://developers.dropbox.com/oauth-guide) · [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [Durable Objects setup](https://developers.cloudflare.com/durable-objects/get-started/)
-
-## Open issue 490 and print the command
-
-Set the `vars` section of `wrangler.jsonc` to allow issue 490. Choose a **future UTC expiration**. This example permits four issuance attempts total for the issue and eight across all issues per UTC day. Each attempt reserves one pair of Dropbox links. Quotas persist across deployments. To grant two more attempts after four have been used, raise the issue limit to six.
-
-```json
-"vars": {
-  "OPEN_ISSUES": { "490": { "destination": "app-folder", "limit": 4, "expires": "YYYY-MM-DDT23:59:59Z" } },
-  "DAILY_LIMIT": "8"
-}
-```
-
-Deploy the updated configuration and check the downloadable bytes before posting the command. The final line prints the complete command for the GitHub issue.
-
-```bash
-npx wrangler deploy
-python3 build.py "$ORIGIN" 490 --verify-hosted
-```
-
-For the first live smoke test, open a separate test issue allowance and run its generated command on a disposable Debian system with approved diagnostic content. Confirm the two files arrive in Dropbox and pass the existing maintainer inspection procedure before giving the command to a reporter. Real uploads consume the configured allowance. Remove an issue from `OPEN_ISSUES` and redeploy to close it. An issued link remains usable until consumed or expired, up to 30 minutes here. Revoking the Dropbox app authorization disables new issuance.
 
 ## What the operator sees
 

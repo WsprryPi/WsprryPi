@@ -9,7 +9,7 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UploadQuotas"] }],
   "vars": {
-    "OPEN_ISSUES": { "490": { "destination": "app-folder", "limit": 5, "expires": "2026-12-14T23:59:59Z" } },
+    "OPEN_ISSUES": {},
     "DAILY_LIMIT": "8"
   }
 }

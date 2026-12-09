@@ -2,7 +2,7 @@
 
 This runbook is the durable operational companion to the [private intake contract](support-bundle-private-intake.md). It covers key custody, signed route administration, received-bundle processing, retention, and abuse recovery. Operator-facing instructions live in the separate `Wsprry_Pi_Docs` repository.
 
-For SSH collection after a failed installation, see [Direct support uploads from a Pi](../support/dropbox-issuer/README.md). Once the shared-folder issuer is deployed, new issue allowances accept the encrypted bundle and its receipt in the same `Support Bundle Intake/WsprryPi/Incoming` folder as the browser File Request. The #490 allowance uses the original app folder. Use the same inspection procedure for either received pair.
+For SSH collection after a failed installation, see [Send a support command for a GitHub issue](../support/dropbox-issuer/README.md#send-a-support-command-for-a-github-issue). By default, SSH issue allowances accept the encrypted bundle and its receipt in the same `Support Bundle Intake/WsprryPi/Incoming` folder as the browser File Request. Use the same inspection procedure for either received pair.
 
 ## Production Inventory
 
