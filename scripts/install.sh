@@ -8738,9 +8738,16 @@ manage_udp_logging() {
     if [[ "$operation" == "install" ]]; then
         namespace=$("$BINARY_INSTALL_DIR/$WSPR_EXE" --check-state --state-directory "$WSPR_STATE_ROOT" --companion-namespace) || return 1
     fi
-    exec_command "Manage optional UDP logging service" python3 \
+    local output_dir status=0
+    output_dir=$(mktemp -d /tmp/wsprrypi-udp-install.XXXXXXXX) || return 1
+    EXEC_COMMAND_FAILURE_OUTPUT_FILE="$output_dir/helper.log" \
+        exec_command "Manage optional UDP logging service" python3 \
         "$LOCAL_REPO_DIR/scripts/udp_log_control.py" "$operation" \
-        --state-namespace "$namespace" --application "$BINARY_INSTALL_DIR/$WSPR_EXE"
+        --state-namespace "$namespace" --application "$BINARY_INSTALL_DIR/$WSPR_EXE" \
+        --installer-progress-fd 3 3>&2 || status=$?
+    rm -f -- "$output_dir/helper.log"
+    rmdir -- "$output_dir"
+    return "$status"
 }
 
 resolve_wsprrypi_service_ports() {

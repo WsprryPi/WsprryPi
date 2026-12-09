@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 spec=importlib.util.spec_from_file_location('udp_control',Path(__file__).parents[1]/'udp_log_control.py')
 control=importlib.util.module_from_spec(spec);spec.loader.exec_module(control)
 
@@ -15,6 +15,32 @@ def defaults():
     return {'schema':'host-udp-logging/1','collector_id':'a'*32,'revision':'revision',
       'sender':{'enabled':False,'destination_ipv4':None,'destination_port':5514,'maximum_severity':6,'event_codes':[],'rate':16,'burst':32,'interface':None,'native_enabled':False,'usb_sources':[]},
       'collector':{'enabled':False,'bind_ipv4':None,'interface':None,'port':5514,'peers':[]}}
+class InstallerSystemctl(unittest.TestCase):
+    def test_slow_commands_wait_on_the_same_process(self):
+        for args in [('daemon-reload',), ('enable', '--now', control.SOCKET),
+                     ('disable', '--now', control.SERVICE), ('stop', control.SOCKET, control.SERVICE)]:
+            command = ('systemctl', *args)
+            with self.subTest(command=command), tempfile.TemporaryFile() as progress, patch.object(control.subprocess, 'Popen') as spawn:
+                process = spawn.return_value.__enter__.return_value
+                process.wait.side_effect = [subprocess.TimeoutExpired(command, 15), 0]
+                control.execute(*command, progress_fd=progress.fileno())
+                spawn.assert_called_once_with(command, stdin=subprocess.DEVNULL)
+                self.assertEqual(process.wait.call_args_list, [call(timeout=15), call()])
+                progress.seek(0)
+                self.assertEqual(progress.read().decode(), f"Still waiting for {' '.join(command)}.\n")
+
+    def test_disable_error_reports_command_status_and_elapsed_time(self):
+        with patch.object(control.subprocess, 'Popen') as spawn, patch.object(control.time, 'monotonic', side_effect=[2, 20]):
+            spawn.return_value.__enter__.return_value.wait.return_value = 23
+            with self.assertRaisesRegex(subprocess.SubprocessError, r'systemctl disable --now wsprrypi-log.service returned status 23 after 18\.0 seconds'):
+                control.execute('systemctl', 'disable', '--now', control.SERVICE, progress_fd=2)
+
+    def test_other_commands_keep_deadline(self):
+        for args, fd in [(('groupadd', '--system', 'wsprrylog'), 2), (('systemctl', 'stop', control.SERVICE), None)]:
+            with self.subTest(args=args), patch.object(control.subprocess, 'run') as run:
+                control.execute(*args, progress_fd=fd)
+                run.assert_called_once_with(args, check=True, stdin=subprocess.DEVNULL, timeout=15)
+
 class Lifecycle(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name);self.ini=self.root/'settings.ini';self.ini.write_text('unchanged INI')
