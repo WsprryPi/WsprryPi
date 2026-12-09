@@ -222,6 +222,8 @@ The Debian Trixie jobs run in parallel. `linux-native-contracts` keeps native ex
 
 For consistent behavior with GNU and uutils `timeout`, the bounded WSPR helper uses foreground mode while keeping `timeout` as the direct supervisor of WsprryPi.
 
+The QRSS check also traces `sync()` to verify that ordinary process shutdown does not wait for a system-wide filesystem flush. Persistent storage owners perform their own durability checks. Linux reboot and power-off requests still flush filesystems before invoking the kernel.
+
 The workflow sets `WSPRRYPI_DISABLE_HARDWARE_ACCESS=1`, passes an empty `SUDO` make variable, and rejects access to transmitter GPIO, MMIO, mailbox, DMA, I2C, or RP1 device paths. It does not run installation, service, test-tone, live qualification, or hardware targets.
 
 Run the same checks locally from the repository root with the commands in `.github/workflows/debian-non-hardware.yml`. The workflow establishes software-contract evidence only; it is not physical-hardware or RF qualification.

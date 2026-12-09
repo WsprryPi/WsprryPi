@@ -134,6 +134,17 @@ def main():
         database = state / "generation-1/state.sqlite3"
         database.rename(database.with_suffix(".retained"))
         run(ledger, "--controller-only", "--state-directory", state, "--no-web", success=False)
+        if sys.platform == "linux":
+            interposer = root / "late_signal_worker.so"
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            Path(__file__).with_name("late_signal_worker.c"), "-pthread", "-ldl", "-o", interposer],
+                           check=True)
+            refused = subprocess.run([fixture, ledger, "--controller-only", "--state-directory", state, "--no-web"],
+                                     env=dict(environment, LD_PRELOAD=str(interposer)), capture_output=True,
+                                     text=True, timeout=15)
+            assert refused.returncode == 1, refused
+            assert "Controller startup refused: state_storage_unavailable" in refused.stderr, refused
+            assert "Test released late signal worker" in refused.stderr, refused
         run(ledger, "--initialize-state", "--state-directory", state, "--controller-only", success=False)
         assert not database.exists() and not source.exists()
         native_source, native_state, native_ledger = root / "native.ini", root / "native-state", root / "native-ledger"

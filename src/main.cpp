@@ -112,9 +112,6 @@
  */
 constexpr int SINGLETON_PORT = 1234;
 
-// Global unique instance of SignalHandler.
-SignalHandler signalHandler;
-
 namespace
 {
 std::atomic<int> g_shutdown_exit_signal{0};
@@ -383,6 +380,9 @@ static int application_main(int argc, char *argv[])
 
     // Register signal handlers for safe shutdown and terminal management.
     block_signals();
+    // Startup refusals can call std::exit(). Construct the owner after the
+    // signal map so its destructor joins even a late-starting worker first.
+    static SignalHandler signalHandler;
     signalHandler.setCallback(callback_signal_handler);
     signalHandler.start();
 #ifdef _WIN32

@@ -24,7 +24,7 @@ run_simulator
 cp "$trace" "$first"
 
 rm -f "$trace" /tmp/wsprrypi-simulator.strace
-strace --seccomp-bpf -f -y -e trace=open,openat,openat2,creat \
+strace --seccomp-bpf -f -y -e trace=open,openat,openat2,creat,sync \
     -o /tmp/wsprrypi-simulator.strace \
     timeout --foreground --signal=TERM --kill-after=2s 10s "$binary" \
         --backend simulated \
@@ -37,6 +37,9 @@ strace --seccomp-bpf -f -y -e trace=open,openat,openat2,creat \
 cmp "$first" "$trace"
 python3 - "$trace" <<'PY_TRACE'
 import json, math, sys
+from pathlib import Path
+syscalls = Path("/tmp/wsprrypi-simulator.strace").read_text()
+assert " sync(" not in syscalls, "Ordinary process exit must not flush all host filesystems"
 with open(sys.argv[1], encoding="utf-8") as source:
     trace = json.load(source)
 assert type(trace["schema_version"]) is int and trace["schema_version"] == 1

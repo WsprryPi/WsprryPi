@@ -1090,10 +1090,6 @@ bool wspr_loop()
     llog.logS(DEBUG, "Runtime components stopped.");
 
     llog.logS(INFO, get_project_name(), "exiting.");
-    // Persistent owners perform their own durable barriers before shutdown.
-#ifndef _WIN32
-    sync();
-#endif
 
     return !transmission_runtime_failed.load(std::memory_order_acquire);
 }
