@@ -3,6 +3,7 @@
 #include "device_management/pi_recovery_service.hpp"
 #include "device_management/pi_management_service.hpp"
 #include <atomic>
+#include <chrono>
 namespace wsprrypi {
 // Process-owned coordinator, not a backend or a controller-only fallback. The
 // caller prepares before parsing, stops all workers before destruction, and
@@ -14,6 +15,7 @@ public:
     PiManagedHost(std::shared_ptr<SqliteStateStore>,std::string process_boot,
         PiLocalManagementService::Observe,std::function<void(PiPairInitializationProof)> pairing = {});
     void prepare();
+    void poll_readiness();
     void parsed();
     bool retry_saved_configuration();
     void signal_saved_configuration() noexcept;
@@ -36,6 +38,8 @@ public:
     DeviceCatalog &catalog();
     const std::string &device_id() const noexcept;
 private:
+    void set_state(PiHostReadiness);
+    std::chrono::steady_clock::time_point next_readiness_check_{};
     PiManagedStartup owner_;
     std::atomic<PiHostReadiness> state_{PiHostReadiness::Starting};
     std::atomic_bool configuration_signal_{false};

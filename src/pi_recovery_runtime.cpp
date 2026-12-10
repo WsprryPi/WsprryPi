@@ -44,6 +44,7 @@ bool PiRecoveryRuntime::await_configuration(){
         std::unique_lock lock(exitwspr_mtx);
         while(!exitwspr_ready){
             lock.unlock();
+            if(host)host->poll_readiness();
             const bool ready=host&&host->consume_configuration_signal()&&host->retry_saved_configuration();
             lock.lock();
             if(ready){

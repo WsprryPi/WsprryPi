@@ -36,6 +36,31 @@ Json PiRecoveryService::binding() const {
     return {{"device_id",self_},{"boot_id",boot_},{"profile_generation","1"},
         {"connection_generation",std::to_string(owner_.store().context_epoch())}};
 }
+void PiRecoveryService::publish_storage_hold(){
+    readiness_.store({PiHostReadiness::StorageRecovery, false, true});
+}
+
+void PiRecoveryService::refresh_readiness(){
+    // Serialize collection and publication with parser and recovery writers.
+    // Browser reads only load the finished pair of state and editability.
+    std::lock_guard lock(config_update_mutex());
+    try {
+        auto state = observe_();
+        if (state == PiHostReadiness::StorageRecovery) {
+            publish_storage_hold();
+            return;
+        }
+        if (state == PiHostReadiness::Ready && !owner_.admission_ready())
+            state = PiHostReadiness::Starting;
+        const bool editable = state == PiHostReadiness::ConfigurationRecovery &&
+            !owner_.configuration_validated() &&
+            (owner_.draft().has_value() || owner_.store().installation_pending());
+        readiness_.store({state, editable, true});
+    } catch (...) {
+        readiness_.store({PiHostReadiness::Starting, false, false});
+    }
+}
+
 PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool authorized){
     const auto refuse=[](unsigned status,const char *code){return controller_target_error(status,code);};
     if(!authorized)return refuse(403,"unauthorized");
@@ -43,6 +68,14 @@ PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool au
     if(request.method!="GET"&&!request.mutation_context)return refuse(403,"csrf_failed");
     if(request.method=="GET"&&!request.body.empty())return refuse(400,"invalid_shape");
     if(request.path!=recovery_path&&request.path!="/api/control/v1/host/readiness")return refuse(404,"unsupported_resource");
+    if (request.path == "/api/control/v1/host/readiness") {
+        if (request.method != "GET") return refuse(405,"unsupported_resource");
+        const auto snapshot = readiness_.load();
+        if (!snapshot.available) return refuse(503,"authority_pending");
+        return document({{"contract","Wsprry-Control/1"},{"schema","host-readiness"},{"device_id",self_},
+            {"boot_id",boot_},{"role","transmitter"},{"state",state_name(snapshot.state)},
+            {"recovery_editable",snapshot.editable}},"host-readiness");
+    }
     std::unique_lock operation(mutex_,std::try_to_lock);
     if(!operation.owns_lock())return refuse(409,"capacity");
     std::unique_lock tone(test_tone_lifecycle_mutex(),std::try_to_lock);
@@ -57,11 +90,6 @@ PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool au
         auto saved=owner_.draft();
         const bool installing=healthy&&owner_.store().installation_pending();
         const bool editable=healthy&&(saved.has_value()||installing)&&state==PiHostReadiness::ConfigurationRecovery&&!owner_.configuration_validated();
-        if(request.path=="/api/control/v1/host/readiness"){
-            if(request.method!="GET")return refuse(405,"unsupported_resource");
-            return document({{"contract","Wsprry-Control/1"},{"schema","host-readiness"},{"device_id",self_},
-                {"boot_id",boot_},{"role","transmitter"},{"state",state_name(state)},{"recovery_editable",editable}},"host-readiness");
-        }
         if(request.method=="GET"){
             if(!healthy)revision=PiManagementJournal::digest("storage-recovery:"+self_+":"+boot_);
             // Initial publication may retire the parser's older file stamp.

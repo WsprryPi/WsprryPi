@@ -2,6 +2,8 @@
 
 The controller browser verifies the same-origin application `GET /version` before enabling role-dependent controls. Its `host_status` is either `{"role":"transmitter"}` or the closed controller document also returned by `GET /status`: `role`, `controller_ready`, `device_id`, `local_output` (null), and `local_transmission_available` (false). UI build metadata from `version.php` or `ui-version.php` cannot establish the runtime role. A missing, invalid, or unauthorized reply keeps device controls unavailable. A different verified role or controller ID requires a reload. Browser verification does not grant management authority. The backend separately enforces host, origin, network, session, and target-binding checks on each protected request.
 
+On a managed transmitter Pi, `GET /api/control/v1/host/readiness` returns the state and recovery editability observed together for the current daemon boot. The host updates this snapshot at startup and recovery transitions and checks storage health periodically. Concurrent readers can inspect the published snapshot while a recovery operation holds its locks. Recovery saves and actions check authority, revision, and editability against live state before writing.
+
 ## Navigation and deep links
 
 | Entry | Controller behavior |

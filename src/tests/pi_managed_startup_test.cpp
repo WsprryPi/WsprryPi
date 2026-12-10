@@ -141,6 +141,7 @@ int main(int argc,char **argv){
         refuses([&]{PiRecoveryService wrong_host(owner,std::string(32,'b'),std::string(32,'c'),[&]{return readiness;});});
         PiRecoveryService service(owner,self,std::string(32,'c'),[&]{return readiness;});
         PiRecoveryService unavailable(owner,self,std::string(32,'c'),[]()->PiHostReadiness{throw std::runtime_error("private startup detail");});
+        unavailable.refresh_readiness();
         const auto unavailable_status=unavailable.handle({"GET","/api/control/v1/host/readiness"},true);
         check(unavailable_status.status==503&&unavailable_status.body.find("private startup detail")==std::string::npos,
             "Unavailable host observation is a redacted service hold, not a candidate error or fabricated readiness");
@@ -203,6 +204,7 @@ int main(int argc,char **argv){
             "A rejected retired-field candidate cannot seed a remote-output profile during native recovery");
         owner.activate([](const auto &action){action();});check(owner.admission_ready(),"Only valid saved readback permits subsequent native activation");
         readiness=PiHostReadiness::Ready;
+        service.refresh_readiness();
         check(nlohmann::json::parse(service.handle({"GET","/api/control/v1/host/readiness"},true).body)["state"]=="ready"&&
             service.handle(browser,true).body==saved_response.body,"Normal readiness retains exact accepted recovery replay");
         check(owner.execute_recovery(recovery,[&]{++repeated;})==receipt&&repeated==0,
@@ -235,7 +237,11 @@ int main(int argc,char **argv){
             "Draft preserves known saved input, missing and malformed fields, and subnormal values without leaking private references or substituting defaults");
         check(!owner.configuration_validated()&&!owner.store().initialized()&&!owner.admission_ready(),
             "Read-only partial-draft observation grants no saved or output authority");
-        PiRecoveryService service(owner,self,std::string(32,'d'),[]{return PiHostReadiness::ConfigurationRecovery;});
+        PiRecoveryService service(owner,self,std::string(32,'d'),[&]{
+            try { (void)owner.store().recovery_revision(); }
+            catch (...) { return PiHostReadiness::StorageRecovery; }
+            return PiHostReadiness::ConfigurationRecovery;
+        });
         const std::string path="/api/control/v1/host/configuration-recovery";
         const auto read=service.handle({"GET",path},true);const auto view=nlohmann::json::parse(read.body);
         auto action=recovery_command;action["schema"]="configuration-recovery-action";action.erase("configuration");
@@ -251,6 +257,7 @@ int main(int argc,char **argv){
             !owner.configuration_validated()&&!owner.admission_ready()&&service.handle(reset,true).body==result.body,
             "Explicit Reset uses the validated exact stock transaction and durable replay without opening startup admission");
         put(partial+".replacement",valid_stock);check(!rename((partial+".replacement").c_str(),partial.c_str()),"Recovery external replacement fixture");
+        service.refresh_readiness();
         const auto held_read=nlohmann::json::parse(service.handle({"GET","/api/control/v1/host/readiness"},true).body);
         check(held_read["state"]=="storage_recovery"&&held_read["recovery_editable"]==false&&service.handle(reset,true).status==503,
             "An initialized history mismatch becomes read-only storage recovery, never another Reset or invented readiness");

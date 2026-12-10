@@ -71,8 +71,12 @@ std::shared_ptr<PiManagedHost> prepare_pi_managed_host(std::shared_ptr<SqliteSta
 }
 std::string pi_managed_host_process_boot(){auto &registry=slot();std::lock_guard lock(registry.mutex);return registry.boot;}
 void poll_pi_managed_migration() noexcept {
-    if(local_restore_output_held()||restore_maintenance_active())return;
-    try{if(const auto host=pi_managed_host())host->advance_migration();}catch(...){}
+    try {
+        if (const auto host = pi_managed_host()) {
+            host->poll_readiness();
+            if (!local_restore_output_held() && !restore_maintenance_active()) host->advance_migration();
+        }
+    } catch (...) {}
 }
 bool pi_managed_host_selected(){auto &registry=slot();std::lock_guard lock(registry.mutex);return registry.selected;}
 bool pi_managed_host_protected_recovery_path(std::string_view path){
@@ -82,11 +86,12 @@ bool pi_managed_host_protected_recovery_path(std::string_view path){
 PiHostReadiness pi_managed_host_state(){const auto host=pi_managed_host();return host?host->state():PiHostReadiness::StorageRecovery;}
 bool pi_managed_host_held(){return pi_managed_host_selected()&&pi_managed_host_state()!=PiHostReadiness::Ready;}
 bool pi_managed_host_http_allowed(std::string_view method,std::string_view path){
+    if(method=="GET"&&path=="/api/control/v1/host/readiness")return true;
     if(!pi_managed_host_held())return true;
     if (path=="/config/band-selector" && (method=="GET" || method=="POST"))
         return pi_managed_host_state()==PiHostReadiness::OutputRecovery && pi_selector::domain().startup_output_recovery.load();
     if(method=="GET"&&(path=="/"||path=="/version"||path=="/config"||
-        path=="/api/control/v1/host/readiness"||path=="/api/control/v1/host/configuration-recovery"))return true;
+        path=="/api/control/v1/host/configuration-recovery"))return true;
     if(path=="/api/control/v1/host/management-session")return method=="POST";
     if(path=="/api/control/v1/host/configuration-recovery")return method=="PUT"||method=="POST";
     return false;

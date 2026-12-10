@@ -18,10 +18,23 @@ PiManagedHost::PiManagedHost(std::shared_ptr<SqliteStateStore> database,std::str
     :owner_(database,std::move(pairing)),recovery_(owner_,database->identity(),std::move(boot),[this]{return state();}),
      management_(owner_.store(),database->identity(),"This device",std::move(observe)),
      ini_(application_configuration_namespace()){}
+void PiManagedHost::set_state(PiHostReadiness state){
+    std::lock_guard lock(config_update_mutex());
+    state_.store(state);
+    recovery_.refresh_readiness();
+}
+
+void PiManagedHost::poll_readiness(){
+    // The owning run loop checks external storage changes even without a browser.
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next_readiness_check_) return;
+    next_readiness_check_ = now + std::chrono::seconds(1);
+    recovery_.refresh_readiness();
+}
 void PiManagedHost::prepare(){
     if(prepared_)throw std::logic_error("host_already_prepared");
     prepared_=true;
-    try{owner_.prepare();state_.store(PiHostReadiness::Starting);}catch(...){state_.store(PiHostReadiness::StorageRecovery);}
+    try{owner_.prepare();set_state(PiHostReadiness::Starting);}catch(...){set_state(PiHostReadiness::StorageRecovery);}
 }
 void PiManagedHost::parsed(){
     std::lock_guard lock(config_update_mutex());
@@ -29,14 +42,14 @@ void PiManagedHost::parsed(){
     parsed_=true;
     if(state()==PiHostReadiness::StorageRecovery)return;
     last_attempt_=owner_.store().recovery_revision();
-    state_.store(owner_.configuration_validated()?PiHostReadiness::Starting:PiHostReadiness::ConfigurationRecovery);
+    set_state(owner_.configuration_validated()?PiHostReadiness::Starting:PiHostReadiness::ConfigurationRecovery);
 }
 PiHostReadiness PiManagedHost::state(){
     std::lock_guard lock(config_update_mutex());
     auto current=state_.load();
     if(current==PiHostReadiness::StorageRecovery)return current;
     try{(void)owner_.store().recovery_revision();}
-    catch(...){state_.store(PiHostReadiness::StorageRecovery);return PiHostReadiness::StorageRecovery;}
+    catch(...){state_.store(PiHostReadiness::StorageRecovery);recovery_.publish_storage_hold();return PiHostReadiness::StorageRecovery;}
     return current;
 }
 void PiManagedHost::signal_saved_configuration() noexcept {
@@ -80,7 +93,7 @@ bool PiManagedHost::retry_saved_configuration(){
     // both file and runtime revisions again before publishing a saved readback.
         std::string error;
         if(!load_json(ini_,&error,nullptr))return false;
-        state_.store(PiHostReadiness::Starting);return true;
+        set_state(PiHostReadiness::Starting);return true;
     }catch(...){(void)state();return false;}
 }
 void PiManagedHost::activate(PiManagedStartup::ConfigurationGate gate){
@@ -91,7 +104,7 @@ void PiManagedHost::activate(PiManagedStartup::ConfigurationGate gate){
         owner_.refresh_schedule_permission();
     else if(policy==PiLocalManagementService::PolicyInstallation::Held)
         llog.logS(WARN,"Migration required; scheduling held pending ownership or output recovery.");
-    state_.store(PiHostReadiness::Ready);
+    set_state(PiHostReadiness::Ready);
 }
 bool PiManagedHost::ready_for_native_startup(){
     std::lock_guard lock(config_update_mutex());
@@ -100,12 +113,14 @@ bool PiManagedHost::ready_for_native_startup(){
 void PiManagedHost::hold_output(){
     if(!parsed_||!owner_.configuration_validated()||state()!=PiHostReadiness::Starting)throw std::runtime_error("host_startup_not_ready");
     pi_selector::domain().startup_output_recovery.store(pi_selector::uses_i2c() && !pi_selector::hardware_error().empty());
-    state_.store(PiHostReadiness::OutputRecovery);
+    set_state(PiHostReadiness::OutputRecovery);
 }
 PicoHttpResponse PiManagedHost::recovery(const BrowserRequest &request,bool authorized){
     auto response=recovery_.handle(request,authorized);
-    if(request.method!="GET"&&response.status>=200&&response.status<300&&state()==PiHostReadiness::ConfigurationRecovery)
+    if(request.method!="GET"&&response.status>=200&&response.status<300&&state()==PiHostReadiness::ConfigurationRecovery) {
+        recovery_.refresh_readiness();
         signal_saved_configuration();
+    }
     return response;
 }
 PicoHttpResponse PiManagedHost::management(const BrowserRequest &request,bool authorized){

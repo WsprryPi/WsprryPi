@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Production main/loop recovery with explicit simulation and private fixtures."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import configparser
 import copy
 import json
@@ -195,6 +196,18 @@ def main():
                         pass
                     assert time.monotonic() < deadline, "Production recovery readiness deadline"
                     time.sleep(0.03)
+                if not (args.initialization or args.network_safety_off):
+                    # Leave a full rate window for eight first-attempt reads. The
+                    # ordinary request helper retries capacity and would mask it.
+                    expected_readiness = json.loads(body)
+                    time.sleep(1.1)
+                    with ThreadPoolExecutor(max_workers=8) as clients:
+                        reads = [clients.submit(raw_request, port, "GET", "/api/control/v1/host/readiness")
+                                 for _ in range(8)]
+                        for read in reads:
+                            status, reply = read.result(timeout=5)
+                            assert status == 200 and json.loads(reply) == expected_readiness, (status, reply)
+                    time.sleep(1.1)
                 assert not ini.exists() and not ledger.exists()
                 if not args.initialization:
                     assert Path(str(ini)+".sqlite-migrated").read_bytes() == original

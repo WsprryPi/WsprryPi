@@ -11,6 +11,7 @@
 #include "NativeExecution/include/native_execution/inhibited_rf_engine.hpp"
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <thread>
 #include <sys/stat.h>
@@ -65,6 +66,25 @@ int main(){
         check(host.state()==PiHostReadiness::ConfigurationRecovery&&!pi_management_ready()&&!controller_only_mode(),"Recovery remains the transmitter role with closed admission");
         check(!host.retry_saved_configuration()&&host.management({"GET","/api/control/v1/targets/"+self+"/context"},true).status==503,
             "Unchanged failed input is not retried and an idle fixture authority cannot bypass startup");
+        const BrowserRequest readiness{"GET","/api/control/v1/host/readiness"};
+        std::vector<std::future<PicoHttpResponse>> polls;
+        bool completed = true;
+        {
+            std::scoped_lock held(test_tone_lifecycle_mutex(), config_update_mutex());
+            for (int i = 0; i < 8; ++i)
+                polls.push_back(std::async(std::launch::async, [&]{ return host.recovery(readiness,true); }));
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            for (auto &poll : polls)
+                completed = (poll.wait_until(deadline) == std::future_status::ready) && completed;
+        }
+        check(completed,"Readers finish while recovery writer locks remain held");
+        for (auto &poll : polls) {
+            const auto response = poll.get();
+            const auto doc = Json::parse(response.body);
+            check(response.status==200 && doc["boot_id"]==boot && doc["device_id"]==self &&
+                doc["state"]=="configuration_recovery" && doc["recovery_editable"]==true,
+                "Concurrent reads share the current boot-bound recovery observation");
+        }
         check(!host.consume_configuration_signal(),"Recovery signal begins clear");
         const auto before=get_public_config_snapshot();const auto request=save(view(host),config_handler_serialization::saved_configuration_from_internal_json(valid));
         const auto response=host.recovery(request,true);check(response.status==200&&get_public_config_snapshot()==before&&!pi_management_ready(),
@@ -94,6 +114,10 @@ int main(){
         check(host.management({"GET","/api/control/v1/targets/"+self+"/operations/"+std::string(32,'e')},true).body==response.body,
             "A fresh management context can retrieve the earlier recovery receipt");
         put(ini+".replacement",bytes(ini));check(!rename((ini+".replacement").c_str(),ini.c_str()),"External equal-byte replacement");
+        host.poll_readiness();
+        const auto after_failure = Json::parse(host.recovery(readiness,true).body);
+        check(after_failure["state"]=="storage_recovery" && after_failure["recovery_editable"]==false,
+            "An owner health check withdraws published readiness after external storage replacement");
         check(host.state()==PiHostReadiness::StorageRecovery&&!pi_management_ready()&&!host.retry_saved_configuration(),
             "Unverifiable initialized input is a storage hold, never another automatic adoption");
     }
