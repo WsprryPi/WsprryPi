@@ -85,13 +85,16 @@ bool pi_managed_host_protected_recovery_path(std::string_view path){
 }
 PiHostReadiness pi_managed_host_state(){const auto host=pi_managed_host();return host?host->state():PiHostReadiness::StorageRecovery;}
 bool pi_managed_host_held(){return pi_managed_host_selected()&&pi_managed_host_state()!=PiHostReadiness::Ready;}
+bool pi_managed_host_observation(std::string_view method,std::string_view path){
+    return method=="GET" && (path=="/version" || path=="/api/control/v1/host/readiness" ||
+        path=="/api/control/v1/host/configuration-recovery");
+}
 bool pi_managed_host_http_allowed(std::string_view method,std::string_view path){
-    if(method=="GET"&&path=="/api/control/v1/host/readiness")return true;
+    if(pi_managed_host_observation(method,path))return true;
     if(!pi_managed_host_held())return true;
     if (path=="/config/band-selector" && (method=="GET" || method=="POST"))
         return pi_managed_host_state()==PiHostReadiness::OutputRecovery && pi_selector::domain().startup_output_recovery.load();
-    if(method=="GET"&&(path=="/"||path=="/version"||path=="/config"||
-        path=="/api/control/v1/host/configuration-recovery"))return true;
+    if(method=="GET"&&(path=="/"||path=="/config"))return true;
     if(path=="/api/control/v1/host/management-session")return method=="POST";
     if(path=="/api/control/v1/host/configuration-recovery")return method=="PUT"||method=="POST";
     return false;

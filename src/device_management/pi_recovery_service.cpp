@@ -58,7 +58,7 @@ void PiRecoveryService::refresh_readiness(){
             state = PiHostReadiness::Starting;
         const bool editable = state == PiHostReadiness::ConfigurationRecovery &&
             !owner_.configuration_validated() &&
-            (owner_.draft().has_value() || owner_.store().installation_pending());
+            (owner_.current_draft() || owner_.store().installation_pending());
         readiness_.store({state, editable, true});
     } catch (...) {
         readiness_.store({PiHostReadiness::Starting, false, false});

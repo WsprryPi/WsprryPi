@@ -45,6 +45,7 @@
 #include <iostream>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -447,7 +448,9 @@ int get_processor_type_int()
  */
 std::string get_pi_model()
 {
-    static std::string model; // cache so we only read once
+    static std::mutex model_mutex;
+    std::lock_guard lock(model_mutex);
+    static std::string model;
     if (!model.empty())
         return model;
 

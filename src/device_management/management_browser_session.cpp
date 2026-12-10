@@ -39,6 +39,8 @@ bool headers(const httplib::Request &request) {
     return parsed&&parsed->mutation_context;
 }
 }
+ManagementBrowserSessions::ManagementBrowserSessions() : ManagementBrowserSessions(now) {}
+
 bool ManagementBrowserSessions::establish(const httplib::Request &request,httplib::Response &response) {
     if(request.method!="POST"||!headers(request))return false;
     const auto selected=session_id(request);if(!selected)return false;
@@ -125,7 +127,7 @@ bool ManagementBrowserSessions::within_rate(const httplib::Request &request) {
     const auto capacity = 2 * per_second * request_cost;
 
     std::lock_guard lock(mutex_);
-    const auto current = now();
+    const auto current = rate_now_ms_();
     auto &rates = recovery_read ? recovery_read_rates_ : rates_;
     std::erase_if(rates, [current](const auto &entry) {
         const auto seen = entry.second.seen;

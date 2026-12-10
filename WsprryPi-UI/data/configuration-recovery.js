@@ -212,7 +212,7 @@
             }
         } finally {busy = false;buttons();}
     }
-    function accept(value, onboardState, si5351Support) {
+    function accept(value, onboardState, si5351Support, starting = false) {
         if (!control.validControllerDocument(value,'configuration-recovery')) return false;
         const oldOnboard = onboard, oldSi5351 = si5351Built;
         try {client.accept(value);} catch (_) {
@@ -275,7 +275,7 @@
         }
         if (!value.writable && value.validation === 'unvalidated' && value.binding && panel && !panel.hidden)
             void root.LocalBandSelector?.openOutputRecovery(panel);
-        if(value.writable && !blocked && !polling) void pollReady();
+        if ((value.writable || starting) && !blocked && !polling) void pollReady();
         return true;
     }
     for (const [id,action] of [['configurationRecoverySave',undefined],['configurationRecoverySaveBottom',undefined],['configurationRecoveryRepair','repair'],['configurationRecoveryReset','reset'],['configurationRecoveryRetry','retry']])

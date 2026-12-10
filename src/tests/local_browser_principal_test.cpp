@@ -20,7 +20,9 @@ int main(){try{
     static_assert(!std::is_convertible_v<PiPairBootstrapPrincipal,LocalBrowserPrincipal>);
     static_assert(!std::is_convertible_v<LocalPairingReadPrincipal,LocalBrowserPrincipal>);
     {
-        ManagementBrowserSessions limits;
+        static std::uint64_t now_ms = 0;
+        const auto clock = [] { return now_ms; };
+        ManagementBrowserSessions limits(clock);
         auto read = request();
         read.method = "GET";
         for (unsigned i = 0; i < 64; ++i) {
@@ -37,12 +39,22 @@ int main(){try{
         check(!limits.within_rate(read));
         read.remote_addr = "192.168.1.21";
         check(limits.within_rate(read));
-        ManagementBrowserSessions write_first;
+        ManagementBrowserSessions write_first(clock);
         for (unsigned i = 0; i < 20; ++i) check(write_first.within_rate(write));
         check(!write_first.within_rate(write));
         read.remote_addr = write.remote_addr;
         read.path = "/api/control/v1/host/readiness";
         check(write_first.within_rate(read));
+        now_ms = 31;
+        check(!limits.within_rate(read));
+        now_ms = 32;
+        check(limits.within_rate(read));
+        check(!limits.within_rate(read));
+        now_ms = 99;
+        check(!limits.within_rate(write));
+        now_ms = 100;
+        check(limits.within_rate(write));
+        check(!limits.within_rate(write));
     }
     const SupportRequestGuardSnapshot network{true,"controller.local",{},{{"192.168.1.10","255.255.255.0"}}};
     ManagementBrowserSessions sessions;auto command=request();

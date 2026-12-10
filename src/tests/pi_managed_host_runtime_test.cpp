@@ -101,6 +101,13 @@ void gateway(const nlohmann::json &valid,int port){
     httplib::Client client("127.0.0.1",port);client.set_read_timeout(2,0);client.set_write_timeout(2,0);
     const auto readiness=client.Get("/api/control/v1/host/readiness");
     check(readiness&&readiness->status==200&&nlohmann::json::parse(readiness->body)["state"]=="configuration_recovery","Protected production readiness route");
+    {
+        std::lock_guard writer(config_update_mutex());
+        const auto version=client.Get("/version");
+        check(version && version->status==200 &&
+            nlohmann::json::parse(version->body)["host_status"]["role"]=="transmitter",
+            "Host verification completes while the configuration writer holds its lock");
+    }
     const auto legacy=client.Get("/config");
     check(legacy&&legacy->status==409&&nlohmann::json::parse(legacy->body)["error"]["code"]=="recovery_required" && !nlohmann::json::parse(legacy->body).contains("draft"),"Ordinary configuration reports the recovery hold without a draft");
     const auto cache_buster=client.Get("/config?_=1234567890123");
@@ -222,8 +229,8 @@ int main(int argc,char **argv){
             try{
                 httplib::Client client("127.0.0.1",port);
                 const auto reply=client.Get("/config");
-                check(reply&&reply->status==409&&reply->get_header_value("Cache-Control")=="no-store"&&
-                    nlohmann::json::parse(reply->body)["error"]["code"]=="recovery_required",
+                check(reply&&reply->status==503&&reply->get_header_value("Cache-Control")=="no-store"&&
+                    nlohmann::json::parse(reply->body)["error"]["code"]=="authority_pending",
                     "Final ordinary handler refuses a held owner without disclosing a draft or stale settings");
             }catch(...){direct.stop();worker.join();throw;}
             direct.stop();worker.join();

@@ -9,6 +9,8 @@
 namespace wsprrypi {
 class ManagementBrowserSessions {
 public:
+    ManagementBrowserSessions();
+    explicit ManagementBrowserSessions(std::uint64_t (*rate_now_ms)()) : rate_now_ms_(rate_now_ms) {}
     // Called only after the normal protected Host/Origin boundary and JSON
     // request-intent checks. Keys remain in process memory and an HttpOnly cookie.
     bool establish(const httplib::Request &,httplib::Response &);
@@ -30,6 +32,7 @@ private:
     std::mutex mutex_;
     std::map<std::string,Session> sessions_;
     struct Rate {std::uint64_t seen{},credit{};};
+    std::uint64_t (*rate_now_ms_)();
     std::map<std::string,Rate> rates_;
     std::map<std::string,Rate> recovery_read_rates_;
 };

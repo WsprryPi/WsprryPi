@@ -57,9 +57,8 @@ void register_request_guard(
             // Legacy GET /config is ordinarily read-only. During protected
             // recovery its status response requires the same peer/proxy
             // authority as the new recovery route, before returning recovery status.
-            // Managed readiness already requires enforced admission in every host state.
-            const bool readiness_read = request.method == "GET" && request.path == "/api/control/v1/host/readiness";
-            const bool host_held = !readiness_read && wsprrypi::pi_managed_host_held();
+            const bool observation = wsprrypi::pi_managed_host_observation(request.method,request.path);
+            const bool host_held = !observation && wsprrypi::pi_managed_host_held();
             const auto protected_path=request.path=="/config"&&host_held
                 ?std::string("/api/control/v1/host/configuration-recovery"):request.path;
             if (evaluate_backend_http_request(

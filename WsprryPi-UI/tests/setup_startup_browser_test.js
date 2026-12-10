@@ -17,7 +17,8 @@ async function main() {
         GPIO: {"Transmit Pin": 4, "Power Level": 7}, CW: {}, Calibration: {}, Si5351: {"Power Level": 1}, "Band GPIO": {},
         Platform: {"Raspberry Pi Generation": 4, "GPIO Clock Transmission Supported": true}};
     let php, proxy, browser, client, failure, holdConfig = true;
-    let recoveryOutput, submittedRecovery;
+    let recoveryOutput, submittedRecovery, releaseRecovery;
+    let holdRecovery = false, readinessState, nextOrdinaryConfig;
     let maintenance = false, configStatus = 200, holdRuntime = false;
     const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
     try {
@@ -37,7 +38,10 @@ async function main() {
                 return json({host_status: role, wspr_version: "Browser fixture"}, versionStatus);
             }
             if (route === "/config" && req.method === "GET") {
-                if (recoveryOutput) return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"recovery_required",retryable:false}},409);
+                if (recoveryOutput) {
+                    readinessState = undefined;
+                    return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"recovery_required",retryable:false}},409);
+                }
                 if (holdConfig) { heldConfig = () => json(config, configStatus); return; }
                 return json(config, configStatus);
             }
@@ -54,7 +58,16 @@ async function main() {
             if (route.endsWith("/host/configuration-recovery") && req.method === "GET" && recoveryOutput) {
                 res.setHeader("X-WsprryPi-Onboard-Output", recoveryOutput);
                 res.setHeader("X-WsprryPi-Si5351-Build", "yes");
-                return json(config);
+                const observed = config;
+                if (nextOrdinaryConfig) {
+                    config = nextOrdinaryConfig;
+                    nextOrdinaryConfig = undefined;
+                    recoveryOutput = undefined;
+                    readinessState = "ready";
+                    configStatus = 200;
+                }
+                if (holdRecovery) { releaseRecovery = () => json(observed); return; }
+                return json(observed);
             }
             if (route.endsWith("/host/configuration-recovery") && req.method === "PUT") {
                 let body = "";
@@ -75,7 +88,7 @@ async function main() {
             if (route.endsWith("/host/discovery")) return json({available: true, candidates: []});
             if (route.endsWith("/targets")) return json({contract: "Wsprry-Control/1", schema: "targets", targets: []});
             if (route.endsWith("/host/readiness")) return json({contract: "Wsprry-Control/1", schema: "host-readiness",
-                device_id: "a".repeat(32), boot_id: "b".repeat(32), role: "transmitter", state: recoveryOutput ? "configuration_recovery" : "ready", recovery_editable: !!recoveryOutput});
+                device_id: "a".repeat(32), boot_id: "b".repeat(32), role: "transmitter", state: readinessState || (recoveryOutput ? "configuration_recovery" : "ready"), recovery_editable: !readinessState && !!recoveryOutput});
             if (route.endsWith("/host/local-output")) return json({local_requested: false, local_effective: false});
             const upstream = http.request({hostname: "127.0.0.1", port: phpPort, path: req.url, method: req.method, headers: req.headers}, reply => {
                 res.writeHead(reply.statusCode, reply.headers);
@@ -361,6 +374,7 @@ async function main() {
                 })()`), false, "An unverified replacement address cannot use the saved endpoint exemption");
             }
         }
+        const ordinaryConfig = structuredClone(config);
         configStatus = 409;
         const cases = require("../../src/device_management/contract/control-controller-vectors.json").cases;
         const base = cases.find(c => c.valid && c.family === "configuration-recovery" && c.value.binding).value;
@@ -381,8 +395,31 @@ async function main() {
             config.draft.Operation["Transmit Backend"] = backend;
             recoveryOutput = output;
             const page = validation === "initialization" ? "maintenance" : "config";
+            const ordinaryBefore = count("GET", "/config");
+            readinessState = output === "rp1-unsupported" ? "ready" : undefined;
+            holdRecovery = output === "rp1-missing";
             await client.send("Page.navigate", {url: origin + "/index.php?page=" + page});
+            if (holdRecovery) {
+                await h.waitFor(() => !!releaseRecovery, "Maintenance is waiting for its recovery document");
+                await refresh(403);
+                holdRecovery = false;
+                releaseRecovery();
+                await until("!populateConfigRunning", "Old recovery response finished");
+                assert.equal(await run("ConfigurationRecovery.active"), false, "Maintenance discards a response after host verification is lost");
+                const validBinding = config.binding;
+                config.binding = {...validBinding,boot_id:"c".repeat(32)};
+                const readsBeforeMismatch = count("GET", "/api/control/v1/host/configuration-recovery");
+                await refresh(200);
+                await h.waitFor(() => count("GET", "/api/control/v1/host/configuration-recovery") > readsBeforeMismatch,
+                    "Recovery document from a different boot arrived");
+                await until("!populateConfigRunning && !ConfigurationRecovery.active", "Mismatched recovery remains unavailable");
+                config.binding = validBinding;
+                await run("populateConfig()");
+            }
             await until(backendField + " !== null", "visible backend choices for " + output);
+            if (output === "rp1-unsupported") {
+                assert(count("GET", "/config") > ordinaryBefore, "Ready-to-held transition follows the typed 409 to recovery");
+            } else assert.equal(count("GET", "/config"), ordinaryBefore, "Held Setup reads the dedicated resource directly");
             await run(`${backendField}.closest('details').open = true; ${backendField}.focus()`);
             assert(await run(`document.activeElement === ${backendField}`));
             const labels = await run(`Array.from(${backendField}.options).slice(1).map(o => o.textContent)`);
@@ -418,6 +455,28 @@ async function main() {
                 assert(await run(backendField + ".disabled && document.getElementById('configurationRecoverySave').disabled"));
             }
         }
+        // A typed late hold is authoritative, including on the ordinary settings route.
+        const lateRequests = await run(`(() => {
+            const ajax = $.ajax, urls = [];
+            try {
+                $.ajax = options => {
+                    urls.push(options.url);
+                    return $.Deferred().reject({status:503,responseJSON:{contract:"Wsprry-Control/1",
+                        schema:"target-error",error:{code:"authority_pending",retryable:false}}},"error");
+                };
+                getJsonWithEndpointFallback(SETTINGS_ENDPOINT);
+                return urls;
+            } finally { $.ajax = ajax; }
+        })()`);
+        assert.deepEqual(lateRequests, ["/config"], "A typed 503 never retries settings on another port");
+        // The owner can finish startup between the readiness and draft reads.
+        // Its read-only response must lead back to ordinary settings automatically.
+        nextOrdinaryConfig = ordinaryConfig;
+        config = {...structuredClone(base),writable:false,validation:"unvalidated"};
+        const previousOrdinary = count("GET", "/config");
+        await client.send("Page.navigate", {url: origin + "/index.php?page=config"});
+        await h.waitFor(() => count("GET", "/config") > previousOrdinary, "Read-only startup transition returns to ordinary settings");
+        await until("window.SetupTargets?.localWritable && !configAutosaveSuspended && !ConfigurationRecovery.active", "Ready Setup restored");
         assert.deepEqual(exceptions, []);
         console.log("PASS: Setup startup, delayed settings, polling holds, draft recovery, autosave, and host replacement");
     } catch (error) {

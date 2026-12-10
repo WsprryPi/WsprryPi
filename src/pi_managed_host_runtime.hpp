@@ -22,5 +22,7 @@ PicoHttpResponse pi_managed_host_recovery(const BrowserRequest &,bool authorized
 bool pi_managed_host_target_path(const std::string &path);
 // Shared HTTP/WebSocket hold, independent of output backend and CLI role.
 bool pi_managed_host_held();
+// Admission for these observations does not depend on the current recovery hold.
+bool pi_managed_host_observation(std::string_view method,std::string_view path);
 bool pi_managed_host_http_allowed(std::string_view method,std::string_view path);
 } // namespace wsprrypi

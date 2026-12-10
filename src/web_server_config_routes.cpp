@@ -62,9 +62,9 @@ void register_config(
             // history changed. Do not publish a stale ordinary snapshot or
             // disclose a protected draft through this read-only handler.
             if(wsprrypi::pi_managed_host_held()) {
-                response.status=409;
+                response.status=503;
                 response.set_header("Cache-Control","no-store");
-                response.set_content(wsprrypi::controller_target_error(409,"recovery_required").body,"application/json");
+                response.set_content(wsprrypi::controller_target_error(503,"authority_pending").body,"application/json");
                 return;
             }
             auto [config, revision] = get_public_config_snapshot();

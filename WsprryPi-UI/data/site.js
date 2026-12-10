@@ -302,8 +302,8 @@ function ajaxWithEndpointFallback(endpoint, options = {}) {
                     rejectDeferred(this, [jqXHR, textStatus, errorThrown]);
                     return;
                 }
-                if (endpoint === SETTINGS_ENDPOINT && (jqXHR.status === 403 || jqXHR.status === 429 ||
-                    (jqXHR.status === 409 && typeof jqXHR.responseJSON?.contract === 'string' &&
+                if (endpoint === SETTINGS_ENDPOINT && ([401, 403, 429].includes(jqXHR.status) ||
+                    (typeof jqXHR.responseJSON?.contract === 'string' &&
                      jqXHR.responseJSON.contract.startsWith('Wsprry-Control/')))) {
                     // Protected recovery is an authoritative host reply, not a
                     // proxy outage. Never replace it with a direct-port peer
@@ -1684,10 +1684,11 @@ function invalidateLegacyDriveIdentity() {
 // route may report a hold that began after the readiness observation.
 function readSettingsForDisplay() {
     const result = $.Deferred();
-    const base = PATHS.sharedApiPath || "/api/control/v1";
+    const base = PATHS.sharedApiPath || APP_BASE_PATH + "/api/control/v1";
+    let readiness;
     async function readHost(path, family) {
         const response = await fetch(base + "/host/" + path, {
-            credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000)
+            mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000)
         });
         if (path === "readiness" && response.status === 404) return null;
         const value = await window.ConfigurationRecoveryClient.readControllerDocument(response, family);
@@ -1698,13 +1699,32 @@ function readSettingsForDisplay() {
     }
     async function recovery() {
         const reply = await readHost("configuration-recovery", "configuration-recovery");
-        result.resolve(reply.value, "success", null, reply.headers);
+        const binding = reply.value.binding;
+        function verifyBinding(status) {
+            if (binding && status && (binding.device_id !== status.device_id || binding.boot_id !== status.boot_id))
+                throw new Error("Host changed during recovery read");
+        }
+        verifyBinding(readiness);
+        let starting = false;
+        if (binding && !reply.value.writable && reply.value.validation === "unvalidated") {
+            // Starting, output recovery, and ready can all yield this read-only document.
+            // Resolve the state before replacing the form or starting a reload timer.
+            const current = await readHost("readiness", "host-readiness");
+            if (!current) throw new Error("Host readiness unavailable");
+            verifyBinding(current.value);
+            if (current.value.state === "ready") {
+                ordinary(false);
+                return;
+            }
+            starting = current.value.state === "starting";
+        }
+        result.resolve(reply.value, "success", null, reply.headers, starting);
     }
-    function ordinary() {
+    function ordinary(followHold = true) {
         getJsonWithEndpointFallback(SETTINGS_ENDPOINT)
             .done((...args) => result.resolve(...args))
             .fail((xhr, ...rest) => {
-                if (xhr.status === 409 && window.WsprryControl?.validControllerDocument(xhr.responseJSON, "target-error") &&
+                if (followHold && xhr.status === 409 && window.WsprryControl?.validControllerDocument(xhr.responseJSON, "target-error") &&
                     xhr.responseJSON.error.code === "recovery_required") {
                     recovery().catch(failed);
                 } else result.reject(xhr, ...rest);
@@ -1712,7 +1732,8 @@ function readSettingsForDisplay() {
     }
     if (isConfigView() || currentViewKey() === "maintenance") {
         readHost("readiness", "host-readiness").then(reply => {
-            if (reply && reply.value.role === "transmitter" && reply.value.state !== "ready") return recovery();
+            readiness = reply?.value;
+            if (readiness && readiness.role === "transmitter" && readiness.state !== "ready") return recovery();
             ordinary();
         }).catch(failed);
     } else ordinary();
@@ -1728,7 +1749,7 @@ function populateConfig(callback = null) {
     let refreshIdentity = false;
 
     function hostCanApplyResponse() {
-        if (!isRuntimeControlView() || !window.ControllerMode ||
+        if (!window.ControllerMode ||
             (window.ControllerMode.transmitter && requestHostEpoch === window.ControllerMode.verificationEpoch)) return true;
         // The next verified connection must finish this requested settings read.
         backendCurrentlyConnected = false;
@@ -1736,12 +1757,12 @@ function populateConfig(callback = null) {
     }
 
     readSettingsForDisplay()
-        .done(function (configJson, textStatus, xhr, recoveryHeaders) {
+        .done(function (configJson, textStatus, xhr, recoveryHeaders, starting) {
             if (!hostCanApplyResponse()) return;
             if (recoveryHeaders) {
                 invalidateLegacyDriveIdentity();
                 window.ConfigurationRecovery.accept(configJson, recoveryHeaders.get("X-WsprryPi-Onboard-Output"),
-                    recoveryHeaders.get("X-WsprryPi-Si5351-Build"));
+                    recoveryHeaders.get("X-WsprryPi-Si5351-Build"), starting);
                 backendCurrentlyConnected = true;
                 backendConnectedOnce = true;
                 clearPendingPopulateConfigRetry();clearConfigLoadFailureState();syncConnectionAlert();pageLoaded();
@@ -2315,7 +2336,7 @@ function populateConfig(callback = null) {
         })
         .always(function () {
             populateConfigRunning = false;
-            const replacedRead = isRuntimeControlView() && window.ControllerMode?.transmitter &&
+            const replacedRead = window.ControllerMode?.transmitter &&
                 requestHostEpoch !== window.ControllerMode.verificationEpoch;
             if (replacedRead || (refreshIdentity && websocketCurrentlyConnected)) populateConfig(callback);
         });
