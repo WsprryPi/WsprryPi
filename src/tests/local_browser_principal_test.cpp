@@ -19,6 +19,31 @@ httplib::Request request(){
 int main(){try{
     static_assert(!std::is_convertible_v<PiPairBootstrapPrincipal,LocalBrowserPrincipal>);
     static_assert(!std::is_convertible_v<LocalPairingReadPrincipal,LocalBrowserPrincipal>);
+    {
+        ManagementBrowserSessions limits;
+        auto read = request();
+        read.method = "GET";
+        for (unsigned i = 0; i < 64; ++i) {
+            read.path = i % 2 ? "/api/control/v1/host/readiness" : "/api/control/v1/host/configuration-recovery";
+            check(limits.within_rate(read));
+        }
+        check(!limits.within_rate(read));
+        auto write = read;
+        write.method = "PUT";
+        write.path = "/api/control/v1/host/configuration-recovery";
+        for (unsigned i = 0; i < 20; ++i) check(limits.within_rate(write));
+        check(!limits.within_rate(write));
+        read.path = "/api/control/v1/targets";
+        check(!limits.within_rate(read));
+        read.remote_addr = "192.168.1.21";
+        check(limits.within_rate(read));
+        ManagementBrowserSessions write_first;
+        for (unsigned i = 0; i < 20; ++i) check(write_first.within_rate(write));
+        check(!write_first.within_rate(write));
+        read.remote_addr = write.remote_addr;
+        read.path = "/api/control/v1/host/readiness";
+        check(write_first.within_rate(read));
+    }
     const SupportRequestGuardSnapshot network{true,"controller.local",{},{{"192.168.1.10","255.255.255.0"}}};
     ManagementBrowserSessions sessions;auto command=request();
     check(!sessions.authorize_local_mutation(command,network));

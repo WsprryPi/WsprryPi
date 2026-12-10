@@ -29,8 +29,9 @@ private:
         std::shared_ptr<std::atomic_bool> alive{std::make_shared<std::atomic_bool>(true)};};
     std::mutex mutex_;
     std::map<std::string,Session> sessions_;
-    struct Rate {std::uint64_t seen{},credit{20000};};
+    struct Rate {std::uint64_t seen{},credit{};};
     std::map<std::string,Rate> rates_;
+    std::map<std::string,Rate> recovery_read_rates_;
 };
 // One issuer for protected local management routes and their runtime owner.
 ManagementBrowserSessions &management_browser_sessions();

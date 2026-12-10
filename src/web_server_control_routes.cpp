@@ -435,6 +435,10 @@ void register_control(
         response.status = result.status;
         response.set_header("Cache-Control", "no-store");
         response.set_header("X-Content-Type-Options", "nosniff");
+        if (request.method=="GET" && request.path=="/api/control/v1/host/configuration-recovery" && result.status==200) {
+            response.set_header("X-WsprryPi-Onboard-Output",recovery_onboard_output());
+            response.set_header("X-WsprryPi-Si5351-Build",transmit_backend_is_compiled(TransmitBackendKind::SI5351)?"yes":"no");
+        }
         if (!result.etag.empty()) response.set_header("ETag", result.etag);
         response.headers.erase("Access-Control-Allow-Origin");
         response.set_content(result.body, "application/json");

@@ -302,8 +302,9 @@ function ajaxWithEndpointFallback(endpoint, options = {}) {
                     rejectDeferred(this, [jqXHR, textStatus, errorThrown]);
                     return;
                 }
-                if (endpoint === SETTINGS_ENDPOINT && jqXHR.status === 409 &&
-                    typeof jqXHR.responseJSON?.contract === 'string' && jqXHR.responseJSON.contract.startsWith('Wsprry-Control/')) {
+                if (endpoint === SETTINGS_ENDPOINT && (jqXHR.status === 403 || jqXHR.status === 429 ||
+                    (jqXHR.status === 409 && typeof jqXHR.responseJSON?.contract === 'string' &&
+                     jqXHR.responseJSON.contract.startsWith('Wsprry-Control/')))) {
                     // Protected recovery is an authoritative host reply, not a
                     // proxy outage. Never replace it with a direct-port peer
                     // or an older settings view, including unknown versions.
@@ -1679,6 +1680,45 @@ function invalidateLegacyDriveIdentity() {
     if (isConfigView()) renderGpioPowerLabel();
 }
 
+// Only an admitted recovery GET can supply a draft. The ordinary settings
+// route may report a hold that began after the readiness observation.
+function readSettingsForDisplay() {
+    const result = $.Deferred();
+    const base = PATHS.sharedApiPath || "/api/control/v1";
+    async function readHost(path, family) {
+        const response = await fetch(base + "/host/" + path, {
+            credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000)
+        });
+        if (path === "readiness" && response.status === 404) return null;
+        const value = await window.ConfigurationRecoveryClient.readControllerDocument(response, family);
+        return {value, headers: response.headers};
+    }
+    function failed(error) {
+        result.reject({status: error.status || 0}, "error", error);
+    }
+    async function recovery() {
+        const reply = await readHost("configuration-recovery", "configuration-recovery");
+        result.resolve(reply.value, "success", null, reply.headers);
+    }
+    function ordinary() {
+        getJsonWithEndpointFallback(SETTINGS_ENDPOINT)
+            .done((...args) => result.resolve(...args))
+            .fail((xhr, ...rest) => {
+                if (xhr.status === 409 && window.WsprryControl?.validControllerDocument(xhr.responseJSON, "target-error") &&
+                    xhr.responseJSON.error.code === "recovery_required") {
+                    recovery().catch(failed);
+                } else result.reject(xhr, ...rest);
+            });
+    }
+    if (isConfigView() || currentViewKey() === "maintenance") {
+        readHost("readiness", "host-readiness").then(reply => {
+            if (reply && reply.value.role === "transmitter" && reply.value.state !== "ready") return recovery();
+            ordinary();
+        }).catch(failed);
+    } else ordinary();
+    return result.promise();
+}
+
 function populateConfig(callback = null) {
     if (window.ControllerMode && !window.ControllerMode.transmitter) return;
     if (populateConfigRunning) return;
@@ -1695,9 +1735,19 @@ function populateConfig(callback = null) {
         return false;
     }
 
-    getJsonWithEndpointFallback(SETTINGS_ENDPOINT)
-        .done(function (configJson, textStatus, xhr) {
+    readSettingsForDisplay()
+        .done(function (configJson, textStatus, xhr, recoveryHeaders) {
             if (!hostCanApplyResponse()) return;
+            if (recoveryHeaders) {
+                invalidateLegacyDriveIdentity();
+                window.ConfigurationRecovery.accept(configJson, recoveryHeaders.get("X-WsprryPi-Onboard-Output"),
+                    recoveryHeaders.get("X-WsprryPi-Si5351-Build"));
+                backendCurrentlyConnected = true;
+                backendConnectedOnce = true;
+                clearPendingPopulateConfigRetry();clearConfigLoadFailureState();syncConnectionAlert();pageLoaded();
+                if (typeof callback === "function") callback();
+                return;
+            }
             if (window.ConfigurationRecovery?.normalResponse()) {
                 invalidateLegacyDriveIdentity();
                 return;
@@ -2242,14 +2292,6 @@ function populateConfig(callback = null) {
         .fail(function (jqXHR, textStatus, errorThrown) {
             if (!hostCanApplyResponse()) return;
             invalidateLegacyDriveIdentity();
-            if (jqXHR.status === 409 && window.ConfigurationRecovery?.accept(jqXHR.responseJSON,
-                jqXHR.getResponseHeader?.("X-WsprryPi-Onboard-Output"), jqXHR.getResponseHeader?.("X-WsprryPi-Si5351-Build"))) {
-                backendCurrentlyConnected = true;
-                backendConnectedOnce = true;
-                clearPendingPopulateConfigRetry();clearConfigLoadFailureState();syncConnectionAlert();pageLoaded();
-                if (typeof callback === 'function') callback();
-                return;
-            }
             if (isConfigView() &&
                 typeof suspendConfigAutosave === "function") {
                 suspendConfigAutosave(false);

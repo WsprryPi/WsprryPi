@@ -55,8 +55,8 @@ void register_request_guard(
             SupportRequestGuardDecision rejection_reason =
                 SupportRequestGuardDecision::allowed;
             // Legacy GET /config is ordinarily read-only. During protected
-            // recovery its replacement document requires the same peer/proxy
-            // authority as the new recovery route, before reading any draft.
+            // recovery its status response requires the same peer/proxy
+            // authority as the new recovery route, before returning recovery status.
             // Managed readiness already requires enforced admission in every host state.
             const bool readiness_read = request.method == "GET" && request.path == "/api/control/v1/host/readiness";
             const bool host_held = !readiness_read && wsprrypi::pi_managed_host_held();
@@ -119,8 +119,8 @@ void register_request_guard(
                         request.get_header_value("Host"),origin,network_snapshot_provider(),
                         PrivilegedNetworkMode::enforced,trusted_proxy_identities)!=BackendHttpGuardDecision::allowed){
                         // History can become unverifiable after the first
-                        // request snapshot. Recheck before replacing a public
-                        // legacy read with a protected recovery document.
+                        // request snapshot. Recheck before reporting a newly
+                        // detected recovery hold.
                         response.status=403;response.set_header("Cache-Control","no-store");
                         response.set_content(wsprrypi::controller_target_error(403,"unauthorized").body,"application/json");
                         return httplib::Server::HandlerResponse::Handled;
@@ -130,16 +130,10 @@ void register_request_guard(
                     const bool cache_buster=request.params.size()==1&&request.has_param("_")&&
                         request.get_param_value("_")==cache_value&&!cache_value.empty()&&cache_value.size()<=20&&
                         cache_value.find_first_not_of("0123456789")==std::string::npos;
-                    const auto result=(request.target==request.path||cache_buster)
-                        ?wsprrypi::pi_managed_host_recovery({"GET","/api/control/v1/host/configuration-recovery",request.body},true)
+                    const auto result=(request.target==request.path||cache_buster) && request.body.empty()
+                        ?wsprrypi::controller_target_error(409,"recovery_required")
                         :wsprrypi::controller_target_error(400,"invalid_shape");
-                    // Presentation metadata for the legacy local Setup response only.
-                    if (result.status == 200) {
-                        response.set_header("X-WsprryPi-Onboard-Output", recovery_onboard_output());
-                        response.set_header("X-WsprryPi-Si5351-Build",
-                            transmit_backend_is_compiled(TransmitBackendKind::SI5351) ? "yes" : "no");
-                    }
-                    response.status=result.status==200?409:result.status;
+                    response.status=result.status;
                     response.set_header("Cache-Control","no-store");
                     response.set_content(result.body,"application/json");
                     return httplib::Server::HandlerResponse::Handled;

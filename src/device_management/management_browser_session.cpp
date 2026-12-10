@@ -115,17 +115,34 @@ bool ManagementBrowserSessions::owns(const LocalBrowserPrincipal &principal){
         std::chrono::steady_clock::now()<principal.deadline_;
 }
 bool ManagementBrowserSessions::within_rate(const httplib::Request &request) {
-    const auto current=now();std::lock_guard lock(mutex_);
-    for(auto it=rates_.begin();it!=rates_.end();)it=current>=it->second.seen&&current-it->second.seen>60000?rates_.erase(it):std::next(it);
-    const auto key=request.remote_addr;
-    auto found=rates_.find(key);
-    if(found==rates_.end()) {
-        if(rates_.size()>=256)return false;
-        found=rates_.emplace(key,Rate{current,20000}).first;
+    const bool recovery_read = request.method == "GET" &&
+        (request.path == "/api/control/v1/host/readiness" ||
+         request.path == "/api/control/v1/host/configuration-recovery");
+    // Credit is measured in thousandths of a request. Each bucket can
+    // accumulate two seconds of credit for simultaneous browser opens.
+    constexpr std::uint64_t request_cost = 1000;
+    const std::uint64_t per_second = recovery_read ? 32 : 10;
+    const auto capacity = 2 * per_second * request_cost;
+
+    std::lock_guard lock(mutex_);
+    const auto current = now();
+    auto &rates = recovery_read ? recovery_read_rates_ : rates_;
+    std::erase_if(rates, [current](const auto &entry) {
+        const auto seen = entry.second.seen;
+        return current >= seen && current - seen > 60000;
+    });
+    auto found = rates.find(request.remote_addr);
+    if (found == rates.end()) {
+        if (rates.size() >= 256) return false;
+        found = rates.emplace(request.remote_addr, Rate{current, capacity}).first;
     }
-    auto &rate=found->second;if(current<rate.seen)return false;
-    const auto elapsed=current-rate.seen;
-    rate.credit=elapsed>=2000?20000:std::min<std::uint64_t>(20000,rate.credit+elapsed*10);
-    rate.seen=current;if(rate.credit<1000)return false;rate.credit-=1000;return true;
+    auto &rate = found->second;
+    if (current < rate.seen) return false;
+    const auto elapsed_ms = std::min<std::uint64_t>(current - rate.seen, 2000);
+    rate.credit = std::min(capacity, rate.credit + elapsed_ms * per_second);
+    rate.seen = current;
+    if (rate.credit < request_cost) return false;
+    rate.credit -= request_cost;
+    return true;
 }
 } // namespace wsprrypi

@@ -403,13 +403,12 @@ async function sourceContractBehavior() {
         const previous = field(id).value; field(id).value = "0";
         ok(!validatePositiveCwField(id, "Invalid spacing"), "zero spacing rejected: " + id); field(id).value = previous;
     }
-    const saved = {get: getJsonWithEndpointFallback, ajax: ajaxWithEndpointFallback, dialog: showModeChangeGuardModal, refresh: getTxState, socket: ws};
+    const saved = {readSettings: readSettingsForDisplay, ajax: ajaxWithEndpointFallback, dialog: showModeChangeGuardModal, refresh: getTxState, socket: ws};
     const calls = []; let pendingPatch; let confirmation; let loaded = false;
     Object.defineProperty(navigator, "onLine", {configurable: true, get: () => true});
     let config = {Operation: {Mode: "QRSS", Transmit: false}, CW: {Message: "73"}, GPIO: {}, WSPR: {Callsign: "AA0NT", Gridsquare: "EM18"}};
     try {
-        getJsonWithEndpointFallback = endpoint => {
-            if (endpoint !== SETTINGS_ENDPOINT) return $.Deferred().reject({status: 503});
+        readSettingsForDisplay = () => {
             return $.Deferred().resolve(config, "success", {getResponseHeader: () => null});
         };
         ajaxWithEndpointFallback = (endpoint, options = {}) => {
@@ -485,7 +484,7 @@ async function sourceContractBehavior() {
         handleTestToneStopDisableResponse({status: "ok", stop_performed: true, transmit_disabled: true});
         equal(sent.length, 1, "successful prerequisite stop does not start tone");
     } finally {
-        getJsonWithEndpointFallback = saved.get; ajaxWithEndpointFallback = saved.ajax; showModeChangeGuardModal = saved.dialog; getTxState = saved.refresh; ws = saved.socket;
+        readSettingsForDisplay = saved.readSettings; ajaxWithEndpointFallback = saved.ajax; showModeChangeGuardModal = saved.dialog; getTxState = saved.refresh; ws = saved.socket;
         pendingPersistedMode = ""; clearPendingModeChange(); suspendConfigAutosave(true);
     }
     const originalTransport = {ajax: $.ajax, fetch: window.fetch};

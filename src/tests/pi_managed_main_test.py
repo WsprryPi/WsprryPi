@@ -213,7 +213,7 @@ def main():
                     assert Path(str(ini)+".sqlite-migrated").read_bytes() == original
                 assert not trace.exists(), "Invalid startup must never construct or clean a backend"
                 status, body = request(port, "GET", "/config")
-                assert status == 409 and json.loads(body)["schema"] == "configuration-recovery"
+                assert status == 409 and json.loads(body)["error"]["code"] == "recovery_required" and "draft" not in json.loads(body)
                 for path in ("/config", "/api/control/v1/host/configuration-recovery"):
                     for denied in ({"Origin": "http://outside.invalid"}, {"X-WsprryPi-Client-Address": "203.0.113.42"}):
                         assert raw_request(port, "GET", path, headers=denied)[0] == 403
@@ -221,6 +221,7 @@ def main():
                 assert status == 400 and json.loads(body)["error"]["code"] == "invalid_shape"
                 status, body, headers = request(port, "GET", "/api/control/v1/host/configuration-recovery", with_headers=True)
                 assert status == 200
+                assert headers.get("X-WsprryPi-Onboard-Output") and headers.get("X-WsprryPi-Si5351-Build") in ("yes", "no")
                 doc = json.loads(body)
                 assert (doc["validation"] == "initialization") == args.initialization
                 candidate = copy.deepcopy(doc["draft"])

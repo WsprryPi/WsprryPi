@@ -4,6 +4,8 @@ The controller browser verifies the same-origin application `GET /version` befor
 
 On a managed transmitter Pi, `GET /api/control/v1/host/readiness` returns the state and recovery editability observed together for the current daemon boot. The host updates this snapshot at startup and recovery transitions and checks storage health periodically. Concurrent readers can inspect the published snapshot while a recovery operation holds its locks. Recovery saves and actions check authority, revision, and editability against live state before writing.
 
+On a managed transmitter in configuration recovery, Setup reads the draft from `GET /api/control/v1/host/configuration-recovery`. An admitted read returns HTTP 200 with a `configuration-recovery` document. If the host enters recovery after the readiness check, `GET /config` returns HTTP 409 with the error code `recovery_required`, and Setup requests the dedicated resource. Readiness and recovery GETs share a per-peer allowance of 64 requests, replenished at 32 per second. Other rate-limited management requests share a separate allowance of 20 requests, replenished at 10 per second. An exhausted allowance returns HTTP 429.
+
 ## Navigation and deep links
 
 | Entry | Controller behavior |

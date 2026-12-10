@@ -102,7 +102,7 @@ void gateway(const nlohmann::json &valid,int port){
     const auto readiness=client.Get("/api/control/v1/host/readiness");
     check(readiness&&readiness->status==200&&nlohmann::json::parse(readiness->body)["state"]=="configuration_recovery","Protected production readiness route");
     const auto legacy=client.Get("/config");
-    check(legacy&&legacy->status==409&&nlohmann::json::parse(legacy->body)["schema"]=="configuration-recovery","Legacy configuration returns an unconfirmed draft rather than defaults");
+    check(legacy&&legacy->status==409&&nlohmann::json::parse(legacy->body)["error"]["code"]=="recovery_required" && !nlohmann::json::parse(legacy->body).contains("draft"),"Ordinary configuration reports the recovery hold without a draft");
     const auto cache_buster=client.Get("/config?_=1234567890123");
     check(cache_buster&&cache_buster->status==409,"Existing jQuery cache-busting preserves the same protected recovery view");
     const auto unknown_query=client.Get("/config?other=1");
@@ -222,8 +222,8 @@ int main(int argc,char **argv){
             try{
                 httplib::Client client("127.0.0.1",port);
                 const auto reply=client.Get("/config");
-                check(reply&&reply->status==503&&reply->get_header_value("Cache-Control")=="no-store"&&
-                    nlohmann::json::parse(reply->body)["error"]["code"]=="authority_pending",
+                check(reply&&reply->status==409&&reply->get_header_value("Cache-Control")=="no-store"&&
+                    nlohmann::json::parse(reply->body)["error"]["code"]=="recovery_required",
                     "Final ordinary handler refuses a held owner without disclosing a draft or stale settings");
             }catch(...){direct.stop();worker.join();throw;}
             direct.stop();worker.join();

@@ -37,10 +37,7 @@ async function main() {
                 return json({host_status: role, wspr_version: "Browser fixture"}, versionStatus);
             }
             if (route === "/config" && req.method === "GET") {
-                if (recoveryOutput) {
-                    res.setHeader("X-WsprryPi-Onboard-Output", recoveryOutput);
-                    res.setHeader("X-WsprryPi-Si5351-Build", "yes");
-                }
+                if (recoveryOutput) return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"recovery_required",retryable:false}},409);
                 if (holdConfig) { heldConfig = () => json(config, configStatus); return; }
                 return json(config, configStatus);
             }
@@ -53,6 +50,11 @@ async function main() {
             if (recoveryOutput && route.endsWith("/host/management-session") && req.method === "POST") {
                 res.setHeader("X-WsprryPi-CSRF", "f".repeat(64));
                 return json({contract:"Wsprry-Control/1",schema:"controller-browser-session"});
+            }
+            if (route.endsWith("/host/configuration-recovery") && req.method === "GET" && recoveryOutput) {
+                res.setHeader("X-WsprryPi-Onboard-Output", recoveryOutput);
+                res.setHeader("X-WsprryPi-Si5351-Build", "yes");
+                return json(config);
             }
             if (route.endsWith("/host/configuration-recovery") && req.method === "PUT") {
                 let body = "";
