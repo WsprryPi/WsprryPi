@@ -25,6 +25,7 @@ public:
     bool admission_ready() noexcept;
     const std::string &device_id() const noexcept;
     bool configuration_validated() const;
+    std::shared_ptr<const ConfigIniDraftSnapshot> current_draft() const;
     std::optional<ConfigIniDraftSnapshot> draft() const;
     // Runs one explicitly authorized recovery save/action through the installed
     // owner while native startup remains closed. Caller performs API binding,

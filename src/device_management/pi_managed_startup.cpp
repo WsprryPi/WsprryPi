@@ -39,7 +39,7 @@ struct PiManagedStartup::State {
     ConfigurationGate gate;
     std::atomic<Phase> phase{Phase::Unprepared};
     std::atomic_bool validated{false};
-    std::optional<ConfigIniDraftSnapshot> draft;
+    std::shared_ptr<const ConfigIniDraftSnapshot> draft;
     std::optional<PiManagedStore::Operation> recovery_operation;
     bool recovery_attempted{};
     std::function<void(PiPairInitializationProof)> pairing;
@@ -169,7 +169,7 @@ void PiManagedStartup::prepare(){
                 else {require(state->phase==State::Phase::Bootstrapping);state->store.initialize_stock(internal,bytes);}
             });
         },
-        [state](const ConfigIniDraftSnapshot &draft){require(draft.filename==state->ini);state->draft=draft;},
+        [state](const ConfigIniDraftSnapshot &draft){require(draft.filename==state->ini);state->draft=std::make_shared<const ConfigIniDraftSnapshot>(draft);},
         [state](const std::string &filename){
             require(filename==state->ini&&(state->phase==State::Phase::Bootstrapping||state->phase==State::Phase::Ready));
             (void)state->store.recovery_revision();
@@ -269,10 +269,14 @@ const std::string &PiManagedStartup::device_id() const noexcept {return state_->
 bool PiManagedStartup::configuration_validated() const {
     std::lock_guard lock(config_update_mutex());return state_->validated;
 }
-std::optional<ConfigIniDraftSnapshot> PiManagedStartup::draft() const {
+std::shared_ptr<const ConfigIniDraftSnapshot> PiManagedStartup::current_draft() const {
     std::lock_guard lock(config_update_mutex());
     if(!state_->draft||!config_ini_draft_is_current(*state_->draft))return {};
     return state_->draft;
+}
+std::optional<ConfigIniDraftSnapshot> PiManagedStartup::draft() const {
+    if (const auto saved=current_draft()) return *saved;
+    return {};
 }
 nlohmann::json PiManagedStartup::execute_recovery(const PiManagedStore::Operation &operation,
     const std::function<void()> &validated_mutation){

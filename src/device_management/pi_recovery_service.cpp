@@ -5,6 +5,7 @@
 #include "control_contract.hpp"
 #include "config_handler.hpp"
 #include "scheduling.hpp"
+#include "version.hpp"
 namespace wsprrypi {
 namespace {
 using Json=nlohmann::json;
@@ -37,6 +38,8 @@ Json PiRecoveryService::binding() const {
         {"connection_generation",std::to_string(owner_.store().context_epoch())}};
 }
 void PiRecoveryService::publish_storage_hold(){
+    std::lock_guard lock(config_update_mutex());
+    verified_through_=0;
     readiness_.store({PiHostReadiness::StorageRecovery, false, true});
 }
 
@@ -44,6 +47,7 @@ void PiRecoveryService::refresh_readiness(){
     // Serialize collection and publication with parser and recovery writers.
     // Browser reads only load the finished pair of state and editability.
     std::lock_guard lock(config_update_mutex());
+    verified_through_=0;
     try {
         auto state = observe_();
         if (state == PiHostReadiness::StorageRecovery) {
@@ -61,6 +65,106 @@ void PiRecoveryService::refresh_readiness(){
     }
 }
 
+bool PiRecoveryService::RecoveryView::editable() const {
+    return state==PiHostReadiness::ConfigurationRecovery && !validated && (saved || installing);
+}
+
+// Called under the configuration lock. A healthy store revision covers managed
+// settings; the parser publishes a new immutable draft on every observation.
+PiRecoveryService::RecoveryView PiRecoveryService::verified_view(){
+    RecoveryView view;
+    view.state=observe_();
+    if(view.state!=PiHostReadiness::StorageRecovery){
+        try { view.revision=owner_.store().recovery_revision(); }
+        catch (...) { view.state=PiHostReadiness::StorageRecovery; }
+    }
+    if(view.state==PiHostReadiness::StorageRecovery){
+        publish_storage_hold();
+        view.revision=PiManagementJournal::digest("storage-recovery:"+self_+":"+boot_);
+        return view;
+    }
+    if(view.state==PiHostReadiness::Ready && !owner_.admission_ready())view.state=PiHostReadiness::Starting;
+    view.binding=binding();
+    view.saved=owner_.current_draft();
+    view.installing=owner_.store().installation_pending();
+    view.validated=owner_.configuration_validated();
+    if(view.installing){
+        view.web_port=config.web_port;
+        view.socket_port=config.socket_port;
+    }
+    if(view.installing || (view.saved && view.editable()))view.rp1_onboard=pi_settings_use_rp1_gpio();
+    return view;
+}
+
+PicoHttpResponse PiRecoveryService::render_recovery(const RecoveryView &view, Json known) const {
+    Json defaults=Json::array();
+    static const auto definitions=Json::parse(controller_document_definitions());
+    for(const auto &[section,group]:definitions["pi-config"]["properties"].items())
+        for(const auto &[key,rule]:group["properties"].items()){
+            (void)rule;
+            if(!known.contains(section)||!known[section].contains(key))defaults.push_back(section+"."+key);
+        }
+    const auto validation=view.state==PiHostReadiness::StorageRecovery?"storage_unavailable":
+        view.installing?"initialization":view.validated?"unvalidated":"invalid";
+    Json result{{"contract","Wsprry-Control/1"},{"schema","configuration-recovery"},{"binding",view.binding},
+        {"capability_revision",capability_revision_},{"revision",view.revision},{"writable",view.editable()},
+        {"draft",Json::object()},{"defaulted_fields",std::move(defaults)},{"validation",validation}};
+    const auto budget=32768-result.dump().size();
+    if(view.saved && !view.installing){
+        auto saved=*view.saved;
+        saved.source=std::move(known);
+        result["draft"]=pi_configuration_recovery_draft(saved,budget);
+    }else result["draft"]=pi_configuration_recovery_draft(known,budget);
+    return document(result,"configuration-recovery",view.revision);
+}
+
+PicoHttpResponse PiRecoveryService::read_recovery(){
+    const auto ticket=++arrivals_;
+    std::lock_guard reader(readers_);
+    try {
+        std::unique_lock configuration(config_update_mutex());
+        if(ticket<=verified_through_)return cached_document_;
+        // A failed refresh must also retire any earlier batch of waiting readers.
+        verified_through_=0;
+        auto through=arrivals_.load();
+        auto view=verified_view();
+        for(int attempt=0;attempt<2;++attempt){
+            if(cached_view_ && *cached_view_==view){
+                verified_through_=through;
+                return cached_document_;
+            }
+            Json known=Json::object();
+            if(view.installing){
+                known=initial_configuration_draft();
+                known["Operation"]["Web Port"]=view.web_port;
+                known["Operation"]["Socket Port"]=view.socket_port;
+            }else if(view.saved)known=view.saved->source;
+            else if(view.validated && owner_.store().initialized())known=owner_.store().settings()["configuration"];
+            if(view.rp1_onboard)canonicalize_pi_onboard_backend(known);
+
+            configuration.unlock();
+            auto response=render_recovery(view,std::move(known));
+            configuration.lock();
+            // Only readers already present before this verification can share it.
+            through=arrivals_.load();
+            auto current=verified_view();
+            if(current==view){
+                if(response.status==200){
+                    cached_document_=std::move(response);
+                    cached_view_=std::move(view);
+                    verified_through_=through;
+                    return cached_document_;
+                }
+                return response;
+            }
+            view=std::move(current);
+        }
+    } catch(const std::exception &) {
+        // An unverifiable or changing owner cannot supply an earlier document.
+    }
+    return controller_target_error(503,"authority_pending");
+}
+
 PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool authorized){
     const auto refuse=[](unsigned status,const char *code){return controller_target_error(status,code);};
     if(!authorized)return refuse(403,"unauthorized");
@@ -76,12 +180,14 @@ PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool au
             {"boot_id",boot_},{"role","transmitter"},{"state",state_name(snapshot.state)},
             {"recovery_editable",snapshot.editable}},"host-readiness");
     }
+    if(request.method=="GET")return read_recovery();
     std::unique_lock operation(mutex_,std::try_to_lock);
     if(!operation.owns_lock())return refuse(409,"capacity");
     std::unique_lock tone(test_tone_lifecycle_mutex(),std::try_to_lock);
     if(!tone.owns_lock())return refuse(409,"capacity");
     std::unique_lock configuration(config_update_mutex(),std::try_to_lock);
     if(!configuration.owns_lock())return refuse(409,"capacity");
+    verified_through_=0;
     bool validating_candidate=false;
     try{
         auto state=observe_();bool healthy=true;std::string revision;
@@ -90,34 +196,6 @@ PicoHttpResponse PiRecoveryService::handle(const BrowserRequest &request,bool au
         auto saved=owner_.draft();
         const bool installing=healthy&&owner_.store().installation_pending();
         const bool editable=healthy&&(saved.has_value()||installing)&&state==PiHostReadiness::ConfigurationRecovery&&!owner_.configuration_validated();
-        if(request.method=="GET"){
-            if(!healthy)revision=PiManagementJournal::digest("storage-recovery:"+self_+":"+boot_);
-            // Initial publication may retire the parser's older file stamp.
-            // A verified complete managed record still supplies known saved
-            // values for a read-only output/startup hold, never safe defaults.
-            if (saved && editable && !installing) canonicalize_pi_onboard_backend(saved->source);
-            Json known=installing?initial_configuration_draft():saved?saved->source:Json::object();
-            if(installing){
-                canonicalize_pi_onboard_backend(known);
-                known["Operation"]["Web Port"]=config.web_port;
-                known["Operation"]["Socket Port"]=config.socket_port;
-            }
-            if(!saved&&healthy&&owner_.configuration_validated()&&owner_.store().initialized())
-                known=owner_.store().settings()["configuration"];
-            Json defaults=Json::array();
-            static const auto definitions=Json::parse(controller_document_definitions());
-            for(const auto &[section,group]:definitions["pi-config"]["properties"].items())
-                for(const auto &[key,rule]:group["properties"].items()){
-                    (void)rule;
-                    if(!known.contains(section)||!known[section].contains(key))defaults.push_back(section+"."+key);
-                }
-            Json result{{"contract","Wsprry-Control/1"},{"schema","configuration-recovery"},{"binding",healthy?binding():Json(nullptr)},
-                {"capability_revision",capability_revision_},{"revision",revision},{"writable",editable},{"draft",Json::object()},
-                {"defaulted_fields",defaults},{"validation",healthy?(installing?"initialization":owner_.configuration_validated()?"unvalidated":"invalid"):"storage_unavailable"}};
-            const auto budget=32768-result.dump().size();
-            result["draft"]=saved&&!installing?pi_configuration_recovery_draft(*saved,budget):pi_configuration_recovery_draft(known,budget);
-            return document(result,"configuration-recovery",revision);
-        }
         const bool save=request.method=="PUT",action=request.method=="POST";
         if(!save&&!action)return refuse(405,"unsupported_resource");
         Json body;try{body=strict_browser_json(request.body,16);}catch(...){return refuse(400,"invalid_json");}

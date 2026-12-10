@@ -153,6 +153,24 @@ int main(int argc,char **argv){
             !owner.store().initialized(),"Reading a redacted recovery draft neither initializes history nor claims saved validity");
         check(view["draft"]["Si5351"]["I2C Address"]==invalid_json["Si5351"]["I2C Address"],
             "A valid saved hexadecimal address retains its current control representation in an unrelated invalid draft");
+        std::vector<std::future<PicoHttpResponse>> reads;
+        bool completed=true;
+        {
+            std::lock_guard held(test_tone_lifecycle_mutex());
+            for(int i=0;i<8;++i)
+                reads.push_back(std::async(std::launch::async,[&]{return service.handle({"GET",recovery_path},true);}));
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+            for(auto &read:reads)completed=(read.wait_until(deadline)==std::future_status::ready) && completed;
+        }
+        check(completed,"Authorized recovery reads complete while the tone gate is held");
+        for(auto &read:reads){
+            const auto reply=read.get();
+            check(reply.status==200 && reply.body==recovery_view.body && reply.etag==recovery_view.etag,
+                "Concurrent readers share the verified recovery document and revision");
+        }
+        check(service.handle({"GET",recovery_path},false).status==403 &&
+            service.handle({"GET",recovery_path,"bad"},true).status==400,
+            "A cached recovery response still requires authorization and an empty GET");
         auto bad_address=invalid_draft->source;bad_address["Si5351"]["I2C Address"]=112;
         check(pi_configuration_recovery_draft(bad_address)["Si5351"]["I2C Address"]["state"]=="unavailable",
             "Out-of-policy numeric addresses remain unavailable instead of being normalized into a valid candidate");
@@ -173,6 +191,13 @@ int main(int argc,char **argv){
             if(field==std::string("profile_generation")||field==std::string("connection_generation"))stale["binding"][field]="2";
             rejected=browser;rejected.body=stale.dump();check(service.handle(rejected,true).status==409,"Stale recovery binding refuses before persistence");
         }
+        auto stale_revision=request;
+        const std::string old_revision(64,'0');
+        stale_revision["expected_revision"]=old_revision;
+        rejected=browser;rejected.body=stale_revision.dump();rejected.revision="\""+old_revision+"\"";
+        const auto conflict=service.handle(rejected,true);
+        check(conflict.status==412 && nlohmann::json::parse(conflict.body)["error"]["code"]=="revision_conflict",
+            "An authorized save must still match the live store revision after the GET snapshot is cached");
         auto stale_capability=request;stale_capability["capability_revision"]=std::string(64,'f');
         rejected=browser;rejected.body=stale_capability.dump();check(service.handle(rejected,true).status==409,"Changed recovery descriptor refuses");
         rejected=browser;rejected.body=std::string(32769,'x');check(service.handle(rejected,true).status==413,"Recovery body cap precedes parsing");
@@ -195,6 +220,10 @@ int main(int argc,char **argv){
         check(receipt["state"]=="committed"&&get_public_config_snapshot()==runtime_before&&
             owner.execute_recovery(recovery,[&]{++repeated;})==receipt&&repeated==0,
             "Staged recovery save does not publish runtime; exact replay never reruns validation or writes");
+        auto stale_save=request;
+        stale_save["operation_id"]=std::string(32,'1');
+        const auto stale_reply=service.handle({"PUT",recovery_path,stale_save.dump(),recovery_view.etag,true},true);
+        check(stale_reply.status==503 || stale_reply.status==412,"An earlier editable snapshot cannot authorize another save");
         check(!owner.draft(),"A saved-file change retires the old unconfirmed read context until parser readback");
         check(nlohmann::json::parse(service.handle({"GET",recovery_path},true).body)["writable"]==false,
             "A committed save cannot expose another editable draft before authoritative parser readback");
@@ -209,6 +238,45 @@ int main(int argc,char **argv){
             service.handle(browser,true).body==saved_response.body,"Normal readiness retains exact accepted recovery replay");
         check(owner.execute_recovery(recovery,[&]{++repeated;})==receipt&&repeated==0,
             "Accepted recovery replay survives normal readiness without dispatching another mutation");
+    }
+    {
+        const auto path=root+"/snapshot-race.ini";
+        fixture(path);
+        auto bad=jConfig;bad["CW"]["Fade Shape"]="invalid";
+        put(path,serialize_config_ini_projection_for_management(bad));
+        iniFile.set_filename(path);
+        PiManagedStartup owner(path,self);owner.prepare();std::string error;
+        check(!load_json(path,&error,nullptr) && owner.draft(),"Editable parser draft for publication race");
+        std::promise<void> rendered, replaced;
+        auto replacement=replaced.get_future();
+        unsigned observations=0;
+        PiRecoveryService service(owner,self,std::string(32,'c'),[&]{
+            // The second observation verifies the completed candidate under the
+            // configuration lock. External storage replacement needs no such lock.
+            if(++observations==2){rendered.set_value();replacement.wait();}
+            try{(void)owner.store().recovery_revision();}
+            catch(...){return PiHostReadiness::StorageRecovery;}
+            return PiHostReadiness::ConfigurationRecovery;
+        });
+        const BrowserRequest get{"GET","/api/control/v1/host/configuration-recovery"};
+        PiRecoveryService warm(owner,self,std::string(32,'c'),[]{return PiHostReadiness::ConfigurationRecovery;});
+        const auto before=warm.handle(get,true);
+        check(before.status==200 && nlohmann::json::parse(before.body)["writable"]==true,"Warm editable snapshot before external replacement");
+        auto reader=std::async(std::launch::async,[&]{return service.handle(get,true);});
+        const auto reached=rendered.get_future().wait_for(std::chrono::seconds(5));
+        if(reached==std::future_status::ready){
+            std::ofstream corrupt(path+".managed-settings.json");corrupt<<"{corrupt";
+        }
+        replaced.set_value();
+        check(reached==std::future_status::ready,"Editable document reached publication verification");
+        const auto response=reader.get();
+        const auto closed=nlohmann::json::parse(response.body);
+        check(response.status==200 && closed["validation"]=="storage_unavailable" &&
+            closed["writable"]==false && closed["binding"].is_null() &&
+            closed["draft"]["CW"]["Fade Shape"]["reason"]=="missing",
+            "Storage replacement before publication discards the editable candidate and its draft");
+        check(warm.handle(get,true).body==response.body && service.handle(get,true).body==response.body && service.handle(get,false).status==403,
+            "Only the verified storage hold can be reused after the race");
     }
     const auto legacy=root+"/legacy.ini";fixture(legacy);
     iniFile.erase_value("GPIO","Use System Clock Frequency Estimate");iniFile.set_string_value("GPIO","Use NTP","true");iniFile.save();

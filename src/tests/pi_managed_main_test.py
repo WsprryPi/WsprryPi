@@ -214,6 +214,11 @@ def main():
                 assert not trace.exists(), "Invalid startup must never construct or clean a backend"
                 status, body = request(port, "GET", "/config")
                 assert status == 409 and json.loads(body)["schema"] == "configuration-recovery"
+                for path in ("/config", "/api/control/v1/host/configuration-recovery"):
+                    for denied in ({"Origin": "http://outside.invalid"}, {"X-WsprryPi-Client-Address": "203.0.113.42"}):
+                        assert raw_request(port, "GET", path, headers=denied)[0] == 403
+                status, body = raw_request(port, "GET", "/config", body="unexpected")
+                assert status == 400 and json.loads(body)["error"]["code"] == "invalid_shape"
                 status, body, headers = request(port, "GET", "/api/control/v1/host/configuration-recovery", with_headers=True)
                 assert status == 200
                 doc = json.loads(body)
