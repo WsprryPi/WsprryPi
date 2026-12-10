@@ -98,13 +98,18 @@
             if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 32768) throw new RecoveryError('payload_too_large');
             return value;
         }
-        async function dispatch() {
+        async function dispatch(stillAuthorized) {
             if (!pending || sending) throw new RecoveryError('management_busy');
             if (pending.receipt?.state === 'committed') return clone(pending.receipt);
             sending = true;
             const captured = pending;
             try {
                 const csrf = await session();
+                // The protected session read may outlive the page's verified host.
+                if (stillAuthorized && !stillAuthorized()) {
+                    if (captured.state === 'pending' && !captured.receipt) pending = null;
+                    throw new RecoveryError('authority_pending');
+                }
                 const response = await request(path, {method:captured.method,
                     headers:{'Content-Type':'application/json','X-WsprryPico-Request':'1','X-WsprryPi-CSRF':csrf,
                         'If-Match':'"' + captured.request.expected_revision + '"'},body:captured.body});
@@ -216,10 +221,10 @@
                     value && typeof value === 'object' && own(value,'state')) throw new RecoveryError('candidate_invalid');
                 draft = clone(changed.draft); edited = !same(draft,current.draft); ++revision;
             },
-            async save() {
+            async save(stillAuthorized) {
                 if (pending || sending) throw new RecoveryError('operation_pending');
                 const value = command(); pending = {request:value,body:JSON.stringify(value),method:'PUT',state:'pending',draftRevision:revision};
-                return dispatch();
+                return dispatch(stillAuthorized);
             },
             async action(action) {
                 if (pending || sending) throw new RecoveryError('operation_pending');

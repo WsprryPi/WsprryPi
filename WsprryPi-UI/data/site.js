@@ -293,6 +293,10 @@ function ajaxWithEndpointFallback(endpoint, options = {}) {
     }
 
     function startRequest(requestOptions, useFallback) {
+        if (guardedWrite && window.ConfigurationRecovery?.installationPending && endpoint === SETTINGS_ENDPOINT) {
+            rejectDeferred(null,[{status:409},"error","Initial station settings use the setup autosave."]);
+            return;
+        }
         activeRequest = $.ajax(requestOptions)
             .done(function (...args) {
                 resolveDeferred(this, args);
@@ -1704,7 +1708,15 @@ function readSettingsForDisplay() {
             if (binding && status && (binding.device_id !== status.device_id || binding.boot_id !== status.boot_id))
                 throw new Error("Host changed during recovery read");
         }
+        if (reply.value.validation === "initialization" && (!readiness || readiness.state === "ready")) {
+            const latest = await readHost("readiness", "host-readiness");
+            if (!latest || latest.value.role !== "transmitter") throw new Error("Host readiness unavailable");
+            readiness = latest.value;
+        }
         verifyBinding(readiness);
+        if (reply.value.validation === "initialization" && reply.value.writable &&
+            (!binding || !readiness.recovery_editable || readiness.state !== "configuration_recovery"))
+            throw new Error("Initial setup authority changed");
         let starting = false;
         if (binding && !reply.value.writable && reply.value.validation === "unvalidated") {
             // Starting, output recovery, and ready can all yield this read-only document.
@@ -7228,6 +7240,7 @@ function requestTestToneTransmitDisable() {
 }
 
 function disableScheduledTransmissionsForTestTone(reason, actionButton = null) {
+    if (globalThis.ConfigurationRecovery?.installationPending) return;
     if (pendingTestToneStopDisableAction) {
         return;
     }
@@ -7277,6 +7290,7 @@ function disableScheduledTransmissionsForTestTone(reason, actionButton = null) {
 }
 
 function canStartTestTone() {
+    if (globalThis.ConfigurationRecovery?.installationPending) return false;
     return !!(
         ws &&
         ws.readyState === WebSocket.OPEN &&
@@ -7467,6 +7481,7 @@ function onTestToneStart(e) {
  * their pending request context even if later diagnostics fail.
  */
 function sendTestToneStartPayload(payload) {
+    if (globalThis.ConfigurationRecovery?.installationPending) return {accepted:false};
     let json;
     try {
         json = JSON.stringify(payload);
@@ -7711,6 +7726,8 @@ function sendCommand(payload) {
             payload && typeof payload === "object" && !Array.isArray(payload)
                 ? payload
                 : { command: payload };
+        if (globalThis.ConfigurationRecovery?.installationPending &&
+            ["tone_start","tone_end","stop","reboot","shutdown"].includes(msg.command)) return false;
         const json = JSON.stringify(msg);
         ws.send(json);
         debugConsole("debug", "WebSocket ▶️ command sent:", json);

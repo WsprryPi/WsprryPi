@@ -18,7 +18,7 @@
             // dispatch Pico settings, firmware, or output work.
             held.delete(control);return true;
         }
-        if(root.ConfigurationRecovery?.active && control.closest('#configurationRecoveryPanel')) {
+        if(root.ConfigurationRecovery?.active && (control.closest('#configurationRecoveryPanel') || root.ConfigurationRecovery.initialControl?.(control))) {
             // Native startup recovery has its own protected owner. Keep the
             // Pico hold intact without retaining/restoring its controls.
             held.delete(control);return true;

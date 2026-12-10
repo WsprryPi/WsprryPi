@@ -12,23 +12,49 @@
         let text = value.saved_text;try {const parsed = JSON.parse(text);text = typeof parsed === 'string' ? parsed : JSON.stringify(parsed);} catch (_) {}
         return element('p','form-text text-break','Saved value: ' + text);
     }
-    function feedback(text) { for(const id of ['configurationRecoveryFeedback','configurationRecoveryFeedbackBottom']) if(node(id)) node(id).textContent = text; }
+    let installing = false, initialEpoch, initialDocument, discarding = false;
+    function initialOwner() {
+        return installing && initialDocument?.binding && root.ControllerMode?.transmitter && root.ControllerMode.verificationEpoch === initialEpoch &&
+            root.SetupTargets?.localSelected && !!node('initialSettings');
+    }
+    function initialAction(item) {
+        return ['initialRetry','initialReturn'].includes(item.id) && item === node(item.id);
+    }
+    function initialEditable() { return initialOwner() && !blocked && !ready && !busy && !client.operation && initialDocument?.writable; }
+    function feedback(text) { for(const id of ['configurationRecoveryFeedback','configurationRecoveryFeedbackBottom','initialFeedback']) if(node(id)) node(id).textContent = text; }
     function lockOrdinaryControls() {
         if (!active) return;
         root.renderLastOperationObservation?.();
         root.suspendConfigAutosave?.(true);
         root.document.querySelectorAll('#main-content input,#main-content select,#main-content textarea,#main-content button').forEach(item => {
+            if (initialOwner() && (initialAction(item) || root.NativeStationSetup?.allowed(item))) {
+                if (!initialAction(item) && item.disabled) item.disabled = false;
+                return;
+            }
+            if (installing && item === node('initialReturn')) return;
             if (!item.closest('#configurationRecoveryPanel') && !item.closest('#backupRestore') && !item.disabled) item.disabled = true;
         });
         for (const id of ['wsprform','configTabs','operationLocalView']) {
-            const item = node(id);if (item) {item.hidden = true;item.inert = true;}
+            const item = node(id);if (item) {
+                const otherTab = id === 'wsprform' && ['scheduling-tab','fleet-tab','insights-tab'].some(tab => node(tab)?.classList.contains('active'));
+                const hide = !initialOwner() || id === 'operationLocalView' || otherTab;
+                item.hidden = hide;item.inert = hide;
+            }
+        }
+        if (installing && node('initialSettings')) {
+            node('initialRetry').hidden = !client.operation;
+            if (node('initialReturn').disabled !== busy) node('initialReturn').disabled = busy;
+            const disableRetry = busy || !initialOwner() || blocked;
+            if (node('initialRetry').disabled !== disableRetry) node('initialRetry').disabled = disableRetry;
+            const validation = root.NativeStationSetup?.error || '';
+            if (node('initialValidation').textContent !== validation) node('initialValidation').textContent = validation;
         }
         root.document.querySelectorAll('.config-header-actions').forEach(item => {item.hidden = true;});
     }
     function buttons() {
         const writable = !!client.current?.writable && !ready && !blocked, pending = !!client.operation;
         for (const id of ['configurationRecoverySave','configurationRecoverySaveBottom','configurationRecoveryRepair','configurationRecoveryReset']) {
-            const item = node(id);if (item) item.disabled = !writable || busy || pending;
+            const item = node(id);if (item) item.disabled = installing || !writable || busy || pending;
         }
         const retry = node('configurationRecoveryRetry');
         if (retry) {retry.hidden = !pending;retry.disabled = busy;}
@@ -38,6 +64,7 @@
             if (item.tagName === 'INPUT' || item.tagName === 'TEXTAREA') {item.readOnly = !writable;item.disabled = false;}
             else item.disabled = !writable;
         });
+        if (installing) lockOrdinaryControls();
         node('configurationRecoveryPanel')?.setAttribute('aria-busy',String(busy));
     }
     const onboardHints = {
@@ -93,9 +120,6 @@
                 labels[actual] = name + ' (saved, unavailable)';
             }
             choice = {...choice,enum:Object.keys(labels)};
-        } else if (client.current.validation === 'initialization' && section === 'Operation' && key === 'Mode') {
-            labels = {WSPR:'WSPR',QRSS:'QRSS',FSKCW:'FSKCW',DFCW:'DFCW',TONE:'Tone'};
-            choice = {...choice,enum:Object.keys(labels)};
         }
         const row = element('div','mb-3'), id = 'recovery-field-' + (++serial), label = element('label','form-label',key);
         label.htmlFor = id;row.append(label);parent.append(row);
@@ -143,18 +167,10 @@
         if(client.current.validation === 'storage_unavailable') {
             container.append(element('p','form-text','No verified saved settings are available. The saved history has been retained.'));return;
         }
-        const initializing = client.current.validation === 'initialization';
-        const sections = Object.entries(client.draft);
-        if(initializing) {
-            const order = ['WSPR','Operation'];
-            sections.sort(([left],[right]) => (order.includes(left) ? order.indexOf(left) : 2) - (order.includes(right) ? order.indexOf(right) : 2));
-        }
-        for (const [section,values] of sections) {
-            const titleText = initializing && section === 'WSPR' ? 'Station' : section;
-            const group = element('details','py-3 border-bottom'), title = element('summary','h5 mb-0',titleText), fields = element('div','mt-3');
-            group.open = initializing && ['WSPR','Operation'].includes(section) || Object.values(values).some(unknown);group.append(title,fields);container.append(group);
+        for (const [section,values] of Object.entries(client.draft)) {
+            const group = element('details','py-3 border-bottom'), title = element('summary','h5 mb-0',section), fields = element('div','mt-3');
+            group.open = Object.values(values).some(unknown);group.append(title,fields);container.append(group);
             for (const [key,value] of Object.entries(values)) {
-                if (client.current.validation === 'initialization' && section === 'Operation' && ['Transmit','Enable on Boot'].includes(key)) continue;
                 const rule = control.controllerPiConfigurationField(section,key);
                 if (!rule) throw new Error('unavailable_configuration_shape');
                 field(section,key,rule,value,fields,next => {client.set(section,key,next);buttons();});
@@ -170,61 +186,129 @@
                 let status;
                 try {status = await client.readiness();}
                 catch(error) {
-                    if(['capacity','rate_limited'].includes(error.code)) {await new Promise(resolve => root.setTimeout(resolve,2000));continue;}
-                    throw error;
+                    const startupUnavailable = installing && client.operation &&
+                        (error.code === 'authority_pending' || error.name === 'TypeError' || error.name === 'TimeoutError');
+                    if (!startupUnavailable && !['capacity','rate_limited'].includes(error.code)) throw error;
+                    await new Promise(resolve => root.setTimeout(resolve,2000));
+                    continue;
                 }
                 if (status.state === 'ready') {
+                    if (installing && node('initialSettings') && !initialOwner()) return;
                     ready = true;buttons();
                     if(client.operation && client.operation.receipt?.state !== 'committed') {
                         feedback('Startup is ready, but this save is not confirmed. Check the saved result before leaving this draft.');return;
                     }
-                    if (client.operation ? !client.laterEdits : !client.dirty) {root.location.reload();return;}
+                    if ((!installing || !root.NativeStationSetup?.invalidEdit) && (client.operation ? !client.laterEdits : !client.dirty)) {
+                        reloadSetup();return;
+                    }
                     feedback('Startup is ready. Your later edits are retained here and have not been saved.');
-                    const back = node('configurationRecoveryReturn');if (back) {back.hidden = false;back.textContent = 'Return to Setup and discard later edits';}return;
+                    const back = node(installing && node('initialSettings') ? 'initialReturn' : 'configurationRecoveryReturn');if (back) {back.hidden = false;back.textContent = 'Return to Setup and discard later edits';}return;
+                }
+                if (installing && !client.operation && initialDocument.writable &&
+                    (status.state === 'configuration_recovery' && !status.recovery_editable || status.state === 'starting')) {
+                    blocked = true;feedback('Editing is paused. Reload Setup to verify current station settings.');
+                    if (node('initialReturn')) node('initialReturn').hidden = false;return;
                 }
                 if (['storage_recovery','output_recovery'].includes(status.state)) {
+                    const reconciled = client.operation ? client.operation.receipt?.state === 'committed' && !client.laterEdits : !client.dirty;
+                    if (installing && reconciled && !root.NativeStationSetup?.invalidEdit) {
+                        reloadSetup();return;
+                    }
                     blocked = true;
+                    if (installing && node('initialReturn')) node('initialReturn').hidden = false;
                     feedback('Startup remains blocked. Settings are read-only until saved history and output can be verified.');return;
                 }
                 await new Promise(resolve => root.setTimeout(resolve,2000));
             }
-            if(mayReport()) feedback(client.operation?.receipt?.state === 'committed'
+            if(mayReport() && (!installing || client.operation)) feedback(client.operation?.receipt?.state === 'committed'
                 ? 'Settings were saved. Startup is taking longer than expected; check the saved result again.'
                 : client.operation ? 'This save is unconfirmed. Check the saved result before another action.'
                     : 'Startup remains blocked. Your recovery edits have not been saved.');
-        } catch (_) {if(mayReport()) feedback('The connection could not be verified. Your draft is retained; check again before another action.');}
+        } catch (error) {if (installing) {
+            blocked = true;const reload = node('initialReturn');if (reload) reload.hidden = false;
+        }
+        if(mayReport()) feedback('The connection could not be verified. Your draft is retained; check again before another action.');}
         finally {polling = false;buttons();}
     }
+    function reloadSetup() {
+        discarding = true;
+        if (installing && ready) root.suppressNextPersistedConfigDraftRestore?.();
+        root.location.reload();
+    }
+    let initialAutosaveTimer, resumeInitialAutosave = false;
+    function pauseInitialAutosave() {
+        if (initialAutosaveTimer !== undefined) resumeInitialAutosave = true;
+        root.clearTimeout(initialAutosaveTimer);
+        initialAutosaveTimer = undefined;
+    }
+    function scheduleInitialAutosave() {
+        root.clearTimeout(initialAutosaveTimer);
+        initialAutosaveTimer = undefined;
+        resumeInitialAutosave = false;
+        if (!initialEditable()) return;
+        if (!client.dirty || root.NativeStationSetup.invalid) {feedback('');return;}
+        const epoch = initialEpoch;
+        const revision = initialDocument.revision;
+        feedback('Changes pending…');
+        initialAutosaveTimer = root.setTimeout(() => {
+            initialAutosaveTimer = undefined;
+            if (client.dirty && initialEpoch === epoch && initialDocument.revision === revision && initialEditable() && !root.NativeStationSetup.invalid) void submit();
+        }, CONFIG_AUTOSAVE_DELAY_MS);
+    }
     async function submit(action) {
-        if (busy) return;busy = true;++actionRevision;buttons();feedback('Saving settings. Your draft is retained until the result is confirmed.');
+        if (installing && (!initialOwner() || (action === 'retry' ? blocked || !client.operation :
+            action || !initialEditable() || !root.NativeStationSetup || root.NativeStationSetup.invalid))) return;
+        if (busy) return;busy = true;++actionRevision;buttons();feedback(action === 'retry' ? 'Checking the saved result…' : 'Saving settings. Your draft is retained until the result is confirmed.');
         try {
-            const result = action === 'retry' ? await client.retry() : action ? await client.action(action) : await client.save();
+            const epoch = initialEpoch;
+            const stillAuthorized = installing ? () => initialOwner() && initialEpoch === epoch && !blocked &&
+                (action === 'retry' || initialDocument.writable && !ready && !root.NativeStationSetup.invalid) : undefined;
+            const result = action === 'retry' ? await client.retry(stillAuthorized) : action ? await client.action(action) : await client.save(stillAuthorized);
             if (result.state === 'committed') {feedback('Settings saved. Checking normal startup…');await pollReady();}
+            else if (['refused','rejected'].includes(result.state)) feedback('Settings were not saved. Review the draft and correct the settings.');
             else feedback('The save result is unconfirmed. Check the saved result before another action.');
         } catch (error) {
+            // Loss of authority during session acquisition can cancel an unsent PUT.
+            // An ambiguous or dispatched operation stays with the recovery client.
+            if (installing && error.code === 'authority_pending' && !client.operation && client.dirty)
+                resumeInitialAutosave = true;
             const messages = {candidate_invalid:'Some settings are still invalid. Correct the draft, use Repair, or restore defaults.',
                 revision_conflict:'Saved settings changed. Your draft is retained; reload only when you are ready to discard it.',
                 authority_pending:'Settings cannot be changed while startup history or output is unverified.',
                 boot_changed:'The device restarted. Your draft is retained; reload to review its current settings.'};
-            feedback(messages[error.code] || 'The save result is unconfirmed. Your draft is retained; check the saved result before another action.');
-            if (['revision_conflict','boot_changed'].includes(error.code)) {
-                const back = node('configurationRecoveryReturn');if (back) {back.hidden = false;back.textContent = 'Reload and discard this draft';}
+            feedback(installing && error.code === 'candidate_invalid' ? 'Review the station settings and correct invalid values before saving again.' : messages[error.code] || 'The save result is unconfirmed. Your draft is retained; check the saved result before another action.');
+            if (['revision_conflict','boot_changed','profile_changed','connection_changed','target_mismatch'].includes(error.code)) {
+                if (installing) blocked = true;
+                const back = node(installing && node('initialSettings') ? 'initialReturn' : 'configurationRecoveryReturn');if (back) {back.hidden = false;back.textContent = 'Reload and discard this draft';}
             }
-        } finally {busy = false;buttons();}
+        } finally {
+            busy = false;
+            buttons();
+            if (resumeInitialAutosave && initialEditable() && !root.NativeStationSetup.invalid) scheduleInitialAutosave();
+        }
     }
     function accept(value, onboardState, si5351Support, starting = false) {
         if (!control.validControllerDocument(value,'configuration-recovery')) return false;
         const oldOnboard = onboard, oldSi5351 = si5351Built;
-        try {client.accept(value);} catch (_) {
+        const wasInstalling = installing, wasWritable = initialDocument?.writable;
+        try {
+            if (installing && (root.NativeStationSetup?.invalidEdit || client.operation || client.dirty) &&
+                (value.validation !== initialDocument.validation || value.revision !== initialDocument.revision || value.capability_revision !== initialDocument.capability_revision ||
+                    Object.keys(initialDocument.binding || {}).some(key => initialDocument.binding[key] !== value.binding?.[key])))
+                throw new Error('draft_changed');
+            client.accept(value);
+        } catch (_) {
             blocked = true;buttons();
             feedback('Saved settings changed. Reload when you are ready to discard this draft.');
-            const reload = node('configurationRecoveryReturn');
+            const reload = node(installing && node('initialSettings') ? 'initialReturn' : 'configurationRecoveryReturn');
             if (reload) {reload.hidden = false;reload.textContent = 'Reload and discard this draft';}
             return true;
         }
         onboard = onboardState === 'gpio' || Object.hasOwn(onboardHints, onboardState) ? onboardState : 'unknown';
         si5351Built = si5351Support === 'yes';
-        const installing = value.validation === 'initialization';
+        installing = value.validation === 'initialization';
+        initialEpoch = root.ControllerMode?.verificationEpoch;
+        initialDocument = value;
         active = true;
         if (built && (oldOnboard !== onboard || oldSi5351 !== si5351Built)) {
             const section = 'Operation', key = 'Transmit Backend';
@@ -239,34 +323,52 @@
                 if (focused) replacement.querySelector('select').focus();
             }
         }
+        if (wasInstalling && !installing) {
+            if (node('initialSettings')) node('initialSettings').hidden = true;
+            const heading = node('configurationRecoveryNotice')?.querySelector('h2');
+            if (heading) heading.textContent = 'Transmitter startup is blocked';
+            const link = node('configurationRecoveryNotice')?.querySelector('a');
+            if (link) link.textContent = 'Review saved settings in Setup.';
+        }
         const notice = node('configurationRecoveryNotice');if (notice) notice.hidden = false;
         const panel = node('configurationRecoveryPanel');if (panel) panel.hidden = false;
         if(panel && notice?.querySelector('a')) notice.querySelector('a').setAttribute('href','#configurationRecoveryPanel');
         if (installing) {
             const link = notice?.querySelector('a');
             const title = notice?.querySelector('h2');if(title) title.textContent = 'Initial setup required';
-            if (link) {link.textContent = 'Review initial settings';link.href = node('installationSetup') ? '#configurationRecoveryPanel' :
-                root.WSPRRYPI_PATHS?.basePath ? root.WSPRRYPI_PATHS.basePath + '/index.php?page=maintenance' : 'index.php?page=maintenance';}
-            if (panel && !node('installationSetup')) panel.hidden = true;
-            if (node('configurationRecoveryTitle')) node('configurationRecoveryTitle').textContent = 'Set up this transmitter';
-            if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Review these initial settings, then save them. Nothing transmits during setup.';
-            if (node('configurationRecoveryStartupHint')) node('configurationRecoveryStartupHint').textContent = 'Setup leaves Transmit off. Turn it on from Operation when you are ready.';
-            for (const id of ['configurationRecoverySave','configurationRecoverySaveBottom']) if(node(id)) node(id).textContent = 'Save initial settings';
-            for (const id of ['configurationRecoveryRepair','configurationRecoveryRepairHint','configurationRecoveryResetSection']) if(node(id)) node(id).hidden = true;
+            if (link) {link.textContent = 'Review initial settings';link.href = (root.WSPRRYPI_PATHS?.basePath || '') + '/index.php?page=config';}
+            if (panel) panel.hidden = true;
+            if (node('initialSettings') && root.SetupTargets?.localSelected) {
+                if (notice) notice.hidden = true;
+                node('initialSettings').hidden = false;
+                for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail']) node(id).hidden = true;
+                if (initialOwner() && root.NativeStationSetup) {
+                    try {
+                        if (!wasInstalling) root.suppressNextPersistedConfigDraftRestore?.();
+                        root.NativeStationSetup.hydrate(client,onboard,si5351Built);
+                    }
+                    catch (_) {blocked = true;feedback('The station settings could not be displayed. Reload Setup to verify the draft.');}
+                } else feedback('Waiting for verified local station settings.');
+                if (!value.writable) feedback('Station settings are read-only until startup is verified.');
+                else if ((!wasInstalling || !wasWritable) && !blocked) feedback('');
+                if (!value.writable || root.NativeStationSetup?.invalid) pauseInitialAutosave();
+                else if (resumeInitialAutosave && initialEditable()) scheduleInitialAutosave();
+                root.SetupTargets.render();
+            }
         }
-        if (node('configPageTitle')) node('configPageTitle').textContent = 'Recover saved settings';
-        if (node('configSaveStatusHint')) node('configSaveStatusHint').textContent = 'Reviewing settings does not save them. Recovery changes require Save.';
-        if (node('configSaveStatus')) node('configSaveStatus').textContent = 'Unconfirmed draft';
+        if (!installing && node('configPageTitle')) node('configPageTitle').textContent = 'Recover saved settings';
+        if (!installing && node('configSaveStatusHint')) node('configSaveStatusHint').textContent = 'Reviewing settings does not save them. Recovery changes require Save.';
+        if (!installing && node('configSaveStatus')) node('configSaveStatus').textContent = 'Unconfirmed draft';
         lockOrdinaryControls();
-        try {if(!installing || node('installationSetup')) build();} catch (_) {blocked = true;feedback('The recovery editor is unavailable. Reload to verify the page before making changes.');}
+        try {if(!installing) build();} catch (_) {blocked = true;feedback('The recovery editor is unavailable. Reload to verify the page before making changes.');}
         buttons();
         root.PicoFirmwareSafety?.render?.();
         if (value.validation === 'migration_required') {
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Startup could not verify the saved state. Keep Transmit off and use the recovery status to identify the affected record.';
         } else if (!value.writable) {
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Saved history or startup could not be verified. These settings are read-only; Reset cannot erase that history.';
-            if (node('configSaveStatus')) node('configSaveStatus').textContent = 'Read-only recovery';
-            if (node('configSaveStatusHint')) node('configSaveStatusHint').textContent = 'Saved history and startup must be verified before settings can change.';
+            if (!installing && node('configSaveStatus')) node('configSaveStatus').textContent = 'Read-only recovery';
+            if (!installing && node('configSaveStatusHint')) node('configSaveStatusHint').textContent = 'Saved history and startup must be verified before settings can change.';
             for(const id of ['configurationRecoveryStartupHint','configurationRecoveryRepairHint','configurationRecoveryBottomActions'])
                 if(node(id)) node(id).hidden = true;
         }
@@ -279,8 +381,22 @@
         return true;
     }
     for (const [id,action] of [['configurationRecoverySave',undefined],['configurationRecoverySaveBottom',undefined],['configurationRecoveryRepair','repair'],['configurationRecoveryReset','reset'],['configurationRecoveryRetry','retry']])
-        node(id)?.addEventListener('click',() => {void submit(action);});
+        node(id)?.addEventListener('click',() => {if (!installing) void submit(action);});
     node('configurationRecoveryReturn')?.addEventListener('click',() => root.location.reload());
-    root.ConfigurationRecovery = Object.freeze({get active(){return active;},accept,render:lockOrdinaryControls,
+    node('initialRetry')?.addEventListener('click',() => void submit('retry'));
+    node('initialReturn')?.addEventListener('click',reloadSetup);
+    root.addEventListener('wsprry-host-status',() => {
+        if (!installing || !node('initialSettings')) return;
+        if (!initialOwner()) {
+            pauseInitialAutosave();
+            feedback('The connection changed. Editing is paused until this Pi is verified again.');
+        }
+        if (root.ControllerMode?.transmitter && initialEpoch !== root.ControllerMode.verificationEpoch) root.populateConfig?.();
+        lockOrdinaryControls();
+    });
+    root.ConfigurationRecovery = Object.freeze({
+        get installationPending(){return installing;},get initializing(){return initialOwner();},get initialEditable(){return initialEditable();},
+        get unsaved(){return installing && !discarding && (client.dirty || !!client.operation || root.NativeStationSetup?.invalidEdit);},
+        initialControl(item){return initialOwner() && (initialAction(item) || root.NativeStationSetup?.allowed(item));},get active(){return active;},accept,scheduleInitialAutosave,render:lockOrdinaryControls,
         normalResponse(){if (!active) return false;void pollReady();return true;}});
 })(typeof window === 'undefined' ? globalThis : window);

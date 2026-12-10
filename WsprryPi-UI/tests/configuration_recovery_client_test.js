@@ -69,6 +69,11 @@ async function main() {
     const busy = create({fetch,crypto});busy.accept(original);mode = 'busy';await assert.rejects(busy.save(),{code:'capacity'});
     assert.equal(busy.operation.state,'unconfirmed','A first visible busy refusal may follow a browser-internal retry of an accepted PUT');
     const busyBody = calls.at(-1).body;mode = 'commit';await busy.retry();assert.equal(calls.at(-1).body,busyBody);
+    const fenced = create({fetch,crypto});fenced.accept(original);
+    const beforeSession = calls.length;
+    await assert.rejects(fenced.save(() => false),{code:'authority_pending'});
+    assert.deepEqual(calls.slice(beforeSession).map(call => call.method),['POST'],'Verification lost during session acquisition prevents the configuration PUT');
+    assert.equal(fenced.operation,null,'A command never dispatched needs no reconciliation');
     const readOnly = create({fetch,crypto});readOnly.accept({...original,writable:false});await assert.rejects(readOnly.save(),{code:'authority_pending'});
     const unavailable = sample('P209 invalid saved scalar represented explicitly'), missing = create({fetch,crypto});missing.accept(unavailable);
     await assert.rejects(missing.save(),{code:'candidate_invalid'});assert.equal(missing.operation,null);

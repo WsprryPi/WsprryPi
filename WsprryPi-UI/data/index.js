@@ -194,7 +194,9 @@ function updateBandPreferenceCatalog(catalog) {
     if (status) status.textContent = catalog
         ? `RF center / Test Tone includes the ${formatBandPreferenceFrequency(catalog.audioOffsetHz)} placement above USB dial. Scheduled WSPR may add random placement.`
         : "Effective frequencies are unavailable while the controller catalog is unavailable.";
-    renderBandPreferenceRows();
+    if (window.ConfigurationRecovery?.initializing) {
+        window.NativeStationSetup.refreshPresets();
+    } else renderBandPreferenceRows();
 }
 
 function handleBandPreferenceInput(event) {
@@ -311,6 +313,7 @@ function currentConfigPayloadSnapshot(options = {}) {
 }
 
 function hasUnsavedLocalConfigChanges() {
+    if (window.ConfigurationRecovery?.installationPending) return window.ConfigurationRecovery.unsaved;
     if (systemPaused || window.ControllerMode?.active) {
         return false;
     }
@@ -351,6 +354,7 @@ function removePersistedConfigDraft() {
 }
 
 function persistLocalConfigDraftIfPossible() {
+    if (window.ConfigurationRecovery?.active) return;
     if (
         systemPaused || window.ControllerMode?.active ||
         typeof validatePage !== "function" ||
@@ -383,6 +387,7 @@ function persistLocalConfigDraftIfPossible() {
 }
 
 function restorePersistedConfigDraft() {
+    if (window.ConfigurationRecovery?.active) return;
     if (suppressNextConfigDraftRestore) {
         suppressNextConfigDraftRestore = false;
         removePersistedConfigDraft();
@@ -1859,6 +1864,7 @@ function completeGuardedActiveModeChange() {
 }
 
 function startGuardedActiveModeChange() {
+    if (window.ConfigurationRecovery?.installationPending) return;
     if (!pendingModeChange || pendingModeChange.awaitingGuardedStop === true) {
         return;
     }
@@ -4746,7 +4752,7 @@ function setConfigValidationStatus(state, message) {
 }
 
 function suspendConfigAutosave(suspended) {
-    configAutosaveSuspended = !!suspended;
+    configAutosaveSuspended = !!suspended || window.ConfigurationRecovery?.active === true;
     if (configAutosaveSuspended && configAutosaveTimer) {
         clearTimeout(configAutosaveTimer);
         configAutosaveTimer = null;
@@ -4835,6 +4841,7 @@ function resumeConfigAutosaveAfterControllerRecovery() {
 }
 
 function scheduleAutosave() {
+    if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
     if (window.ControllerMode?.active) return;
     if (configAutosaveSuspended) {
@@ -4871,6 +4878,7 @@ function scheduleAutosave() {
 }
 
 function flushAutosave() {
+    if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
     if (window.ControllerMode?.active) return;
     if (configAutosaveSuspended) {

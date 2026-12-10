@@ -6,6 +6,10 @@ Role verification on a transmitter reads build and platform metadata independent
 
 On a managed transmitter in configuration recovery, Setup reads the draft from `GET /api/control/v1/host/configuration-recovery`. An admitted read returns HTTP 200 with a `configuration-recovery` document. When the request guard observes recovery, `GET /config` returns HTTP 409 with the error code `recovery_required`, and Setup requests the dedicated resource. If recovery begins after admission, the final settings handler returns HTTP 503 with `authority_pending` and Setup retries. Setup checks the device and boot identity when combining a readiness observation with a bound recovery document. A verified ready state resumes ordinary settings, while an output hold retains its repair controls. Readiness and recovery GETs share a per-peer allowance of 64 requests, replenished at 32 per second. Other rate-limited management requests share a separate allowance of 20 requests, replenished at 10 per second. An exhausted allowance returns HTTP 429.
 
+## Local initial Setup
+
+A verified local transmitter in initialization uses the native station controls at `index.php?page=config`. A valid change to the initial draft triggers a debounced autosave. Reverting to the original settings cancels the pending save. A queued edit can resume after the same writable station, boot, configuration revision, and capabilities are verified again. The recovery client owns the draft, revision, and protected save. Ordinary configuration writes stay suspended until the operation is reconciled and the bound host reports ready. Maintenance and other pages link to Setup while initialization is pending. Setup displays save status beside the form. Invalid saved configuration and output recovery retain their dedicated recovery controls.
+
 ## Navigation and deep links
 
 | Entry | Controller behavior |

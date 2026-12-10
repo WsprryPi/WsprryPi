@@ -82,11 +82,12 @@
         const insights = node('insights-tab')?.classList.contains('active');
         const sharedTab = fleet || insights;
         const staleForm = choice === 'local' && localReady && !sharedTab && !scheduling && root.ControllerMode?.transmitterInterrupted;
+        const initial = own && root.ConfigurationRecovery?.initializing;
         const showLocal = own || staleForm;
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
         node('setup-device').disabled = hostBlocked || recovery || locked || !root.DeviceCatalogUi?.catalogReady && !managedPis.length && !managedProfiles.length;
-        node('wsprform').hidden = !showLocal || !localReady || scheduling || insights;
-        node('wsprform').inert = !own || !localReady || recovery || locked;
+        node('wsprform').hidden = !showLocal || (!localReady && !initial) || scheduling || insights;
+        node('wsprform').inert = !own || (!initial && (!localReady || recovery || locked));
         node('setup-pico-workspace').hidden = !pico || sharedTab || recovery;
         node('setup-pico-workspace').inert = hostBlocked || locked || recovery;
         if(node('setup-pi-workspace')){node('setup-pi-workspace').hidden=!pi||scheduling||sharedTab||recovery;node('setup-pi-workspace').inert=hostBlocked||locked||recovery;}
@@ -100,7 +101,7 @@
             const tab = node(tabs[i]);if (!tab) continue;
             const pane = pi ? (i===1?'setup-scheduling':'setup-pi-workspace') : pico ? picoPanes[i] : localPanes[i];
             tab.setAttribute('data-bs-target','#'+pane);tab.setAttribute('aria-controls',pane);
-            const unavailable = hostBlocked || recovery || !(own || pi || pico && state?.profile === current?.id);
+            const unavailable = hostBlocked || (recovery && !initial) || !(own || pi || pico && state?.profile === current?.id);
             tab.closest('li').hidden = !showLocal && !pi && !pico;
             tab.disabled = unavailable;tab.setAttribute('aria-disabled',String(unavailable));
             for (const id of [localPanes[i],picoPanes[i]]) {
@@ -135,8 +136,9 @@
             status.textContent = staleForm ? 'Settings are read-only until this Pi’s connection is verified.'
                 : hostBlocked ? ''
                 : root.ControllerMode?.active ? 'Select a saved Pico or a paired Pi to manage it. Use Fleet to add a Pico.'
+                : initial && scheduling ? 'Scheduling is available after initial setup.'
                 : localDraft ? 'Local draft retained. Review it and choose Save retained local draft to resume saving.'
-                : !localReady ? 'Reading this Pi’s saved settings. Editing remains unavailable until they load.' : '';
+                : !initial && !localReady ? 'Reading this Pi’s saved settings. Editing remains unavailable until they load.' : '';
         }
         detail.hidden = !detail.textContent;
         status.hidden = !status.textContent;
@@ -146,14 +148,14 @@
             schedulePanel.hidden=!scheduling||!(own||pi)||fleet||recovery;
             schedulePanel.classList.toggle('active',!schedulePanel.hidden);schedulePanel.classList.toggle('show',!schedulePanel.hidden);
             schedulePanel.inert=locked||recovery;
-            const target=own?local:pi?current:null,key=!schedulePanel.hidden&&target?(own?'local:':'pi:')+target.device_id:null;
+            const target=own?local:pi?current:null,key=!recovery&&!schedulePanel.hidden&&target?(own?'local:':'pi:')+target.device_id:null;
             if(key!==schedulingKey){schedulingKey=key;root.SchedulingEditor?.leave?.();
                 if(key){if(own)retainLocal();void root.SchedulingEditor?.select?.(target,own);}
                 else if(own&&!localDraft)root.suspendConfigAutosave?.(false);
             }
         }
         const title = node('configPageTitle');
-        if (title && !recovery) title.textContent = insights ? 'Insights' : fleet ? 'Fleet' : (node(activeTab())?.textContent.trim() || 'Setup');
+        if (title && (!recovery || initial)) title.textContent = insights ? 'Insights' : fleet ? 'Fleet' : (node(activeTab())?.textContent.trim() || 'Setup');
         for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail']) {
             const item = node(id);if (!item || recovery) continue;
             if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || sharedTab || (id === 'configSaveStatusHint' && !localReady);

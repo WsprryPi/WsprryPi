@@ -17,17 +17,19 @@ async function main() {
         GPIO: {"Transmit Pin": 4, "Power Level": 7}, CW: {}, Calibration: {}, Si5351: {"Power Level": 1}, "Band GPIO": {},
         Platform: {"Raspberry Pi Generation": 4, "GPIO Clock Transmission Supported": true}};
     let php, proxy, browser, client, failure, holdConfig = true;
-    let recoveryOutput, submittedRecovery, releaseRecovery;
-    let holdRecovery = false, readinessState, nextOrdinaryConfig;
+    let readinessUnavailable = false, holdSession = false, releaseSession;
+    let recoveryOutput, submittedRecovery, releaseRecovery, si5351Support = "yes";
+    let holdRecovery = false, readinessState, nextOrdinaryConfig, ambiguousBody, reconciledConfig;
     let maintenance = false, configStatus = 200, holdRuntime = false;
     const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
     try {
         const phpPort = await h.freePort();
-        php = h.spawnFixtureChild("php", ["-S", `127.0.0.1:${phpPort}`, "-t", "data", "tests/browser_fixture_router.php"], {cwd: ui});
+        php = h.spawnFixtureChild("php", ["-S", `127.0.0.1:${phpPort}`, "-t", "data", "tests/browser_fixture_router.php"], {cwd: ui,env:{...process.env,WSPRRYPI_UI_FIXTURE_PREFIX:"/wsprrypi"}});
         await h.waitForSpawn(php);
         await h.waitForPhp(php, `http://127.0.0.1:${phpPort}/index.php?page=config`);
         proxy = http.createServer((req, res) => {
-            const route = new URL(req.url, "http://fixture").pathname;
+            const pathname = new URL(req.url, "http://fixture").pathname;
+            const route = pathname.replace(/^\/wsprrypi\//,"/");
             requests.push({method: req.method, route});
             const json = (value, status = 200) => {
                 res.writeHead(status, {"Content-Type": "application/json", "Cache-Control": "no-store"});
@@ -53,11 +55,13 @@ async function main() {
             }
             if (recoveryOutput && route.endsWith("/host/management-session") && req.method === "POST") {
                 res.setHeader("X-WsprryPi-CSRF", "f".repeat(64));
-                return json({contract:"Wsprry-Control/1",schema:"controller-browser-session"});
+                const reply = () => json({contract:"Wsprry-Control/1",schema:"controller-browser-session"});
+                if (holdSession) {releaseSession = reply;return;}
+                return reply();
             }
             if (route.endsWith("/host/configuration-recovery") && req.method === "GET" && recoveryOutput) {
                 res.setHeader("X-WsprryPi-Onboard-Output", recoveryOutput);
-                res.setHeader("X-WsprryPi-Si5351-Build", "yes");
+                if (si5351Support) res.setHeader("X-WsprryPi-Si5351-Build", si5351Support);
                 const observed = config;
                 if (nextOrdinaryConfig) {
                     config = nextOrdinaryConfig;
@@ -73,7 +77,26 @@ async function main() {
                 let body = "";
                 req.on("data", chunk => {body += chunk;});
                 req.on("end", () => {
-                    submittedRecovery = JSON.parse(body).configuration;
+                    const request = JSON.parse(body);
+                    submittedRecovery = request.configuration;
+                    if (["gpio","rp1-unconfirmed"].includes(recoveryOutput) && config.validation === "initialization") {
+                        if (recoveryOutput === "rp1-unconfirmed") {
+                            if (!ambiguousBody) {
+                                ambiguousBody = body;
+                                return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"capacity",retryable:true}},409);
+                            }
+                            assert.equal(body,ambiguousBody,"Checking an uncertain save replays the original operation");
+                        }
+                        assert.equal(req.headers["if-match"], '"' + config.revision + '"');
+                        assert.deepEqual(request.binding,config.binding);
+                        assert.equal(request.capability_revision,config.capability_revision);
+                        const receipt = {contract:"Wsprry-Control/1",schema:"target-operation",binding:request.binding,
+                            operation_id:request.operation_id,request_digest:"d".repeat(64),revision:"e".repeat(64),state:"committed",error:null};
+                        if (reconciledConfig) {
+                            recoveryOutput = undefined;configStatus = 200;config = reconciledConfig;reconciledConfig = undefined;
+                        }
+                        return json(receipt);
+                    }
                     json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"candidate_invalid"}},400);
                 });
                 return;
@@ -87,6 +110,10 @@ async function main() {
             }
             if (route.endsWith("/host/discovery")) return json({available: true, candidates: []});
             if (route.endsWith("/targets")) return json({contract: "Wsprry-Control/1", schema: "targets", targets: []});
+            if (route.endsWith("/host/readiness") && readinessUnavailable) {
+                readinessUnavailable = false;
+                return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"authority_pending",retryable:false}},503);
+            }
             if (route.endsWith("/host/readiness")) return json({contract: "Wsprry-Control/1", schema: "host-readiness",
                 device_id: "a".repeat(32), boot_id: "b".repeat(32), role: "transmitter", state: readinessState || (recoveryOutput ? "configuration_recovery" : "ready"), recovery_editable: !readinessState && !!recoveryOutput});
             if (route.endsWith("/host/local-output")) return json({local_requested: false, local_effective: false});
@@ -384,6 +411,7 @@ async function main() {
             ["initialization","rp1-missing","rp1-gpclk","Raspberry Pi 5 GPIO (RP1)","provider is unavailable"],
             ["invalid","rp1-inhibited","si5351","Si5351","inhibiting onboard output"],
             ["initialization","gpio","gpio","Raspberry Pi GPIO",""],
+            ["initialization","rp1-unconfirmed","rp1-gpclk","Raspberry Pi 5 GPIO (RP1)",""],
             ["invalid","rp1-unsupported","si5351","Si5351","no RP1 output support"]
         ]) {
             const before = writes();
@@ -393,12 +421,14 @@ async function main() {
             config.validation = validation;
             config.defaulted_fields = [];
             config.draft.Operation["Transmit Backend"] = backend;
+            if (validation === "initialization") config.draft.WSPR["Band Preferences"] = {"40m":7038600};
             recoveryOutput = output;
             const page = validation === "initialization" ? "maintenance" : "config";
+            const installOrigin = output === "rp1-unconfirmed" ? origin + "/wsprrypi" : origin;
             const ordinaryBefore = count("GET", "/config");
             readinessState = output === "rp1-unsupported" ? "ready" : undefined;
             holdRecovery = output === "rp1-missing";
-            await client.send("Page.navigate", {url: origin + "/index.php?page=" + page});
+            await client.send("Page.navigate", {url: installOrigin + "/index.php?page=" + page});
             if (holdRecovery) {
                 await h.waitFor(() => !!releaseRecovery, "Maintenance is waiting for its recovery document");
                 await refresh(403);
@@ -415,6 +445,129 @@ async function main() {
                 await until("!populateConfigRunning && !ConfigurationRecovery.active", "Mismatched recovery remains unavailable");
                 config.binding = validBinding;
                 await run("populateConfig()");
+            }
+            if (validation === "initialization") {
+                await until("window.ConfigurationRecovery?.active", "Maintenance verified initialization");
+                const link = await run("document.querySelector('#configurationRecoveryNotice a').href");
+                assert.equal(await run("document.getElementById('configurationRecoveryPanel').hidden"), true);
+                assert.equal(link,installOrigin + "/index.php?page=config");
+                await client.send("Page.navigate", {url: link});
+                await until("window.ConfigurationRecovery?.active", "Setup verified initialization");
+                assert.deepEqual(await run(`[document.getElementById('configurationRecoveryNotice').hidden,
+                    !document.getElementById('wsprform').inert && document.getElementById('callsign').getClientRects().length > 0]`).then(states => [link, ...states]),
+                    [installOrigin + "/index.php?page=config", true, true], "Warning destination, hidden self-navigation, usable native form");
+                assert(await run("!document.getElementById('initialSave')"), "Initial setup has no save button");
+                submittedRecovery = undefined;
+                await capture("native-initial-" + output);
+                const callField = "document.getElementById('callsign')";
+                await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
+                assert.equal(submittedRecovery, undefined, "Viewing an untouched candidate must not initialize the station");
+                await run(`${callField}.value='W1AW'; ${callField}.dispatchEvent(new Event('input',{bubbles:true}));
+                    ${callField}.value=''; ${callField}.dispatchEvent(new Event('input',{bubbles:true}))`);
+                assert(await run("NativeStationSetup.invalid"));
+                await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
+                assert.equal(submittedRecovery, undefined, "Invalid input cannot autosave");
+                await run("populateConfig()");
+                await until("!populateConfigRunning", "Repeat initial read settled");
+                assert.equal(await run(callField + ".value"), "", "An invalid edit survives refresh");
+                await run(`${callField}.value='AA0NT'; ${callField}.dispatchEvent(new Event('input',{bubbles:true}))`);
+                await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
+                assert.equal(submittedRecovery, undefined, "Restoring the original value cancels the first save");
+                const expected = structuredClone(config.draft);
+                if (output === "rp1-missing") {
+                    await run("document.getElementById('transmitter-hardware-tab').click()");
+                    await until("document.getElementById('transmitter-hardware-pane').classList.contains('active')","Native transmitter tab");
+                    assert.equal(await run("document.getElementById('configPageTitle').textContent"),"Transmitter");
+                    await run("document.getElementById('scheduling-tab').click()");
+                    await until("document.getElementById('configPageTitle').textContent === 'Scheduling'", "Initial scheduling tab heading");
+                    assert(await run("document.getElementById('setup-scheduling').hidden && !document.getElementById('setup-device-state').closest('[inert],[hidden]')"));
+                    assert.match(await run("document.getElementById('setup-device-state').textContent"),/available after initial setup/);
+                    await run("document.getElementById('transmitter-hardware-tab').click()");
+                    assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/provider is unavailable/);
+                    assert(await run("document.getElementById('rp1-route-apply').disabled"));
+                    await run("document.getElementById('transmit_backend').click()");
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'no')`);
+                    assert.match(await run("NativeStationSetup.error"), /selected output is unavailable/);
+                    await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
+                    assert.equal(submittedRecovery, undefined, "Missing build evidence inhibits a newly selected output");
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'yes')`);
+                    await run("document.getElementById('transmit_backend').click()");
+                    await run("document.getElementById('radio-tab').click()");
+                    await run(`(() => {
+                        const row = document.querySelector('#band-preferences-body [data-band="20m"]');
+                        const mode = row.querySelector('.band-preference-mode'), custom = row.querySelector('.band-preference-custom');
+                        mode.value = 'custom';mode.dispatchEvent(new Event('change',{bubbles:true}));
+                        custom.value = '14095600';custom.dispatchEvent(new Event('input',{bubbles:true}));
+                    })()`);
+                    expected.WSPR["Band Preferences"]["20m"] = 14095600;
+                    await run("document.getElementById('qrss_mode').click();document.getElementById('mode_dfcw').click();document.getElementById('cw_speed_qrss6').click()");
+                    expected.Operation.Mode = "DFCW";expected.CW["Dot Seconds"] = 6;
+                    await run(`(() => {
+                        const message = document.getElementById('qrss_message'), repeat = document.getElementById('tx_repeat_every');
+                        message.value = 'TTTTTTTTTTTTTTTTTTTT';message.dispatchEvent(new Event('input',{bubbles:true}));
+                        repeat.value = '1';repeat.dispatchEvent(new Event('input',{bubbles:true}));
+                    })()`);
+                    assert.match(await run("NativeStationSetup.error"), /exceeds the repeat interval/);
+                    await run("const repeat = document.getElementById('tx_repeat_every'); repeat.value='60';repeat.dispatchEvent(new Event('input',{bubbles:true}))");
+                    assert.equal(await run("NativeStationSetup.error"), "", "Correcting the interval releases the pending CW message");
+                    expected.CW.Message = "TTTTTTTTTTTTTTTTTTTT";expected.CW["Repeat Minutes"] = 60;
+                    await run("document.getElementById('pi-hardware-tab').click();document.getElementById('band-gpio-enabled-20m').click()");
+                    assert(await run("NativeStationSetup.invalid"), "Enabled band requires a pin");
+                    await run("const pin = document.getElementById('band-gpio-gpio-20m');pin.value='17';pin.dispatchEvent(new Event('change',{bubbles:true}))");
+                    expected["Band GPIO"]["20m"] = {...expected["Band GPIO"]["20m"],Enabled:true,GPIO:17};
+                    await run("document.getElementById('radio-tab').click();document.getElementById('wspr_mode').click()");
+                    expected.Operation.Mode = "WSPR";
+                }
+                await run("const c=document.getElementById('callsign'); c.value='K1ABC'; c.dispatchEvent(new Event('input',{bubbles:true})); scheduleAutosave(); flushAutosave()");
+                expected.WSPR["Call Sign"] = "K1ABC";
+                if (output === "gpio") {
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify({...config,writable:false})}, 'gpio', 'yes')`);
+                    await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
+                    assert.equal(submittedRecovery, undefined, "Revoked writability cancels a queued write");
+                    holdSession = true;
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'gpio', 'yes')`);
+                    await h.waitFor(() => !!releaseSession, "Autosave acquired a protected session");
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify({...config,writable:false})}, 'gpio', 'yes')`);
+                    holdSession = false;releaseSession();
+                    await until("document.getElementById('initialRetry').hidden && document.getElementById('initialFeedback').textContent.includes('cannot be changed')","Unsent save released after writability changed");
+                    assert.equal(submittedRecovery, undefined, "Revocation during session acquisition prevents the PUT");
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'gpio', 'yes')`);
+                }
+                const oldCommands = commands.length;
+                await run(`requestTransmitEnabledChange(true);disableScheduledTransmissionsForTestTone('active');
+                    sendTestToneStartPayload({command:'tone_start'});sendCommand({command:'tone_start'});
+                    void ajaxWithEndpointFallback(SETTINGS_ENDPOINT,{type:'PATCH'});flushAutosave();`);
+                assert.deepEqual(commands.slice(oldCommands).filter(c => !['get_tx_state','wspr_band_catalog','test_tone_status'].includes(c)),[]);
+                assert.equal(writes(), before + (output === "gpio" ? 1 : 0), "Only the held session request may precede the initial settings PUT");
+                await h.waitFor(() => !!submittedRecovery, "Valid edits autosave the native draft");
+                assert.deepEqual(submittedRecovery, expected);
+                if (output === "rp1-unconfirmed") {
+                    readinessUnavailable = true;
+                    readinessState = "ready";
+                    await until("document.getElementById('initialFeedback').textContent.includes('not confirmed')","Ready before receipt");
+                    assert(await run("configAutosaveSuspended && document.getElementById('callsign').disabled"));
+                    reconciledConfig = structuredClone(ordinaryConfig);
+                    const puts = count("PUT","/api/control/v1/host/configuration-recovery");
+                    await run("document.getElementById('initialRetry').click();document.getElementById('initialRetry').click()");
+                    await h.waitFor(() => count("PUT","/api/control/v1/host/configuration-recovery") === puts + 1,"One protected retry");
+                    await until("window.SetupTargets?.localWritable && !configAutosaveSuspended","Matching receipt permits normal Setup");
+                    configStatus = 409;
+                }
+                if (output === "gpio") {
+                    await until("document.getElementById('initialFeedback').textContent.includes('Checking normal startup')", "Committed before readiness");
+                    assert(await run("configAutosaveSuspended && !SetupTargets.localWritable"));
+                    await run("sessionStorage.setItem(CONFIG_DRAFT_STORAGE_KEY,JSON.stringify({version:1,payload:{WSPR:{'Call Sign':'STALE'}}}))");
+                    config = {...ordinaryConfig, WSPR:{...ordinaryConfig.WSPR,"Call Sign":"K1ABC"}};
+                    recoveryOutput = undefined;readinessState = "ready";configStatus = 200;
+                    await until("window.SetupTargets?.localWritable && !configAutosaveSuspended", "Verified startup restores native Setup");
+                    assert.equal(await run(callField + ".value"), "K1ABC");
+                    assert.equal(await run("sessionStorage.getItem(CONFIG_DRAFT_STORAGE_KEY)"), null);
+                    await run(callField + ".select()");
+                    await client.send("Input.insertText",{text:"W1AW"});
+                    await h.waitFor(() => config.WSPR["Call Sign"] === "W1AW", "Ordinary edits autosave after initialization");
+                    configStatus = 409;
+                }
+                continue;
             }
             await until(backendField + " !== null", "visible backend choices for " + output);
             if (output === "rp1-unsupported") {
@@ -455,6 +608,45 @@ async function main() {
                 assert(await run(backendField + ".disabled && document.getElementById('configurationRecoverySave').disabled"));
             }
         }
+        // An invalid native value can be the only unsaved input. A ready
+        // observation must not reload the page and silently erase it.
+        config = structuredClone(base);
+        config.draft = structuredClone(cases.find(c => c.name === "P209 complete recovery save").value.configuration);
+        config.validation = "initialization";config.writable = true;config.defaulted_fields = [];
+        recoveryOutput = "gpio";readinessState = undefined;
+        config.writable = false;recoveryOutput = "unknown";si5351Support = undefined;
+        await client.send("Page.navigate",{url:origin + "/index.php?page=config"});
+        await until("window.ConfigurationRecovery?.initializing","Verified read-only initialization");
+        assert(await run("document.getElementById('callsign').disabled"));
+        assert.match(await run("document.getElementById('initialFeedback').textContent"),/read-only/);
+        config.writable = true;
+        await run("populateConfig()");
+        await until("window.ConfigurationRecovery?.initialEditable","Verified draft becomes writable");
+        assert(await run("document.getElementById('transmit_backend').disabled && document.getElementById('transmit_backend').indeterminate"));
+        assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/No alternative/);
+        si5351Support = "yes";recoveryOutput = "gpio";
+        for (const page of ["operation","logs"]) {
+            await client.send("Page.navigate",{url:origin + "/index.php?page=" + page});
+            await until("window.ConfigurationRecovery?.active","Initial notice on " + page);
+            assert(await run("!document.getElementById('configurationRecoveryNotice').hidden"));
+            assert.equal(await run("document.querySelector('#configurationRecoveryNotice a').href"),origin + "/index.php?page=config");
+        }
+        config.draft.WSPR["Call Sign"] = "N0CALL";
+        await client.send("Page.navigate",{url:origin + "/index.php?page=config"});
+        await until("window.ConfigurationRecovery?.initialEditable","Local station draft available");
+        assert(await run("NativeStationSetup.invalid"), "A placeholder identity blocks WSPR initialization");
+        await run("document.getElementById('qrss_mode').click()");
+        assert.equal(await run("NativeStationSetup.error"), "", "Unedited WSPR placeholders do not block a valid CW station");
+        await run("document.getElementById('wspr_mode').click()");
+        assert(await run("NativeStationSetup.invalid"), "Returning to WSPR restores identity validation");
+        const writesBeforeInvalid = writes();
+        await run("const grid = document.getElementById('gridsquare'); grid.value='X';grid.dispatchEvent(new Event('input',{bubbles:true}))");
+        readinessState = "ready";
+        await until("!document.getElementById('initialReturn').hidden","Ready cannot discard incomplete input");
+        assert.equal(await run("document.getElementById('gridsquare').value"),"X");
+        assert.equal(writes(),writesBeforeInvalid);
+        await capture("initial-draft-retained");
+        readinessState = undefined;
         // A typed late hold is authoritative, including on the ordinary settings route.
         const lateRequests = await run(`(() => {
             const ajax = $.ajax, urls = [];

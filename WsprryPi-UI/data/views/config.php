@@ -34,6 +34,13 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                     </div>
                 </div>
 
+                <div id="initialSettings" class="mb-3" hidden>
+                    <p class="mb-2">Valid station changes save automatically. Transmission stays off.</p>
+                    <button id="initialRetry" type="button" class="btn btn-outline-secondary" hidden>Check saved result</button>
+                    <button id="initialReturn" type="button" class="btn btn-outline-secondary" hidden>Reload and discard draft</button>
+                    <p id="initialFeedback" class="form-text mb-0" role="status"></p>
+                    <p id="initialValidation" class="form-text mb-0" role="status"></p>
+                </div>
                 <div class="setup-tabs-row">
                 <ul class="nav nav-tabs card-header-tabs" id="configTabs" role="tablist" aria-label="Setup sections" data-persist-tab-state="true" data-persist-tab-state-scope="reload" data-persist-tab-query-param="setup_tab">
                     <li class="nav-item" role="presentation">

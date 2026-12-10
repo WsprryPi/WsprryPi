@@ -10,7 +10,7 @@ require __DIR__ . '/../card_header.php';
             </div>
 
             <div class="card-body tab-content bg-body">
-                <div id="installationSetup" data-transmitter-only>
+                <div data-transmitter-only>
                     <?php require __DIR__ . '/configuration-recovery.php'; ?>
                 </div>
                 <?php require __DIR__ . '/backup-restore.php'; ?>

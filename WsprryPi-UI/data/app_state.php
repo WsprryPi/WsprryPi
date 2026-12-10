@@ -22,7 +22,7 @@ $viewMetadata = [
         'bodyClass' => '',
         'htmlTheme' => 'light',
         'css' => ['index.css'],
-        'js' => ['udp-logging.js', 'udp-logging-controls.js', 'cw_timing_state.js', 'local-output.js', 'device-catalog.js', 'si5351.js', 'gps.js', 'gray-line.js', 'gpio-drive.js', 'amplifier-timing.js', 'filter-selector.js', 'pico-target-client.js', 'pico-target-editors.js', 'pi-target-client.js', 'pi-target-editors.js', 'scheduling-editor.js', 'pico-management.js', 'pico-usb-settings.js', 'index.js', 'local-band-selector.js', 'insights-setup.js', 'setup-targets.js'],
+        'js' => ['udp-logging.js', 'udp-logging-controls.js', 'cw_timing_state.js', 'local-output.js', 'device-catalog.js', 'si5351.js', 'gps.js', 'gray-line.js', 'gpio-drive.js', 'amplifier-timing.js', 'filter-selector.js', 'pico-target-client.js', 'pico-target-editors.js', 'pi-target-client.js', 'pi-target-editors.js', 'scheduling-editor.js', 'pico-management.js', 'pico-usb-settings.js', 'index.js', 'native-station-setup.js', 'local-band-selector.js', 'insights-setup.js', 'setup-targets.js'],
         'partial' => __DIR__ . '/views/config.php',
     ],
     'logs' => [
