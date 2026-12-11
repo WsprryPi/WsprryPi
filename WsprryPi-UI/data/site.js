@@ -6840,7 +6840,7 @@ function maybePromptForUiRefresh(versionResponse) {
         title: "UI refresh required",
         message: "The WsprryPi web interface has been updated. Refresh this page to load the new web pages, CSS, and JavaScript.",
         confirmLabel: "Refresh",
-        confirmClass: "btn-primary",
+        confirmClass: "btn-primary ui-refresh-action",
         cancelLabel: "Cancel",
         onConfirm: () => {
             refreshUiForIdentity(installedBuildId);

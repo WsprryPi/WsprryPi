@@ -23,6 +23,16 @@
             // Pico hold intact without retaining/restoring its controls.
             held.delete(control);return true;
         }
+        // The shared dialog can also confirm machine actions. Only this use
+        // navigates to a new UI build or dismisses the refresh prompt.
+        if ((control.id === "confirmActionBtn" || control.id === "confirmCancelBtn") &&
+            root.document.getElementById("confirmActionBtn")?.classList.contains("ui-refresh-action")) {
+            if (held.has(control)) {
+                control.disabled = held.get(control);
+                held.delete(control);
+            }
+            return true;
+        }
         return safeIds.has(control.id) || !!control.closest("nav") ||
             control.matches('[role="tab"], [data-bs-toggle="tab"], .navbar-toggler, .btn-close');
     }

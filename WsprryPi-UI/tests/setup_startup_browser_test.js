@@ -681,6 +681,21 @@ async function main() {
         await client.send("Page.navigate", {url: origin + "/index.php?page=config"});
         await h.waitFor(() => count("GET", "/config") > previousOrdinary, "Read-only startup transition returns to ordinary settings");
         await until("window.SetupTargets?.localWritable && !configAutosaveSuspended && !ConfigurationRecovery.active", "Ready Setup restored");
+        // Reuse the same confirmation controls under a firmware hold.
+        await run("PicoFirmwareSafety.begin(); maybePromptForUiRefresh('browser-fixture-update')");
+        const enabledRefresh = "document.activeElement === document.getElementById('confirmModal') && !document.getElementById('confirmActionBtn').disabled && !document.getElementById('confirmCancelBtn').disabled";
+        await until(enabledRefresh, "Refresh and Cancel available during maintenance");
+        await capture("refresh-required");
+        await run("document.getElementById('confirmCancelBtn').click()");
+        await until("!uiRefreshPromptActive && !document.body.classList.contains('modal-open')", "Cancel dismisses refresh");
+        await run("showConfirmationDialog({title:'Protected action'})");
+        await until("document.activeElement === document.getElementById('confirmModal') && document.getElementById('confirmActionBtn').disabled", "Shared action button is protected again");
+        await run("document.querySelector('#confirmModal .btn-close').click()");
+        await until("!document.body.classList.contains('modal-open')", "Protected prompt closed");
+        await run("maybePromptForUiRefresh('browser-fixture-next-update')");
+        await until(enabledRefresh, "Second refresh available");
+        await run("document.getElementById('confirmActionBtn').click()");
+        await until("new URL(location.href).searchParams.get('ui_refresh') === 'browser-fixture-next-update'", "Refresh navigates to the requested build");
         assert.deepEqual(exceptions, []);
         console.log("PASS: Setup startup, delayed settings, polling holds, draft recovery, autosave, and host replacement");
     } catch (error) {
