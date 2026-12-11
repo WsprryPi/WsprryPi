@@ -234,6 +234,12 @@ assert_not_contains "$TEST_ROOT/default-i2c.log" '-y 1'
 assert_no_workdirs
 [[ "$(stat -c %a "$archive")" == 600 ]] || fail "archive permissions are not restrictive"
 
+extract_bundle "$TEST_ROOT/extracted-default"
+for guidance in "$TEST_ROOT/default.stdout" "$TEST_ROOT/extracted-default/bundle/README.txt" "$TEST_ROOT/extracted-default/bundle/NEXT-STEPS.txt"; do
+  assert_contains "$guidance" "Keep this readable .tar.gz on the Pi"
+  assert_not_contains "$guidance" "Support GPT"
+done
+
 # Private mode places validated support context and a complete file inventory in the archive.
 rm -f "$archive" "${archive}.sha256" "$result"
 printf 'Scheduling stops after saving "QRSS".\\path' > "$TEST_ROOT/description.txt"
@@ -256,7 +262,9 @@ assert_contains "$TEST_ROOT/extracted-private/bundle/commands/rp1_gpclk_dkms.txt
 assert_contains "$TEST_ROOT/extracted-private/bundle/commands/rp1_gpclk_runtime_provider_inspect.txt" 'runtime_provider.py inspect'
 assert_contains "$TEST_ROOT/extracted-private/bundle/hardware/rp1-gpclk/evidence-summary.txt" 'Qualification: not established by this support bundle'
 assert_contains "$TEST_ROOT/extracted-private/bundle/README.txt" 'This .tar.gz is the readable review copy.'
-assert_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" 'Upload only the later encrypted .age artifact'
+assert_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" 'Keep this readable copy private.'
+assert_contains "$TEST_ROOT/private.stdout" 'Keep this readable .tar.gz on the Pi'
+assert_not_contains "$TEST_ROOT/private.stdout" 'Support GPT'
 assert_not_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" 'Upload this .tar.gz archive'
 assert_contains "$result" '"case_id": "7K3M-9QFX-2DPA"'
 assert_contains "$result" '"manifest_included": true'

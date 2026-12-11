@@ -862,9 +862,7 @@ cat > "${OUT_DIR}/README.txt" <<EOF
 ${PROJECT_NAME} Support Bundle
 Generated UTC: ${STAMP}
 
-This archive is intended for troubleshooting with the WsprryPi Support GPT or project maintainer.
-
-Do not post it publicly unless you have reviewed the contents and are comfortable sharing them.
+Keep this readable .tar.gz on the Pi for private review. Describe symptoms in the public issue.
 
 Bundle contents may include:
 - Raspberry Pi and Linux system information, including 32/64-bit OS and CPU details
@@ -889,10 +887,7 @@ ${PROJECT_NAME} Support Bundle Created
 
 This archive contains diagnostic information that may help troubleshoot a WsprryPi problem.
 
-Recommended next step:
-- Upload this .tar.gz archive to the WsprryPi Support GPT or share it with the project maintainer only if requested.
-
-Do not post this archive publicly unless you have reviewed it and are comfortable sharing its contents.
+Keep this readable .tar.gz on the Pi. For private submission, use Maintenance > Support Bundle or request the SSH command in your WsprryPi issue. Either route collects a new candidate.
 
 No data has been uploaded automatically by this script.
 EOF
@@ -911,10 +906,10 @@ ${PROJECT_NAME} Private Support Candidate Created
 
 Case ID: ${CASE_ID}
 
-1. Download and inspect this readable .tar.gz candidate.
+1. Inspect this readable .tar.gz candidate privately.
 2. Reject and recollect if its contents or collection choices are unsuitable.
 3. Approve it only when you are comfortable sharing the reviewed contents.
-4. Upload only the later encrypted .age artifact through private intake.
+4. Follow the submission instructions in Maintenance or your SSH terminal. Keep this readable copy private.
 
 Do not attach this readable archive to a public GitHub issue.
 No data has been uploaded automatically by this script.
@@ -1565,5 +1560,7 @@ echo
 echo "SHA256:"
 echo "  $SHA256_DIGEST"
 echo
-echo "Share this .tar.gz file with the WsprryPi Support GPT or maintainer if requested."
-echo "Do not post it publicly unless you have reviewed its contents."
+echo "Keep this readable .tar.gz on the Pi for private review."
+if [[ -z "$CASE_ID" ]]; then
+  echo "For private submission, use Maintenance > Support Bundle or request the SSH command in your WsprryPi issue."
+fi

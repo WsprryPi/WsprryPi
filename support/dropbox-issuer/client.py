@@ -28,6 +28,10 @@ def hashes(path):
     return normal.hexdigest(), dropbox.hexdigest()
 
 
+class AllowanceUnavailable(Exception):
+    """The issuer cannot grant this issue another upload attempt."""
+
+
 def post(url, path=None):
     dest = urlsplit(url)
     if dest.scheme != "https" or dest.username or dest.password or dest.fragment:
@@ -44,6 +48,9 @@ def post(url, path=None):
         else:
             conn.request("POST", target, b"")
         result = conn.getresponse()
+        if path is None and result.status in (403, 429):
+            reason = "closed or expired" if result.status == 403 else "exhausted"
+            raise AllowanceUnavailable(f"Upload allowance {reason}. Ask the maintainer in the issue for another attempt. Local files are retained.")
         if result.status != 200:
             raise ValueError(f"{dest.hostname} returned HTTP {result.status}")
         data = result.read(16385)
@@ -107,8 +114,9 @@ def main(origin, issue):
         for warning in manifest["collection_warnings"]:
             print("Collection warning:", warning)
         print(f"Inspect from another SSH session with: sudo tar -tzf {archive}")
-        print("Dropbox will receive the encrypted archive and a receipt with filenames, sizes, hashes, and issue number.")
-        if not confirm("Encrypt this archive and upload both files now?"):
+        print(f"Read a listed text file with: sudo tar -xOzf {archive} bundle/README.txt")
+        print("The readable .tar.gz stays on the Pi. The receipt includes the original filename (which can contain the hostname), sizes, hashes, and issue number.")
+        if not confirm("Encrypt the reviewed archive and send the .tar.gz.age and JSON receipt to Dropbox?"):
             print("Cancelled. The readable archive is available locally.")
             return
         name = f"wsprrypi-support-{case}-{artifact}.tar.gz.age"
@@ -137,11 +145,11 @@ def main(origin, issue):
                 print(f"Upload incomplete: {error}. Local files are retained.", file=sys.stderr)
                 if not confirm("Request fresh links and retry the same files?"):
                     raise SystemExit(1)
-    print(f"Dropbox accepted and verified both files. Post only case ID {case} in issue #{issue}.")
+    print(f"Dropbox accepted the encrypted bundle and receipt. Both content hashes matched. Post only case ID {case} in issue #{issue}.")
 
 
 if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
-    except (OSError, ValueError, subprocess.CalledProcessError, http.client.HTTPException) as exc:
+    except (AllowanceUnavailable, OSError, ValueError, subprocess.CalledProcessError, http.client.HTTPException) as exc:
         sys.exit(f"Support collection or transfer failed: {exc}")
