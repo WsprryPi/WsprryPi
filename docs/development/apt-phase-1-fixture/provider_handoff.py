@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Offline ARM64 container. Real released archives, APT, dpkg, DKMS and receipt transitions."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -88,7 +89,49 @@ class GuestRunner(owner.Runner):
         return super().run(argv, **kwargs)
 
 
-def exercise(station=None):
+def receipt(source, kernel):
+    version = source['productVersion']
+    return dict(readinessContract=owner.RUNTIME_READINESS_CONTRACT, bindingSha256='a'*64,
+                artifactSetSha256='b'*64, sourceCommit=source['sourceCommit'], productVersion=version,
+                targetKernel=kernel, compatibilityIdentities={r: 'v'+version+'-rp1-'+r for r in ('gpio4','gpio20')},
+                deploymentPlanSha256='d'*64, activationPlanSha256='e'*64, activationRequestId='request-1234',
+                controllerSession=42, controllerGeneration=0, state='neutral_ready', route=None, output='disabled')
+
+@contextmanager
+def device_runtime(station, kernel, manifest, old, operations):
+    def runtime(runner, provider, operation, *args):
+        operations.append(operation)
+        assert station.active is None and not station.configuration()['transmit']
+        if operation.startswith('update-'):
+            body = {'generation': 1}
+            r = receipt(old, kernel)
+            identity = {k: r[k] for k in ('sourceCommit','bindingSha256','artifactSetSha256','deploymentPlanSha256')}
+            prepared = operation == 'update-execute'
+            return dict(schemaVersion=1, contract=owner.RUNTIME_UPDATE_CONTRACT, operation=operation,
+                        identity=identity, status='prepared' if prepared else 'planned', plan=body,
+                        planSha256=owner.sha256_bytes(owner.canonical(body)),
+                        postconditions=dict(runtimeAbsent=prepared, transmissionAuthorized=False))
+        if operation == 'installation-status':
+            return dict(schemaVersion=1, contract=owner.RUNTIME_UPDATE_CONTRACT, operation=operation,
+                        status='neutral_ready', receipt=receipt(manifest, kernel))
+        value = dict(contract=owner.RUNTIME_READINESS_CONTRACT, result='activation_required', state='activation_required')
+        if operation == 'plan':
+            admin = '/var/lib/rp1-gpclk-dkms/runtime-admin/'
+            paths = [admin+n+'.json' for n in ('transaction','manager','application','activation')]
+            paths.append('/etc/rp1-gpclk-dkms/runtime-controller.json')
+            value['deployment'] = {'plan': {'planSha256': 'd'*64, 'destinations': dict.fromkeys(paths)}}
+        elif operation == 'activation-plan':
+            value['activationPlan'] = dict(planSha256='e'*64, bindingSha256='a'*64, artifactSetSha256='b'*64)
+        elif operation == 'activation-ensure':
+            value.update(operation=operation, planSha256='e'*64)
+        return value
+    bundle = (state/'bundle', dict(binding={'files':{}}, bindingSha256='a'*64, artifactSetSha256='b'*64))
+    with (patch.object(owner.platform, 'release', return_value=kernel), patch.object(owner, 'Runner', GuestRunner),
+          patch.object(owner, 'build_runtime_bundle', return_value=bundle), patch.object(owner, 'runtime_call', runtime)):
+        yield
+
+
+def exercise(station=None, *, prepare_only=False):
     assert (Path('/.dockerenv').exists() or Path('/fixture/populated-test-only').is_file()) and not state.exists()
     state.mkdir(mode=0o700)
     if station is None:
@@ -100,24 +143,19 @@ def exercise(station=None):
     owner.ACTIVE_CLIENT = 'WsprryPi/WsprryPi'
     manifest = json.loads(Path('/input/rp1-gpclk-dkms-installation-manifest-v1.json').read_text())
     old = json.loads(Path('/previous/rp1-gpclk-dkms-installation-manifest-v1.json').read_text())
-    archive = state / manifest['package']['filename']
-    shutil.copyfile('/fixture/released.deb', archive)
-    resolved = dict(channel='release', tag=manifest['releaseTag'], commit=manifest['sourceCommit'],
-                    packagePath=str(archive), manifest=manifest, checkout=owner.validate_checkout('/release', runner))
     kernel = next(Path('/lib/modules').glob('*2712')).name
-    def receipt(source):
-        version = source['productVersion']
-        return dict(readinessContract=owner.RUNTIME_READINESS_CONTRACT, bindingSha256='a'*64,
-                    artifactSetSha256='b'*64, sourceCommit=source['sourceCommit'], productVersion=version,
-                    targetKernel=kernel, compatibilityIdentities={r: 'v'+version+'-rp1-'+r for r in ('gpio4','gpio20')},
-                    deploymentPlanSha256='d'*64, activationPlanSha256='e'*64, activationRequestId='request-1234',
-                    controllerSession=42, controllerGeneration=0, state='neutral_ready', route=None, output='disabled')
     owner.secure_record_parent(owner.DEFAULT_RECORD)
     owner.atomic_json_new(owner.DEFAULT_RECORD, dict(schema=owner.RECORD_SCHEMA, repository=owner.REPOSITORY,
         owner='RP1-GPIO-CLK-DKMS', client=owner.ACTIVE_CLIENT, createdDirectories=[], channel='release',
         installationMethod='debian-package', tag=old['releaseTag'], sourceCommit=old['sourceCommit'],
         manifest=old, moduleArtifacts=owner.module_artifacts(Path('/')), routeActivation='disabled',
-        output='disabled', qualificationClaim=False, runtime=receipt(old)))
+        output='disabled', qualificationClaim=False, runtime=receipt(old, kernel)))
+    if prepare_only:
+        return
+    archive = state / manifest['package']['filename']
+    shutil.copyfile('/fixture/released.deb', archive)
+    resolved = dict(channel='release', tag=manifest['releaseTag'], commit=manifest['sourceCommit'],
+                    packagePath=str(archive), manifest=manifest, checkout=owner.validate_checkout('/release', runner))
     plan = dict(schema=owner.STATE_SCHEMA, providerRepository=owner.REPOSITORY, client=owner.ACTIVE_CLIENT, decision={'install': True},
                 recordSha256=owner.record_digest(owner.DEFAULT_RECORD), resolved=resolved)
     owner.atomic_json(state / 'plan.json', plan)
@@ -155,35 +193,7 @@ exec /usr/bin/dpkg "$@"
     helper.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(__file__, helper)
     operations = []
-    def runtime(runner, provider, operation, *args):
-        operations.append(operation)
-        assert station.active is None and not station.configuration()['transmit']
-        if operation.startswith('update-'):
-            body = {'generation': 1}
-            r = receipt(old)
-            identity = {k: r[k] for k in ('sourceCommit','bindingSha256','artifactSetSha256','deploymentPlanSha256')}
-            prepared = operation == 'update-execute'
-            return dict(schemaVersion=1, contract=owner.RUNTIME_UPDATE_CONTRACT, operation=operation,
-                        identity=identity, status='prepared' if prepared else 'planned', plan=body,
-                        planSha256=owner.sha256_bytes(owner.canonical(body)),
-                        postconditions=dict(runtimeAbsent=prepared, transmissionAuthorized=False))
-        if operation == 'installation-status':
-            return dict(schemaVersion=1, contract=owner.RUNTIME_UPDATE_CONTRACT, operation=operation,
-                        status='neutral_ready', receipt=receipt(manifest))
-        value = dict(contract=owner.RUNTIME_READINESS_CONTRACT, result='activation_required', state='activation_required')
-        if operation == 'plan':
-            admin = '/var/lib/rp1-gpclk-dkms/runtime-admin/'
-            paths = [admin+n+'.json' for n in ('transaction','manager','application','activation')]
-            paths.append('/etc/rp1-gpclk-dkms/runtime-controller.json')
-            value['deployment'] = {'plan': {'planSha256': 'd'*64, 'destinations': dict.fromkeys(paths)}}
-        elif operation == 'activation-plan':
-            value['activationPlan'] = dict(planSha256='e'*64, bindingSha256='a'*64, artifactSetSha256='b'*64)
-        elif operation == 'activation-ensure':
-            value.update(operation=operation, planSha256='e'*64)
-        return value
-    bundle = (state/'bundle', dict(binding={'files':{}}, bindingSha256='a'*64, artifactSetSha256='b'*64))
-    with (patch.object(owner.platform, 'release', return_value=kernel), patch.object(owner, 'Runner', GuestRunner),
-          patch.object(owner, 'build_runtime_bundle', return_value=bundle), patch.object(owner, 'runtime_call', runtime)):
+    with device_runtime(station, kernel, manifest, old, operations):
         # An unrelated unpacked package is invisible in APT's archive stream.
         control = Path('/fixture/pending/DEBIAN/control')
         control.parent.mkdir(parents=True)
@@ -409,7 +419,7 @@ exec /usr/bin/dpkg "$@"
         recovery.takeover_package(station, state, provider, recovery.native_install)
         assert Path('/fixture/steps').read_bytes() == before
         assert owner.apt_ticket()['phase'] == 'complete' and not station.configuration()['transmit']
-        assert 'installation-status' in operations and station.ownership()['runtime'] == receipt(manifest)
+        assert 'installation-status' in operations and station.ownership()['runtime'] == receipt(manifest, kernel)
         print('VERIFIED', old['debianVersion'], '->', manifest['debianVersion'], Path('/fixture/steps').read_text())
 
 

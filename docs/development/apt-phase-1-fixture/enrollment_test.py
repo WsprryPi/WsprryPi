@@ -97,10 +97,30 @@ def guest_board(model=b'Raspberry Pi 5 Model B'):
     return patch.object(Path,'read_bytes',lambda path: model if str(path)=='/proc/device-tree/model' else read_bytes(path))
 
 
+def image_startup_regression():
+    with (patch.object(enrollment,'run',return_value='45'),
+          patch.object(os.path,'samefile',side_effect=[False,FileNotFoundError(),True]),
+          patch.object(time,'sleep') as pause):
+        enrollment.verify_running_image('fixture.service',BINARY,starting=True)
+        assert pause.call_count == 2
+    for starting in (False,True):
+        with (patch.object(enrollment,'run',return_value='45'),
+              patch.object(os.path,'samefile',return_value=False),
+              patch.object(time,'monotonic',side_effect=[0,11])):
+            try:
+                enrollment.verify_running_image('fixture.service',BINARY,starting=starting)
+            except ValueError as error:
+                assert 'running service image differs' in str(error)
+            else:
+                raise AssertionError('unreviewed service image admitted')
+
+
 def test(scenario):
     if not (Path('/.dockerenv').is_file() and Path('/fixture/released.deb').is_file()
             and os.environ.get('WSPRRYPI_DISPOSABLE_APT_FIXTURE') == '1'):
         raise RuntimeError('requires the explicitly selected disposable provider fixture container')
+    if scenario == "app":
+        image_startup_regression()
     combined = scenario == "combined"
     fresh = scenario == "fresh"
     os.umask(0o022)

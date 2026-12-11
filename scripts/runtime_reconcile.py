@@ -410,56 +410,83 @@ def package_idle(system, digest, applied=False):
             'station must remain idle for native provider maintenance')
 
 
+def verify_package_candidate(state, digest, expected_sha):
+    plan = strict_json(companion.trusted(state / 'plan.json')[0])
+    require(installer.sha256_bytes(installer.canonical(plan)) == digest and
+            plan['resolved']['manifest']['package']['sha256'] == expected_sha,
+            'APT candidate differs from the reviewed provider release')
+
+
+def prepare_package(system, state, provider, expected_sha=None):
+    # Called under the station reconciliation lock.
+    phase = takeover_phase()
+    client = strict_json(companion.trusted(state / 'client.json')[0])
+    digest = client['planSha256']
+    require(client['skip'] is False and len(digest) == 64 and all(c in '0123456789abcdef' for c in digest),
+            'provider release requires a prepared station plan')
+    intent = {'state': str(state), 'digest': digest}
+    if phase in ('selection', 'complete'):
+        require(strict_json(companion.trusted(PACKAGE_COMPLETE)[0]) == intent,
+                'selection belongs to a different handoff')
+        return intent, None
+    require_isolated_dpkg()
+    check = provider('apt-check', state, digest)
+    require(check.get('planSha256') == digest and check.get('handoffContract') == 'rp1-native-apt-v1',
+            'provider lacks the reviewed native handoff capability')
+    if expected_sha is not None:
+        verify_package_candidate(state, digest, expected_sha)
+    if phase != 'package':
+        takeover_locked(system, 'takeover-begin', package_intent=intent)
+        installer.atomic_json(HOLD, 'package')
+    require(strict_json(companion.trusted(PACKAGE_INTENT)[0]) == intent, 'package retry changed the reviewed plan')
+    package_idle(system, digest)
+    released = provider('apt-release', state, digest)
+    require(released['planSha256'] == digest, 'provider package plan changed')
+    if released['phase'] == 'released':
+        archive = Path(released['archive'])
+        require(archive.parent == state and installer.sha256_bytes(companion.trusted(archive)[0]) ==
+                released['archiveSha256'], 'provider archive changed after release')
+        return intent, (archive, released['archiveSha256'])
+    require(released['phase'] in ('accepting', 'activating', 'complete'), 'provider release incomplete')
+    return intent, None
+
+
+def begin_attempt(system, intent, archive_sha):
+    package_idle(system, intent['digest'])
+    attempt = {'digest': intent['digest'], 'archiveSha256': archive_sha, 'nonce': str(uuid.uuid4())}
+    installer.atomic_json(PACKAGE_ATTEMPT, attempt)
+    return attempt
+
+
+def finish_package(system, state, provider, intent):
+    digest = intent['digest']
+    if takeover_phase() in ('selection', 'complete'):
+        require(strict_json(companion.trusted(PACKAGE_COMPLETE)[0]) == intent, 'different handback completed')
+        return 'one-time provider package handoff already completed'
+    package_idle(system, digest, applied=True)
+    accepted = provider('apt-accept', state, digest)
+    require(accepted['planSha256'] == digest and accepted['phase'] == 'complete', 'native provider acceptance incomplete')
+    record = system.ownership()
+    require(record is not None, 'successor provider runtime unavailable')
+    activate_takeover_neutral(system, record)
+    package_idle(system, digest)
+    installer.atomic_json(PACKAGE_COMPLETE, intent)
+    installer.atomic_json(HOLD, 'selection')
+    return 'provider package verified; RP1 awaits operator selection'
+
+
 def takeover_package(system, state, provider, install):
-    # The caller is the one-time enrollment coordinator, outside any APT hook.
     with system.lock(wait=True):
-        phase = takeover_phase()
-        client = strict_json(companion.trusted(state / 'client.json')[0])
-        digest = client['planSha256']
-        require(client['skip'] is False and len(digest) == 64 and all(c in '0123456789abcdef' for c in digest),
-                'provider release requires a prepared station plan')
-        intent = {'state': str(state), 'digest': digest}
-        if phase in ('selection', 'complete'):
-            require(strict_json(companion.trusted(PACKAGE_COMPLETE)[0]) == intent,
-                    'selection belongs to a different handoff')
-            return 'one-time provider package handoff already completed'
-        require_isolated_dpkg()
-        check = provider('apt-check', state, digest)
-        require(check.get('planSha256') == digest and check.get('handoffContract') == 'rp1-native-apt-v1',
-                'provider lacks the reviewed native handoff capability')
-        if phase != 'package':
-            takeover_locked(system, 'takeover-begin', package_intent=intent)
-            installer.atomic_json(HOLD, 'package')
-        require(strict_json(companion.trusted(PACKAGE_INTENT)[0]) == intent, 'package retry changed the reviewed plan')
-        package_idle(system, digest)
-        def effect(verb):
-            reply = provider(verb, state, digest)
-            require(reply['planSha256'] == digest, 'provider package plan changed')
-            return reply
-        released = effect('apt-release')
-        if released['phase'] == 'released':
-            archive = Path(released['archive'])
-            require(archive.parent == state and installer.sha256_bytes(companion.trusted(archive)[0]) ==
-                    released['archiveSha256'], 'provider archive changed after release')
-            if not native_attempt_completed(digest, released['archiveSha256']):
-                package_idle(system, digest)
-                attempt = {'digest': digest, 'archiveSha256': released['archiveSha256'], 'nonce': str(uuid.uuid4())}
-                installer.atomic_json(PACKAGE_ATTEMPT, attempt)
+        intent, release = prepare_package(system, state, provider)
+        if release is not None:
+            archive, archive_sha = release
+            if not native_attempt_completed(intent['digest'], archive_sha):
+                attempt = begin_attempt(system, intent, archive_sha)
                 install(archive)
                 require(strict_json(companion.trusted(PACKAGE_SEEN)[0]) == attempt,
                         'APT completed without passing the reviewed archive to dpkg')
                 installer.atomic_json(PACKAGE_APPLIED, attempt)
-        else:
-            require(released['phase'] in ('accepting', 'activating', 'complete'), 'provider release incomplete')
-        package_idle(system, digest, applied=True)
-        require(effect('apt-accept')['phase'] == 'complete', 'native provider acceptance incomplete')
-        record = system.ownership()
-        require(record is not None, 'successor provider runtime unavailable')
-        activate_takeover_neutral(system, record)
-        package_idle(system, digest)
-        installer.atomic_json(PACKAGE_COMPLETE, intent)
-        installer.atomic_json(HOLD, 'selection')
-        return 'provider package verified; RP1 awaits operator selection'
+        return finish_package(system, state, provider, intent)
 
 
 def native_install(archive):

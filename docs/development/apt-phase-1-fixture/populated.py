@@ -55,7 +55,7 @@ def rendered(unit, binary):
     return text.encode()
 
 
-def prepare():
+def prepare(driver=False):
     ROOT.mkdir(mode=0o755)
     pool = REPO/'pool'
     pool.mkdir(parents=True)
@@ -75,10 +75,8 @@ if test ! -f {ROOT}/retry; then touch {ROOT}/retry; exit 73; fi
     put(tree/'DEBIAN/md5sums', ('\n'.join(sums)+'\n').encode())
     put(ROOT/'reviewed.json',apt.json_bytes(references),0o600)
     run('dpkg-deb','-Zgzip','-z1','--build',tree,pool/'station.deb')
-    dist = REPO/'dists/trixie'
-    index = dist/'main/binary-arm64/Packages'
-    put(index,subprocess.check_output(['dpkg-scanpackages','pool','/dev/null'],cwd=REPO))
-    release = subprocess.check_output(['apt-ftparchive','-o','APT::FTPArchive::Release::Codename=trixie','release',dist])
+    if driver:
+        shutil.copyfile('/fixture/released.deb',pool/'driver.deb')
     home = ROOT/'gnupg'
     home.mkdir(mode=0o700)
     gpg = ['gpg','--homedir',str(home),'--batch','--passphrase','']
@@ -86,8 +84,16 @@ if test ! -f {ROOT}/retry; then touch {ROOT}/retry; exit 73; fi
     put(ROOT/'key',subprocess.check_output([*gpg,'--export']))
     fp = next(line.split(':')[9] for line in output(*gpg,'--with-colons','--list-keys').splitlines() if line.startswith('fpr:'))
     (ROOT/'fingerprint').write_text(fp)
-    run(*gpg,'--output',dist/'InRelease','--clearsign',input=release)
+    sign_repository()
     print('CANDIDATE',apt.file_digest(pool/'station.deb'),flush=True)
+
+
+def sign_repository():
+    dist = REPO/'dists/trixie'
+    index = dist/'main/binary-arm64/Packages'
+    put(index,subprocess.check_output(['dpkg-scanpackages','pool','/dev/null'],cwd=REPO))
+    release = subprocess.check_output(['apt-ftparchive','-o','APT::FTPArchive::Release::Codename=trixie','release',dist])
+    run('gpg','--homedir',str(ROOT/'gnupg'),'--batch','--yes','--output',dist/'InRelease','--clearsign',input=release)
 
 
 def db_state():
@@ -190,7 +196,7 @@ def retained():
     assert baseline == current, {k:(baseline[k],current[k]) for k in current if baseline[k] != current[k]}
 
 
-def test():
+def populate():
     assert Path('/proc/1/comm').read_text().strip() == 'systemd'
     stage_station()
     verify_idle_backend(OLD,hold=False)
@@ -212,6 +218,11 @@ def test():
     credential = Path('/usr/local/etc/wsprrypi.ini.devices.json')
     put(credential,b'{"fixture":"retained credential"}\n',0o600)
     put(ROOT/'baseline.json',apt.json_bytes(snapshot()),0o600)
+    return history
+
+
+def test():
+    history = populate()
     class RunningStation(provider.Station):
         def quiesce_for_takeover(self):
             run('systemctl','restart','wsprrypi.service')

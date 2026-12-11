@@ -45,9 +45,25 @@ else
     action=reboot
 fi
 GUEST
+expected=POPULATED_TAKEOVER_VERIFIED
+if [[ ${1:-} == driver || ${1:-} == driver-apt ]]; then
+    if [[ $1 == driver-apt ]]; then touch /guest/fixture/apt-retry; fi
+    expected=DIRECT_DRIVER_VERIFIED
+    mkdir /guest/fixture/mirror
+    cp /candidate/{SHA256SUMS,rp1-gpclk-dkms-installation-manifest-v1.json,rp1-gpclk-dkms_1.1.3-1_all.deb} /guest/fixture/mirror/
+    cp /publication/published.json /guest/fixture/release.json
+    cp /publication/refs.txt /guest/fixture/
+    cp /candidate/rp1-gpclk-dkms_1.1.3-1_all.deb /guest/input/current.deb
+    cp /candidate/rp1-gpclk-dkms-installation-manifest-v1.json /guest/input/
+    sed -i '/^fixture=/,$d' /guest/fixture/test.sh
+    cat >> /guest/fixture/test.sh <<'DRIVER'
+if ! test -f /fixture/populated/reboot-id; then action=reboot; fi
+python3 -Bu /src/docs/development/apt-phase-1-fixture/direct_driver.py || { action=poweroff; exit 1; }
+DRIVER
+fi
 truncate -s 3G /tmp/populated.ext4
 mkfs.ext4 -q -d /guest /tmp/populated.ext4
 kernel=$(basename /boot/vmlinuz-*)
 timeout 1600 qemu-system-aarch64 -machine virt -cpu max -accel tcg -m 2048 -smp 4 -nographic -no-user-config -nic none -monitor none -serial stdio -kernel /boot/"$kernel" -initrd /boot/initrd.img-"${kernel#vmlinuz-}" -append 'console=ttyAMA0 root=/dev/vda rw rootwait systemd.unit=phase1-guest.target quiet panic=-1' -drive file=/tmp/populated.ext4,format=raw,if=virtio | tee /tmp/populated-serial
-grep -q 'POPULATED_TAKEOVER_VERIFIED' /tmp/populated-serial
+grep -q "$expected" /tmp/populated-serial
 ! grep -q 'POPULATED_TEST_FAILED' /tmp/populated-serial
