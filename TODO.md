@@ -6,9 +6,9 @@ Remaining feature items:
 
 1. ▧ Sign and distribute controller releases for Ubuntu, macOS, and Windows, including macOS notarization. Track [issue #486](https://github.com/WsprryPi/WsprryPi/issues/486), the distribution follow-up to [#475](https://github.com/WsprryPi/WsprryPi/issues/475).
 
-2. ▧ Review HTTP worker sizing for `wsprrypi-web`. Measure page latency, CPU use, resident memory, and backend capacity refusals with concurrent browser clients on a Raspberry Pi. Use the four-worker default as the baseline and assess whether a configurable worker count would help.
+2. ⏳ Review HTTP worker sizing for `wsprrypi-web`. Measure page latency, CPU use, resident memory, and backend capacity refusals with concurrent browser clients on a Raspberry Pi. Use the four-worker default as the baseline and assess whether a configurable worker count would help. See related issues [#490](https://github.com/WsprryPi/WsprryPi/issues/490) and [#492](https://github.com/WsprryPi/WsprryPi/issues/492).
 
-3. ▧ Package WsprryPi for Raspberry Pi OS and publish a signed APT repository. After one-time enrollment, support `sudo apt install wsprrypi` on Bookworm and Trixie for `armhf` and `arm64`. Qualify the RP1 provider dependency and verify that existing stations preserve their settings and data when migrating from `install.sh`. Track [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491).
+3. ▧ Package WsprryPi for Raspberry Pi OS and publish a signed APT repository. After one-time enrollment, support `sudo apt install wsprrypi` on Bookworm and Trixie for `armhf` and `arm64`. Qualify the RP1 provider dependency and verify that existing stations preserve their settings and data when migrating from `install.sh`. Keep non-Pi setup scripts supported until each platform is expressly migrated to its native package system. Follow the [implementation plan](docs/development/raspberry-pi-os-apt-plan.md). Track [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491).
 
 4. ▧ Update `install.sh` to automatically fetch, verify, and install a compatible Insights station package when forwarding is enabled and the installed package is incompatible. Preserve all queued observations through the upgrade. Coordinate package selection with item 6.
 
