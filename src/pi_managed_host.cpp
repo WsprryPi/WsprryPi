@@ -34,7 +34,7 @@ void PiManagedHost::poll_readiness(){
 void PiManagedHost::prepare(){
     if(prepared_)throw std::logic_error("host_already_prepared");
     prepared_=true;
-    try{owner_.prepare();set_state(PiHostReadiness::Starting);}catch(...){set_state(PiHostReadiness::StorageRecovery);}
+    try{owner_.prepare();initial_setup_=owner_.store().installation_pending();set_state(PiHostReadiness::Starting);}catch(...){set_state(PiHostReadiness::StorageRecovery);}
 }
 void PiManagedHost::parsed(){
     std::lock_guard lock(config_update_mutex());

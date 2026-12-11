@@ -134,7 +134,7 @@
         } else {
             detail.textContent = '';
             status.textContent = staleForm ? 'Settings are read-only until this Pi’s connection is verified.'
-                : hostBlocked ? ''
+                : hostBlocked || recovery && !initial ? ''
                 : root.ControllerMode?.active ? 'Select a saved Pico or a paired Pi to manage it. Use Fleet to add a Pico.'
                 : initial && scheduling ? 'Scheduling is available after initial setup.'
                 : localDraft ? 'Local draft retained. Review it and choose Save retained local draft to resume saving.'

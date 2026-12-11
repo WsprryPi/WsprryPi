@@ -81,7 +81,7 @@ The public provider lifecycle owns its plans, installation receipt, retained sou
 
 Only the provider compares incoming and installed versions. Identical inputs repeat an installation, changed equal-precedence inputs replace it, and an increasing compatible version upgrades it. Native package ordering is checked independently. A downgrade requires explicit owning removal and reinstall. Unknown or modified installed files remain protected regardless of the incoming version.
 
-Runtime activation is route-neutral. A Pi awaiting initial transmitter setup keeps the provider neutral and output disabled while Maintenance is available. On a configured Pi, the saved route is restored through the provider's managed route transaction with transmission disabled. Successful installation does not authorize GPIO clocks, DMA, or RF.
+Runtime activation is route-neutral. A Pi awaiting initial transmitter setup keeps the provider neutral and output disabled until Setup saves the station settings. An initial RP1 selection restores the saved route with Transmit off before the application opens the endpoint. On a configured Pi, the saved route is restored through the provider's managed route transaction with transmission disabled. Successful installation does not authorize GPIO clocks, DMA, or RF.
 
 ## Ownership-aware uninstall
 

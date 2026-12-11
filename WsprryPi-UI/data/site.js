@@ -1717,7 +1717,7 @@ function readSettingsForDisplay() {
         if (reply.value.validation === "initialization" && reply.value.writable &&
             (!binding || !readiness.recovery_editable || readiness.state !== "configuration_recovery"))
             throw new Error("Initial setup authority changed");
-        let starting = false;
+        let recoveryState;
         if (binding && !reply.value.writable && reply.value.validation === "unvalidated") {
             // Starting, output recovery, and ready can all yield this read-only document.
             // Resolve the state before replacing the form or starting a reload timer.
@@ -1728,9 +1728,9 @@ function readSettingsForDisplay() {
                 ordinary(false);
                 return;
             }
-            starting = current.value.state === "starting";
+            recoveryState = current.value.state;
         }
-        result.resolve(reply.value, "success", null, reply.headers, starting);
+        result.resolve(reply.value, "success", null, reply.headers, recoveryState);
     }
     function ordinary(followHold = true) {
         getJsonWithEndpointFallback(SETTINGS_ENDPOINT)
@@ -1769,12 +1769,12 @@ function populateConfig(callback = null) {
     }
 
     readSettingsForDisplay()
-        .done(function (configJson, textStatus, xhr, recoveryHeaders, starting) {
+        .done(function (configJson, textStatus, xhr, recoveryHeaders, recoveryState) {
             if (!hostCanApplyResponse()) return;
             if (recoveryHeaders) {
                 invalidateLegacyDriveIdentity();
                 window.ConfigurationRecovery.accept(configJson, recoveryHeaders.get("X-WsprryPi-Onboard-Output"),
-                    recoveryHeaders.get("X-WsprryPi-Si5351-Build"), starting);
+                    recoveryHeaders.get("X-WsprryPi-Si5351-Build"), recoveryState);
                 backendCurrentlyConnected = true;
                 backendConnectedOnce = true;
                 clearPendingPopulateConfigRetry();clearConfigLoadFailureState();syncConnectionAlert();pageLoaded();

@@ -663,8 +663,20 @@ async function main() {
         assert.deepEqual(lateRequests, ["/config"], "A typed 503 never retries settings on another port");
         // The owner can finish startup between the readiness and draft reads.
         // Its read-only response must lead back to ordinary settings automatically.
-        nextOrdinaryConfig = ordinaryConfig;
         config = {...structuredClone(base),writable:false,validation:"unvalidated"};
+        readinessState = "output_recovery";
+        await client.send("Page.navigate", {url: "about:blank"});
+        const beforeOutputHold = writes();
+        await client.send("Page.navigate", {url: origin + "/index.php?page=config#configurationRecoveryPanel"});
+        await until("window.ConfigurationRecovery?.active && !document.getElementById('configurationOutputHold').hidden", "Output recovery on Setup");
+        assert(await run("document.getElementById('configurationSettingsReview').hidden && document.getElementById('configurationRecoveryNotice').hidden"));
+        assert(await run("document.getElementById('setup-device-state').hidden"));
+        assert.equal(await run("document.querySelector('#configurationOutputHold a').href"), origin + "/index.php?page=logs");
+        await capture("output-recovery");
+        assert.equal(writes(), beforeOutputHold);
+        await client.send("Page.navigate", {url: "about:blank"});
+        readinessState = undefined;
+        nextOrdinaryConfig = ordinaryConfig;
         const previousOrdinary = count("GET", "/config");
         await client.send("Page.navigate", {url: origin + "/index.php?page=config"});
         await h.waitFor(() => count("GET", "/config") > previousOrdinary, "Read-only startup transition returns to ordinary settings");

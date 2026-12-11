@@ -87,10 +87,10 @@ int main(int argc, char** argv)
     assert(wsprrypi::runRp1ProviderProcess({argv[0], "success"}) == "{\"status\":\"ok\"}");
     const auto fails = [&](const std::vector<std::string>& command, const std::string& detail,
                            milliseconds timeout = seconds{5},
-                           const std::function<void(pid_t)>& await_ready = {}) {
+                           const std::function<void(pid_t)>& await_ready = {}, const std::atomic<bool>* stop = nullptr) {
         bool failed = false;
         try {
-            if (await_ready) (void)wsprrypi::detail::runRp1ProviderProcess(command, timeout, true, await_ready);
+            if (await_ready) (void)wsprrypi::detail::runRp1ProviderProcess(command, timeout, true, await_ready, stop);
             else (void)wsprrypi::runRp1ProviderProcess(command, timeout);
         }
         catch (const std::runtime_error& error) {
@@ -113,6 +113,12 @@ int main(int argc, char** argv)
               mode == "stall" ? "RP1 provider response timed out" : "RP1 provider exit timed out", milliseconds{50},
               [&](pid_t child) { ready.await(mode == "stall" ? 's' : 'c', mode, child); acknowledged = true; });
         assert(acknowledged);
+    }
+    {
+        ReadinessPipe ready;
+        std::atomic<bool> stopping{false};
+        fails({argv[0], "stall", std::to_string(ready.descriptors[1])}, "interrupted by shutdown", seconds{5},
+              [&](pid_t child) { ready.await('s', "service stop", child); stopping = true; }, &stopping);
     }
     for (const bool malformed : {false, true}) {
         ReadinessPipe ready;

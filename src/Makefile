@@ -2551,6 +2551,8 @@ ifneq ($(filter rp1-gpclk,$(BACKEND_LIST)),)
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 pending
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20 first-save-refused
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 first-save-ready
 else
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
 endif

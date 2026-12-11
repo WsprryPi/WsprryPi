@@ -67,7 +67,7 @@ class Linux:
     def backend(self, *, wait_for_backend=False):
         return companion.state(wait_for_backend=wait_for_backend)['backend']
 
-    def installation_editing_state(self):
+    def installation_editing_state(self, *, allow_starting=False):
         # Type=simple can be active before the local administrator socket opens.
         deadline = time.monotonic() + 10
         while True:
@@ -82,6 +82,8 @@ class Linux:
                 require(isinstance(view, dict) and view.get('schema') == 'advanced-settings/1' and view.get('role') == 'pi',
                         'unexpected application settings readback')
                 state = view.get('editing')
+                if allow_starting and state == 'starting':
+                    return state
                 if state != 'starting':
                     require(state in ('ready', 'output_recovery', 'setup_required', 'stopping',
                                       'storage_recovery', 'configuration_recovery'),
@@ -167,6 +169,11 @@ class Linux:
                 'provider readiness contract differs')
         return value
 
+    def service_pid(self):
+        return int(subprocess.check_output(
+            ['/usr/bin/systemctl', 'show', 'wsprrypi.service', '--property=MainPID', '--value'],
+            text=True, timeout=10))
+
     def service(self):
         raw = subprocess.check_output(['/usr/bin/systemctl', 'show', 'wsprrypi.service',
             '--property=ActiveState,LoadState,UnitFileState'], text=True, timeout=10)
@@ -228,19 +235,24 @@ def bound_inspection(system, record):
     return value
 
 
-def restore_installation(system):
+def restore_installation(system, *, setup_pid=None, setup_route=None):
     """Restore explicit persisted RP1 intent after verified neutral installation.
 
-    This is an installer action, never a general startup default. The public
+    The installer and the first validated Setup save use this transaction. The public
     provider owns the overlay, module and idle application transaction.
     """
     # Wait for the running backend before reading its route. During startup an
     # offline inspection competes with the daemon for exclusive admission.
+    if setup_pid is not None:
+        require(setup_pid > 1 and setup_route in ('gpio4', 'gpio20') and system.service_pid() == setup_pid,
+                'initial setup no longer owns the running service')
     if system.backend(wait_for_backend=True) != 'rp1-gpclk':
+        require(setup_pid is None, 'initial setup backend changed')
         return 'configured backend does not require an RP1 route'
     with system.lock(wait=True):
         config = system.configuration()
         if config['backend'] != 'rp1-gpclk':
+            require(setup_pid is None, 'initial setup backend changed')
             return 'configured backend does not require an RP1 route'
         route = config['route']
         require(route in ('gpio4', 'gpio20'), 'invalid configured RP1 route')
@@ -257,9 +269,14 @@ def restore_installation(system):
                 service.get('ActiveState') == 'active' and
                 service.get('UnitFileState') not in ('masked', 'masked-runtime'),
                 'installation route restoration preserves stopped or masked application')
-        editing = system.installation_editing_state()
-        require(editing in ('ready', 'output_recovery', 'setup_required'),
-                'application settings are unavailable for route restoration')
+        if setup_pid is None:
+            editing = system.installation_editing_state()
+            require(editing in ('ready', 'output_recovery', 'setup_required'),
+                    'application settings are unavailable for route restoration')
+        else:
+            editing = system.installation_editing_state(allow_starting=True)
+            require(route == setup_route and system.service_pid() == setup_pid and editing == 'starting',
+                    'initial setup route or startup state changed')
         if editing == 'setup_required':
             require(system.configuration() == config and system.installation_editing_state() == editing and
                     system.ownership() == record and system.boot() == boot and system.service() == service,
@@ -298,6 +315,9 @@ def restore_installation(system):
         require(system.configuration() == config and system.ownership() == record and
                 system.boot() == boot and system.service() == service,
                 'installation configuration, ownership, boot or service changed during planning')
+        if setup_pid is not None:
+            require(system.service_pid() == setup_pid and system.installation_editing_state(allow_starting=True) == 'starting',
+                    'initial setup changed during route planning')
         response = system.call('route-ensure', [*args, '--plan-sha256', digest])
         require(response.get('operation') == 'route-ensure' and
                 response.get('planSha256') == digest and
@@ -482,6 +502,9 @@ def reconcile(system):
 
 def main():
     require(os.geteuid() == 0, 'root required')
+    if len(sys.argv) == 4 and sys.argv[1] == 'initial-setup':
+        print(restore_installation(Linux(), setup_pid=int(sys.argv[2]), setup_route=sys.argv[3]))
+        return
     require(sys.argv[1:] in (['prepare'], ['reconcile'], ['install']),
             'expected prepare, reconcile or install')
     system = Linux()

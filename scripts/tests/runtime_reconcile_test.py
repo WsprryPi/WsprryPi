@@ -47,7 +47,8 @@ class System:
 
     def inspect_service_command(self): pass
     def backend(self, *, wait_for_backend=False): return self.config["backend"]
-    def installation_editing_state(self): return 'ready'
+    def installation_editing_state(self, *, allow_starting=False): return 'starting' if allow_starting else 'ready'
+    def service_pid(self): return 123
     def bootstrap_capable(self): pass
     def lock(self, wait=False): return contextlib.nullcontext()
     def ownership(self): return copy.deepcopy(self.record)
@@ -109,6 +110,32 @@ class Tests(unittest.TestCase):
             system.active = 'gpio4'
             with self.assertRaises(recovery.installer.ContractError):
                 recovery.restore_installation(system)
+
+    def test_first_save_restores_only_the_selected_idle_route(self):
+        for route in ('gpio4', 'gpio20'):
+            system = System(route)
+            system.state = 'neutral_ready'
+            recovery.restore_installation(system, setup_pid=123, setup_route=route)
+            self.assertEqual([op for op, args in system.calls], ['inspect', 'route-plan', 'route-ensure', 'inspect'])
+            self.assertEqual(system.saved['route'], route)
+            self.assertFalse(system.config['transmit'])
+
+    def test_first_save_refuses_changed_authority_before_route_ensure(self):
+        for backend, transmit, route, pid, states in (
+                ('si5351', False, 'gpio4', 123, ['starting']),
+                ('rp1-gpclk', True, 'gpio4', 123, ['starting']),
+                ('rp1-gpclk', False, 'gpio20', 123, ['starting']),
+                ('rp1-gpclk', False, 'gpio4', 234, ['starting']),
+                ('rp1-gpclk', False, 'gpio4', 123, ['setup_required']),
+                ('rp1-gpclk', False, 'gpio4', 123, ['starting', 'storage_recovery'])):
+            with self.subTest(backend=backend, transmit=transmit, route=route, pid=pid, states=states):
+                system = System(route)
+                system.state = 'neutral_ready'
+                system.config.update(backend=backend, transmit=transmit)
+                with patch.object(system, 'installation_editing_state', side_effect=states), self.assertRaises(recovery.installer.ContractError):
+                    recovery.restore_installation(system, setup_pid=pid, setup_route='gpio4')
+                self.assertNotIn('route-ensure', [op for op, args in system.calls])
+                self.assertIsNone(system.saved)
 
     def test_fresh_setup_requires_confirmed_idle_provider(self):
         for field in ('outputEnabled', 'clock', 'gpio', 'dma', 'active', 'endpointOpen', 'operationalReady'):

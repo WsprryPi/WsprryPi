@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+struct ArgParserConfig;
 namespace wsprrypi {
 // Coordinates protected recovery. SQL-backed browser listeners belong to the
 // separate web service; file-only component fixtures retain their listeners.
@@ -8,7 +9,9 @@ namespace wsprrypi {
 // here, including when startup never reaches a validated configuration.
 class PiRecoveryRuntime {
 public:
-    PiRecoveryRuntime()=default;
+    using RestoreInitialRoute = void (*)(const ArgParserConfig &);
+    PiRecoveryRuntime();
+    explicit PiRecoveryRuntime(RestoreInitialRoute restore) : restore_initial_route_(restore) {}
     ~PiRecoveryRuntime();
     PiRecoveryRuntime(const PiRecoveryRuntime &)=delete;
     PiRecoveryRuntime &operator=(const PiRecoveryRuntime &)=delete;
@@ -19,6 +22,7 @@ public:
     bool owns_http() const noexcept{return http_;}
     bool owns_websocket() const noexcept{return websocket_;}
 private:
+    RestoreInitialRoute restore_initial_route_;
     bool entered_{},http_{},websocket_{},policy_override_{};
 };
 } // namespace wsprrypi

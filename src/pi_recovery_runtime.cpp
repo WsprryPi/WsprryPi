@@ -10,9 +10,33 @@
 #include "web_server.hpp"
 #include "web_socket.hpp"
 #include "logging.hpp"
+#ifdef __linux__
+#include "rp1_provider_process.hpp"
+#endif
+#include <cstdlib>
 #include <chrono>
 #include <thread>
 namespace wsprrypi {
+namespace {
+void restore_initial_rp1_route(const ArgParserConfig &saved){
+    if (saved.transmit || (saved.gpio_tx_pin != 4 && saved.gpio_tx_pin != 20))
+        throw std::runtime_error("Initial RP1 route restoration requires GPIO4 or GPIO20 with transmission off.");
+#ifdef __linux__
+    if (const char *disabled = std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS"); disabled && std::string_view(disabled) == "1")
+        throw std::runtime_error("Initial RP1 route restoration requires hardware access.");
+    // The provider can stop and restart this daemon. The guarded worker must
+    // survive that stop in its own unit. An idempotent result returns here.
+    runRp1ProviderProcess({"/usr/bin/systemd-run", "--wait", "--collect", "--quiet",
+        "--property=Type=exec", "--property=RuntimeMaxSec=180s", "/usr/bin/python3",
+        "/usr/local/lib/wsprrypi/runtime_reconcile.py", "initial-setup",
+        std::to_string(::getpid()), "gpio" + std::to_string(saved.gpio_tx_pin)},
+        std::chrono::seconds{190}, false, &exiting_wspr);
+#else
+    throw std::runtime_error("Initial RP1 route restoration requires Linux.");
+#endif
+}
+}
+PiRecoveryRuntime::PiRecoveryRuntime() : PiRecoveryRuntime(restore_initial_rp1_route) {}
 PiRecoveryRuntime::~PiRecoveryRuntime(){
     if(websocket_)socketServer.stop();
     if(http_)webServer.stop();
@@ -49,7 +73,23 @@ bool PiRecoveryRuntime::await_configuration(){
             lock.lock();
             if(ready){
                 lock.unlock();
-                return true;
+                if (host->began_initial_setup() && application_database_selected() &&
+                    config.transmit_backend == TransmitBackendKind::RP1_GPCLK && !config.simulated_backend_override) {
+                    try {
+                        restore_initial_route_(config);
+                    } catch (const std::exception &error) {
+                        if (!exiting_wspr.load()) {
+                            llog.logS(ERROR,"Initial RP1 route restoration failed: ",error.what());
+                            host->hold_output();
+                        }
+                        // Keep the local recovery API available, with all native
+                        // workers stopped, until the guarded recovery restarts us.
+                        lock.lock();
+                        exitwspr_cv.wait(lock,[]{return exitwspr_ready;});
+                        return false;
+                    }
+                }
+                return !exiting_wspr.load();
             }
             exitwspr_cv.wait_for(lock,std::chrono::milliseconds(100));
         }

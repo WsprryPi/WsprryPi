@@ -193,7 +193,7 @@ async function main() {
         await waitFor(()=>evaluate('!sel("save").disabled'),"explicit conflict reload");
         const outputRecovery = {...cases.find(v=>v.valid && v.family==="configuration-recovery" && v.value.binding).value,
             writable:false,validation:"unvalidated"};
-        await evaluate(`window.refuseRead=false; ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)})`);
+        await evaluate(`window.refuseRead=false; ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)}, undefined, undefined, "output_recovery")`);
         await waitFor(()=>evaluate('sel("route").closest("#configurationRecoveryPanel") && !sel("save").disabled'),"offline selector editor");
         assert.equal(await evaluate('document.getElementById("wsprform").inert && !sel("reload").disabled && selectorPosts.length===2'),true);
         for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {

@@ -177,7 +177,7 @@
             }
         }
     }
-    async function pollReady() {
+    async function pollReady(startedWhileStarting = false) {
         if (polling) return;polling = true;
         const observedAction = actionRevision;
         const mayReport = () => observedAction === actionRevision || client.operation?.receipt?.state === 'committed';
@@ -211,7 +211,7 @@
                 }
                 if (['storage_recovery','output_recovery'].includes(status.state)) {
                     const reconciled = client.operation ? client.operation.receipt?.state === 'committed' && !client.laterEdits : !client.dirty;
-                    if (installing && reconciled && !root.NativeStationSetup?.invalidEdit) {
+                    if ((installing || startedWhileStarting && status.state === 'output_recovery') && reconciled && !root.NativeStationSetup?.invalidEdit) {
                         reloadSetup();return;
                     }
                     blocked = true;
@@ -287,7 +287,7 @@
             if (resumeInitialAutosave && initialEditable() && !root.NativeStationSetup.invalid) scheduleInitialAutosave();
         }
     }
-    function accept(value, onboardState, si5351Support, starting = false) {
+    function accept(value, onboardState, si5351Support, recoveryState) {
         if (!control.validControllerDocument(value,'configuration-recovery')) return false;
         const oldOnboard = onboard, oldSi5351 = si5351Built;
         const wasInstalling = installing, wasWritable = initialDocument?.writable;
@@ -323,7 +323,7 @@
                 if (focused) replacement.querySelector('select').focus();
             }
         }
-        if (wasInstalling && !installing) {
+        if (!installing) {
             if (node('initialSettings')) node('initialSettings').hidden = true;
             const heading = node('configurationRecoveryNotice')?.querySelector('h2');
             if (heading) heading.textContent = 'Transmitter startup is blocked';
@@ -332,6 +332,15 @@
         }
         const notice = node('configurationRecoveryNotice');if (notice) notice.hidden = false;
         const panel = node('configurationRecoveryPanel');if (panel) panel.hidden = false;
+        const outputHeld = recoveryState === 'output_recovery' && !value.writable && value.validation === 'unvalidated' && !client.operation && !client.dirty;
+        if (outputHeld && notice) {
+            notice.querySelector('h2').textContent = 'Transmitter output is blocked';
+            notice.querySelector('a').textContent = 'Review output status in Setup.';
+        }
+        if (node('configurationOutputHold')) {
+            node('configurationOutputHold').hidden = !outputHeld;
+            node('configurationSettingsReview').hidden = outputHeld;
+        }
         if(panel && notice?.querySelector('a')) notice.querySelector('a').setAttribute('href','#configurationRecoveryPanel');
         if (installing) {
             const link = notice?.querySelector('a');
@@ -356,15 +365,22 @@
                 root.SetupTargets.render();
             }
         }
-        if (!installing && node('configPageTitle')) node('configPageTitle').textContent = 'Recover saved settings';
+        if (!installing && node('configPageTitle')) node('configPageTitle').textContent = outputHeld ? 'Transmitter output is blocked' : 'Recover saved settings';
         if (!installing && node('configSaveStatusHint')) node('configSaveStatusHint').textContent = 'Reviewing settings does not save them. Recovery changes require Save.';
         if (!installing && node('configSaveStatus')) node('configSaveStatus').textContent = 'Unconfirmed draft';
         lockOrdinaryControls();
-        try {if(!installing) build();} catch (_) {blocked = true;feedback('The recovery editor is unavailable. Reload to verify the page before making changes.');}
+        if (outputHeld && panel) {
+            if (notice) notice.hidden = true;
+            root.SetupTargets?.render();
+        }
+        try {if(!installing && !outputHeld) build();} catch (_) {blocked = true;feedback('The recovery editor is unavailable. Reload to verify the page before making changes.');}
         buttons();
         root.PicoFirmwareSafety?.render?.();
         if (value.validation === 'migration_required') {
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Startup could not verify the saved state. Keep Transmit off and use the recovery status to identify the affected record.';
+        } else if (outputHeld) {
+            for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail'])
+                if (node(id)) node(id).hidden = true;
         } else if (!value.writable) {
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Saved history or startup could not be verified. These settings are read-only; Reset cannot erase that history.';
             if (!installing && node('configSaveStatus')) node('configSaveStatus').textContent = 'Read-only recovery';
@@ -375,9 +391,9 @@
         if (!observer && node('main-content')) {
             observer = new MutationObserver(lockOrdinaryControls);observer.observe(node('main-content'),{subtree:true,childList:true,attributes:true,attributeFilter:['disabled']});
         }
-        if (!value.writable && value.validation === 'unvalidated' && value.binding && panel && !panel.hidden)
+        if (outputHeld && panel && !panel.hidden)
             void root.LocalBandSelector?.openOutputRecovery(panel);
-        if ((value.writable || starting) && !blocked && !polling) void pollReady();
+        if ((value.writable || recoveryState === 'starting') && !blocked && !polling) void pollReady(recoveryState === 'starting');
         return true;
     }
     for (const [id,action] of [['configurationRecoverySave',undefined],['configurationRecoverySaveBottom',undefined],['configurationRecoveryRepair','repair'],['configurationRecoveryReset','reset'],['configurationRecoveryRetry','retry']])

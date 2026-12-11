@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
 
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -19,7 +21,7 @@ namespace detail {
 // Production callers use the unchanged wrapper below with a no-op gate.
 template<class AwaitReady>
 inline std::string runRp1ProviderProcess(const std::vector<std::string>& arguments,
-    std::chrono::milliseconds timeout, bool require_response, AwaitReady&& await_ready)
+    std::chrono::milliseconds timeout, bool require_response, AwaitReady&& await_ready, const std::atomic<bool>* stop = nullptr)
 {
     if (arguments.empty()) throw std::runtime_error("Missing RP1 provider command.");
     std::vector<char*> argv;
@@ -49,12 +51,14 @@ inline std::string runRp1ProviderProcess(const std::vector<std::string>& argumen
         std::string response;
         char buffer[4096];
         for (;;) {
+            if (stop && stop->load()) throw std::runtime_error("RP1 provider wait interrupted by shutdown.");
             const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
                 deadline - std::chrono::steady_clock::now()).count();
             if (remaining <= 0) throw std::runtime_error("RP1 provider response timed out.");
             pollfd event{output[0], POLLIN, 0};
-            const auto ready = ::poll(&event, 1, static_cast<int>(remaining));
+            const auto ready = ::poll(&event, 1, stop ? std::min(100, static_cast<int>(remaining)) : static_cast<int>(remaining));
             if (ready < 0 && errno == EINTR) continue;
+            if (ready == 0 && stop) continue;
             if (ready <= 0) throw std::runtime_error("RP1 provider response timed out or could not be read.");
             const auto count = ::read(output[0], buffer, sizeof(buffer));
             if (count < 0 && errno == EINTR) continue;
@@ -68,6 +72,7 @@ inline std::string runRp1ProviderProcess(const std::vector<std::string>& argumen
             const auto result = ::waitpid(child, &status, WNOHANG);
             if (result == child) { reaped = true; break; }
             if (result < 0 && errno != EINTR) throw std::runtime_error("Could not collect RP1 provider.");
+            if (stop && stop->load()) throw std::runtime_error("RP1 provider wait interrupted by shutdown.");
             if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("RP1 provider exit timed out.");
             ::poll(nullptr, 0, 1);
         }
@@ -92,9 +97,10 @@ inline std::string runRp1ProviderProcess(const std::vector<std::string>& argumen
 
 // Fixed production callers supply the argv. The duration seam is test-only.
 inline std::string runRp1ProviderProcess(const std::vector<std::string>& arguments,
-    std::chrono::milliseconds timeout = std::chrono::seconds{3}, bool require_response = true)
+    std::chrono::milliseconds timeout = std::chrono::seconds{3}, bool require_response = true,
+    const std::atomic<bool>* stop = nullptr)
 {
-    return detail::runRp1ProviderProcess(arguments, timeout, require_response, [](pid_t) {});
+    return detail::runRp1ProviderProcess(arguments, timeout, require_response, [](pid_t) {}, stop);
 }
 
 // Consumes the connected descriptor. One deadline covers the entire exchange,
