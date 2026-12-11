@@ -1,6 +1,6 @@
 # Phase 6 implementation prompt — cut over Raspberry Pi OS station instructions
 
-Execute Phase 6 of the [Raspberry Pi OS APT plan](raspberry-pi-os-apt-plan.md) for [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491). Promote the qualified package set to the public APT endpoint and make the verified workflow the documented default for Raspberry Pi OS stations. After one-time enrollment, an operator must be able to run `sudo apt install wsprrypi` on Bookworm or Trixie with armhf or arm64 userspace. Every non-Pi installation continues to use its existing setup scripts for installation, updates, and recovery until that platform is expressly migrated in separate work.
+Execute Phase 6 of the [Raspberry Pi OS APT plan](raspberry-pi-os-apt-plan.md) for [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491). Promote the qualified package set to the public APT endpoint and make the verified workflow the documented default for Raspberry Pi OS stations. After one-time enrollment, an operator must be able to run `sudo apt install wsprrypi` on Bookworm or Trixie with armhf or arm64 userspace. Document that the same command installs WsprryPi on Bookworm armhf Pi 5 and CM5 with RP1 disabled automatically. Every non-Pi installation continues to use its existing setup scripts for installation, updates, and recovery until that platform is expressly migrated in separate work.
 
 ## Establish the release inputs and authority
 
