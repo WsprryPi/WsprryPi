@@ -41,7 +41,7 @@ nlohmann::json providerCommand(const std::string &operation,
       (digest.size() != 64 ||
        digest.find_first_not_of("0123456789abcdef") != std::string::npos))
     throw std::runtime_error("Invalid reviewed RP1 route-plan digest.");
-  std::vector<std::string> arguments{"/usr/bin/python3", "-I",
+  std::vector<std::string> arguments{"/usr/bin/python3", "-EsB",
       "/usr/lib/rp1-gpclk-dkms/runtime_provider.py", operation, "--route", route};
   if (operation == "route-ensure") {
     arguments.push_back("--plan-sha256");
@@ -53,7 +53,8 @@ nlohmann::json providerCommand(const std::string &operation,
 void launchRuntimeRouteOperation(const std::string &operation,
                                  const std::string &route,
                                  const std::string &digest,
-                                 const std::string &request_id) {
+                                 const std::string &request_id,
+                                 const std::string &binding) {
   if ((operation != "switch" && operation != "remove" &&
        operation != "recover") ||
       (route != "gpio4" && route != "gpio20") ||
@@ -71,14 +72,17 @@ void launchRuntimeRouteOperation(const std::string &operation,
                            "-" + request_id;
   std::vector<std::string> arguments{"/usr/bin/systemd-run", "--quiet", "--no-block",
       "--collect", "--unit", unit, "--property=Type=exec",
-      "--property=TimeoutStartSec=60s", "--property=RuntimeMaxSec=90s", "/usr/bin/python3"};
+      "--property=TimeoutStartSec=60s", "--property=RuntimeMaxSec=90s", "/usr/bin/python3", "-EsB"};
   if (operation == "switch") {
-    arguments.insert(arguments.end(), {"/usr/lib/rp1-gpclk-dkms/runtime_provider.py",
-        "route-ensure", "--route", route, "--plan-sha256", digest});
+    const std::string worker = "/usr/local/lib/wsprrypi/runtime_reconcile.py";
+    const auto authority = nlohmann::json::parse(runRp1ProviderProcess(
+        {"/usr/bin/python3", "-EsB", worker, "switch-authority"})).get<std::string>();
+    if (authority != "operator-handback" && authority != "operator-switch")
+      throw std::runtime_error("Invalid RP1 switch authority.");
+    arguments.insert(arguments.end(), {worker, authority, route, digest, binding});
   } else {
-    arguments.insert(arguments.end(), {"/usr/lib/rp1-gpclk-dkms/runtime_route_client.py", operation});
-    if (operation == "remove") arguments.push_back(route);
-    arguments.push_back("--execute");
+    arguments.insert(arguments.end(), {"/usr/local/lib/wsprrypi/runtime_reconcile.py",
+        operation == "remove" ? "operator-remove" : "operator-recover", route});
   }
   (void)runRp1ProviderProcess(arguments, std::chrono::seconds{3}, false);
 }
@@ -897,7 +901,7 @@ Rp1GpclkRouteService &productionRp1GpclkRouteService() {
          const auto owned_binding = ownedRuntimeBinding();
          if (operation == "switch" && binding != owned_binding)
            throw std::runtime_error("WsprryPi runtime ownership is unavailable.");
-         launchRuntimeRouteOperation(operation, route, digest, request_id);
+         launchRuntimeRouteOperation(operation, route, digest, request_id, binding);
        },
        [](const std::string &route) {
          std::vector<std::string> arguments{"/usr/bin/python3", "-I",

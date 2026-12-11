@@ -127,6 +127,20 @@ def private_job_cleanup(directory, artifact_lease=None):
     sync_directory(directory.parent)
 
 
+PACKAGE_HOLD = Path('/var/lib/wsprrypi-apt/transaction.json')
+PACKAGE_RESUME = PACKAGE_HOLD.with_name('handback')
+
+
+def package_hold(role, path=PACKAGE_HOLD):
+    if sys.platform != 'linux' or role != 'pi':
+        return False
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 class RecoveryJobs:
     def __init__(self, config, *, owner_failure=None):
         archive.closed(config, ('root', 'application_root', 'backend_command', 'backend_runtime', 'age', 'identity', 'role', 'lifecycle', 'backend_owner'))
@@ -134,6 +148,9 @@ class RecoveryJobs:
         archive.require(type(config['backend_command']) is list and 0 < len(config['backend_command']) <= 8
                         and all(type(item) is str and '\0' not in item and len(item) <= 4096 for item in config['backend_command'])
                         and Path(config['backend_command'][0]).is_absolute())
+        # Startup can replay a confirmed restore before the first IPC command.
+        if package_hold(config['role']):
+            raise RecoveryBusy('Package transaction in progress')
         self.config = config
         self.state_owner = StateOwner(config, process_failure=owner_failure) if config['backend_owner'] is not None else None
         self.lifecycle = BackendLifecycle(config, available=self.state_owner.root_available if self.state_owner else None,
@@ -156,6 +173,15 @@ class RecoveryJobs:
             publish_record(self.registry_path, registry, None)
         self.validate_registry(registry)
         self.registry = registry
+        if package_hold(config['role'], PACKAGE_RESUME):
+            # Readiness is needed for service restoration. Never replay work
+            # while the package helper still owns handback.
+            if (registry['active'] is not None or (self.root / 'pruning.json').exists()
+                    or set(registry['jobs']) != {entry.name for entry in self.directory.iterdir()}
+                    or any(self.read(job)['state'] not in ('ready', 'completed', 'failed')
+                           or self.recovery_pinned(self.read(job)) for job in registry['jobs'])):
+                raise RecoveryBusy('Unfinished recovery during package handback')
+            return
         self.recover_pruning()
         self.recover_admission()
         # Before confirmation, interruption never applies state. Confirmed
@@ -931,6 +957,17 @@ class RecoveryJobs:
                 self.lifecycle.child.poll()  # Reap an owned software service; no mutation/replay.
             archive.require(type(value) is dict and type(value.get('action')) is str)
             action = value['action']
+            held = package_hold(self.config['role']) or package_hold(self.config['role'], PACKAGE_RESUME)
+            if action == 'package.idle':
+                archive.closed(value, ('action',))
+                archive.require(held)
+                self.ensure_idle()
+                if self.pruning or self.pruning_failed or self.validation_reset or self.uploads or any(
+                        self.recovery_pinned(self.read(job)) for job in self.registry['jobs']):
+                    raise RecoveryBusy('Recovery work has not finished')
+                return {'schema': 'wsprrypi-package-idle/1', 'idle': True}
+            if action not in ('list', 'list.summary', 'status') and held:
+                raise RecoveryBusy('Package transaction in progress')
             if self.pruning and action not in ('list', 'list.summary', 'status'):
                 raise RecoveryBusy('Recovery archive retention is being processed; no command was admitted')
             if 'job_id' in value:

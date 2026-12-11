@@ -1,4 +1,6 @@
 #include "native_calendar_time.hpp"
+#include <cerrno>
+#include <sys/stat.h>
 /**
  * @file scheduling.cpp
  * @brief Orchestration layer for planning and committing transmissions.
@@ -336,6 +338,16 @@ bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *context) noexcept;
+static bool rp1_apt_takeover_inhibited() noexcept
+{
+#ifdef __linux__
+    struct stat info {};
+    if (::lstat("/var/lib/wsprrypi/rp1-apt-takeover.json", &info) == 0 || errno != ENOENT)
+        return true;
+#endif
+    return false;
+}
+
 bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept;
 bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept;
 bool runtime_transmit_preparation_enabled(
@@ -1817,7 +1829,7 @@ void log_transmit_disabled_skip(const ArgParserConfig &cfg)
     {
         log_startup_quiesce_inhibited_skip();
     }
-    else if (rp1_route_transaction_inhibited.load(std::memory_order_acquire))
+    else if (rp1_route_transaction_inhibited_state())
     {
         llog.logS(
             ERROR,
@@ -1907,7 +1919,7 @@ bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept
            (!cfg.use_ini || pi_local_effective()) &&
            !managed_reload_tx_inhibited &&
            !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
-           !rp1_route_transaction_inhibited.load(std::memory_order_acquire);
+           !rp1_route_transaction_inhibited_state();
 }
 
 bool runtime_transmit_preparation_enabled(
@@ -1928,7 +1940,8 @@ bool runtime_transmit_preparation_enabled(
            (cfg.mode == ModeType::WSPR || !cfg.rp1_development_confirmation_json.empty()) &&
            !managed_reload_tx_inhibited &&
            !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
-           rp1_route_transaction_inhibited.load(std::memory_order_acquire);
+           rp1_route_transaction_inhibited.load(std::memory_order_acquire) &&
+           !rp1_apt_takeover_inhibited();
 }
 
 static std::string direct_tone_inhibition_reason(const ArgParserConfig &cfg)
@@ -1944,7 +1957,7 @@ static std::string direct_tone_inhibition_reason(const ArgParserConfig &cfg)
         return "Direct CLI tone request is inhibited because startup hardware could not be quiesced: " +
             startup_quiesce_error;
     }
-    if (rp1_route_transaction_inhibited.load(std::memory_order_acquire))
+    if (rp1_route_transaction_inhibited_state())
         return "Direct CLI tone request is inhibited because the RP1 route transaction is unresolved.";
     return {};
 }
@@ -3710,7 +3723,7 @@ void set_rp1_route_transaction_inhibited(bool inhibited) noexcept
 
 bool rp1_route_transaction_inhibited_state() noexcept
 {
-    return rp1_route_transaction_inhibited.load(std::memory_order_acquire);
+    return rp1_apt_takeover_inhibited() || rp1_route_transaction_inhibited.load(std::memory_order_acquire);
 }
 
 wsprrypi::Rp1GpclkApplicationIdleState rp1_gpclk_application_idle_state() noexcept

@@ -5,6 +5,7 @@
 The application admits the existing stopped-backend route operation and commits
 through its native owner. This helper never starts a service or opens SQLite.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,9 @@ import time
 
 STATE = Path('/var/lib/wsprrypi/application-state')
 BINARY = Path('/usr/local/bin/wsprrypi')
+PACKAGE_BINARY = Path('/usr/bin/wsprrypi')
+if not os.path.lexists(BINARY) and os.path.lexists(PACKAGE_BINARY):
+    BINARY = PACKAGE_BINARY
 CONTRACT = 'wsprrypi-route-application-v1'
 
 
@@ -33,6 +37,13 @@ def trusted(path):
             data = stream.read(64 * 1024 * 1024 + 1)
         if len(data) > 64 * 1024 * 1024:
             raise ValueError('file too large')
+        if path == PACKAGE_BINARY:
+            status = subprocess.check_output(['dpkg-query','-W','-f=${Status}','wsprrypi'],text=True)
+            owner = subprocess.check_output(['dpkg-query','-S',str(path)],text=True).strip()
+            sums = subprocess.check_output(['dpkg-query','--control-show','wsprrypi','md5sums'],text=True)
+            expected = [line.split()[0] for line in sums.splitlines() if line.split(maxsplit=1)[-1] == 'usr/bin/wsprrypi']
+            if status != 'install ok installed' or owner != 'wsprrypi: /usr/bin/wsprrypi' or expected != [hashlib.md5(data).hexdigest()]:
+                raise ValueError('installed package executable differs from its owner')
         return data, info
     finally:
         os.close(fd)
@@ -40,7 +51,7 @@ def trusted(path):
 
 def validate_service_arguments(arguments):
     """Validate the installed launch, its optional switches, and its RP1 confirmation."""
-    prefix = '/usr/local/bin/wsprrypi -J --state-directory ' + str(STATE)
+    prefix = str(BINARY) + ' -J --state-directory ' + str(STATE)
     if len(arguments) > 8192 or not arguments.startswith(prefix):
         raise ValueError('unsupported installed command')
     remaining = arguments[len(prefix):]
@@ -88,7 +99,7 @@ def inspect_service_command():
         '--property=ExecStart', '--value'], text=True, timeout=10)
     # systemd's fixed argv[] representation; reject alternate configs, command
     # chains and CLI output overrides instead of guessing which file to edit.
-    match = re.fullmatch(r'\{ path=/usr/local/bin/wsprrypi ; argv\[\]=([^;]+) ; [^{}]*\}\s*', output)
+    match = re.fullmatch(rf'\{{ path={re.escape(str(BINARY))} ; argv\[\]=([^;]+) ; [^{{}}]*\}}\s*', output)
     if not match:
         raise ValueError('service is missing, masked, or uses an unsupported command; preserve it and repair installation')
     validate_service_arguments(match[1])

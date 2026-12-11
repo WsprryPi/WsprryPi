@@ -966,6 +966,24 @@ void test_idle_startup_overrides()
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2 && (std::string(argv[1]) == "--apt-hold-present" ||
+                      std::string(argv[1]) == "--apt-hold-absent"))
+    {
+        const bool held = std::string(argv[1]) == "--apt-hold-present";
+        init_default_config();
+        config.use_ini = false;
+        config.transmit = true;
+        config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
+        config.mode = ModeType::WSPR;
+        for (bool route_pending : {false, true})
+        {
+            set_rp1_route_transaction_inhibited(route_pending);
+            require(runtime_transmit_requested(config), "the positive control must request transmission");
+            require(runtime_transmit_enabled(config) == (!held && !route_pending), "RP1 transmission admission");
+            require(runtime_transmit_preparation_enabled(config) == !held, "RP1 takeover preparation admission");
+        }
+        return 0;
+    }
     if (const auto inventory_exit = si5351_inventory_process::helper_main(argc, argv))
         return *inventory_exit;
     if (argc == 2 && std::string(argv[1]) == "--native-transient-ini-only")

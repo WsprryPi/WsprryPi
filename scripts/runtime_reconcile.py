@@ -22,6 +22,8 @@ import rp1_gpclk_dkms_install as installer
 
 OWNERSHIP = Path('/var/lib/rp1-gpclk-dkms/provider-installation.json')
 CHECKPOINT = Path('/var/lib/wsprrypi/rp1-runtime-reconcile.json')
+HOLD = CHECKPOINT.with_name('rp1-apt-takeover.json')
+HANDED_BACK = CHECKPOINT.with_name('rp1-apt-handback.json')
 ENVIRONMENT = Path('/run/wsprrypi-rp1/startup.env')
 LOCK = Path('/run/lock/wsprrypi-rp1-reconcile.lock')
 BINDING = Path('/etc/rp1-gpclk-dkms/runtime-controller.json')
@@ -169,6 +171,37 @@ class Linux:
                 'provider readiness contract differs')
         return value
 
+    def verify_takeover_installation(self):
+        self.bootstrap_capable()
+        require(os.fsencode(HOLD) in companion.trusted(companion.BINARY)[0],
+                'installed executable lacks the persistent RP1 takeover inhibit')
+        pid = self.service_pid()
+        if pid:
+            require(pid > 1 and os.path.samefile(f'/proc/{pid}/exe', companion.BINARY),
+                    'running service still uses a different executable')
+        installed = Path('/usr/local/lib/wsprrypi/runtime_reconcile.py')
+        require(companion.trusted(installed)[0] == companion.trusted(Path(__file__).resolve())[0],
+                'installed startup worker differs from takeover worker')
+        pre = subprocess.check_output(['/usr/bin/systemctl', 'show', 'wsprrypi.service',
+            '--property=ExecStartPre', '--value'], text=True, timeout=10)
+        require('argv[]=/usr/bin/python3 ' + str(installed) + ' prepare ;' in pre,
+                'installed service does not run the takeover-aware startup worker')
+
+    def quiesce_for_takeover(self):
+        self.bootstrap_capable()
+        service = self.service()
+        require(service['ActiveState'] == 'active' and service['LoadState'] == 'loaded' and
+                service['UnitFileState'] not in ('masked', 'masked-runtime'),
+                'refusing to change stopped or masked service policy')
+        # ExecStartPre reads the durable hold. The restarted daemon observes its
+        # existing idle startup contract and releases the old process's lease.
+        subprocess.run(['/usr/bin/systemctl', 'try-restart', 'wsprrypi.service'], check=True, timeout=90)
+        self.backend(wait_for_backend=True)
+
+    def release_route(self, route):
+        subprocess.run(['/usr/bin/python3', '-EsB', '/usr/lib/rp1-gpclk-dkms/runtime_route_client.py',
+                        'remove', route, '--execute'], check=True, timeout=90)
+
     def service_pid(self):
         return int(subprocess.check_output(
             ['/usr/bin/systemctl', 'show', 'wsprrypi.service', '--property=MainPID', '--value'],
@@ -225,8 +258,274 @@ class Linux:
             os.close(fd)
 
 
-def bound_inspection(system, record):
-    value = system.call('inspect')
+def takeover_phase():
+    for path, allowed in ((HOLD, ('maintenance', 'package', 'selection')), (HANDED_BACK, ('selection',))):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raw, info = companion.trusted(path)
+        phase = strict_json(raw)
+        require(info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600 and phase in allowed,
+                'invalid RP1 takeover record')
+        return phase if path == HOLD else 'complete'
+    return None
+
+
+def require_neutral(system, record):
+    observed = bound_inspection(system, record)
+    safety = observed['safety']
+    require(observed['result'] == 'neutral_ready' and observed['routes']['active'] is None and
+            all(safety[key] is False for key in ('owner', 'lease', 'endpointOpen', 'operationalReady')) and
+            all(safety[key] == 'quiescent' for key in ('clock', 'gpio', 'dma')) and
+            observed['manager']['query']['state']['outputEnabled'] is False,
+            'takeover requires verified neutral RP1 provider')
+
+
+def verify_takeover_selection(system):
+    require(takeover_phase() == 'selection' and system.configuration()['transmit'] is False,
+            'package takeover requires pending selection with transmission disabled')
+    require_neutral(system, system.ownership())
+
+
+def activate_takeover_neutral(system, record):
+    inspected = bound_inspection(system, record)
+    if inspected.get('result') == 'activation_required':
+        require(system.configuration()['transmit'] is False, 'takeover activation requires disabled output')
+        service = system.service()
+        require(service['LoadState'] == 'loaded' and service['ActiveState'] == 'active' and
+                service['UnitFileState'] not in ('masked', 'masked-runtime'),
+                'takeover activation preserves stopped or masked service')
+        plan = system.call('activation-plan')['activationPlan']
+        body = {key: value for key, value in plan.items() if key != 'planSha256'}
+        require(plan['bootId'] == system.boot() and plan['bindingSha256'] == record['runtime']['bindingSha256']
+                and plan['planSha256'] == installer.sha256_bytes(installer.canonical(body)),
+                'invalid takeover activation plan')
+        response = system.call('activation-ensure', ['--plan-sha256', plan['planSha256']])
+        require(response['response']['status'] in ('activated-neutral', 'idempotent-no-change'),
+                'takeover activation failed')
+    require_neutral(system, record)
+
+
+def takeover(system, action):
+    with system.lock(wait=True):
+        return takeover_locked(system, action)
+
+
+def takeover_locked(system, action, *, package_intent=None):
+    phase = takeover_phase()
+    require(action != 'takeover-ready' or phase != 'maintenance' or not os.path.lexists(PACKAGE_INTENT),
+            'pending native transaction owns operator handback')
+    require(phase != 'package', 'resume the pending native provider package handoff')
+    if phase == 'complete':
+        return 'takeover already completed'
+    config = system.configuration()
+    require(config['backend'] == 'rp1-gpclk' and config['route'] in ('gpio4', 'gpio20'),
+            'takeover requires an RP1 station')
+    system.verify_takeover_installation()
+    record = system.ownership()
+    require(record is not None, 'takeover requires owned RP1 runtime')
+    if package_intent is not None:
+        if os.path.lexists(PACKAGE_INTENT):
+            require(strict_json(companion.trusted(PACKAGE_INTENT)[0]) == package_intent, 'another candidate is pending')
+        else:
+            installer.secure_record_parent(PACKAGE_INTENT)
+            installer.atomic_json(PACKAGE_INTENT, package_intent)
+    if phase is None:
+        require(action == 'takeover-begin', 'takeover has not begun')
+        installer.secure_record_parent(HOLD)
+        installer.atomic_json(HOLD, 'maintenance')
+        phase = 'maintenance'
+    if config['transmit'] and action == 'takeover-begin' and phase == 'maintenance':
+        system.quiesce_for_takeover()
+    require(system.configuration() == dict(config, transmit=False),
+            'takeover requires owned provider and disabled transmission')
+    if action == 'takeover-begin' and phase == 'maintenance':
+        before = bound_inspection(system, record, ['--requested-route', config['route'],
+            '--configured-route', config['route'], '--persisted-route', config['route']])
+        require(before['result'] in ('exact_ready', 'neutral_ready', 'activation_required'),
+                'takeover refuses ambiguous provider state')
+        active = before['routes']['active']
+        if active is not None:
+            require(active == config['route'], 'unexpected active RP1 route')
+            system.release_route(active)
+    activate_takeover_neutral(system, record)
+    if action == 'takeover-ready' and phase == 'maintenance':
+        installer.atomic_json(HOLD, 'selection')
+    return 'RP1 neutral; transmission inhibited'
+
+
+PACKAGE_INTENT = HOLD.with_name('rp1-apt-package.json')
+
+
+PACKAGE_COMPLETE = HOLD.with_name('rp1-apt-package-complete.json')
+PACKAGE_ATTEMPT = HOLD.with_name('rp1-apt-attempt.json')
+PACKAGE_SEEN = HOLD.with_name('rp1-apt-seen.json')
+PACKAGE_APPLIED = HOLD.with_name('rp1-apt-applied.json')
+
+
+def require_isolated_dpkg():
+    # APT can configure already-unpacked packages without passing a .deb for
+    # them to Pre-Install-Pkgs. Check here and again inside APT's lock.
+    listing = subprocess.check_output(['/usr/bin/dpkg-query', '-W',
+        '-f=${Package}\t${db:Status-Status}\t${db:Status-Eflag}\n'], text=True)
+    for entry in listing.splitlines():
+        name, status, error = entry.split('\t')
+        if name != 'rp1-gpclk-dkms':
+            require(status in ('not-installed', 'config-files', 'installed') and error == 'ok',
+                    'unrelated dpkg work is pending for ' + name)
+
+
+def package_archives(system, stream):
+    require_isolated_dpkg()
+    attempt = strict_json(companion.trusted(PACKAGE_ATTEMPT)[0])
+    package_idle(system, attempt['digest'])
+    archives = [Path(line.rstrip('\n')) for line in stream]
+    require(len(archives) == 1 and archives[0].is_absolute() and
+            installer.sha256_file(archives[0]) == attempt['archiveSha256'],
+            'APT would pass an unreviewed archive set to dpkg')
+    installer.atomic_json(PACKAGE_SEEN, attempt)
+
+
+def native_attempt_completed(digest, archive_sha=None):
+    try:
+        attempt = strict_json(companion.trusted(PACKAGE_ATTEMPT)[0])
+        seen = strict_json(companion.trusted(PACKAGE_SEEN)[0])
+        applied = strict_json(companion.trusted(PACKAGE_APPLIED)[0])
+    except FileNotFoundError:
+        return False
+    return (attempt['digest'] == digest and (archive_sha is None or attempt['archiveSha256'] == archive_sha)
+            and attempt == seen == applied)
+
+
+def package_idle(system, digest, applied=False):
+    require(takeover_phase() == 'package' and strict_json(companion.trusted(PACKAGE_INTENT)[0])['digest'] == digest,
+            'native transaction does not own station inhibition')
+    if applied:
+        require(native_attempt_completed(digest),
+                'native package installation has not completed')
+    system.verify_takeover_installation()
+    config = system.configuration()
+    require(config['backend'] == 'rp1-gpclk' and config['transmit'] is False,
+            'station must remain idle for native provider maintenance')
+
+
+def takeover_package(system, state, provider, install):
+    # The caller is the one-time enrollment coordinator, outside any APT hook.
+    with system.lock(wait=True):
+        phase = takeover_phase()
+        client = strict_json(companion.trusted(state / 'client.json')[0])
+        digest = client['planSha256']
+        require(client['skip'] is False and len(digest) == 64 and all(c in '0123456789abcdef' for c in digest),
+                'provider release requires a prepared station plan')
+        intent = {'state': str(state), 'digest': digest}
+        if phase in ('selection', 'complete'):
+            require(strict_json(companion.trusted(PACKAGE_COMPLETE)[0]) == intent,
+                    'selection belongs to a different handoff')
+            return 'one-time provider package handoff already completed'
+        require_isolated_dpkg()
+        check = provider('apt-check', state, digest)
+        require(check.get('planSha256') == digest and check.get('handoffContract') == 'rp1-native-apt-v1',
+                'provider lacks the reviewed native handoff capability')
+        if phase != 'package':
+            takeover_locked(system, 'takeover-begin', package_intent=intent)
+            installer.atomic_json(HOLD, 'package')
+        require(strict_json(companion.trusted(PACKAGE_INTENT)[0]) == intent, 'package retry changed the reviewed plan')
+        package_idle(system, digest)
+        def effect(verb):
+            reply = provider(verb, state, digest)
+            require(reply['planSha256'] == digest, 'provider package plan changed')
+            return reply
+        released = effect('apt-release')
+        if released['phase'] == 'released':
+            archive = Path(released['archive'])
+            require(archive.parent == state and installer.sha256_bytes(companion.trusted(archive)[0]) ==
+                    released['archiveSha256'], 'provider archive changed after release')
+            if not native_attempt_completed(digest, released['archiveSha256']):
+                package_idle(system, digest)
+                attempt = {'digest': digest, 'archiveSha256': released['archiveSha256'], 'nonce': str(uuid.uuid4())}
+                installer.atomic_json(PACKAGE_ATTEMPT, attempt)
+                install(archive)
+                require(strict_json(companion.trusted(PACKAGE_SEEN)[0]) == attempt,
+                        'APT completed without passing the reviewed archive to dpkg')
+                installer.atomic_json(PACKAGE_APPLIED, attempt)
+        else:
+            require(released['phase'] in ('accepting', 'activating', 'complete'), 'provider release incomplete')
+        package_idle(system, digest, applied=True)
+        require(effect('apt-accept')['phase'] == 'complete', 'native provider acceptance incomplete')
+        record = system.ownership()
+        require(record is not None, 'successor provider runtime unavailable')
+        activate_takeover_neutral(system, record)
+        package_idle(system, digest)
+        installer.atomic_json(PACKAGE_COMPLETE, intent)
+        installer.atomic_json(HOLD, 'selection')
+        return 'provider package verified; RP1 awaits operator selection'
+
+
+def native_install(archive):
+    # Resolve only the explicitly reviewed local .deb. Enrollment has supplied
+    # its dependencies. The normal system APT and dpkg locks remain effective.
+    with tempfile.TemporaryDirectory(prefix='wsprrypi-handoff-') as scratch:
+        empty = Path(scratch)
+        sources = empty / 'sources.list'
+        sources.touch()
+        parts = empty / 'sources.list.d'
+        parts.mkdir()
+        subprocess.run(['/usr/bin/apt-get', '-o', 'Dir::Etc::sourcelist=' + str(sources),
+                        '-o', 'Dir::Etc::sourceparts=' + str(parts), '--no-remove',
+                        '-o', 'DPkg::Pre-Install-Pkgs::=/usr/bin/python3 -EsB /usr/local/lib/wsprrypi/runtime_reconcile.py package-archives',
+                        '--no-install-recommends', '--reinstall', '-y', 'install', str(archive)], check=True)
+
+
+def package_provider(verb, state, digest):
+    entry = state / 'provider-source/scripts/provider_lifecycle.py'
+    companion.trusted(entry)
+    return installer.invoke(entry, verb, '--state-dir', state, '--plan-sha256', digest)
+
+
+def package_switch_available():
+    return not any(os.path.lexists(Path('/var/lib/wsprrypi-apt')/name) for name in ('transaction.json','handback'))
+
+
+def operator_switch(system, route, digest, binding, handback):
+    require(route in ('gpio4', 'gpio20') and len(digest) == 64 and all(c in '0123456789abcdef' for c in digest), 'invalid reviewed switch')
+    with system.lock(wait=True):
+        require(package_switch_available(), 'station package transaction holds route selection')
+        phase = takeover_phase()
+        require((phase == 'selection' if handback else phase in (None, 'complete')),
+                'takeover changed since switch confirmation')
+        record = system.ownership()
+        require(record and record['runtime']['bindingSha256'] == binding, 'operator switch binding changed')
+        require(system.configuration()['transmit'] is False, 'operator switch requires disabled transmission')
+        reply = system.call('route-ensure', ['--route', route, '--plan-sha256', digest])
+        require(reply.get('operation') == 'route-ensure' and reply.get('planSha256') == digest and
+                reply.get('response', {}).get('status') in ('restored', 'idempotent-ready', 'stopped', 'administrator-masked'),
+                'operator route selection failed')
+        if handback:
+            final = bound_inspection(system, record, ['--requested-route', route, '--configured-route', route, '--persisted-route', route])
+            safety = final['safety']
+            require(system.configuration() == {'backend': 'rp1-gpclk', 'route': route, 'transmit': False} and
+                    final['result'] == 'exact_ready' and all(final['routes'][key] == route for key in
+                        ('active', 'requested', 'configured', 'persisted')) and
+                    safety['owner'] is False and safety['lease'] is False and safety['operationalReady'] is True and
+                    all(safety[key] == 'quiescent' for key in ('clock', 'gpio', 'dma')) and
+                    final['manager']['query']['state']['outputEnabled'] is False,
+                    'operator route handback not confirmed')
+            # Retire stale reboot intent before admitting automatic recovery again.
+            system.save({'schema': SCHEMA, 'bootId': system.boot(), 'bindingSha256': binding,
+                         'route': route, 'activationPlanSha256': record['runtime']['activationPlanSha256'],
+                         'phase': 'complete'})
+            os.replace(HOLD, HANDED_BACK)
+            fd = os.open(HOLD.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        return 'RP1 operator switch verified'
+
+
+def bound_inspection(system, record, args=()):
+    value = system.call('inspect', args) if args else system.call('inspect')
     identity = value.get('identities', {}).get('installedBinding', {})
     require(identity.get('status') == 'valid' and
             identity.get('sha256') == record['runtime']['bindingSha256'] and
@@ -250,6 +549,8 @@ def restore_installation(system, *, setup_pid=None, setup_route=None):
         require(setup_pid is None, 'initial setup backend changed')
         return 'configured backend does not require an RP1 route'
     with system.lock(wait=True):
+        if takeover_phase() in ('maintenance', 'package', 'selection'):
+            return 'RP1 takeover awaiting operator handback'
         config = system.configuration()
         if config['backend'] != 'rp1-gpclk':
             require(setup_pid is None, 'initial setup backend changed')
@@ -375,6 +676,13 @@ def prepare_environment(system):
     if system.backend() != 'rp1-gpclk':
         system.environment(False)
         return
+    if takeover_phase() in ('maintenance', 'package', 'selection'):
+        # Permit the provider's existing idle startup acknowledgement during
+        # remove/switch. The persistent scheduler hold remains in effect.
+        journal = system.activation_journal('application.json')
+        restoring = journal and journal.get('boot') == system.boot() and journal.get('phase') == 'start-intent'
+        system.environment(not restoring)
+        return
     record = system.ownership()
     if record is None:
         system.environment(False)
@@ -409,6 +717,9 @@ def reconcile(system):
     if system.backend() != 'rp1-gpclk':
         return 'not-applicable'
     with system.lock():
+        phase = takeover_phase()
+        if phase in ('maintenance', 'package'):
+            return 'RP1 takeover awaiting operator handback'
         config = system.configuration()
         if config['backend'] != 'rp1-gpclk':
             return 'not-applicable'
@@ -416,6 +727,9 @@ def reconcile(system):
         if record is None:
             return 'not-applicable'
         boot = system.boot()
+        if phase == 'selection':
+            activate_takeover_neutral(system, record)
+            return 'RP1 takeover awaiting operator handback'
         checkpoint = system.checkpoint()
         if checkpoint and checkpoint['phase'] == 'complete':
             if (checkpoint['bootId'] == boot and
@@ -502,6 +816,43 @@ def reconcile(system):
 
 def main():
     require(os.geteuid() == 0, 'root required')
+    if sys.argv[1:] == ['verify-takeover-selection']:
+        verify_takeover_selection(Linux())
+        print('neutral')
+        return
+    if sys.argv[1:] == ['package-archives']:
+        package_archives(Linux(), sys.stdin)
+        return
+    if len(sys.argv) == 3 and sys.argv[1] in ('package-idle', 'package-applied'):
+        package_idle(Linux(), sys.argv[2], applied=sys.argv[1] == 'package-applied')
+        print('idle')
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == 'takeover-package':
+        print(takeover_package(Linux(), Path(sys.argv[2]), package_provider, native_install))
+        return
+    if sys.argv[1:] == ['switch-authority']:
+        phase = takeover_phase()
+        require(package_switch_available() and phase not in ('maintenance', 'package'), 'RP1 package maintenance still holds the station')
+        print(json.dumps('operator-handback' if phase == 'selection' else 'operator-switch'))
+        return
+    if sys.argv[1:] in (['takeover-begin'], ['takeover-ready']):
+        print(takeover(Linux(), sys.argv[1]))
+        return
+    if len(sys.argv) == 3 and sys.argv[1] in ('operator-remove', 'operator-recover'):
+        system = Linux()
+        route = sys.argv[2]
+        require(route in ('gpio4', 'gpio20'), 'invalid operator route')
+        with system.lock(wait=True):
+            require(takeover_phase() in (None, 'complete'), 'takeover requires explicit route selection')
+            if sys.argv[1] == 'operator-remove':
+                system.release_route(route)
+            else:
+                subprocess.run(['/usr/bin/python3', '-EsB', '/usr/lib/rp1-gpclk-dkms/runtime_route_client.py',
+                                'recover', '--execute'], check=True, timeout=90)
+        return
+    if len(sys.argv) == 5 and sys.argv[1] in ('operator-switch', 'operator-handback'):
+        print(operator_switch(Linux(), *sys.argv[2:], sys.argv[1] == 'operator-handback'))
+        return
     if len(sys.argv) == 4 and sys.argv[1] == 'initial-setup':
         print(restore_installation(Linux(), setup_pid=int(sys.argv[2]), setup_route=sys.argv[3]))
         return

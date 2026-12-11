@@ -99,6 +99,22 @@ class System:
 
 
 class Tests(unittest.TestCase):
+    def test_package_takeover_requires_live_neutral_selection(self):
+        station = System()
+        station.state = 'neutral_ready'
+        with patch.object(recovery, 'takeover_phase', return_value='selection'):
+            recovery.verify_takeover_selection(station)
+            for route, transmit in [('gpio4', False), (None, True)]:
+                with self.subTest(route=route, transmit=transmit):
+                    station.active = route
+                    station.config['transmit'] = transmit
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.verify_takeover_selection(station)
+        with patch.object(recovery, 'takeover_phase', return_value='complete'):
+            station.config['transmit'] = False
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.verify_takeover_selection(station)
+
     def test_clean_install_waits_for_setup_without_selecting_a_route(self):
         system = System()
         system.state = 'neutral_ready'
