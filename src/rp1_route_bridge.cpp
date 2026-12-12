@@ -137,10 +137,10 @@ void apply_test_tone_rp1_development_confirmation_bridge(
     development.experimental_status_acknowledged = confirmation.experimental_acknowledged;
 }
 
-Rp1IdleReconciliation reconcile_rp1_idle_startup(int gpio)
+Rp1IdleReconciliation reconcile_rp1_idle_startup(int gpio, bool upgrade_hold)
 {
     const auto value = wsprrypi::productionRp1GpclkRouteService()
-        .reconcileIdleStartup(gpio == 4 ? "GPIO4" : "GPIO20");
+        .reconcileIdleStartup(gpio == 4 ? "GPIO4" : "GPIO20", upgrade_hold);
     return {value.value("ok", false),
             value.value("message", std::string("unknown route state")),
             value.value("policyDomain", std::string{})};

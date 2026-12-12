@@ -748,8 +748,39 @@ nlohmann::json Rp1GpclkRouteService::reconcileRuntime(
   }
 }
 
+// Recognize only a freshly activated runtime controller. A recovered route
+// or an interrupted transaction also can have no active GPIO.
+static bool neutralUpgradeQuery(const nlohmann::json &reply) {
+  if (field(reply, "operation") != "query" || field(reply, "status") != "ok" ||
+      reply.contains("error") || !reply.contains("state"))
+    return false;
+  const auto &state = reply["state"];
+  if (field(state, "profile") != "runtime" ||
+      !state.contains("applicationRestoration") || state["applicationRestoration"] != true ||
+      !state.contains("controller"))
+    return false;
+  for (const auto *key : {"activeRoute", "configuredRoute", "pendingTransaction", "application"})
+    if (!state.contains(key) || !state[key].is_null())
+      return false;
+  for (const auto *key : {"outputEnabled", "applicationInhibited", "qualification"})
+    if (!state.contains(key) || state[key] != false)
+      return false;
+  const auto &controller = state["controller"];
+  for (const auto *key : {"generation", "id", "route", "flags", "error"})
+    if (!controller.contains(key) || !controller[key].is_number_integer() ||
+        controller[key] != 0)
+      return false;
+  if (!controller.contains("session"))
+    return false;
+  // The provider uses the full unsigned 64-bit range. Comparing JSON with a
+  // signed zero can misclassify sessions above INT64_MAX.
+  const auto &session = controller["session"];
+  return session.is_number_unsigned() ? session.get<std::uint64_t>() != 0
+                                      : session.is_number_integer() && session.get<std::int64_t>() > 0;
+}
+
 nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
-    const std::string &route) {
+    const std::string &route, bool upgrade_hold) {
   std::lock_guard<std::mutex> guard(mutex_);
   invalidateRp1WsprFrame();
   operations_.set_transmission_inhibited(
@@ -767,6 +798,18 @@ nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
 
   auto discovered = request({{"operation", "query"}});
   if (runtime_profile_) {
+    // The installer needs a live administration socket before route-ensure.
+    // This process remains inhibited. Only a fresh startup can acknowledge
+    // restoration after the provider has attached the configured route.
+    if (upgrade_hold) {
+      startup_failure_latched_ = true;
+      if (!neutralUpgradeQuery(discovered))
+        return failure("upgrade_route_unverified",
+                       "Cannot confirm a neutral RP1 controller during upgrade.");
+      auto held = failure("upgrade_pending", "Awaiting RP1 route restoration during upgrade.");
+      held["policyDomain"] = "upgrade-pending";
+      return held;
+    }
     auto result = reconcileRuntime(expected, false);
     startup_failure_latched_ = !result.value("ok", false);
     return result;

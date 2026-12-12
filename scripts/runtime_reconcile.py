@@ -305,7 +305,9 @@ def restore_installation(system, *, setup_pid=None, setup_route=None):
         plan = planned.get('routePlan', {})
         digest = plan.get('planSha256')
         body = {key: value for key, value in plan.items() if key != 'planSha256'}
-        require(digest == installer.sha256_bytes(installer.canonical(body)) and
+        already_ready = initial['result'] == 'exact_ready'
+        require(plan.get('alreadyReady') is already_ready and
+                digest == installer.sha256_bytes(installer.canonical(body)) and
                 type(plan.get('version')) is int and plan['version'] == 1 and
                 plan.get('operation') == 'select' and
                 plan.get('bindingSha256') == record['runtime']['bindingSha256'] and
@@ -321,8 +323,11 @@ def restore_installation(system, *, setup_pid=None, setup_route=None):
         response = system.call('route-ensure', [*args, '--plan-sha256', digest])
         require(response.get('operation') == 'route-ensure' and
                 response.get('planSha256') == digest and
-                response.get('response', {}).get('status') in ('restored', 'idempotent-ready'),
+                response.get('response', {}).get('status') == ('idempotent-ready' if already_ready else 'restored'),
                 'installation route transaction did not restore the idle application')
+        if setup_pid is None:
+            restored_pid = system.service_pid()
+            require(restored_pid > 1, 'restored RP1 application has no service process')
         final = system.call('inspect', args[2:])
         identity = final.get('identities', {}).get('installedBinding', {})
         require(final.get('result') == 'exact_ready' and
@@ -338,9 +343,26 @@ def restore_installation(system, *, setup_pid=None, setup_route=None):
                     ('clock', 'gpio', 'dma')) and
                 final.get('manager', {}).get('query', {}).get('state', {}).get('outputEnabled') is False,
                 'installed RP1 route did not reach exact unowned readiness')
+        # A neutral bootstrap can serve settings in output recovery. Never
+        # checkpoint that process as a successful configured installation.
+        # First-save is a separate transaction whose caller is still starting.
+        if setup_pid is None:
+            # An already-ready route may retain a past acknowledgement after
+            # an ordinary restart. A fresh restoration must match this daemon.
+            if not already_ready:
+                application = final['manager']['query']['state'].get('application')
+                ready = application.get('ready') if isinstance(application, dict) else None
+                require(isinstance(ready, dict) and application.get('phase') == 'restored' and
+                        type(ready.get('pid')) is int and ready == {'pid': restored_pid, 'route': route},
+                        'restored RP1 application acknowledgement differs from the service')
+            require(system.installation_editing_state() == 'ready',
+                    'restored RP1 application did not reach ready state')
         require(system.configuration() == config and system.ownership() == record and
                 system.boot() == boot and system.service() == service,
                 'installation state changed during route restoration')
+        if setup_pid is None:
+            require(system.service_pid() == restored_pid,
+                    'restored RP1 application changed during verification')
         system.save({'schema': SCHEMA, 'bootId': boot,
             'bindingSha256': record['runtime']['bindingSha256'], 'route': route,
             'activationPlanSha256': record['runtime']['activationPlanSha256'],

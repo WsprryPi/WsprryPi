@@ -6507,10 +6507,8 @@ usage() {
 #
 # @details This function attempts to stop the service only if it is running,
 #          disable it if it is enabled, remove the service unit file (even if
-#          the service was never installed), and always resets the failed state
-#          for each service. The user will be asked for confirmation if any
-#          unexpected dependencies are found. After all services are processed,
-#          the systemd daemon is reloaded to apply the changes.
+#          the service was never installed), and reload systemd while preserving
+#          failure records for diagnosis.
 #
 # @return None
 #
@@ -6562,8 +6560,6 @@ remove_legacy_services() {
         done
     done
 
-    # final cleanup
-    exec_command "Reset systemd states" systemctl reset-failed "$debug"
     exec_command "Reload systemd daemon" systemctl daemon-reload "$debug"
 
     debug_end "$debug"

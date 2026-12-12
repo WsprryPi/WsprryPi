@@ -38,5 +38,6 @@ int main() {
     refused([&] { pps.snapshot(true); });
     refused([] { wsprrypi::productionRp1GpclkRouteService().query(); });
     refused([] { wsprrypi::productionRp1GpclkRouteService().reconcileStartup(); });
+    refused([] { wsprrypi::productionRp1GpclkRouteService().reconcileIdleStartup("GPIO4", true); });
     std::cout << "PASS controller boundary refuses local configuration, start, callbacks, scheduling, and output status without a transmitter instance\n";
 }

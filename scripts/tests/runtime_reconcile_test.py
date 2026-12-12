@@ -70,7 +70,9 @@ class System:
                 'activation': {'value': {'activationJournal': copy.deepcopy(self.journal)}},
                 'routes': {'active': self.active, **{key: self.config['route'] for key in
                     ('requested', 'configured', 'persisted')}},
-                'manager': {'query': {'state': {'outputEnabled': False}}},
+                'manager': {'query': {'state': {'outputEnabled': False,
+                    'application': {'phase': 'restored', 'ready': {'pid': 123, 'route': self.active}}
+                        if self.active else None}}},
                 'safety': {'owner': False, 'lease': False, 'operationalReady': self.state == 'exact_ready', 'endpointOpen': False,
                            'clock': 'quiescent', 'gpio': 'quiescent', 'dma': 'quiescent'}}
         if operation == 'activation-plan':
@@ -82,7 +84,7 @@ class System:
             if self.interrupt == operation: raise KeyboardInterrupt()
             return {'operation': operation, 'response': {'status': 'activated-neutral'}}
         if operation == 'route-plan':
-            body = {'version': 1, 'operation': 'select',
+            body = {'version': 1, 'operation': 'select', 'alreadyReady': self.state == 'exact_ready',
                 'route': self.config['route'], 'bindingSha256': 'a'*64,
                 **{key: self.config['route'] for key in
                    ('requestedRoute', 'configuredRoute', 'persistedRoute')}}
@@ -90,11 +92,12 @@ class System:
         if operation == 'route-ensure':
             assert arguments[:8] == ['--route', self.config['route'], '--requested-route', self.config['route'],
                                      '--configured-route', self.config['route'], '--persisted-route', self.config['route']]
+            already_ready = self.state == 'exact_ready'
             self.state = 'exact_ready'
             self.active = self.config['route']
             if self.interrupt == operation: raise KeyboardInterrupt()
             return {'operation': operation, 'planSha256': arguments[-1],
-                    'response': {'status': 'restored'}}
+                    'response': {'status': 'idempotent-ready' if already_ready else 'restored'}}
         raise AssertionError(operation)
 
 
@@ -431,6 +434,64 @@ class Tests(unittest.TestCase):
                     count = len(system.calls)
                     recovery.restore_installation(system)
                     self.assertGreater(len(system.calls), count)
+
+    def test_upgrade_requires_ready_application_after_neutral_bootstrap(self):
+        for final in ('ready', 'output_recovery', 'setup_required', 'storage_recovery', 'stopping'):
+            with self.subTest(final=final):
+                system = System()
+                system.state = 'neutral_ready'
+                with patch.object(system, 'installation_editing_state',
+                                  side_effect=['output_recovery', final]):
+                    if final == 'ready':
+                        recovery.restore_installation(system)
+                        self.assertEqual(system.saved['phase'], 'complete')
+                    else:
+                        with self.assertRaisesRegex(recovery.installer.ContractError, 'ready state'):
+                            recovery.restore_installation(system)
+                        self.assertIsNone(system.saved)
+                self.assertEqual(system.active, 'gpio4')
+                self.assertFalse(system.config['transmit'])
+
+    def test_restoration_rejects_missing_replaced_or_unacknowledged_process(self):
+        for pids in ([0], [124], [123, 124]):
+            with self.subTest(pids=pids):
+                system = System()
+                system.state = 'neutral_ready'
+                with patch.object(system, 'service_pid', side_effect=pids), self.assertRaises(
+                        recovery.installer.ContractError):
+                    recovery.restore_installation(system)
+                self.assertIsNone(system.saved)
+
+    def test_already_ready_route_accepts_stable_restarted_process(self):
+        system = System()
+        system.state = 'exact_ready'
+        system.active = 'gpio4'
+        with patch.object(system, 'service_pid', return_value=124):
+            recovery.restore_installation(system)
+        self.assertEqual(system.saved['phase'], 'complete')
+
+    def test_fresh_restore_cannot_skip_acknowledgement(self):
+        for fault in ('idempotent', 'missing', 'wrong-route', 'wrong-type'):
+            with self.subTest(fault=fault):
+                system = System()
+                system.state = 'neutral_ready'
+                call = system.call
+                def changed(operation, arguments=()):
+                    result = call(operation, arguments)
+                    if operation == 'route-ensure' and fault == 'idempotent':
+                        result['response']['status'] = 'idempotent-ready'
+                    if operation == 'inspect' and system.active:
+                        app = result['manager']['query']['state']['application']
+                        if fault == 'missing':
+                            del app['ready']
+                        elif fault == 'wrong-route':
+                            app['ready']['route'] = 'gpio20'
+                        elif fault == 'wrong-type':
+                            app['ready']['pid'] = 123.0
+                    return result
+                with patch.object(system, 'call', changed), self.assertRaises(recovery.installer.ContractError):
+                    recovery.restore_installation(system)
+                self.assertIsNone(system.saved)
 
     def test_installation_ignores_other_backends_without_provider_calls(self):
         for backend in ('gpio', 'si5351'):
