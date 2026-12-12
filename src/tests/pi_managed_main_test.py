@@ -71,6 +71,31 @@ def read_target_snapshot(port, device_id, resource):
     return document
 
 
+def check_interactive_enable(executable, ledger, port, record, context):
+    route = "/api/control/v1/host/local-output/enable"
+    status, body, before = request(port, "GET", "/api/control/v1/host/config", with_revision=True)
+    assert status == 200 and before and json.loads(body)["config"]["Operation"]["Transmit"] is False
+    status, body = request(port, "POST", route, "{}", {**context, "If-Match": '"stale"'})
+    assert status == 412, (status, body)
+    assert record("configuration")["configuration"]["Operation"]["Transmit"] is False
+
+    status, body, committed = request(port, "POST", route, "{}", {**context, "If-Match": before},
+                                      with_revision=True)
+    assert status == 200 and committed and committed != before, (status, body, committed)
+    output = json.loads(body)
+    assert output["local_requested"] and output["local_effective"] and output["remote_admission_closed"], output
+    status, body, current = request(port, "GET", "/api/control/v1/host/config", with_revision=True)
+    assert status == 200 and current == committed and json.loads(body)["config"]["Operation"]["Transmit"] is True
+    assert record("configuration")["configuration"]["Operation"]["Transmit"] is True
+    status, body = request(port, "GET", "/version")
+    assert status == 200 and json.loads(body)["wspr_version_raw"], (status, body)
+    export = subprocess.run([executable, str(ledger), "--diagnostic-export"],
+                            timeout=10, capture_output=True, text=True, check=True)
+    document = json.loads(export.stdout)
+    assert document["status"] == "available" and document["saved_settings"]["configuration"]["Operation"]["Transmit"] is True
+    print("PASS: managed interactive enable commits its revision and the running daemon serves version and diagnostic reads")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", required=True)
@@ -370,8 +395,10 @@ def main():
                 assert status == 200 and json.loads(readiness)["state"] == "ready", readiness
                 status, replay = request(port, "PUT", "/api/control/v1/host/configuration-recovery", mutation, context)
                 assert status == 200 and replay == reply, ("Existing Stop must preserve the accepted recovery receipt", status, replay, reply)
-                state = json.loads(trace.read_bytes())
-                assert all(not event["rf_on"] for event in state["events"])
+                trace_document = json.loads(trace.read_bytes())
+                assert all(not event["rf_on"] for event in trace_document["events"])
+                if not (args.initialization or args.network_safety_off):
+                    check_interactive_enable(executable, ledger, port, record, context)
                 process.terminate()
                 assert process.wait(timeout=10) == 0, (root / "service.log").read_text()
             finally:

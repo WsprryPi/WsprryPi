@@ -99,6 +99,7 @@ nlohmann::json jConfig;
 
 namespace {
 ConfigPersistenceCoordinator config_persistence_owner;
+ConfigPersistenceCoordinator config_interactive_enable_owner;
 ConfigSnapshotValidator config_snapshot_validator;
 ConfigStockCoordinator config_stock_coordinator;
 ConfigIniDraftObserver config_ini_draft_observer;
@@ -114,9 +115,10 @@ struct ExplicitConfigPersistence {
 };
 }
 void set_config_persistence_owner(ConfigPersistenceCoordinator owner,ConfigSnapshotValidator validator,
-    ConfigStockCoordinator stock,ConfigIniDraftObserver draft,ConfigIniInputGuard input,ConfigPrivateCoordinator private_owner,ConfigAdvancedCoordinator advanced_owner,ConfigPrivateCoordinator selector_owner) {
+    ConfigStockCoordinator stock,ConfigIniDraftObserver draft,ConfigIniInputGuard input,ConfigPrivateCoordinator private_owner,ConfigAdvancedCoordinator advanced_owner,ConfigPrivateCoordinator selector_owner,
+    ConfigPersistenceCoordinator interactive_enable_owner) {
     std::lock_guard lock(config_update_mutex());
-    if(bool(owner)!=bool(validator)||bool(owner)!=bool(stock)||((draft||input||private_owner||advanced_owner||selector_owner)&&!owner))throw std::invalid_argument("Configuration persistence, snapshot and stock owners must be installed together");
+    if(bool(owner)!=bool(validator)||bool(owner)!=bool(stock)||((draft||input||private_owner||advanced_owner||selector_owner||interactive_enable_owner)&&!owner))throw std::invalid_argument("Configuration persistence, snapshot and stock owners must be installed together");
     config_persistence_owner=std::move(owner);
     config_snapshot_validator=std::move(validator);
     config_stock_coordinator=std::move(stock);
@@ -125,6 +127,7 @@ void set_config_persistence_owner(ConfigPersistenceCoordinator owner,ConfigSnaps
     config_private_coordinator=std::move(private_owner);
     config_advanced_coordinator=std::move(advanced_owner);
     config_selector_coordinator=std::move(selector_owner);
+    config_interactive_enable_owner=std::move(interactive_enable_owner);
 }
 void validate_config_ini_input(const std::string &filename){
     std::lock_guard lock(config_update_mutex());
@@ -2354,11 +2357,11 @@ build_persistent_ini_data(const nlohmann::json &source)
     return new_data;
 }
 
-void persist_config_json(const nlohmann::json &source)
+void persist_config_json(const nlohmann::json &source, const ConfigPersistenceCoordinator &owner = config_persistence_owner)
 {
-    if(config_persistence_owner&&!explicit_config_persistence){
+    if(owner&&!explicit_config_persistence){
         bool attempted=false,completed=false;
-        config_persistence_owner(source,[&]{
+        owner(source,[&]{
             if(attempted)throw std::logic_error("Configuration persistence already attempted");
             attempted=true;ExplicitConfigPersistence raw;persist_config_json(source);completed=true;
         });
@@ -2805,14 +2808,16 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
     }
 
     // Publish the candidate only after persistence succeeds.
+    const bool managed_enable = interactive && candidate_config.use_ini && bool(config_interactive_enable_owner);
     auto persist = [&] {
-        if (candidate_config.use_ini) persist_config_json(candidate_json);
+        if (candidate_config.use_ini)
+            persist_config_json(candidate_json, managed_enable ? config_interactive_enable_owner : config_persistence_owner);
         interactive_enable_file_stamp = (interactive || retain_interactive_choice) && candidate_config.use_ini
             ? config_file_stamp(candidate_config.ini_filename) : std::string{};
     };
     if (interactive)
         wsprrypi::pi_enable_interactive(action == LocalEnableAction::FinishCurrent,
-                                           confirmed, persist, observed_owner, observed_job);
+                                           confirmed, persist, observed_owner, observed_job, managed_enable);
     else if (coordinator)
     {
         if (!candidate_config.use_ini)
