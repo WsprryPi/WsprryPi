@@ -90,8 +90,17 @@ def lifecycle():
         if 'apt-release' in sys.argv and fault.exists():
             point = fault.read_text()
             if point == 'before':
-                fault.write_text('after')
+                fault.write_text('binding')
                 return 73
+            if point == 'binding':
+                runtime_call = owner.runtime_call
+                def refuse_plan(runner, entry, operation, *args):
+                    if operation == 'update-plan':
+                        fault.write_text('after')
+                        raise owner.ContractError('update binding is invalid')
+                    return runtime_call(runner, entry, operation, *args)
+                with patch.object(owner, 'runtime_call', refuse_plan):
+                    return owner.main()
             result = owner.main()
             fault.unlink()
             return result or 73
@@ -224,14 +233,21 @@ def initial():
     command('install',apt.DRIVER,success=False)
     interrupted()
     assert owner.apt_ticket() is None and owner.DEFAULT_RECORD.is_file()
-    command('install','./'+filename,success=False,cwd=download)
+    receipt = owner.DEFAULT_RECORD.read_bytes()
+    command('install',apt.DRIVER,success=False)
+    interrupted()
+    ticket = owner.apt_ticket()
+    assert ticket['phase'] == 'releasing' and ticket['predecessor'] == json.loads(receipt)
+    assert owner.DEFAULT_RECORD.read_bytes() == receipt
+    assert (vm.ROOT/'release-fault').read_text() == 'after'
+    command('install',apt.DRIVER,success=False)
     interrupted()
     assert owner.apt_ticket()['phase'] == 'released' and not owner.DEFAULT_RECORD.exists()
     # Simulate loss of the APT process after successful native unpack.
     wrapper = Path('/fixture/direct-dpkg')
     vm.put(wrapper,b'#!/bin/sh\nfor arg do\n if [ "$arg" = --unpack ]; then\n /usr/bin/dpkg "$@" || exit $?\n exit 73\n fi\ndone\nexec /usr/bin/dpkg "$@"\n',0o755)
     Path('/etc/apt/apt.conf.d/99fixture').write_text(f'Dir::Bin::dpkg "{wrapper}";\n')
-    command('install',apt.DRIVER,success=False)
+    command('install','./'+filename,success=False,cwd=download)
     assert vm.output('dpkg-query','-W','-f=${db:Status-Status}',apt.DRIVER) == 'unpacked'
     interrupted()
     history.close()

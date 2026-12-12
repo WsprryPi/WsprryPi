@@ -7,6 +7,8 @@
     const held = new Map();
     const safeIds = new Set(["pico-firmware-read", "pico-firmware-recover", "fleet-refresh", "updateCheckToggle", "hostRoleRetry"]);
     function allowed(control) {
+        if (control.closest('#rp1-route-progress') && control.id === 'rp1-route-progress-retry-button')
+            return true;
         if(control.closest('#backupRestore')) {
             // Independent maintenance remains reachable through backend loss.
             // Its own protected owner validates capture, restore, and review;
@@ -18,7 +20,7 @@
             // dispatch Pico settings, firmware, or output work.
             held.delete(control);return true;
         }
-        if(root.ConfigurationRecovery?.active && (control.closest('#configurationRecoveryPanel') || root.ConfigurationRecovery.initialControl?.(control))) {
+        if(root.ConfigurationRecovery?.active && (root.Rp1Handback?.ownsControl(control) || control.closest('#configurationRecoveryPanel') || root.ConfigurationRecovery.initialControl?.(control))) {
             // Native startup recovery has its own protected owner. Keep the
             // Pico hold intact without retaining/restoring its controls.
             held.delete(control);return true;

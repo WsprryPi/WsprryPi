@@ -312,7 +312,7 @@ async function captureRouteProgressModalScreenshot(client, outputPath, theme) {
     });
     fs.writeFileSync(outputPath, screenshot.data, "base64");
     await client.send("Runtime.evaluate", {
-        expression: `bootstrap.Modal.getOrCreateInstance(document.getElementById("rp1-route-progress-modal")).hide()`,
+        expression: `rp1RouteUi.closeProgress()`,
     });
     await client.settleRendering();
 }
@@ -1195,7 +1195,6 @@ async function browserTest() {
             compatible: true, generation: 2,
         };
         rp1RouteUi.render(removed);
-        bootstrap.Modal.getOrCreateInstance(field("rp1-route-progress-modal")).hide();
         rp1RouteUi.closeProgress();
         setTxPin(Number(persisted.slice(4)));
         rp1RouteUi.render(removed);

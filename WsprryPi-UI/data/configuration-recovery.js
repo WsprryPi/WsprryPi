@@ -1,4 +1,184 @@
 // SPDX-License-Identifier: MIT
+(() => {
+    if (typeof window === 'undefined' || !window.document) return;
+    const node = id => document.getElementById(id);
+    // Output recovery withholds ordinary firmware status. The read-only handback
+    // check remains available. The backend guards both POSTs against firmware maintenance.
+    const local = () => window.ControllerMode?.transmitter && window.SetupTargets?.localSelected;
+    let epoch = 0, observing = false, busy = false, switchingOutput = false;
+    let selectedPin = '';
+    const current = id => id === epoch && observing && local();
+    class RouteRefused extends Error {}
+    async function request(body) {
+        const options = {cache: 'no-store', headers: {Accept: 'application/json'},
+            signal: AbortSignal.timeout(20000)};
+        if (body) {
+            options.method = 'POST';
+            options.headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(body);
+        }
+        const response = await fetch((window.WSPRRYPI_PATHS?.rp1RoutePath || '/api/rp1-gpclk-route') + '/handback', options);
+        const reply = await response.json();
+        if (reply.ok === false || (response.status >= 400 && response.status < 500))
+            throw new RouteRefused(reply.message || reply.error?.message || 'The station refused the route request.');
+        if (!response.ok) throw new Error();
+        return reply;
+    }
+    function display(available) {
+        if (available) window.ConfigurationRecovery?.showSavedHandback();
+        const backend = node('transmit_backend');
+        if (window.ConfigurationRecovery?.externalSelectable) backend.disabled = busy || switchingOutput;
+        window.SetupTargets?.render();
+        window.ConfigurationRecovery?.render();
+        node('configurationOutputHold').hidden = available;
+        node('configPageTitle').textContent = available ? document.querySelector('#configTabs .active')?.textContent.trim() || 'Setup' : 'Transmitter output is blocked';
+        const pin = node('tx_pin'), applyButton = node('rp1-route-apply');
+        pin.value = selectedPin;
+        pin.disabled = busy || switchingOutput || !available;
+        applyButton.textContent = 'Apply route';
+        applyButton.hidden = false;
+        applyButton.disabled = pin.disabled || !selectedPin || !!window.isRp1RouteStatusModalActive?.();
+        node('rp1-route-state').hidden = true;
+    }
+    async function apply() {
+        const id = epoch, route = 'GPIO' + selectedPin;
+        if (!current(id) || busy || node('gpio-backend-panel').hidden || window.isRp1RouteStatusModalActive?.() || !['GPIO4','GPIO20'].includes(route)) return;
+        busy = true;
+        display(true);
+        const result = node('tx-pin-error');
+        result.textContent = '';
+        try {
+            const plan = await request({operation:'recovery-preflight', route, generation:0});
+            if (!current(id)) return;
+            if (!plan.preflightValidated || plan.requested !== route || !Number.isSafeInteger(plan.generation))
+                throw new Error();
+            const progress = window.startRp1RouteSwitchProgress(route);
+            try {
+                const reply = await request({operation:'recovery-switch', route, generation:plan.generation});
+                if (!reply.ok || reply.state !== 'runtime_switch_queued') throw new Error();
+            } catch (error) {
+                if (error instanceof RouteRefused) {
+                    progress.closeProgress();
+                    throw error;
+                }
+                // The daemon can disconnect before the queued response arrives.
+            }
+            progress.scheduleProgressPoll();
+        } catch (error) {
+            if (current(id)) {
+                if (error instanceof RouteRefused) {
+                    result.textContent = route + ': ' + error.message + ' Choose a route and try again.';
+                    result.hidden = false;
+                    window.alert(result.textContent);
+                } else {
+                    result.hidden = false;
+                    result.textContent = 'The station could not confirm the request. You can choose a route again.';
+                }
+            }
+        } finally {
+            if (current(id)) {busy = false; display(true);}
+        }
+    }
+    async function selectExternal() {
+        if (switchingOutput || busy || !local()) return;
+        switchingOutput = true;
+        if (observing) display(true);
+        else node('transmit_backend').disabled = true;
+        try {
+            try {
+                await request({operation:'select-si5351'});
+            } catch (error) {
+                if (error instanceof RouteRefused) throw error;
+                // Losing the reply during the daemon restart leaves the outcome unknown.
+            }
+            const deadline = Date.now() + 45000;
+            while (Date.now() < deadline && window.SetupTargets?.localSelected) {
+                for (const path of [(window.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1') + '/host/configuration-recovery', window.WSPRRYPI_PATHS?.configPath || '/config']) {
+                    try {
+                        const reply = await fetch(path, {cache:'no-store',signal:AbortSignal.timeout(2500)});
+                        if (!reply.ok) continue;
+                        const data = await reply.json();
+                        const operation = (data.draft || data.configuration || data).Operation;
+                        if (operation?.['Transmit Backend'] === 'si5351' && operation.Transmit === false) {
+                            window.location.reload();
+                            return;
+                        }
+                    } catch (_) { /* Read again when the service returns. */ }
+                }
+                await new Promise(resolve => setTimeout(resolve, 750));
+            }
+            if (window.SetupTargets?.localSelected) throw new Error('The station could not confirm Si5351 selection. Check the saved RF Output Path and try again.');
+        } catch (error) {
+            if (window.SetupTargets?.localSelected) window.alert(error.message);
+        } finally {
+            switchingOutput = false;
+            if (observing && local()) display(true);
+            else if (local()) {
+                node('transmit_backend').disabled = false;
+                node('transmit_backend').checked = false;
+            }
+        }
+    }
+    document.addEventListener('click', event => {
+        if (!observing || !local() || event.target.id !== 'rp1-route-apply') return;
+        event.stopImmediatePropagation();
+        void apply();
+    }, true);
+    document.addEventListener('change', event => {
+        if (observing && local() && event.target.id === 'tx_pin') {
+            event.stopImmediatePropagation();
+            selectedPin = event.target.value;
+            node('tx-pin-error').hidden = true;
+            display(true);
+            return;
+        }
+        if (event.target.id === 'transmit_backend' && event.target.checked && !observing && local() &&
+            window.isNeutralRp1Output?.() && !window.PicoFirmwareSafety?.locked) {
+            event.stopImmediatePropagation();
+            void selectExternal();
+            return;
+        }
+        if (event.target.id !== 'transmit_backend' || !observing || !local() || !window.ConfigurationRecovery?.externalSelectable) return;
+        event.stopImmediatePropagation();
+        if (event.target.checked) void selectExternal();
+    }, true);
+    function observe(held) {
+        const panel = node('gpio-backend-panel');
+        if (!panel) return;
+        if (!held || !local()) {
+            selectedPin = '';
+            observing = busy = false;
+            epoch++;
+            return;
+        }
+        if (observing) {
+            display(true);
+            return;
+        }
+        observing = true;
+        ++epoch;
+        display(true);
+    }
+    let refreshOnReconnect = false;
+    window.addEventListener('wsprry-host-status', () => {
+        if (!local()) {
+            refreshOnReconnect ||= observing || !!window.isRp1RouteStatusModalActive?.();
+            observe(false);
+        } else if (refreshOnReconnect) {
+            refreshOnReconnect = false;
+            window.populateConfig?.();
+        }
+    });
+    document.addEventListener('shown.bs.tab', event => {
+        if (observing && local() && event.target.closest('#configTabs')) display(true);
+    });
+    window.Rp1Handback = {observe, ownsControl(item) {
+        return observing && local() && (['rp1-route-apply','tx_pin'].includes(item.id) ||
+            (item.id === 'transmit_backend' && window.ConfigurationRecovery?.externalSelectable));
+    }, get visible() { return observing && local(); }};
+})();
+
+// SPDX-License-Identifier: MIT
 (function (root) {
     'use strict';
     if (!root.document) return;
@@ -27,17 +207,22 @@
         root.renderLastOperationObservation?.();
         root.suspendConfigAutosave?.(true);
         root.document.querySelectorAll('#main-content input,#main-content select,#main-content textarea,#main-content button').forEach(item => {
+            if (root.Rp1Handback?.ownsControl(item)) return;
+            if (root.Rp1Handback?.visible && ['radio-tab','transmitter-hardware-tab','pi-hardware-tab'].includes(item.id)) {
+                if (item.disabled) item.disabled = false;
+                return;
+            }
             if (initialOwner() && (initialAction(item) || root.NativeStationSetup?.allowed(item))) {
                 if (!initialAction(item) && item.disabled) item.disabled = false;
                 return;
             }
             if (installing && item === node('initialReturn')) return;
-            if (!item.closest('#configurationRecoveryPanel') && !item.closest('#backupRestore') && !item.disabled) item.disabled = true;
+            if (!item.closest('#rp1-route-progress') && !item.closest('#configurationRecoveryPanel') && !item.closest('#backupRestore') && !item.disabled) item.disabled = true;
         });
         for (const id of ['wsprform','configTabs','operationLocalView']) {
             const item = node(id);if (item) {
                 const otherTab = id === 'wsprform' && ['scheduling-tab','fleet-tab','insights-tab'].some(tab => node(tab)?.classList.contains('active'));
-                const hide = !initialOwner() || id === 'operationLocalView' || otherTab;
+                const hide = (!initialOwner() && !root.Rp1Handback?.visible) || id === 'operationLocalView' || otherTab;
                 item.hidden = hide;item.inert = hide;
             }
         }
@@ -231,6 +416,7 @@
         finally {polling = false;buttons();}
     }
     function reloadSetup() {
+        if (root.isRp1RouteStatusModalActive?.()) return;
         discarding = true;
         if (installing && ready) root.suppressNextPersistedConfigDraftRestore?.();
         root.location.reload();
@@ -374,6 +560,8 @@
             root.SetupTargets?.render();
         }
         try {if(!installing && !outputHeld) build();} catch (_) {blocked = true;feedback('The recovery editor is unavailable. Reload to verify the page before making changes.');}
+        root.Rp1Handback?.observe(outputHeld && (client.draft?.Operation?.['Transmit Backend'] === 'rp1-gpclk' ||
+            ['rp1-missing','rp1-inhibited','rp1-unconfirmed'].includes(onboard)));
         buttons();
         root.PicoFirmwareSafety?.render?.();
         if (value.validation === 'migration_required') {
@@ -411,8 +599,15 @@
         lockOrdinaryControls();
     });
     root.ConfigurationRecovery = Object.freeze({
+        get externalSelectable() { return si5351Built && client.draft?.Operation?.['Transmit Backend'] === 'rp1-gpclk'; },
+        showSavedHandback() {
+            if (!active || blocked || busy || !initialDocument?.binding || initialDocument.writable || !root.NativeStationSetup ||
+                !root.ControllerMode?.transmitter || initialEpoch !== root.ControllerMode.verificationEpoch || !root.SetupTargets?.localSelected) return false;
+            try { root.NativeStationSetup.hydrate(client,'rp1-inhibited',si5351Built); return true; }
+            catch (_) { return false; }
+        },
         get installationPending(){return installing;},get initializing(){return initialOwner();},get initialEditable(){return initialEditable();},
         get unsaved(){return installing && !discarding && (client.dirty || !!client.operation || root.NativeStationSetup?.invalidEdit);},
         initialControl(item){return initialOwner() && (initialAction(item) || root.NativeStationSetup?.allowed(item));},get active(){return active;},accept,scheduleInitialAutosave,render:lockOrdinaryControls,
-        normalResponse(){if (!active) return false;void pollReady();return true;}});
+        normalResponse(){if (!active) return false;if (!root.isRp1RouteStatusModalActive?.()) void pollReady();return true;}});
 })(typeof window === 'undefined' ? globalThis : window);

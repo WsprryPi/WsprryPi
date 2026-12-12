@@ -99,11 +99,54 @@ class System:
 
 
 class Tests(unittest.TestCase):
+    def test_select_si5351_from_idle_without_applying_a_gpio_route(self):
+        station = System()
+        station.state = 'neutral_ready'
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            intent = Path(directory) / 'selection.json'
+            stack.enter_context(patch.object(recovery, 'EXTERNAL_SELECTION', intent))
+            gate = stack.enter_context(patch.object(recovery, 'package_switch_available', return_value=True))
+            stack.enter_context(patch.object(recovery, 'takeover_phase', return_value='complete'))
+            stack.enter_context(patch.object(station, 'installation_editing_state', return_value='output_recovery'))
+            stack.enter_context(patch.object(recovery.companion, 'trusted', side_effect=lambda path: (path.read_bytes(), path.stat())))
+            execute = stack.enter_context(patch.object(recovery.subprocess, 'run'))
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.select_external_output(station, 111)
+            recovery.select_external_output(station, 123)
+            self.assertEqual(execute.call_args.args[0], ['/usr/bin/systemctl', '--no-block', 'try-restart', 'wsprrypi.service'])
+            self.assertEqual(station.config['backend'], 'rp1-gpclk')
+            gate.return_value = False
+            recovery.prepare(station)
+            self.assertTrue(station.env)
+            self.assertFalse(intent.exists())
+            self.assertEqual(execute.call_count, 1)
+            gate.return_value = True
+            recovery.select_external_output(station, 123)
+            def persist(args, **kwargs):
+                self.assertEqual(args[-1], '--select-si5351')
+                station.config['backend'] = 'si5351'
+            execute.side_effect = persist
+            recovery.prepare(station)
+            self.assertFalse(intent.exists())
+            self.assertEqual(station.config, {'backend':'si5351','transmit':False,'route':'gpio4'})
+            self.assertTrue(station.env)
+            self.assertTrue(all(op == 'inspect' for op, _ in station.calls))
+
     def test_package_takeover_requires_live_neutral_selection(self):
         station = System()
         station.state = 'neutral_ready'
         with patch.object(recovery, 'takeover_phase', return_value='selection'):
             recovery.verify_takeover_selection(station)
+            for key, value in [('backend', 'si5351'), ('route', 'gpio17')]:
+                with self.subTest(key=key), patch.dict(station.config, {key: value}):
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.verify_takeover_selection(station)
+            observed = station.call('inspect')
+            for key, value in [('owner', True), ('lease', True), ('endpointOpen', True), ('clock', 'active'),
+                               ('gpio', 'active'), ('dma', 'active'), ('operationalReady', True)]:
+                with self.subTest(key=key), patch.dict(observed['safety'], {key: value}), patch.object(station, 'call', return_value=observed):
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.verify_takeover_selection(station)
             for route, transmit in [('gpio4', False), (None, True)]:
                 with self.subTest(route=route, transmit=transmit):
                     station.active = route

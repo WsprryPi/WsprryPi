@@ -123,6 +123,8 @@ int main() {
   bool persistence_ok = true;
   int persisted_write = 0;
   bool inhibited = false;
+  std::string startup_fault = std::string("Could not open canonical RP1 GPCLK provider: ") + std::strerror(ENOENT);
+  bool handback_verified = false;
   bool runtime_launch_fails = false;
   int qualification_queries = 0;
   std::string runtime_plan_classification = "neutral_ready";
@@ -184,7 +186,7 @@ int main() {
              {"route", route}, {"state", "Qualified (scoped TONE evidence)"},
              {"structuralCompatibility", "Compatible-unqualified"},
              {"permissionGate", false}};
-       }});
+       }, [&] { return startup_fault; }, [&] { return handback_verified; }});
 
   const auto query = service.query();
   assert(query.at("ok") == true);
@@ -533,6 +535,32 @@ int main() {
   assert(runtime_launches.front().at("route") == "gpio20");
   assert(runtime_launches.front().at("digest") == std::string(64, 'b'));
   assert(runtime_launches.front().at("binding") == std::string(64, 'a'));
+  assert(!service.handbackStatus().value("handbackAvailable", true));
+  assert(!service.operate("handback-preflight", "GPIO4", 0).at("ok"));
+  handback_verified = true;
+  const auto missing_consumer = startup_fault;
+  for (const auto &fault : {"", "RP1 identity mismatch", "Could not open canonical RP1 GPCLK provider: Permission denied"}) {
+    startup_fault = fault;
+    assert(!service.handbackStatus().value("handbackAvailable", false));
+    assert(!service.operate("handback-preflight", "GPIO4", 0).at("ok"));
+  }
+  startup_fault = missing_consumer;
+  const auto handback_plan = service.operate("handback-preflight", "GPIO20", 0);
+  assert(handback_plan.at("preflightValidated") == true);
+  handback_verified = false;
+  assert(!service.operate("handback-switch", "GPIO20", handback_plan.at("generation")).at("ok"));
+  assert(runtime_launches.size() == 1);
+  handback_verified = true;
+  const auto reviewed = service.operate("handback-preflight", "GPIO20", 0);
+  assert(service.operate("handback-switch", "GPIO20", reviewed.at("generation")).at("ok"));
+  assert(runtime_launches.back().at("operation") == "handback");
+  handback_verified = false;
+  startup_fault = "RP1 route removed";
+  const auto retry_plan = service.operate("recovery-preflight", "GPIO4", 0);
+  assert(retry_plan.at("preflightValidated") == true);
+  assert(service.operate("recovery-switch", "GPIO4", retry_plan.at("generation")).at("ok"));
+  assert(runtime_launches.back().at("operation") == "switch");
+
   assert(inhibited);
   assert(service.operate("switch", "GPIO20", reviewed_generation).at("ok") == false);
   runtime_launch_fails = true;
@@ -608,6 +636,8 @@ int main() {
       {"boot","current-boot"}, {"binding",std::string(64,'a')}};
   auto restored = runtime_service.query();
   assert(restored.at("state") == "runtime_ready" && restored.at("reconciled") == true);
+  const auto switch_progress = runtime_service.handbackStatus().at("progress");
+  assert(switch_progress.at("state") == "runtime_ready" && switch_progress.at("active") == "GPIO20");
   assert(restored.at("message") ==
          "GPIO20 is active and Wsprry Pi is back online in idle mode. "
          "This does not start or authorize transmission.");
@@ -626,6 +656,8 @@ int main() {
       {"boot","current-boot"}, {"binding",std::string(64,'a')}};
   const auto neutral_running = runtime_service.query();
   assert(neutral_running.at("state") == "runtime_neutral_running");
+  const auto remove_progress = runtime_service.handbackStatus().at("progress");
+  assert(remove_progress.at("state") == "runtime_neutral_running" && remove_progress.at("active") == "None");
   assert(neutral_running.at("active") == "None");
   assert(neutral_running.at("configured") == "None");
   runtime["state"]["application"]["phase"] = "neutral-stopped";

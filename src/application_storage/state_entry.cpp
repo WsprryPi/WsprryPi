@@ -79,7 +79,11 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
             else if(option=="--migrate-state"&&!initialize&&!migrate&&!check&&!route_state)migrate=true;
             else if(option=="--check-state"&&!initialize&&!migrate&&!check&&!route_state)check=true;
             else if(option=="--route-maintenance"&&!initialize&&!migrate&&!check&&!route_state)route_state=true;
-            else if(option=="--configure-route"&&!route)route=argument(i,argc,argv);
+            else if(option=="--configure-route"&&!route){
+                route=argument(i,argc,argv);
+                if(*route!="gpio4"&&*route!="gpio20")throw std::invalid_argument("Unsupported GPIO route");
+            }
+            else if(option=="--select-si5351"&&!route)route="si5351";
             else if(option=="--controller-only"&&!controller)controller=true;
             else if(option=="--listener-bootstrap"&&!listeners)listeners=true;
             else if(option=="--companion-namespace"&&!companions)companions=true;
@@ -91,15 +95,15 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
             else throw std::invalid_argument("Unsupported or repeated state command option");
         }
         if(!migrate&&source)throw std::invalid_argument("Only migration imports an INI source");
-        if((route&&!route_state)||(route_state&&controller)||(route&&*route!="gpio4"&&*route!="gpio20"))
-            throw std::invalid_argument("Route maintenance permits only the existing Pi GPIO4/GPIO20 restoration operation");
+        if((route&&!route_state)||(route_state&&controller))
+            throw std::invalid_argument("Output selection requires Pi route maintenance");
         if(listeners&&!check)throw std::invalid_argument("Listener bootstrap is an installer check-state operation");
         if(companions&&(!check||listeners))throw std::invalid_argument("Companion namespace requires an exclusive installer check-state operation");
         if(help){
             std::cout<<"wsprrypi --initialize-state --state-directory <absolute directory> [--controller-only]\n"
                 <<"wsprrypi --migrate-state --state-directory <absolute directory> --ini-source <absolute file> [--controller-only]\n"
                 <<"wsprrypi --check-state --state-directory <absolute directory> [--controller-only] [--listener-bootstrap]\n"
-                <<"wsprrypi --route-maintenance --state-directory <absolute directory> [--configure-route gpio4|gpio20]\n"
+                <<"wsprrypi --route-maintenance --state-directory <absolute directory> [--configure-route gpio4|gpio20 | --select-si5351]\n"
                 <<"Initialization creates only unconfirmed saved state. Migration preserves the original source backup.\n";
             return 0;
         }

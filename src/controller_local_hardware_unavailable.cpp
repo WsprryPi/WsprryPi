@@ -24,6 +24,7 @@ Rp1PpsResult evaluate_rp1_pps_measurement(const Rp1PpsMeasurement &) { unavailab
 
 Rp1GpclkRouteService::Rp1GpclkRouteService(Rp1GpclkRouteExecutorOperations) {}
 nlohmann::json Rp1GpclkRouteService::query(bool) { unavailable(); }
+nlohmann::json Rp1GpclkRouteService::handbackStatus() { return {{"handbackAvailable", false}}; }
 bool Rp1GpclkRouteService::acknowledgeRestoration(const std::string &, bool) { unavailable(); }
 nlohmann::json Rp1GpclkRouteService::operate(const std::string &, const std::string &, std::uint64_t) { unavailable(); }
 nlohmann::json Rp1GpclkRouteService::reconcileStartup() { unavailable(); }

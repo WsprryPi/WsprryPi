@@ -13,8 +13,8 @@ assert.match(view,/<option value="">None<\/option>/);
 assert.match(view,/<input\s+(?=[^>]*id="transmit_backend")(?=[^>]*type="checkbox")(?=[^>]*role="switch")[^>]*>/);
 assert.doesNotMatch(view,/<select\s+(?=[^>]*id="transmit_backend")[^>]*>/);
 assert.match(view,/id="rp1-route-panel" data-debug-retained="true" hidden/);
-assert.match(view,/id="rp1-route-progress-modal"[\s\S]*aria-describedby="rp1-route-progress-message"/);
-assert.match(view,/id="rp1-route-progress-close"[\s\S]*disabled/);
+assert.match(view,/id="rp1-route-progress"[\s\S]*aria-describedby="rp1-route-progress-message"/);
+assert.doesNotMatch(view,/id="rp1-route-progress-close"/);
 for(const state of ["checking","active","reboot_required","applying","staged","mismatch","unavailable","rollback","rollback_required"])
  assert.match(script,new RegExp(`${state}:`),`missing ${state} state`);
 for(const state of ["runtime_preflight_ready","runtime_preflight_failed","runtime_switch_queued","runtime_remove_queued","runtime_recovery_queued","runtime_neutral_running","runtime_neutral_stopped","runtime_neutral_restoration_failed"])
@@ -24,7 +24,7 @@ assert.match(script,/operation:"preflight"[\s\S]*operation:"apply-and-reboot"/);
 assert.match(script,/if \(rp1RouteUi && rp1RouteUi\.visible\(\)\)[\s\S]*return;[\s\S]*scheduleAutosave\(\)/);
 assert.match(script,/draft==="None" \? "Remove route"/);
 assert.match(script,/maxAutomaticPolls=12/);
-assert.match(script,/requestWithTimeout\(options,timeoutMs=8000\)/);
+assert.match(script,/requestWithTimeout\(options,timeoutMs=8000,endpoint=this\.endpoint\)/);
 assert.match(script,/this\.pollStatus\(\)/);
 assert.match(script,/select:not\(#tx_pin\)/);
 assert.match(siteScript,/isRp1RouteStatusModalActive/);
@@ -52,13 +52,13 @@ console.log("rp1_route_ui_test passed");
 const vm=require("node:vm");
 const nodes=new Map();
 function element(id){
- if(!nodes.has(id)) nodes.set(id,{dataset:{},attributes:{},setAttribute(name,value){this.attributes[name]=value},getAttribute(name){return this.attributes[name]},querySelector(selector){return element(`${id}:${selector}`)},disabled:false,hidden:false,textContent:""});
+ if(!nodes.has(id)) nodes.set(id,{classList:{contains(){return true}},dataset:{},attributes:{},setAttribute(name,value){this.attributes[name]=value},getAttribute(name){return this.attributes[name]},querySelector(selector){return element(`${id}:${selector}`)},disabled:false,hidden:false,textContent:""});
  return nodes.get(id);
 }
 let pin=20;
 const timers=[];
-const context={window:{fetch:async()=>{throw Error("no fixture")},confirm:()=>true,setTimeout:callback=>{timers.push(callback);return timers.length},clearTimeout:()=>{}},
- document:{getElementById:element,querySelector:element},
+const context={configAutosaveDirty:false,configAutosaveInFlight:false,configAutosavePendingAfterFlight:false,window:{setInterval:()=>1,clearInterval:()=>{},fetch:async()=>{throw Error("no fixture")},confirm:()=>true,setTimeout:callback=>{timers.push(callback);return timers.length},clearTimeout:()=>{}},
+ document:{getElementById:element,querySelector:element,body:{appendChild(){}}},
  getTxPin:()=>pin,setTxPin:value=>{pin=value},
  bootstrap:{Modal:{getOrCreateInstance:()=>({show(){}})}},
  $:selector=>({prop(name,value){element(selector.slice(1))[name]=value;return this},
@@ -80,13 +80,15 @@ vm.runInContext(script.slice(script.indexOf("const RP1_ROUTE_STATES"),script.ind
  controller.render({profile:"runtime",ok:true,state:"runtime_inhibited",persisted:"GPIO20",active:"GPIO4",compatible:true});
  assert.equal(element('#tx_pin option[value=""]').hidden,false,"None is available to the runtime profile");
  assert.equal(element("rp1-route-apply").textContent,"Switch route");
- let confirmations=0,requests=[];
+ let confirmations=0,requests=[],errors=[];
+ context.window.alert=message=>errors.push(message);
  context.window.confirm=()=>{confirmations++;return true};
  controller.request=async(url,options)=>{requests.push(JSON.parse(options.body));return {
   ok:false,json:async()=>({ok:false,profile:"runtime",state:"runtime_preflight_failed",
    message:"Route not switched. The provider route plan was rejected before any change began. Transmission remains disabled.",
    changeStarted:false,recoveryRequired:false})};};
  await controller.applyAndReboot();
+ assert.equal(errors.length,1,"an unsuccessful assignment reports its error once");
  assert.equal(confirmations,0,"failed preflight cannot request confirmation");
  assert.deepEqual(requests,[{operation:"preflight",route:"GPIO20",generation:0}],
   "failed preflight cannot send a switch request");
@@ -95,6 +97,21 @@ vm.runInContext(script.slice(script.indexOf("const RP1_ROUTE_STATES"),script.ind
   "failed preflight preserves the last confirmed route facts");
  assert.equal(element("rp1-route-rollback").hidden,true,
   "failed preflight does not expose transaction recovery");
+ for(const reply of [null, {ok:false,profile:"runtime",state:"runtime_recovery",result:"route_plan_failed"}, {ok:true,profile:"runtime",state:"runtime_preflight_ready",
+    requested:"GPIO4",generation:7,preflightValidated:true,changeStarted:false}]) {
+  const sent=[];
+  controller.request=async(url,options)=>{
+   sent.push(JSON.parse(options.body).operation);
+   if(!reply) throw Error("preflight disconnected");
+   return {ok:true,json:async()=>reply};
+  };
+  const prior=errors.length;
+  await controller.applyAndReboot();
+  assert.deepEqual(sent,["preflight"],"No switch from lost or mismatched review");
+  assert.equal(errors.length,prior+1);
+  assert.equal(controller.completionUnknown,false,"No mutation was sent");
+  assert.equal(element("rp1-route-apply").disabled,false,"Retry remains available");
+ }
  controller.completionUnknown=false;
  controller.request=async()=>({ok:false,json:async()=>({ok:false,profile:"runtime",
   state:"runtime_unknown",message:"Route plan evidence was inconsistent.",
@@ -149,21 +166,25 @@ vm.runInContext(script.slice(script.indexOf("const RP1_ROUTE_STATES"),script.ind
  await controller.applyAndReboot();
  assert.equal(duplicateRequests,0,"an active progress cycle blocks duplicate route actions");
  controller.progressActive=false;
- let cancelRequestCount=0;context.window.confirm=()=>false;requests=[];controller.request=async()=>{cancelRequestCount++;throw Error("cancelled removal must not request")};
- await controller.applyAndReboot();
- assert.equal(pin,20,"cancelled removal restores the confirmed active route");
- assert.equal(cancelRequestCount,0,"cancelled removal performs no request");
- pin=null;controller.select("None");
- requests=[];context.window.confirm=()=>true;
+ requests=[];context.window.confirm=()=>{throw Error("Unexpected confirmation")};
  controller.request=async(url,options)=>{requests.push(JSON.parse(options.body));return {ok:true,json:async()=>({ok:true,profile:"runtime",state:"runtime_remove_queued",persisted:"GPIO20",active:"GPIO20",compatible:true})};};
  await controller.applyAndReboot();
  assert.deepEqual(requests,[{operation:"remove",route:"GPIO20",generation:0}],"None launches exactly one removal for the confirmed active route");
- assert.equal(controller.progressActive,true,"route removal keeps the status modal active");
+ assert.equal(controller.progressActive,true,"route removal keeps inline status active");
  assert.equal(timers.length>0,true,"queued removal schedules read-only status polling");
+ controller.request=async(url,options)=>{assert.equal(options.method,undefined);return {ok:false};};
+ await controller.pollStatus();
+ assert.equal(controller.progressActive,true,"disconnect during removal keeps checking");
+ controller.request=async(url,options)=>{assert.equal(options.method,undefined);return url.endsWith("/handback")
+  ? {ok:true,json:async()=>({handbackAvailable:false,progress:{ok:true,state:"runtime_neutral_running",active:"None"}})}
+  : {ok:false};};
+ await controller.pollStatus();
+ assert.equal(controller.progressActive,false,"confirmed removal is dismissible in output recovery");
+ controller.beginProgress("remove","None");
  controller.request=async(url,options)=>{assert.equal(options.method,undefined,"polling is read-only");return {ok:true,json:async()=>({ok:true,profile:"runtime",state:"runtime_neutral_running",persisted:"GPIO20",active:"None",compatible:true,journal:"recovered-inhibited"})};};
  await controller.pollStatus();
  assert.equal(element("rp1-route-progress-state").textContent,"Route removed");
- assert.equal(element("rp1-route-progress-close").disabled,false,"confirmed neutral state makes the modal dismissible");
+ assert.equal(controller.progressActive,false,"confirmed neutral state makes the modal dismissible");
  assert.equal(pin,null,"confirmed neutral state retains None in the selector");
  controller.closeProgress();
  for(const persisted of ["GPIO4","GPIO20"]){
@@ -181,5 +202,37 @@ vm.runInContext(script.slice(script.indexOf("const RP1_ROUTE_STATES"),script.ind
   assert.equal(pin,Number(persisted.slice(4)),"a completed switch selects the confirmed GPIO route");
   assert.equal(element("rp1-route-apply").disabled,true,"a completed switch has no pending action");
  }
+ pin=4;
+ controller.select("GPIO4");
+ const sent=[];
+ controller.request=async(url,options)=>{
+  if (!options.body) return {ok:true,json:async()=>({ok:true,profile:"runtime",state:"runtime_ready",
+      requested:"GPIO4",active:"GPIO4",persisted:"GPIO4",compatible:true})};
+  const action=JSON.parse(options.body);
+  sent.push(action);
+  return {ok:true,json:async()=>({ok:true,profile:"runtime",requested:"GPIO4",generation:9,
+    state:action.operation==="preflight"?"runtime_preflight_ready":"runtime_switch_queued",
+    preflightValidated:true,changeStarted:false})};
+ };
+ controller.maxAutomaticPolls=0;
+ await controller.applyAndReboot();
+ assert.equal(element("rp1-route-progress-retry-button").hidden,false);
+ let reloads=0;
+ context.window.location={reload(){reloads++}};
+ context.configAutosaveDirty=context.configAutosaveInFlight=false;
+ await controller.retryProgress();
+ assert.equal(controller.progressActive,false);
+ assert.equal(reloads,1,"Successful manual status retry restores Setup");
+ assert.deepEqual(sent.map(a=>a.operation),["preflight","switch"],"Status retry does not repeat the assignment");
+ assert.equal(sent[1].route,"GPIO4");
+ assert.equal(sent[1].generation,9);
+ context.window.SetupTargets={localSelected:true};
+ let populated=0;
+ context.window.populateConfig=()=>populated++;
+ context.configAutosaveDirty=true;
+ controller.beginProgress("switch","GPIO4");
+ await controller.pollStatus();
+ assert.equal(populated,0,"Do not overwrite a draft on reconnection");
+ assert.equal(reloads,1,"Do not reload over pending edits");
  console.log("runtime route UI behavior: PASS");
 })().catch(error=>{console.error(error);process.exitCode=1});

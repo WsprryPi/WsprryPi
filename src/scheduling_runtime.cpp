@@ -766,9 +766,7 @@ bool wspr_loop()
         catch (const std::exception&) { llog.logS(ERROR, "USB log collector unavailable; review its saved settings."); }
     }
     if(const auto host=wsprrypi::pi_managed_host()){
-        if(startup_quiesced&&!startup_quiesce_inhibited_state()&&endpoint_ready){
-            wsprrypi::pi_with_configuration([&]{host->activate(wsprrypi::pi_with_configuration);});
-        }else host->hold_output();
+        wsprrypi::finish_pi_host_startup(*host, startup_quiesced, endpoint_ready);
     }
     recovery.finish_native_startup();
     const bool start_web = web_server_start_enabled(config)&&!wsprrypi::application_database_selected();

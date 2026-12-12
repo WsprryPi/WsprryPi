@@ -26,6 +26,7 @@ HOLD = CHECKPOINT.with_name('rp1-apt-takeover.json')
 HANDED_BACK = CHECKPOINT.with_name('rp1-apt-handback.json')
 ENVIRONMENT = Path('/run/wsprrypi-rp1/startup.env')
 LOCK = Path('/run/lock/wsprrypi-rp1-reconcile.lock')
+EXTERNAL_SELECTION = CHECKPOINT.with_name('si5351-selection.json')
 BINDING = Path('/etc/rp1-gpclk-dkms/runtime-controller.json')
 SCHEMA = 'wsprrypi-rp1-reboot-reconcile-v1'
 require = installer.require
@@ -283,7 +284,9 @@ def require_neutral(system, record):
 
 
 def verify_takeover_selection(system):
-    require(takeover_phase() == 'selection' and system.configuration()['transmit'] is False,
+    config = system.configuration()
+    require(takeover_phase() == 'selection' and config['backend'] == 'rp1-gpclk' and
+            config['route'] in ('gpio4', 'gpio20') and config['transmit'] is False,
             'package takeover requires pending selection with transmission disabled')
     require_neutral(system, system.ownership())
 
@@ -524,6 +527,8 @@ def operator_switch(system, route, digest, binding, handback):
         record = system.ownership()
         require(record and record['runtime']['bindingSha256'] == binding, 'operator switch binding changed')
         require(system.configuration()['transmit'] is False, 'operator switch requires disabled transmission')
+        if handback:
+            verify_takeover_selection(system)
         reply = system.call('route-ensure', ['--route', route, '--plan-sha256', digest])
         require(reply.get('operation') == 'route-ensure' and reply.get('planSha256') == digest and
                 reply.get('response', {}).get('status') in ('restored', 'idempotent-ready', 'stopped', 'administrator-masked'),
@@ -680,9 +685,60 @@ def journal_of(value):
     return value.get('activation', {}).get('value', {}).get('activationJournal')
 
 
+def select_external_output(system, pid):
+    with system.lock():
+        require(package_switch_available() and takeover_phase() in (None, 'selection', 'complete'),
+                'Package maintenance is in progress.')
+        require(pid > 1 and system.service_pid() == pid and system.installation_editing_state() in ('ready', 'output_recovery'),
+                'The station changed. Refresh Transmitter and try again.')
+        config = system.configuration()
+        require(config['backend'] == 'rp1-gpclk' and config['transmit'] is False,
+                'Changing the output requires an idle RP1 station.')
+        record = system.ownership()
+        require_neutral(system, record)
+        installer.secure_record_parent(EXTERNAL_SELECTION)
+        installer.atomic_json(EXTERNAL_SELECTION, {'boot': system.boot(), 'binding': record['runtime']['bindingSha256']})
+        try:
+            subprocess.run(['/usr/bin/systemctl', '--no-block', 'try-restart', 'wsprrypi.service'], check=True, timeout=5)
+        except Exception:
+            EXTERNAL_SELECTION.unlink()
+            raise
+
+
+def prepare_external_output(system):
+    with system.lock(wait=True):
+        intent = strict_json(companion.trusted(EXTERNAL_SELECTION)[0])
+        system.environment(True)
+        require(package_switch_available() and takeover_phase() in (None, 'selection', 'complete'),
+                'Package maintenance holds output selection.')
+        record = system.ownership()
+        config = system.configuration()
+        committed = config['backend'] == 'si5351' and config['transmit'] is False
+        require(isinstance(intent, dict) and set(intent) == {'boot', 'binding'} and
+                intent['binding'] == record['runtime']['bindingSha256'] and
+                (intent['boot'] == system.boot() or committed), 'Output selection changed. Select Si5351 again.')
+        if not committed:
+            require_neutral(system, record)
+            subprocess.run([str(companion.BINARY), '--route-maintenance', '--state-directory', str(companion.STATE),
+                            '--select-si5351'], stdin=subprocess.DEVNULL, check=True, timeout=30)
+            config = system.configuration()
+            require(config['backend'] == 'si5351' and config['transmit'] is False, 'Si5351 selection was not saved.')
+        if takeover_phase() == 'selection':
+            os.replace(HOLD, HANDED_BACK)
+        EXTERNAL_SELECTION.unlink()
+
+
 def prepare(system):
     """Keep the application available and idle while provider state is unavailable."""
     system.inspect_service_command()
+    if os.path.lexists(EXTERNAL_SELECTION):
+        try:
+            prepare_external_output(system)
+        except (OSError, ValueError, KeyError, TypeError, installer.ContractError, subprocess.SubprocessError) as error:
+            system.environment(True)
+            EXTERNAL_SELECTION.unlink(missing_ok=True)
+            print('Si5351 selection failed: '+str(error), file=sys.stderr)
+        return
     if system.backend() != 'rp1-gpclk':
         system.environment(False)
         return
@@ -843,6 +899,14 @@ def reconcile(system):
 
 def main():
     require(os.geteuid() == 0, 'root required')
+    if len(sys.argv) == 3 and sys.argv[1] == 'select-si5351':
+        select_external_output(Linux(), int(sys.argv[2]))
+        return
+    if sys.argv[1:] == ['verify-operator-handback']:
+        require(package_switch_available(), 'station package transaction holds route selection')
+        verify_takeover_selection(Linux())
+        print('neutral')
+        return
     if sys.argv[1:] == ['verify-takeover-selection']:
         verify_takeover_selection(Linux())
         print('neutral')

@@ -177,6 +177,14 @@ def main():
         expected["configuration"]["Operation"]["Transmit"] = False
         expected["configuration"]["GPIO"]["Transmit Pin"] = 20
         assert changed == expected
+        alternate = json.loads(json.dumps(changed))
+        alternate["configuration"]["Operation"]["Transmit Backend"] = "si5351"
+        for _ in range(2):
+            external = json.loads(run(native_ledger, "--route-maintenance", "--state-directory", native_state, "--select-si5351"))
+            assert external["backend"] == "si5351" and external["transmit"] is False
+            assert configuration(native_state) == alternate
+        run(native_ledger, "--route-maintenance", "--state-directory", native_state, "--configure-route", "gpio20")
+        assert configuration(native_state) == changed
         native_saved = changed
         native_log = root / "native-backend.log"
         with native_log.open("w") as output:

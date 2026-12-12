@@ -10,6 +10,7 @@ std::optional<std::string> pi_managed_ini_argument(int argc,char *argv[]);
 std::shared_ptr<PiManagedHost> prepare_pi_managed_host(const std::string &ini);
 std::shared_ptr<PiManagedHost> prepare_pi_managed_host(std::shared_ptr<SqliteStateStore>);
 std::shared_ptr<PiManagedHost> pi_managed_host();
+void finish_pi_host_startup(PiManagedHost &host, bool quiesced, bool endpoint_ready);
 // The actual pre-parser process boot, independent of transmitter readiness.
 std::string pi_managed_host_process_boot();
 void poll_pi_managed_migration() noexcept;

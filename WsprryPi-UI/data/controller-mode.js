@@ -21,6 +21,8 @@
     let verificationEpoch = 0;
     let phase = "checking";
     let timer, checking, parked;
+    let failedChecks = 0;
+    const retrySeconds = 5;
     const transmitterActions = new Set();
     const node = id => root.document.getElementById(id);
     const active = () => current?.role === "controller-only";
@@ -93,6 +95,11 @@
         if (phase === "changed" || parked) return;
         if (checking) return checking;
         clearTimeout(timer);
+        const retry = node("hostRoleRetry");
+        if (retry && !retry.hidden) {
+            retry.textContent = "Checking connection…";
+            retry.setAttribute("aria-busy", "true");
+        }
         checking = (async () => {
             try {
                 const response = await root.fetch(root.WSPRRYPI_PATHS?.versionPath || "/version", {
@@ -116,7 +123,18 @@
                 if (!parked) connectionFailure();
             } finally {
                 checking = null;
-                if (!parked && phase !== "changed") timer = root.setTimeout(refresh, 5000);
+                if (retry) {
+                    retry.textContent = "Retry connection";
+                    retry.removeAttribute("aria-busy");
+                }
+                if (!parked && phase !== "changed") {
+                    timer = root.setTimeout(refresh, retrySeconds * 1000);
+                    if (phase === "unavailable" || phase === "interrupted") {
+                        failedChecks++;
+                        const details = node("controllerOnlyNotice")?.querySelector(".page-warning__message");
+                        if (details) details.textContent = `Connection attempt ${failedChecks} failed. Retrying in ${retrySeconds} seconds. Device controls are paused.`;
+                    } else failedChecks = 0;
+                }
             }
         })();
         return checking;
