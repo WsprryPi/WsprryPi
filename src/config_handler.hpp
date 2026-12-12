@@ -383,9 +383,11 @@ using ConfigPrivateCoordinator = std::function<void(const nlohmann::json &,
     const std::string &,const std::string &)>;
 using ConfigAdvancedCoordinator = ConfigPrivateCoordinator;
 // Install all three before admitting writers. Unchanged monitor reloads validate a
-// snapshot without writing or advancing a revision. No UI can replace these.
+// snapshot without writing or advancing a revision. The optional interactive
+// Enable writer runs only inside the pinned output authority decision.
 void set_config_persistence_owner(ConfigPersistenceCoordinator,ConfigSnapshotValidator,
-    ConfigStockCoordinator,ConfigIniDraftObserver = {},ConfigIniInputGuard = {},ConfigPrivateCoordinator = {},ConfigAdvancedCoordinator = {},ConfigPrivateCoordinator selector_owner = {});
+    ConfigStockCoordinator,ConfigIniDraftObserver = {},ConfigIniInputGuard = {},ConfigPrivateCoordinator = {},ConfigAdvancedCoordinator = {},ConfigPrivateCoordinator selector_owner = {},
+    ConfigPersistenceCoordinator interactive_enable_owner = {});
 // Return false only when no managed owner applies. Managed reads never fall
 // through to an unsafe file reader, and managed private writes never fall
 // through to an unrelated rename. The private writer accepts only the existing

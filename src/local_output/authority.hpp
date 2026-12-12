@@ -27,7 +27,8 @@ public:
 
     EnableResult enable_interactive(EnableChoice choice, bool confirmed,
                                    const std::function<void()>& persist = {},
-                                   std::optional<std::pair<std::string, std::string>> observed = {});
+                                   std::optional<std::pair<std::string, std::string>> observed = {},
+                                   bool managed_save = false);
     EnableResult enable_noninteractive();
     void disable_local();
     bool begin_scheduled_work();

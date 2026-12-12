@@ -3,6 +3,7 @@
 
 #include <utility>
 #include <limits>
+#include <stdexcept>
 
 namespace wsprrypi {
 
@@ -61,7 +62,7 @@ bool PiOutputAuthority::remote_job_active(wsprrypico::native_execution::State st
 
 PiOutputAuthority::EnableResult PiOutputAuthority::enable_interactive(
     EnableChoice choice, bool confirmed, const std::function<void()>& persist,
-    std::optional<std::pair<std::string, std::string>> observed) {
+    std::optional<std::pair<std::string, std::string>> observed, bool managed_save) {
     std::lock_guard lock(mutex_);
     OutputTransition transition(*this);
     if (choice == EnableChoice::Decline)
@@ -75,6 +76,11 @@ PiOutputAuthority::EnableResult PiOutputAuthority::enable_interactive(
         (observed->first != status.owner_id.value_or("") ||
          observed->second != status.job_id.value_or("")))
         return EnableResult::ConfirmationRequired;
+    if (managed_save && (configuration_users_ || configuration_pending_ || reconfiguration_hold_ ||
+                         output_generation_exhausted_ || output_unknown_ || revocation_unavailable_ ||
+                         finishing_remote_job_ || (status.output_active && !status.owner_id) ||
+                         status.state == wsprrypico::native_execution::State::Failed))
+        throw std::runtime_error("native_configuration_unavailable");
     // Persistence failure leaves ownership and admission untouched. Holding
     // this gate prevents a CLAIM racing the operator's confirmation.
     if (persist) persist();

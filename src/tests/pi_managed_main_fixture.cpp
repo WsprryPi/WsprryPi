@@ -15,7 +15,7 @@
 #endif
 int pi_managed_production_main(int,char **);
 int main(int argc,char **argv){
-    if(argc<4)return 2;
+    if(argc<4 && !(argc==3 && std::string_view(argv[2])=="--diagnostic-export"))return 2;
 #ifdef __APPLE__
     // This fixture verifies a strict 50 ms realtime launch boundary. Request
     // latency-sensitive scheduling before creating the simulated workers so
@@ -28,7 +28,7 @@ int main(int argc,char **argv){
     for(int i=2;i<argc;++i){
         const std::string_view option(argv[i]);
         if(option=="--web-service"){state_command=true;web=true;}
-        if(option=="--initialize-state"||option=="--migrate-state"||option=="--check-state"||option=="--route-maintenance")state_command=true;
+        if(option=="--diagnostic-export"||option=="--initialize-state"||option=="--migrate-state"||option=="--check-state"||option=="--route-maintenance")state_command=true;
         if(option=="--backend"){
             if(simulated||i+1>=argc||std::string_view(argv[++i])!="simulated")return 2;
             simulated=true;

@@ -45,7 +45,8 @@ void stop_pi_output_runtime() noexcept;
 std::string native_output_status_json();
 void pi_enable_interactive(bool finish_current, bool confirmed,
                                const std::function<void()>& persist,
-                               const std::string& observed_owner, const std::string& observed_job);
+                               const std::string& observed_owner, const std::string& observed_job,
+                               bool managed_save);
 void pi_configuration_committed(const ArgParserConfig& config);
 // Pins the exact native authority across the callback. Refuses if startup,
 // output ownership, or endpoint reconfiguration cannot reserve a safe edit.

@@ -525,15 +525,25 @@ std::string native_output_status_json() {
 
 void pi_enable_interactive(bool finish_current, bool confirmed,
                                const std::function<void()>& persist,
-                               const std::string& observed_owner, const std::string& observed_job) {
-    std::lock_guard lifecycle(lifecycle_mutex);
+                               const std::string& observed_owner, const std::string& observed_job,
+                               bool managed_save) {
+    std::unique_lock lifecycle(lifecycle_mutex, std::defer_lock);
+    if (managed_save) {
+        // Managed writers own the configuration lock. Match the ordinary
+        // configuration gate's refusal if the runtime is being replaced.
+        if (!lifecycle.try_lock()) throw std::runtime_error("management_busy");
+    } else {
+        lifecycle.lock();
+    }
     std::shared_ptr<Runtime> current;
     { std::lock_guard lock(runtime_mutex); current = runtime; }
+    if (managed_save && (!current || pending_settings))
+        throw std::runtime_error("native_configuration_unavailable");
     if (!current) { persist(); return; }
     const auto result = current->authority()->enable_interactive(
         finish_current ? PiOutputAuthority::EnableChoice::FinishCurrent :
                          PiOutputAuthority::EnableChoice::EndNow,
-        confirmed, persist, std::pair{observed_owner, observed_job});
+        confirmed, persist, std::pair{observed_owner, observed_job}, managed_save);
     if (result == PiOutputAuthority::EnableResult::ConfirmationRequired)
         throw std::runtime_error("local_output_busy");
     // A saved request can remain inhibited until cleanup/recovery succeeds;
@@ -581,7 +591,7 @@ void activate_pi_output_runtime() { throw std::logic_error("Local output is unav
 void poll_pi_output_runtime() noexcept {}
 void stop_pi_output_runtime() noexcept {}
 std::string native_output_status_json() { throw std::logic_error("Local output is unavailable"); }
-void pi_enable_interactive(bool,bool,const std::function<void()> &,const std::string &,const std::string &) {
+void pi_enable_interactive(bool,bool,const std::function<void()> &,const std::string &,const std::string &,bool) {
     throw std::logic_error("Local output is unavailable");
 }
 void pi_configuration_committed(const ArgParserConfig &) { throw std::logic_error("Local output is unavailable"); }

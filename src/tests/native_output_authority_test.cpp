@@ -2,7 +2,9 @@
 
 #include "NativeExecution/include/native_execution/inhibited_rf_engine.hpp"
 
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <stdexcept>
 #include <string>
 
@@ -87,6 +89,86 @@ void test_local_cleanup_and_configuration_hold_admission() {
               authority.snapshot().revocation_generation == recovered,
           "Repeating a successful reconciliation cannot replace the current authority");
 }
+void test_managed_enable_persistence() {
+    TestClock clock;
+    TestIdentity ids;
+    InhibitedRfEngine engine;
+    JobService service(clock, engine, ids);
+    PiOutputAuthority authority(service);
+    const auto enable = [&](const std::function<void()> &persist) {
+        return authority.enable_interactive(PiOutputAuthority::EnableChoice::EndNow, false, persist, {}, true);
+    };
+    check(authority.begin_configuration(), "Ordinary save holds its reservation");
+    try {
+        enable([] { throw std::logic_error("Enable raced an ordinary save"); });
+        throw std::logic_error("Configuration reservation lost");
+    } catch (const std::runtime_error &failure) {
+        check(std::string(failure.what()) == "native_configuration_unavailable", failure.what());
+    }
+    authority.end_configuration();
+    const auto before = authority.snapshot();
+    struct SaveFailure {};
+    try {
+        enable([] { throw SaveFailure{}; });
+        throw std::runtime_error("Failed save reported success");
+    } catch (const SaveFailure &) {}
+    const auto failed = authority.snapshot();
+    check(!failed.requested_local_enable && !failed.effective_local_enable && !failed.remote_admission_closed &&
+          !failed.remote.owner_id && failed.revocation_generation == before.revocation_generation,
+          "Failed persistence preserves admission and the revocation journal");
+
+    Request request;
+    request.session_id = std::string(32, 'a');
+    request.request_id = std::string(32, 'b');
+    request.principal = "fixture";
+    request.payload_digest.fill(1);
+    request.operation = "HELLO";
+    request.body = HelloBody{};
+    check(service.handle(request).ok, "Established isolated job service session");
+
+    // The retired network listener cannot accept a CLAIM. Exercise a claimant
+    // reading the actual admission state, then submit that decision to the
+    // isolated JobService after Enable (JobService is single-threaded).
+    std::promise<void> persisting, attempting;
+    auto entered = persisting.get_future();
+    auto started = attempting.get_future();
+    auto admission = std::async(std::launch::async, [&] {
+        check(entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "Enable did not reach persistence");
+        entered.get();
+        attempting.set_value();
+        return !authority.snapshot().remote_admission_closed;
+    });
+    unsigned saves = 0;
+    const auto enabled = enable([&] {
+        ++saves;
+        persisting.set_value();
+        check(started.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "Claimant did not start");
+        started.get();
+        check(admission.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout,
+              "A claimant cannot observe open admission during persistence");
+    });
+    check(enabled == PiOutputAuthority::EnableResult::Enabled && saves == 1, "Retry saves and enables exactly once");
+    const bool admitted = admission.get();
+    request.operation = "CLAIM";
+    request.request_id = std::string(32, 'c');
+    request.body = ClaimBody{std::string(32, 'd'), 5000};
+    check(service.handle(Request(request), [admitted](const auto &) { return admitted; }).error == ErrorCode::Busy &&
+          !authority.snapshot().remote.owner_id, "Competing CLAIM cannot acquire ownership");
+    authority.disable_local();
+    request.request_id = std::string(32, 'e');
+    check(service.handle(request).ok, "Control CLAIM is valid with open admission");
+    const auto conflict = enable([] { throw std::runtime_error("Conflicting enable reached persistence"); });
+    check(conflict == PiOutputAuthority::EnableResult::ConfirmationRequired, "Existing owner requires confirmation");
+    const auto stale = authority.enable_interactive(PiOutputAuthority::EnableChoice::EndNow, true,
+        [] { throw std::logic_error("Stale confirmation reached persistence"); },
+        std::pair{std::string(32, 'f'), std::string{}}, true);
+    check(stale == PiOutputAuthority::EnableResult::ConfirmationRequired, "Stale owner confirmation refused");
+    const auto confirmed = authority.enable_interactive(PiOutputAuthority::EnableChoice::EndNow, true,
+        [&] { ++saves; }, std::pair{std::string(32, 'd'), std::string{}}, true);
+    check(confirmed == PiOutputAuthority::EnableResult::Enabled && saves == 2 &&
+          !authority.snapshot().remote.owner_id, "Confirmed takeover persists before releasing the observed owner");
+}
+
 void test_observed_stop_fences_replacement_output() {
     TestClock clock;TestIdentity ids;InhibitedRfEngine engine;
     JobService service(clock,engine,ids);PiOutputAuthority authority(service,false);
@@ -130,5 +212,6 @@ void test_observed_stop_fences_replacement_output() {
 
 int main() {
     test_local_cleanup_and_configuration_hold_admission();
+    test_managed_enable_persistence();
     test_observed_stop_fences_replacement_output();
 }
