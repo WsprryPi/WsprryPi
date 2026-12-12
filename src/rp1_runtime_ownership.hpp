@@ -15,7 +15,7 @@
 namespace wsprrypi {
 // Production uses the fixed root-owned path. An explicit owner lets ordinary
 // host tests exercise this same file reader against their temporary records.
-inline std::string readRp1RuntimeOwnership(const char *path,
+inline nlohmann::json readRp1PrivateRecord(const char *path,
                                            uid_t expected_owner = 0) {
   const int fd = ::open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (fd < 0)
@@ -58,6 +58,12 @@ inline std::string readRp1RuntimeOwnership(const char *path,
           throw std::runtime_error("Duplicate runtime ownership field.");
         return true;
       });
+  return record;
+}
+
+inline std::string readRp1RuntimeOwnership(const char *path,
+                                           uid_t expected_owner = 0) {
+  const auto record = readRp1PrivateRecord(path, expected_owner);
   if (!record.is_object() ||
       record.value("schema", std::string{}) !=
           "rp1-gpclk-dkms-provider-installation-v1" ||
@@ -86,5 +92,24 @@ inline std::string readRp1RuntimeOwnership(const char *path,
       digest.find_first_not_of("0123456789abcdef") != std::string::npos)
     throw std::runtime_error("WsprryPi neutral runtime ownership differs.");
   return digest;
+}
+
+// Presentation only. The installation receipt survives reboot and route
+// changes, so it cannot establish the current activation by itself.
+inline bool rp1NeutralActivation(const nlohmann::json &activation,
+                                 const std::string &binding,
+                                 const std::string &boot) {
+  const auto &plan = activation.at("plan");
+  const auto &manager = activation.at("manager");
+  const auto &state = manager.at("state");
+  return !boot.empty() && activation.at("version") == 1 &&
+         activation.at("phase") == "complete-neutral" &&
+         activation.at("error").is_null() &&
+         plan.at("bootId") == boot && plan.at("bindingSha256") == binding &&
+         manager.at("contract") == "rp1-gpclk-route-manager-runtime" &&
+         manager.at("status") == "ok" &&
+         state.at("bootId") == boot && state.at("bindingSha256") == binding &&
+         state.at("pendingTransaction").is_null() &&
+         state.at("activeRoute").is_null() && state.at("outputEnabled") == false;
 }
 } // namespace wsprrypi

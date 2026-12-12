@@ -442,7 +442,7 @@ def prepare_client(args):
     state=args.state_dir
     if skipped_auto(args):
         atomic_json(state/'client.json',{'skip':True})
-        print('RP1-GPIO-CLK-DKMS installation skipped by platform/operator selection.')
+        print('RP1-GPIOCLK-DKMS installation skipped by platform/operator selection.')
         return
     policy=source_policy(args.wsprry_source) if args.source=='auto' else 'explicit-source'
     if args.dry_run:
@@ -458,7 +458,7 @@ def prepare_client(args):
     require(response.get('decision',{}).get('install') is True,'provider did not plan installation')
     require(isinstance(response.get('planSha256'),str) and SHA256.fullmatch(response['planSha256']), 'provider preparation omitted its plan digest')
     atomic_json(state/'client.json',{'skip':False,'entrypoint':str(entrypoint),'planSha256':response['planSha256']})
-    print('RP1-GPIO-CLK-DKMS public plan: '+str(response.get('transition')))
+    print('RP1-GPIOCLK-DKMS public plan: '+str(response.get('transition')))
 
 
 def removal_result(args,outcome):
@@ -534,7 +534,7 @@ def _execute_client(args, removal_source=None):
         require(response.get('postconditions')=={'providerAbsent':True,'transmissionAuthorized':False},
                 'provider removal did not prove absence')
         removal_result(args,'absent')
-    print('RP1-GPIO-CLK-DKMS '+args.command+' completed through its public lifecycle interface.')
+    print('RP1-GPIOCLK-DKMS '+args.command+' completed through its public lifecycle interface.')
 
 
 def parser():
@@ -565,7 +565,7 @@ def main(argv=None):
         else: execute_client(args)
         return 0
     except (ContractError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
-        print('RP1-GPIO-CLK-DKMS operation refused: '+str(error),file=sys.stderr)
+        print('RP1-GPIOCLK-DKMS operation refused: '+str(error),file=sys.stderr)
         return 1
 
 

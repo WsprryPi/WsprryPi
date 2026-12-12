@@ -78,11 +78,20 @@
         const hostBlocked = root.ControllerMode?.blocked === true;
         const pico = choice.startsWith('known:') || choice.startsWith('managed:'), pi = choice.startsWith('pi:'), own = choice === 'local' && (!root.ControllerMode || root.ControllerMode.transmitter);
         root.LocalBandSelector?.refresh();
+        const initial = own && root.ConfigurationRecovery?.initializing;
+        if (initial && ['fleet-tab','insights-tab','scheduling-tab'].some(id => node(id)?.classList.contains('active'))) {
+            const radio = node('radio-tab');
+            radio.disabled = false;
+            root.bootstrap.Tab.getOrCreateInstance(radio).show();
+        }
+        // The separate band selector has its own save endpoint after initialization.
+        if (node('local-band-selector')) node('local-band-selector').hidden = !!initial;
+        if (node('fleet-tab-item')) node('fleet-tab-item').hidden = !!initial;
+        if (initial && node('insights-tab')) node('insights-tab').closest('li').hidden = true;
         const fleet = node('fleet-tab')?.classList.contains('active'), scheduling=node('scheduling-tab')?.classList.contains('active');
         const insights = node('insights-tab')?.classList.contains('active');
         const sharedTab = fleet || insights;
         const staleForm = choice === 'local' && localReady && !sharedTab && !scheduling && root.ControllerMode?.transmitterInterrupted;
-        const initial = own && root.ConfigurationRecovery?.initializing;
         const handback = own && root.Rp1Handback?.visible;
         const showLocal = own || staleForm;
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
@@ -103,8 +112,9 @@
             const pane = pi ? (i===1?'setup-scheduling':'setup-pi-workspace') : pico ? picoPanes[i] : localPanes[i];
             tab.setAttribute('data-bs-target','#'+pane);tab.setAttribute('aria-controls',pane);
             const reviewTab = handback && ['radio-tab','transmitter-hardware-tab','pi-hardware-tab'].includes(tab.id);
-            const unavailable = hostBlocked || (recovery && !initial && !reviewTab) || !(own || pi || pico && state?.profile === current?.id);
-            tab.closest('li').hidden = !showLocal && !pi && !pico;
+            const deferred = initial && tab.id === 'scheduling-tab';
+            const unavailable = deferred || hostBlocked || (recovery && !initial && !reviewTab) || !(own || pi || pico && state?.profile === current?.id);
+            tab.closest('li').hidden = deferred || !showLocal && !pi && !pico;
             tab.disabled = unavailable;tab.setAttribute('aria-disabled',String(unavailable));
             for (const id of [localPanes[i],picoPanes[i]]) {
                 const panel = node(id);if (!panel) continue;
@@ -138,7 +148,6 @@
             status.textContent = staleForm ? 'Settings are read-only until this Pi’s connection is verified.'
                 : hostBlocked || recovery && !initial ? ''
                 : root.ControllerMode?.active ? 'Select a saved Pico or a paired Pi to manage it. Use Fleet to add a Pico.'
-                : initial && scheduling ? 'Scheduling is available after initial setup.'
                 : localDraft ? 'Local draft retained. Review it and choose Save retained local draft to resume saving.'
                 : !initial && !localReady ? 'Reading this Pi’s saved settings. Editing remains unavailable until they load.' : '';
         }
