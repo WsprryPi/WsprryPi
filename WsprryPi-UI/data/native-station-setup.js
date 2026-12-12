@@ -26,8 +26,8 @@
     const bindings = new Map(), invalid = new Map(), nativeControls = new Set();
     let client, current, output, synthesizer, backend, editedInvalid = false, validation = "";
     const pins = new Set(["ledDropdownButton","shutdownDropdownButton","ampDropdownButton"]);
-    const tabs = ["radio-tab","scheduling-tab","transmitter-hardware-tab","pi-hardware-tab","fleet-tab"];
-    const gpioBackend = () => output === "gpio" ? "gpio" : ["rp1-missing","rp1-inhibited","rp1-unconfirmed"].includes(output) ? "rp1-gpclk" : null;
+    const tabs = ["radio-tab","transmitter-hardware-tab","pi-hardware-tab"];
+    const gpioBackend = () => output === "gpio" ? "gpio" : ["rp1-neutral","rp1-missing","rp1-inhibited","rp1-unconfirmed"].includes(output) ? "rp1-gpclk" : null;
     function showMode(mode) {
         const wspr = mode === "WSPR";
         node("wspr_mode").checked = wspr;
@@ -41,7 +41,8 @@
         backend = client.draft.Operation["Transmit Backend"];
         const supported = backend === gpioBackend() || backend === "si5351" && synthesizer;
         const hint = node("backendPlatformHint");
-        const messages = {"rp1-missing":"The RP1 provider is unavailable.", "rp1-inhibited":"Onboard output is inhibited.",
+        const messages = {"rp1-neutral":"RP1 is installed and awaiting initial setup.",
+            "rp1-missing":"The RP1 provider is unavailable.", "rp1-inhibited":"Onboard output is inhibited.",
             "rp1-unconfirmed":"RP1 route readiness is unconfirmed.", "rp1-unsupported":"This build has no RP1 output support."};
         const savedName = typeof backend === "string" ? backend : "unknown";
         hint.textContent = supported ? messages[output] || "" :

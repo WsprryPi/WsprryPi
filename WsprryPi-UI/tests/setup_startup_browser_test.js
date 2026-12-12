@@ -451,7 +451,7 @@ async function main() {
                 const link = await run("document.querySelector('#configurationRecoveryNotice a').href");
                 assert.equal(await run("document.getElementById('configurationRecoveryPanel').hidden"), true);
                 assert.equal(link,installOrigin + "/index.php?page=config");
-                await client.send("Page.navigate", {url: link});
+                await client.send("Page.navigate", {url: link + (output === "rp1-missing" ? "&setup_tab=%23fleet-pane" : "")});
                 await until("window.ConfigurationRecovery?.active", "Setup verified initialization");
                 assert.deepEqual(await run(`[document.getElementById('configurationRecoveryNotice').hidden,
                     !document.getElementById('wsprform').inert && document.getElementById('callsign').getClientRects().length > 0]`).then(states => [link, ...states]),
@@ -478,11 +478,23 @@ async function main() {
                     await run("document.getElementById('transmitter-hardware-tab').click()");
                     await until("document.getElementById('transmitter-hardware-pane').classList.contains('active')","Native transmitter tab");
                     assert.equal(await run("document.getElementById('configPageTitle').textContent"),"Transmitter");
-                    await run("document.getElementById('scheduling-tab').click()");
-                    await until("document.getElementById('configPageTitle').textContent === 'Scheduling'", "Initial scheduling tab heading");
-                    assert(await run("document.getElementById('setup-scheduling').hidden && !document.getElementById('setup-device-state').closest('[inert],[hidden]')"));
-                    assert.match(await run("document.getElementById('setup-device-state').textContent"),/available after initial setup/);
+                    await run("document.getElementById('pi-hardware-tab').click()");
+                    await until("document.getElementById('configPageTitle').textContent === 'Device I/O'", "Initial device controls");
+                    assert(await run("!document.getElementById('use_led').disabled && document.getElementById('local-band-selector').hidden"));
+                    await capture("initial-device-io");
                     await run("document.getElementById('transmitter-hardware-tab').click()");
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-neutral', 'yes')`);
+                    assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/installed and awaiting initial setup/);
+                    await capture("initial-neutral");
+                    const deferredReads = () => requests.filter(r => /\/(devices|discovery|insights-presence)$/.test(r.route)).length;
+                    const seen = deferredReads();
+                    await run("new Promise(resolve => setTimeout(resolve, 5100))");
+                    assert.equal(deferredReads(), seen, "Deferred tabs do not poll during initial setup");
+                    assert(await run(`['scheduling-tab','fleet-tab','insights-tab'].every(id => {
+                        const tab = document.getElementById(id);
+                        return tab.disabled && tab.closest('li').hidden && !tab.getClientRects().length;
+                    })`), "Unavailable tabs stay hidden past Insights fallback");
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'yes')`);
                     assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/provider is unavailable/);
                     assert(await run("document.getElementById('rp1-route-apply').disabled"));
                     await run("document.getElementById('transmit_backend').click()");
@@ -560,6 +572,7 @@ async function main() {
                     config = {...ordinaryConfig, WSPR:{...ordinaryConfig.WSPR,"Call Sign":"K1ABC"}};
                     recoveryOutput = undefined;readinessState = "ready";configStatus = 200;
                     await until("window.SetupTargets?.localWritable && !configAutosaveSuspended", "Verified startup restores native Setup");
+                    assert(await run("['fleet-tab','scheduling-tab'].every(id => !document.getElementById(id).disabled && !document.getElementById(id).closest('li').hidden)"));
                     assert.equal(await run(callField + ".value"), "K1ABC");
                     assert.equal(await run("sessionStorage.getItem(CONFIG_DRAFT_STORAGE_KEY)"), null);
                     await run(callField + ".select()");

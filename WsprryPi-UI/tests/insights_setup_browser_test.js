@@ -49,6 +49,10 @@ const stations = new Map([a,b].map(id => [id, {
                     device_id:host,local_output:null,local_transmission_available:false};
                 return reply({host_status});
             }
+            if (url.endsWith('/host/devices')) {
+                res.writeHead(503, {'Content-Type':'application/json'});
+                return res.end(JSON.stringify({error:{code:'authority_pending'}}));
+            }
             if (url.endsWith('/host/readiness')) {
                 const value = sample('P209 native recovery readiness');
                 return reply({...value,device_id:local ? a : host,role:local?'transmitter':'controller-only',
@@ -115,6 +119,12 @@ const stations = new Map([a,b].map(id => [id, {
             await click('read');
             await h.waitFor(() => js("el('message').textContent.includes('Status read finished') && !el('read').disabled"),'status read');
         };
+        await client.send('Page.navigate',{url});
+        await h.waitFor(() => js(`window.ControllerMode?.active && !ControllerMode.blocked &&
+            document.getElementById('fleet-tab').matches('.active:enabled') &&
+            document.getElementById('fleet-tab').getClientRects().length > 0`), 'Controller-only Setup opens Fleet');
+        await h.waitFor(() => js(`document.getElementById('fleet-device').disabled &&
+            document.getElementById('fleet-device').textContent === 'Device list unavailable'`), 'Catalog 503 replaces loading placeholder');
         // A deep link cannot reveal Insights during initial discovery.
         pairedPresence='unknown';
         await client.send('Page.navigate',{url:url+'&setup_tab=%23insights-pane'});

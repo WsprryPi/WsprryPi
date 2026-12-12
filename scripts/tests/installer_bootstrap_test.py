@@ -229,12 +229,14 @@ from pathlib import Path
 try:
     subprocess.run(["git", "--version"], check=True, capture_output=True)
 except (OSError, subprocess.CalledProcessError):
-    print("RP1-GPIO-CLK-DKMS operation refused: required command is unavailable: git", file=sys.stderr)
+    print("RP1-GPIOCLK-DKMS operation refused: required command is unavailable: git", file=sys.stderr)
     sys.exit(1)
 with Path(os.environ["EVENTS"]).open("a") as events:
     events.write("rp1-plan\\n")
 if os.environ["FAIL_AT"] == "plan":
+    # Provider diagnostics use the upstream spelling. Preserve repository URLs.
     print("RP1-GPIO-CLK-DKMS operation refused: fixture source rejected", file=sys.stderr)
+    print("https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS", file=sys.stderr)
     sys.exit(17)
 ''', encoding="utf-8")
         self.binary_helper = self.root / "binary-helper.py"
@@ -352,10 +354,10 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
                         self.assertLess(max(info), min(progress), result.stdout)
                         self.assertIn("[INFO ] Managing required packages (this may take a few minutes).",
                                       result.stdout)
-                        announcement = "[INFO ] Resolved RP1-GPIO-CLK-DKMS installation plan."
-                        self.assertEqual(result.stdout.count(announcement), int(rp1 == "true"))
-                        self.assertNotIn("Complete: Resolve RP1-GPIO-CLK-DKMS installation plan.",
-                                         result.stdout)
+                        self.assertNotIn("[INFO ] Resolved RP1", result.stdout)
+                        prefix = "Complete: (dry)" if dry_run == "true" else "Complete:"
+                        completion = prefix + " Resolve RP1-GPIOCLK-DKMS installation plan."
+                        self.assertEqual(result.stdout.count(completion), int(rp1 == "true"), result.stdout)
 
     def test_clone_failure_stops_before_validation_and_provider_changes(self) -> None:
         result = self.run_installer(FAIL_AT="clone")
@@ -554,9 +556,11 @@ manage_pico_usb_runtime
         result = self.run_installer(FAIL_AT="plan", RP1_SELECTED="true")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.recorded_events(), [*self.package_events(), "clone", "rp1-plan"])
-        self.assertIn("RP1-GPIO-CLK-DKMS operation refused: fixture source rejected", result.stderr)
-        self.assertIn("Failed: Resolve RP1-GPIO-CLK-DKMS installation plan.", result.stderr)
-        self.assertNotIn("Complete: Resolve RP1-GPIO-CLK-DKMS installation plan.", result.stdout)
+        self.assertIn("RP1-GPIOCLK-DKMS operation refused: fixture source rejected", result.stderr)
+        self.assertIn("https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS", result.stderr)
+        self.assertIn("Failed: Resolve RP1-GPIOCLK-DKMS installation plan.", result.stdout)
+        self.assertNotIn("Resolved RP1", result.stdout)
+        self.assertNotIn("Complete: Resolve RP1-GPIOCLK-DKMS installation plan.", result.stdout)
         self.assertNotIn("before package mutation", result.stderr)
 
     def test_pi5_dry_run_does_not_install_git_or_execute_the_planner(self) -> None:
@@ -586,7 +590,7 @@ LOCAL_REPO_DIR="$(dirname "$(dirname "$INSTALLER")")"
 init_log() { :; }
 setup_log
 rp1_gpclk_dkms_installation_selected() { return 0; }
-python3() { printf 'RP1-GPIO-CLK-DKMS operation refused: fixture source rejected\n' >&2; return 17; }
+python3() { printf 'RP1-GPIOCLK-DKMS operation refused: fixture source rejected\n' >&2; return 17; }
 if prepare_rp1_gpclk_dkms_installation; then exit 1; fi
 [[ -z "$RP1_GPCLK_DKMS_STATE_DIR" ]]
 '''],

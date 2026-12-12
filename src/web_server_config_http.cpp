@@ -12,6 +12,10 @@
 #include "logging.hpp"
 #include "scheduling.hpp"
 
+#ifdef __linux__
+#include "rp1_runtime_ownership.hpp"
+#include <fstream>
+#endif
 #include <charconv>
 #include <string>
 
@@ -22,7 +26,26 @@ const char *recovery_onboard_output() {
     if (generation == 5) {
         if (!pi_settings_use_rp1_gpio()) return "rp1-unsupported";
         if (rp1_route_transaction_inhibited_state()) return "rp1-inhibited";
-        if (get_raspberry_pi_generation() == 5 && !platform_supports_gpio_clock_transmission()) return "rp1-missing";
+        if (get_raspberry_pi_generation() == 5 && !platform_supports_gpio_clock_transmission()) {
+#ifdef __linux__
+            struct stat device {};
+            if (::stat("/dev/rp1-route-admin", &device) == 0 && S_ISCHR(device.st_mode) &&
+                ::lstat("/dev/rp1-gpclk", &device) != 0 && errno == ENOENT) {
+                try {
+                    std::string boot;
+                    std::ifstream("/proc/sys/kernel/random/boot_id") >> boot;
+                    const auto binding = wsprrypi::readRp1RuntimeOwnership(
+                        "/var/lib/rp1-gpclk-dkms/provider-installation.json");
+                    const auto activation = wsprrypi::readRp1PrivateRecord(
+                        "/var/lib/rp1-gpclk-dkms/runtime-admin/activation.json");
+                    if (wsprrypi::rp1NeutralActivation(activation, binding, boot)) return "rp1-neutral";
+                } catch (const std::exception &) {
+                    // Missing or invalid evidence cannot establish a neutral installation.
+                }
+            }
+#endif
+            return "rp1-missing";
+        }
         return "rp1-unconfirmed";
     }
     if (generation >= 1 && generation <= 4 && transmit_backend_is_compiled(TransmitBackendKind::GPIO))

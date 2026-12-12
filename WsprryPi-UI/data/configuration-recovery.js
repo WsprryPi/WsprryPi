@@ -68,6 +68,7 @@
         node('configurationRecoveryPanel')?.setAttribute('aria-busy',String(busy));
     }
     const onboardHints = {
+        'rp1-neutral':'RP1 is installed. No onboard output route is active.',
         'rp1-missing':'The RP1 provider is unavailable. You can save settings with transmission off.',
         'rp1-inhibited':'Wsprry Pi is inhibiting onboard output. You can save settings with transmission off.',
         'rp1-unconfirmed':'RP1 route readiness is unconfirmed during setup.',
@@ -111,7 +112,7 @@
         if (backendField) {
             labels = {};
             if (onboard === 'gpio') labels.gpio = 'Raspberry Pi GPIO';
-            if (['rp1-missing','rp1-inhibited','rp1-unconfirmed'].includes(onboard))
+            if (['rp1-neutral','rp1-missing','rp1-inhibited','rp1-unconfirmed'].includes(onboard))
                 labels['rp1-gpclk'] = 'Raspberry Pi 5 GPIO (RP1)';
             if (si5351Built) labels.si5351 = 'Si5351';
             if (typeof actual === 'string' && !Object.hasOwn(labels, actual)) {

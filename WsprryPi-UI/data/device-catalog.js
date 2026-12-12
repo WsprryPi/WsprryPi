@@ -210,7 +210,7 @@
             : fleetCatalog.active_unmatched ? "Choose the intended saved management profile." : "Choose a saved device or nearby candidate. Exploring does not connect or save.";
     }
     async function fleetLoad() {
-        if (!byId("fleet-device") || root.ControllerMode?.blocked || fleetBusy || fleetLoading) return;
+        if (root.ConfigurationRecovery?.initializing || !byId("fleet-device") || root.ControllerMode?.blocked || fleetBusy || fleetLoading) return;
         fleetLoading = true;
         try {
             const [catalogResponse, discoveryResponse] = await Promise.all([
@@ -243,6 +243,11 @@
                 : usb.reason || "USB discovery unavailable."} ${network}`;
         } catch (error) {
             fleetReadFailed = true;
+            if (!fleetCatalog) {
+                const selector = byId("fleet-device");
+                selector.replaceChildren(new Option("Device list unavailable", ""));
+                selector.disabled = true;
+            }
             if (fleetDiscovery?.usb) {
                 fleetDiscovery.usb = {available:false, reason:"USB discovery unavailable; refresh the device list.", candidates:[]};
                 fleetRender();
