@@ -135,7 +135,16 @@ async function main() {
         assert.equal(await run("document.activeElement.id"), "hostRoleRetry");
         await client.send("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter"});
         await client.send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter"});
-        await waitFor(() => run("document.getElementById('controllerOnlyNotice').textContent.includes('could not be verified')"), "Malformed role refusal");
+        // The completed check replaces the initial warning with the retry status.
+        await waitFor(() => run(`
+            document.querySelector('#controllerOnlyNotice .page-warning__message').innerText.includes('attempt 1 failed') &&
+            !document.getElementById('hostRoleRetry').hasAttribute('aria-busy')
+        `), "Malformed role refusal");
+        assert(await run("ControllerMode.blocked && !ControllerMode.available && !ControllerMode.active && !ControllerMode.transmitter"),
+            "Malformed host status must not grant either role");
+        assert(await run("document.getElementById('setup-device').disabled && !document.getElementById('wsprform').getClientRects().length"),
+            "Malformed host status keeps local settings unavailable");
+        await capture("malformed-role");
         versionMode = "starting";
         await run("ControllerMode.refresh()");
         await waitFor(() => run("ControllerMode.active && !ControllerMode.ready"), "Controller starting");
