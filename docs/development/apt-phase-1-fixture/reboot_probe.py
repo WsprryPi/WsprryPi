@@ -229,7 +229,9 @@ def verify_operator_handback(record):
             raise AssertionError("expected interruption before handback commit")
         assert recovery.takeover_phase() == "selection" and system.active == chosen
         system.interrupt = None
+        mutations = system.calls.count(("route-ensure", ("--route", chosen, "--plan-sha256", "c"*64)))
         recovery.operator_switch(system, chosen, "c"*64, "a"*64, True)
+        assert system.calls.count(("route-ensure", ("--route", chosen, "--plan-sha256", "c"*64))) == mutations
         assert recovery.takeover_phase() == "complete" and system.active == chosen
         recovery.takeover(system, "takeover-begin")
         assert recovery.takeover_phase() == "complete" and system.active == chosen

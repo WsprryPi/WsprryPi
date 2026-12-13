@@ -17,7 +17,7 @@ using LocalTransportDescriptor=std::intptr_t;
 using LocalTransportDescriptor=int;
 #endif
 enum class LocalPeer {Administrator,WebService};
-enum class LocalOperation {SettingsRead,SettingsWrite,DiagnosticRead,RouteRead,ListenerRead,EventsRead,BrowserOpen,BrowserMessage,HttpOpen,HttpBody,HttpDispatch,HttpRead,HttpComplete,WebBootstrap,WebAttach,WebHeartbeat,BrowserCheck,RecoveryCapture,RecoveryObserve,RecoveryValidate,RecoveryPrepare,RecoveryReview,RecoveryCommand,RecoverySessionIssue};
+enum class LocalOperation {SettingsRead,SettingsWrite,DiagnosticRead,RouteRead,ScheduleResume,ListenerRead,EventsRead,BrowserOpen,BrowserMessage,HttpOpen,HttpBody,HttpDispatch,HttpRead,HttpComplete,WebBootstrap,WebAttach,WebHeartbeat,BrowserCheck,RecoveryCapture,RecoveryObserve,RecoveryValidate,RecoveryPrepare,RecoveryReview,RecoveryCommand,RecoverySessionIssue};
 enum class LocalChannel {Control,Events,Browser,Http,WebService,Recovery};
 struct LocalRequest {
     LocalOperation operation;

@@ -12,22 +12,65 @@ from unittest.mock import patch
 
 import populated as vm
 from populated import apt, provider
+import reconciliation_trace as trace
 from provider_handoff import owner, recovery
 
 HERE = Path(__file__).resolve().parent
 MARK = vm.ROOT/'reboot-id'
+GAP = vm.ROOT/'gap-boot'
+SELECTION = vm.ROOT/'selection-boot'
 
 
-class RunningStation(provider.Station):
+class RunningStation(trace.GuestStation):
+    def configuration(self):
+        if Path('/fixture/migration').exists() or (vm.ROOT/'manual-correction').exists():
+            return trace.SYSTEM.configuration(self)
+        return super().configuration()
+
+    def scheduling_intent(self):
+        import schedule_guest
+        observation = trace.SYSTEM.scheduling_intent(self)
+        if schedule_guest.active():
+            schedule_guest.observe(observation)
+        return observation
+
+    def call(self, operation, arguments=()):
+        if Path('/fixture/migration').exists():
+            # No application image exists during the joint unpack gap.
+            # Read the installed settings only when modeling a device call.
+            self.config = self.configuration()
+        scenario = Path('/fixture/ordinary')
+        if operation == 'route-ensure' and scenario.exists() and '-busy' in scenario.read_text().strip():
+            assert arguments[:2] == ['--route','gpio4']
+            raise recovery.installer.ContractError('GPIO4 busy')
+        result = super().call(operation, arguments)
+        if operation == 'route-ensure' and scenario.exists():
+            import schedule_guest
+            name = scenario.read_text().strip()
+            if '-retry-' not in name and '-boot-' not in name:
+                schedule_guest.intervene(name)
+        return result
+
     def quiesce_for_takeover(self):
-        vm.run('systemctl','restart',apt.UNITS[1])
-        vm.verify_idle_backend(vm.OLD)
+        import schedule_guest
+        fault = vm.ROOT/'hold-fault'
+        if schedule_guest.active():
+            if fault.exists() and fault.read_text() == 'held':
+                fault.unlink()
+                schedule_guest.interrupt_hook('held', 'before')
+            trace.SYSTEM.quiesce_for_takeover(self)
+        else:
+            vm.run('systemctl','restart',apt.UNITS[1])
+        vm.verify_idle_backend(vm.NEW if vm.NEW.exists() else vm.OLD)
         super().quiesce_for_takeover()
+        if schedule_guest.active() and fault.exists() and fault.read_text() == 'idle':
+            fault.unlink()
+            schedule_guest.interrupt_hook('idle', 'before')
 
 
 def release_bootstrap(state, selector, policy):
     # Replace only remote release/source transport in this offline guest.
-    assert policy == 'explicit-source' and selector == 'release:v1.1.3'
+    assert policy == 'explicit-source' and selector == 'release:v1.1.5'
     entry = state/'provider-source/scripts/provider_lifecycle.py'
     vm.put(entry, (f'import sys\nsys.path.insert(0,{str(HERE)!r})\nfrom direct_driver import lifecycle\nsys.exit(lifecycle())\n').encode())
     return entry, selector
@@ -38,13 +81,13 @@ class OfflineGitHub:
         self.release = json.loads(Path('/fixture/release.json').read_bytes())
 
     def json(self, url):
-        assert url == owner.API_BASE+'/releases/tags/v1.1.3'
+        assert url == owner.API_BASE+'/releases/tags/v1.1.5'
         return self.release
 
     def tag_commit(self, tag):
         refs = dict(reversed(line.split()) for line in Path('/fixture/refs.txt').read_text().splitlines())
         commit = refs['refs/tags/'+tag+'^{}']
-        assert commit == vm.output('git','-C','/release','rev-parse','HEAD')
+        assert commit == vm.output('git','-C','/provider','rev-parse','HEAD')
         return commit
 
     def bytes(self, url, **options):
@@ -66,13 +109,29 @@ def lifecycle():
             os.kill(parent,signal.SIGKILL)
             return 73
         def checkout(directory, selector, commit, runner):
-            identity = owner.validate_checkout('/release', runner)
+            identity = owner.validate_checkout('/provider', runner)
             assert selector == 'commit' and commit == identity['commit']
             return identity
         with patch.object(owner,'GitHubClient',OfflineGitHub), patch.object(owner,'clone_exact',checkout):
             tree = '/sys/firmware/devicetree/base/'
             return owner.main([*sys.argv[1:],'--model-file',tree+'model','--compatible-file',tree+'compatible'])
-    with provider.device_runtime(RunningStation(),kernel,manifest,old,[]):
+    def retire():
+        if Path('/fixture/ordinary').exists():
+            assert recovery.takeover_phase() == 'package'
+            assert provider.Station().active is None
+            gap = vm.ROOT/'cut-binding'
+            if gap.exists():
+                assert not trace.BINDING.exists()
+                return
+            with (vm.ROOT/'retired-once').open('x') as witness:
+                witness.write(vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER))
+            trace.BINDING.unlink()
+            if Path('/fixture/ordinary').read_text().strip().endswith(('-release-cuts', '-gap-reboot')):
+                gap.touch()
+                raise owner.ContractError('fixture stopped after removing binding')
+        else:
+            trace.transition()
+    with provider.device_runtime(RunningStation(),kernel,manifest,old,[], transition=retire):
         if 'apt-check' in sys.argv and (vm.ROOT/'kill-review').exists():
             pid = os.getppid()
             command_line = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')
@@ -102,7 +161,8 @@ def lifecycle():
                 with patch.object(owner, 'runtime_call', refuse_plan):
                     return owner.main()
             result = owner.main()
-            fault.unlink()
+            if not result:
+                fault.unlink()
             return result or 73
         return owner.main()
 
@@ -121,7 +181,7 @@ def test_adapters():
 """+body[index:]
         if name == 'runtime_reconcile.py':
             index = body.index("if __name__")
-            body = body[:index]+f"sys.path.insert(0,{str(HERE)!r})\nfrom direct_driver import RunningStation as Linux\n"+body[index:]
+            body = body[:index]+f"sys.path.insert(0,{str(HERE)!r})\nif __name__ == '__main__': sys.modules['runtime_reconcile'] = sys.modules[__name__]\nfrom direct_driver import RunningStation as Linux\n"+body[index:]
         vm.put(apt.RUNTIME/name,body.encode(),0o755)
 
 
@@ -202,6 +262,7 @@ def admission_regressions():
 
 
 def initial():
+    trace.guard()
     board()
     vm.run('dpkg','-i','/fixture/released.deb')
     shutil.copyfile('/input/current.deb','/fixture/released.deb')
@@ -209,16 +270,17 @@ def initial():
     history = vm.populate()
     download = vm.ROOT/'operator-download'
     download.mkdir(mode=0o700)
-    filename = 'rp1-gpclk-dkms_1.1.3-1_all.deb'
+    filename = 'rp1-gpclk-dkms_1.1.5-1_all.deb'
     shutil.copyfile('/fixture/released.deb',download/filename)
     ordinary_package(1)
-    provider.exercise(prepare_only=True)
+    provider.exercise(prepare_only=True, transmit=False)
     command('install','./'+filename,success=False,cwd=download)
     assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == '1.1.2-1'
     assert owner.DEFAULT_RECORD.is_file() and provider.Station().active == 'gpio4'
     assert recovery.takeover_phase() is None
     vm.retained()
     test_adapters()
+    trace.control()
     manifest = json.loads((vm.ROOT/'reviewed.json').read_text())
     with vm.guest_board():
         apt.enrollment(vm.REPO.as_uri(),vm.ROOT/'key',(vm.ROOT/'fingerprint').read_text(),predecessor=manifest)
@@ -242,24 +304,45 @@ def initial():
     assert (vm.ROOT/'release-fault').read_text() == 'after'
     command('install',apt.DRIVER,success=False)
     interrupted()
+    assert (vm.ROOT/'gap-observed').exists()
+    assert owner.apt_ticket()['phase'] == 'releasing' and owner.DEFAULT_RECORD.read_bytes() == receipt
+    trace.verify_gap()
+    history.close()
+    vm.put(GAP, trace.BOOT.read_bytes())
+
+
+def retry_release():
+    trace.guard()
+    board()
+    assert trace.BOOT.read_bytes() != GAP.read_bytes()
+    trace.begin()
+    interrupted()
+    ticket = owner.apt_ticket()
+    assert ticket['phase'] == 'releasing' and ticket['predecessor'] == json.loads(owner.DEFAULT_RECORD.read_bytes())
+    trace.verify_gap()
+    command('install',apt.DRIVER,success=False)
+    interrupted()
     assert owner.apt_ticket()['phase'] == 'released' and not owner.DEFAULT_RECORD.exists()
+    assert not trace.BINDING.exists()
+    print('RELEASE VERIFIED BEFORE UNPACK', trace.BOOT.read_text().strip(), flush=True)
     # Simulate loss of the APT process after successful native unpack.
     wrapper = Path('/fixture/direct-dpkg')
     vm.put(wrapper,b'#!/bin/sh\nfor arg do\n if [ "$arg" = --unpack ]; then\n /usr/bin/dpkg "$@" || exit $?\n exit 73\n fi\ndone\nexec /usr/bin/dpkg "$@"\n',0o755)
     Path('/etc/apt/apt.conf.d/99fixture').write_text(f'Dir::Bin::dpkg "{wrapper}";\n')
-    command('install','./'+filename,success=False,cwd=download)
+    command('install',apt.DRIVER,success=False)
     assert vm.output('dpkg-query','-W','-f=${db:Status-Status}',apt.DRIVER) == 'unpacked'
     interrupted()
-    history.close()
+    trace.audit()
     vm.put(MARK,Path('/proc/sys/kernel/random/boot_id').read_bytes())
 
 
 def resume():
+    trace.guard()
     board()
+    trace.begin()
     assert MARK.read_bytes() != Path('/proc/sys/kernel/random/boot_id').read_bytes()
     interrupted()
-    vm.run('systemctl','start',*apt.UNITS[:2])
-    vm.verify_idle_backend(vm.OLD)
+    trace.restart()
     Path('/etc/apt/apt.conf.d/99fixture').unlink()
     optout = Path('/etc/rp1-gpclk-dkms/disable-dkms')
     vm.put(optout,b'1\n')
@@ -277,29 +360,53 @@ def resume():
         assert vm.output('dpkg-query','-W','-f=${db:Status-Status}',apt.DRIVER) == 'installed'
         interrupted()
         vm.run('dpkg','--configure','-a')
-    assert recovery.takeover_phase() == 'selection' and recovery.package_switch_available()
+    assert recovery.takeover_phase() == 'complete' and recovery.package_switch_available()
+    verify_restored()
+    trace.restart(idle=False)
+    assert owner.load_ownership_record(owner.DEFAULT_RECORD)[0]['manifest']['debianVersion'] == '1.1.5-1'
+    assert RunningStation().installation_editing_state() == 'ready'
     command('install',apt.DRIVER)
     vm.verify_services(vm.OLD,apt.OLD_UNITS)
     vm.retained()
-    assert not vm.NEW.exists() and provider.Station().active is None
+    assert not vm.NEW.exists() and provider.Station().active == 'gpio4'
+    trace.audit()
+    vm.put(SELECTION, trace.BOOT.read_bytes())
+
+
+def verify_restored():
     station = RunningStation()
-    def select(op,args=()):
-        if op == 'route-ensure':
-            station.observe_route('exact_ready','gpio20')
-            station.config['route'] = 'gpio20'
-            provider.facts.write_text(json.dumps(station.config))
-            return dict(operation=op,planSha256='c'*64,response={'status':'restored'})
-        return provider.Station.call(station,op,args)
-    with patch.object(station,'call',side_effect=select):
-        recovery.operator_switch(station,'gpio20','c'*64,'a'*64,True)
+    assert recovery.takeover_phase() == 'complete' and recovery.package_switch_available()
+    assert station.installation_editing_state() == 'ready'
+    actual = json.loads(vm.output(vm.OLD, '--route-observation'))
+    assert actual['route'] == station.active == station.configuration()['route'] == 'gpio4', actual
+    assert actual['transmit'] is False and station.configuration()['transmit'] is False
+    assert station.checkpoint()['route'] == 'gpio4'
+    print('AUTOMATIC_IDLE_HANDBACK', actual, flush=True)
+
+
+def handback():
+    trace.guard()
+    board()
+    assert trace.BOOT.read_bytes() != SELECTION.read_bytes()
+    trace.begin()
+    trace.restart(idle=False)
+    verify_restored()
     ordinary_package(2)
     assert vm.output('dpkg-query','-W','-f=${Version}','station-fixture-maintenance') == '2'
-    assert RunningStation().active == 'gpio20' and recovery.takeover_phase() == 'complete'
+    assert RunningStation().active == 'gpio4' and recovery.takeover_phase() == 'complete'
     assert RunningStation().configuration()['transmit'] is False
     vm.retained()
+    trace.audit()
     print('DIRECT_DRIVER_VERIFIED',flush=True)
 
 
 if __name__ == '__main__':
     assert Path('/fixture/populated-test-only').is_file()
-    (resume if MARK.exists() else initial)()
+    if SELECTION.exists():
+        handback()
+    elif MARK.exists():
+        resume()
+    elif GAP.exists():
+        retry_release()
+    else:
+        initial()

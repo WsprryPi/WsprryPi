@@ -980,6 +980,7 @@ int main(int argc, char *argv[])
             set_rp1_route_transaction_inhibited(route_pending);
             require(runtime_transmit_requested(config), "the positive control must request transmission");
             require(runtime_transmit_enabled(config) == (!held && !route_pending), "RP1 transmission admission");
+            require(schedule_preparation_allowed(config) == !held, "maintenance handback respects the durable hold");
             require(runtime_transmit_preparation_enabled(config) == !held, "RP1 takeover preparation admission");
         }
         return 0;
@@ -8431,6 +8432,10 @@ int main(int argc, char *argv[])
                                 ModeType::FSKCW, ModeType::DFCW})
         {
             config.mode = mode;
+            config.transmit = false;
+            require(schedule_preparation_allowed(config) && !runtime_transmit_preparation_enabled(config) &&
+                    !runtime_transmit_enabled(config), "idle schedule eligibility cannot enable output");
+            config.transmit = true;
             require(runtime_transmit_preparation_enabled(config) &&
                     !runtime_transmit_enabled(config),
                 "managed RP1 finite modes may prepare confirmation while the route remains inhibited");
@@ -8444,6 +8449,7 @@ int main(int argc, char *argv[])
             reset_managed_reload_runtime_for_test();
         }
         config.rp1_development_confirmation_json.clear();
+        require(!schedule_preparation_allowed(config), "maintenance cannot grant missing launch confirmation");
         require(!runtime_transmit_preparation_enabled(config),
             "an inhibited managed RP1 route without explicit launch confirmation stays blocked");
         config.rp1_development_confirmation_json = R"({

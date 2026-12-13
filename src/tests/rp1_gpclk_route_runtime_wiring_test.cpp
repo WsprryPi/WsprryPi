@@ -50,6 +50,10 @@ int main() {
     assert(http.find("server.Post(") != std::string::npos);
     assert(http.find("\"/api/rp1-gpclk-route\"") != std::string::npos);
     const auto idle_startup = scheduling.find("reconcile_rp1_idle_startup(");
+    const auto upgrade_check = scheduling.find("upgrade_route_failed = upgrading && !reconciliation.ok", idle_startup);
+    const auto endpoint_gate = scheduling.find("!upgrade_route_failed && !startup_quiesce_inhibited_state()", upgrade_check);
+    const auto endpoint_open = scheduling.find("wsprrypi::start_pi_output_runtime(", idle_startup);
+    assert(upgrade_check < endpoint_gate && endpoint_gate < endpoint_open && endpoint_open != std::string::npos);
     const auto bounded_request = scheduling.find("if (tone_request.rp1_development.enabled)");
     const auto development_reconciliation =
         scheduling.find("apply_test_tone_rp1_development_confirmation_bridge(", bounded_request);
@@ -64,6 +68,8 @@ int main() {
     assert(listener_start != std::string::npos);
     assert(idle_startup < listener_start);
     const auto restoration_ack = scheduling.find("acknowledge_rp1_restoration(");
+    const auto endpoint_required = scheduling.find("config.use_ini && !endpoint_ready", endpoint_open);
+    assert(endpoint_open < endpoint_required && endpoint_required < restoration_ack);
     const auto listener_ready = scheduling.find("!webServer.isListening()");
     assert(restoration_ack != std::string::npos && listener_ready > listener_start && listener_ready < restoration_ack);
     assert(http.find("return svr && svr->is_running();") != std::string::npos);

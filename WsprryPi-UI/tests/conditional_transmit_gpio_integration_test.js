@@ -1166,8 +1166,15 @@ async function browserTest() {
         "route-neutral GPIO pin must remain a valid route draft");
     equal(buildConfigPayload().GPIO["RP1 Drive mA"], 8,
         "route setup must preserve the selected RP1 drive state");
+    equal(field("tx_pin").value, "20", "keep the route preview visible");
+    equal(buildConfigPayload().GPIO["Transmit Pin"], 4,
+        "unapplied GPIO20 must not leak into an unrelated settings save");
+    rememberLoadedRoutePin(20);
+    field("tx_pin").value = "4";
     equal(buildConfigPayload().GPIO["Transmit Pin"], 20,
-        "route setup must preserve the selected GPIO pin draft");
+        "unapplied GPIO4 must not replace persisted GPIO20");
+    rememberLoadedRoutePin(4);
+    field("tx_pin").value = "20";
     rp1RouteUi.render({
         profile: "runtime", ok: true, state: "runtime_inhibited",
         requested: null, persisted: null, active: null,
@@ -1199,6 +1206,7 @@ async function browserTest() {
         setTxPin(Number(persisted.slice(4)));
         rp1RouteUi.render(removed);
         equal(field("tx_pin").value, "", "refresh after removal must select None");
+        clickTransmitPin();
         equal(field("rp1-route-apply").disabled, true, "removed route must leave the action disabled");
         equal(field("rp1-route-state").textContent, "Route removed", "removal status matches the selector");
         equal(buildConfigPayload().GPIO["Transmit Pin"], Number(persisted.slice(4)),

@@ -30,7 +30,7 @@ public:
   nlohmann::json operate(const std::string &, const std::string &,
                          std::uint64_t);
   nlohmann::json reconcileStartup();
-  nlohmann::json reconcileIdleStartup(const std::string &route);
+  nlohmann::json reconcileIdleStartup(const std::string &route, bool upgrade_hold = false);
   nlohmann::json reconcileDevelopmentStartup(const std::string &route, bool ordinary_wspr = false);
 
 private:

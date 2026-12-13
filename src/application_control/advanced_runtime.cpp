@@ -26,6 +26,15 @@
 #include "web_server.hpp"
 #include "web_socket.hpp"
 #include "scheduling.hpp"
+#if !WSPRRYPI_CONTROLLER_ONLY
+#include "scheduling_internal.hpp"
+#include "native_recurrence.hpp"
+#include "pi_output_control.hpp"
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
+#endif
 #include <charconv>
 namespace wsprrypi {
 namespace {
@@ -90,6 +99,68 @@ Json advanced_settings_view(std::shared_ptr<SqliteStateStore> database){
     return {{"schema","advanced-settings/1"},{"role",database->role()==StateRole::Pi?"pi":"controller"},
         {"revision",*record.record_revision},{"editing",state},{"settings",settings}};
 }
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+// The CLI carries only a digest. The privileged enrollment owner supplies
+// the one-use decision in its existing private transaction, never via HTTP.
+static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &database,const Json &digest){
+    constexpr auto path="/var/lib/wsprrypi-apt/handback/transaction.json";
+    struct File {
+        int fd;
+        ~File(){if(fd>=0)::close(fd);}
+    } file{::open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK)};
+    struct stat info{};
+    require(file.fd>=0 && ::fstat(file.fd,&info)==0 && S_ISREG(info.st_mode) &&
+            info.st_uid==0 && info.st_nlink==1 && (info.st_mode&0777)==0600 &&
+            info.st_size>0 && info.st_size<=65536,LocalRefusal::Busy);
+    std::string bytes(info.st_size,' ');
+    require(::read(file.fd,bytes.data(),bytes.size())==info.st_size &&
+            PiManagementJournal::digest(bytes)==digest.get_ref<const std::string &>(),LocalRefusal::Busy);
+    const auto tx=Json::parse(bytes);
+    const auto &grant=tx.at("resumeSchedule"), &idle=tx.at("suspended");
+    const auto &original=tx.at("station").at("schedule");
+    const auto state=database->snapshot();
+    const auto managed=Json::parse(state.records.at(StateRecord::ManagedSettings));
+    const bool application = !tx.contains("driver") && tx.contains("applicationMigration") &&
+        tx.at("applicationMigration")==true && tx.at("predecessor").is_object() &&
+        tx.at("targets").is_object() && tx.at("targets").size()==1 && tx.at("targets").contains("wsprrypi") &&
+        tx.at("installer_provider").at("route")==idle.at("route") &&
+        tx.at("installer_provider").at("settings").at("transmit")==true &&
+        tx.at("installer_provider").at("settings").at("route")==idle.at("route") &&
+        tx.at("installer_provider").at("settings").at("backend")=="rp1-gpclk";
+    const bool driver = !tx.contains("applicationMigration") && tx.contains("driver") && tx.at("driver")==true;
+    require(fields(grant,{"pid","process","configuration","settings","recurrence"}) &&
+            (driver || application) && tx.at("restoring")==true &&
+            tx.at("station").at("transmit")==true && tx.at("station").at("route")==idle.at("route") &&
+            original.at("schema")=="scheduling-intent/1" && idle.at("schema")==original.at("schema") &&
+            original.at("backend")=="rp1-gpclk" && idle.at("backend")==original.at("backend") &&
+            idle.at("transmit")==false && idle.at("effective")==false &&
+            revision(original.at("generation")) && revision(idle.at("generation")) &&
+            std::stoull(original.at("generation").get<std::string>())==
+                std::stoull(idle.at("generation").get<std::string>())-1 &&
+            idle.at("configuration")==grant.at("configuration") && idle.at("settings")==grant.at("settings") &&
+            idle.at("recurrence")==grant.at("recurrence") &&
+            managed.at("configuration").at("Operation").at("Transmit")==false &&
+            managed.at("scheduling").at("enabled")==true &&
+            grant.at("process")==pi_managed_host_process_boot() &&
+            grant.at("pid").is_number_unsigned() && grant.at("pid")==::getpid() &&
+            original.at("station")==database->identity() && original.at("effective")==true &&
+            original.at("transmit")==true && original.at("generation")==idle.at("suppressedFrom") &&
+            idle.at("station")==original.at("station") && idle.at("route")==original.at("route") &&
+            idle.at("generation")==managed.at("configuration_generation") &&
+            grant.at("configuration")==state.record_revisions.at(StateRecord::Configuration) &&
+            grant.at("settings")==state.record_revisions.at(StateRecord::ManagedSettings) &&
+            grant.at("recurrence")==state.record_revisions.at(StateRecord::RecurrenceAuthority),
+            LocalRefusal::RevisionConflict);
+    require(pi_managed_host_selected() && editing(database)=="ready" && !restore_maintenance_active() &&
+            config.use_ini && !config.transmit && config.transmit_backend==TransmitBackendKind::RP1_GPCLK &&
+            ((config.gpio_tx_pin==4 && idle.at("route")=="gpio4") ||
+             (config.gpio_tx_pin==20 && idle.at("route")=="gpio20")) &&
+            schedule_preparation_allowed(config) && pi_management_ready() &&
+            !native_occurrence_active() && !current_test_tone_status().owned &&
+            transmitter_output_inactive_confirmed(),LocalRefusal::Busy);
+}
+#endif
+
 Json backend_local_request(std::shared_ptr<SqliteStateStore> database,LocalPeer peer,const LocalRequest &request,const std::string &boot){
     require(database&&application_database()==database,LocalRefusal::StorageUnavailable);
     if(request.operation==LocalOperation::WebBootstrap){require(request.arguments.empty());return web_service_bootstrap(database,boot);}
@@ -151,8 +222,45 @@ Json backend_local_request(std::shared_ptr<SqliteStateStore> database,LocalPeer 
             {"storage_scope",PiManagementJournal::digest(directory.parent_path().string())},
             {"configuration_digest",PiManagementJournal::digest(*configuration.bytes)}};
     }
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    if(request.operation==LocalOperation::ScheduleResume){
+        require(database->role()==StateRole::Pi && fields(request.arguments,{"handback"}) &&
+                request.arguments.at("handback").is_string());
+        resume_maintenance_schedule([&]{check_schedule_grant(database,request.arguments.at("handback"));});
+        return {{"scheduled",true}};
+    }
+#endif
     if(request.operation==LocalOperation::RouteRead){
-        require(request.arguments.empty()&&database->role()==StateRole::Pi);
+        require(database->role()==StateRole::Pi && request.arguments.is_object());
+#if !WSPRRYPI_CONTROLLER_ONLY
+        if(request.arguments==Json{{"view","scheduling-intent/1"}}){
+            // Only the managed scheduler can distinguish a suspension from an
+            // idle interval. Never sample an RF edge or use the boot policy.
+            std::lock_guard lock(config_update_mutex());
+            require(pi_managed_host_selected() && editing(database)=="ready" && config.use_ini &&
+                    !restore_maintenance_active(),LocalRefusal::Busy);
+            const auto state=database->snapshot();
+            const auto &versions=state.record_revisions;
+            const auto managed=Json::parse(state.records.at(StateRecord::ManagedSettings));
+            const auto generation=managed.at("configuration_generation");
+            const auto suppressed=maintenance_suppressed_generation();
+            require(revision(generation) && (suppressed.empty() || revision(suppressed)));
+            const auto route=route_maintenance_state(database);
+            const bool effective=config.transmit && managed.at("scheduling").at("enabled")==true &&
+                                 pi_management_ready() && runtime_transmit_preparation_enabled(config);
+            require(state.revision==database->record(StateRecord::Configuration).revision &&
+                    managed.at("configuration").at("Operation").at("Transmit")==config.transmit &&
+                    route.at("transmit")==config.transmit,LocalRefusal::Busy);
+            return {{"schema","scheduling-intent/1"},{"station",database->identity()},
+                {"process",pi_managed_host_process_boot()},{"generation",generation},{"suppressedFrom",suppressed.empty()?Json(nullptr):Json(suppressed)},
+                {"configuration",versions.at(StateRecord::Configuration)},
+                {"settings",versions.at(StateRecord::ManagedSettings)},
+                {"recurrence",versions.at(StateRecord::RecurrenceAuthority)},
+                {"backend",route.at("backend")},{"route",route.at("route")},
+                {"transmit",route.at("transmit")},{"effective",effective}};
+        }
+#endif
+        require(request.arguments.empty());
         return route_maintenance_state(database);
     }
     if(request.operation==LocalOperation::SettingsRead){require(request.arguments.empty());return advanced_settings_view(database);}

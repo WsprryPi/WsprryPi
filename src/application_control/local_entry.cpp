@@ -9,11 +9,11 @@
 namespace wsprrypi {
 std::optional<int> local_command_main(int argc,char *argv[]){
     bool selected=false,mutation_attempted=false;
-    for(int index=1;index<argc;++index)if(std::string_view(argv[index])=="--route-observation"||std::string_view(argv[index])=="--settings")selected=true;
+    for(int index=1;index<argc;++index)if(std::string_view(argv[index])=="--route-observation"||std::string_view(argv[index])=="--resume-scheduling"||std::string_view(argv[index])=="--settings")selected=true;
     if(!selected)return {};
     try{
-        std::optional<std::string> directory,action,expected;
-        bool route=false,settings=false,help=false;
+        std::optional<std::string> directory,action,expected,handback;
+        bool intent=false,route=false,settings=false,help=false;
         nlohmann::json changes=nlohmann::json::object();
         for(int index=1;index<argc;++index){
             const std::string option=argv[index];
@@ -22,8 +22,15 @@ std::optional<int> local_command_main(int argc,char *argv[]){
                     throw LocalCommandRefused(LocalRefusal::InvalidRequest);
                 return argv[++index];
             };
-            if(option=="--route-observation"&&!route&&!settings)route=true;
-            else if(option=="--settings"&&!settings&&!route){
+            if(option=="--resume-scheduling"&&!settings&&!route&&!handback)handback=argument();
+            else if(option=="--route-observation"&&!route&&!settings&&!handback){
+                route=true;
+                if(index+1<argc&&std::string_view(argv[index+1])=="--scheduling-intent"){
+                    intent=true;
+                    ++index;
+                }
+            }
+            else if(option=="--settings"&&!settings&&!route&&!handback){
                 settings=true;
                 if(index+1<argc&&!std::string_view(argv[index+1]).starts_with('-'))action=argument();
             }
@@ -43,8 +50,11 @@ std::optional<int> local_command_main(int argc,char *argv[]){
         if(directory&&(!std::filesystem::path(*directory).is_absolute()||directory->find('\0')!=std::string::npos))
             throw LocalCommandRefused(LocalRefusal::InvalidRequest);
         if(route&&(expected||!changes.empty()))throw LocalCommandRefused(LocalRefusal::InvalidRequest);
+        if(handback&&(help||expected||directory||!changes.empty()||handback->size()!=64||
+                     handback->find_first_not_of("0123456789abcdef")!=std::string::npos))
+            throw LocalCommandRefused(LocalRefusal::InvalidRequest);
         if(help){
-            if(route)std::cout<<"wsprrypi --route-observation [--runtime-directory <absolute directory>]\n";
+            if(route)std::cout<<"wsprrypi --route-observation [--scheduling-intent] [--runtime-directory <absolute directory>]\n";
             else{
                 std::cout<<"wsprrypi --settings read [--runtime-directory <absolute directory>]\n"
                     <<"wsprrypi --settings write --expected-revision <revision> --set '<field>=<value>' [--set ...]\n"
@@ -56,6 +66,7 @@ std::optional<int> local_command_main(int argc,char *argv[]){
             return 0;
         }
         LocalRequest request{LocalOperation::RouteRead,nlohmann::json::object()};
+        if(intent)request.arguments={{"view","scheduling-intent/1"}};
         if(settings){
             if(action=="read"&&!expected&&changes.empty())request.operation=LocalOperation::SettingsRead;
             else if(action=="write"&&expected&&!changes.empty()){
@@ -65,7 +76,8 @@ std::optional<int> local_command_main(int argc,char *argv[]){
                 request={LocalOperation::SettingsWrite,{{"expected_revision",*expected},{"changes",changes}}};
             }else throw LocalCommandRefused(LocalRefusal::InvalidRequest);
         }
-        mutation_attempted=request.operation==LocalOperation::SettingsWrite;
+        if(handback)request={LocalOperation::ScheduleResume,{{"handback",*handback}}};
+        mutation_attempted=handback.has_value()||request.operation==LocalOperation::SettingsWrite;
         const auto result=local_control_request(administrator_control_options(directory),request);
         if(result.at("ok")!=true){std::cerr<<result.dump()<<'\n';return 2;}
         if(settings&&!valid_advanced_view(result.at("value")))

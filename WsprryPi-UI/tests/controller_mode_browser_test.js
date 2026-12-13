@@ -133,11 +133,11 @@ async function main() {
         versionMode = "invalid";
         await run("document.getElementById('hostRoleRetry').focus()");
         assert.equal(await run("document.activeElement.id"), "hostRoleRetry");
-        await client.send("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter"});
+        await client.send("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r"});
         await client.send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter"});
         // The completed check replaces the initial warning with the retry status.
         await waitFor(() => run(`
-            document.querySelector('#controllerOnlyNotice .page-warning__message').innerText.includes('attempt 1 failed') &&
+            document.querySelector('#controllerOnlyNotice .page-warning__message').innerText.includes('invalid response') &&
             !document.getElementById('hostRoleRetry').hasAttribute('aria-busy')
         `), "Malformed role refusal");
         assert(await run("ControllerMode.blocked && !ControllerMode.available && !ControllerMode.active && !ControllerMode.transmitter"),

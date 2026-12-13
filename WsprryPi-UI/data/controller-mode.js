@@ -22,7 +22,37 @@
     let phase = "checking";
     let timer, checking, parked;
     let failedChecks = 0;
-    const retrySeconds = 5;
+    const interval = 5000;
+    const budget = 45000;
+    const key = "wsprrypi.host-check:" + (root.WSPRRYPI_PATHS?.versionPath || "/version");
+    let started, tick, generation = 0;
+    function sharedStart() {
+        try {
+            const value = Number(root.localStorage.getItem(key));
+            if (Number.isSafeInteger(value) && value > 0 && value <= Date.now()) return value;
+        } catch { /* Storage unavailable. Retain the in-page deadline. */ }
+        return started;
+    }
+    function waiting() {
+        return phase === "unavailable" || phase === "interrupted" ||
+            (phase === "verified" && active() && !current.controller_ready);
+    }
+    function progress() {
+        if (started == null || !waiting()) return;
+        const elapsed = Math.max(0, Date.now() - started);
+        const clock = node("hostCheckClock");
+        if (clock) clock.textContent = Math.floor(Math.min(budget, elapsed) / 1000) + " s / " + budget / 1000 + " s";
+        const details = node("controllerOnlyNotice")?.querySelector(".page-warning__message");
+        const message = elapsed >= budget
+            ? "Connection timed out. Check " + failedChecks + " could not verify the station. Retry when ready."
+            : available() ? "The controller is starting. Checking again automatically."
+            : "Connection attempt " + failedChecks + " failed. Retrying automatically. Device controls are paused.";
+        if (details && details.textContent !== message) details.textContent = message;
+        if (elapsed >= budget) {
+            clearTimeout(timer);
+            clearInterval(tick);
+        }
+    }
     const transmitterActions = new Set();
     const node = id => root.document.getElementById(id);
     const active = () => current?.role === "controller-only";
@@ -37,7 +67,10 @@
         const restoreFocus = retry === root.document.activeElement;
         notice.hidden = transmitter();
         node("hostRoleTitle").textContent = active() ? "Controller host" : "Wsprry Pi connection";
-        const text = phase === "changed" ? "The host identity or role changed. Reload this page before managing devices."
+        const clock = node("hostCheckClock");
+        if (clock) clock.hidden = !waiting();
+        const text = phase === "invalid" ? "The host returned an invalid response. Check the service, then retry."
+            : phase === "changed" ? "The host identity or role changed. Reload this page before managing devices."
             : phase === "unauthorized" ? "This browser is not authorized to verify the host. Check network access, then retry."
             : (phase === "unavailable" || phase === "interrupted") ? "Host status could not be verified. Retrying automatically. Device controls are paused."
             : !current ? "Checking the host before enabling controls."
@@ -49,7 +82,8 @@
         const host = node("controllerHostIdentity");
         host.hidden = !active();
         host.textContent = active() ? "Controller ID " + current.device_id : "";
-        retry.hidden = !["unauthorized", "unavailable", "interrupted"].includes(phase);
+        retry.hidden = !waiting() && !["invalid", "unauthorized"].includes(phase);
+        progress();
         notice.classList.toggle("alert-warning", !retry.hidden);
         notice.classList.toggle("alert-info", retry.hidden);
         if (restoreFocus && retry.hidden) root.document.getElementById("main-content")?.focus({preventScroll: true});
@@ -91,52 +125,67 @@
         publish(transmitter() || phase === "interrupted" ? "interrupted" : "unavailable");
     }
 
-    function refresh() {
+    function refresh(automatic = false) {
         if (phase === "changed" || parked) return;
         if (checking) return checking;
+        const request = generation;
+        const until = automatic && waiting() && started != null ? started + budget : Infinity;
+        if (Date.now() >= until) return progress();
         clearTimeout(timer);
         const retry = node("hostRoleRetry");
         if (retry && !retry.hidden) {
             retry.textContent = "Checking connection…";
             retry.setAttribute("aria-busy", "true");
         }
-        checking = (async () => {
+        checking = Promise.resolve().then(async () => {
             try {
                 const response = await root.fetch(root.WSPRRYPI_PATHS?.versionPath || "/version", {
-                    credentials: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000)
+                    credentials: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(Math.max(1, Math.min(interval, until - Date.now())))
                 });
-                if (parked) return;
+                if (parked || request !== generation || Date.now() >= until) return;
                 if (!response.ok) {
-                    if (response.status >= 500) connectionFailure();
-                    else publish([401, 403].includes(response.status) ? "unauthorized" : "unavailable");
+                    if ([408, 429, 500, 502, 503, 504].includes(response.status)) connectionFailure();
+                    else publish([401, 403].includes(response.status) ? "unauthorized" : "invalid");
                     return;
                 }
                 const data = await response.json().catch(() => null);
-                if (parked) return;
+                if (parked || request !== generation || Date.now() >= until) return;
                 const next = status(data?.host_status);
                 if (next) {
                     versionForDisplay = data;
                     publish("verified", next);
                 }
-                else publish("unavailable");
+                else publish("invalid");
             } catch (_) {
-                if (!parked) connectionFailure();
+                if (!parked && request === generation) connectionFailure();
             } finally {
+                if (request !== generation) return;
                 checking = null;
                 if (retry) {
                     retry.textContent = "Retry connection";
                     retry.removeAttribute("aria-busy");
                 }
-                if (!parked && phase !== "changed") {
-                    timer = root.setTimeout(refresh, retrySeconds * 1000);
-                    if (phase === "unavailable" || phase === "interrupted") {
-                        failedChecks++;
-                        const details = node("controllerOnlyNotice")?.querySelector(".page-warning__message");
-                        if (details) details.textContent = `Connection attempt ${failedChecks} failed. Retrying in ${retrySeconds} seconds. Device controls are paused.`;
-                    } else failedChecks = 0;
+                clearInterval(tick);
+                if (waiting()) {
+                    failedChecks++;
+                    started = sharedStart() ?? Date.now();
+                    try { root.localStorage.setItem(key, String(started)); } catch { /* in-page only */ }
+                    const remaining = budget - (Date.now() - started);
+                    if (remaining > 0) {
+                        timer = root.setTimeout(() => void refresh(true), Math.min(interval, remaining));
+                        tick = root.setInterval(progress, 1000);
+                    }
+                    progress();
+                } else if (phase === "verified") {
+                    failedChecks = 0;
+                    started = undefined;
+                    try {
+                        if (root.localStorage.getItem(key) != null) root.localStorage.removeItem(key);
+                    } catch { /* in-page only */ }
+                    timer = root.setTimeout(refresh, interval);
                 }
             }
-        })();
+        });
         return checking;
     }
 
@@ -158,9 +207,9 @@
         refresh
     });
     root.document.addEventListener("DOMContentLoaded", () => {
-        node("hostRoleRetry")?.addEventListener("click", refresh);
+        node("hostRoleRetry")?.addEventListener("click", () => refresh());
         void refresh();
     });
-    root.addEventListener("pagehide", () => {parked = true; clearTimeout(timer);});
+    root.addEventListener("pagehide", () => {parked = true; generation++; checking = null; clearTimeout(timer); clearInterval(tick);});
     root.addEventListener("pageshow", event => {if (event.persisted) {parked = false; void refresh();}});
 })(typeof window === "undefined" ? globalThis : window);

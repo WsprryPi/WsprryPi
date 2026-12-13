@@ -11,6 +11,22 @@ let configAutosaveInFlight = false;
 let configAutosavePendingAfterFlight = false;
 let configAutosaveDirty = false;
 let configAutosaveNetworkPaused = false;
+let configRevisionConflict = false;
+const MAX_MANAGEMENT_RETRIES = 3;
+let managementBusyRetries = 0;
+let localFormEdited = false;
+
+function localConfigRefreshWouldLoseEdit() {
+    return configRevisionConflict || configAutosaveInFlight || configAutosavePendingAfterFlight ||
+        (localFormEdited && (configAutosaveDirty || !!lastFailedConfigPayload ||
+            !!document.querySelector("#wsprform :invalid") || currentConfigPayloadSnapshot() !== lastSavedConfigPayload));
+}
+
+function rememberLoadedRoutePin(pin) {
+    if (rp1RouteUi && [4, 20].includes(Number(pin))) {
+        rp1RouteUi.lastPersistableRoute = "GPIO" + Number(pin);
+    }
+}
 let lastSavedConfigPayload = "";
 let savedPiSi5351Endpoint = null;
 let persistedStationIdentity = null;
@@ -335,6 +351,12 @@ function bindConfigNavigationGuard() {
         return;
     }
     configNavigationGuardBound = true;
+    // Invalid input can stop before the delegated autosave handler runs.
+    document.getElementById("wsprform")?.addEventListener("input", event => {
+        if (event.isTrusted && event.target.matches("input, select, textarea") &&
+            !event.target.closest("[data-manual-save], #tx_pin, #transmit, #transmit_backend") &&
+            window.SetupTargets?.localSelected !== false) localFormEdited = true;
+    }, true);
 
     window.addEventListener("beforeunload", (event) => {
         if (!hasUnsavedLocalConfigChanges()) {
@@ -776,7 +798,10 @@ function bindIndexActions() {
     $("#wsprform").on(
         "change input",
         'input:not(#transmit, [name="mode_toggle"], [name="qrss_type"]), select:not(#tx_pin), textarea',
-        function () {
+        function (event) {
+            // The neutral RP1 handoff owns change. Its preceding input must
+            // never schedule a second, unconditional settings mutation.
+            if (this.id === "transmit_backend" && event.type === "input") return;
             if (!this.closest("[data-manual-save]")) scheduleAutosave();
         }
     );
@@ -2577,7 +2602,7 @@ function clickTransmitPin() {
     refreshGpioConflictOptions();
     validatePage();
     if (rp1RouteUi && rp1RouteUi.visible()) {
-        rp1RouteUi.select(`GPIO${getTxPin()}`);
+        rp1RouteUi.select(rp1RouteUi.selectedRoute());
         return;
     }
     scheduleAutosave();
@@ -2859,6 +2884,13 @@ class Rp1RouteUiController {
             if (failed) window.alert(data.message || "The route operation failed. Choose a route and try again.");
             if (window.SetupTargets?.localSelected === false || window.ConfigurationRecovery?.unsaved ||
                 configAutosaveDirty || configAutosaveInFlight || configAutosavePendingAfterFlight) return;
+            if (window.localConfigRefreshWouldLoseEdit?.()) return;
+            // Confirmed pin changes can differ from the previous form baseline.
+            // Refresh the form and its ETag together without a leave-page prompt.
+            if (!failed && window.hasUnsavedLocalConfigChanges?.()) {
+                window.populateConfig?.();
+                return;
+            }
             if (!failed && this.statusPolled && window.location) {
                 // A new backend owns the settings and host verification epoch.
                 // Rebuild the entire page, retaining the current Setup tab.
@@ -4597,7 +4629,8 @@ function buildConfigPayload(options = {}) {
     if (!Number.isFinite(ppm_val)) ppm_val = 0.0;
 
     let gpio_tx_pin = parseInt(getTxPin(), 10);
-    if (gpio_tx_pin !== 4 && gpio_tx_pin !== 20) {
+    // A route preview (including a refused switch) is never a settings edit.
+    if ((rp1RouteUi && isRp1GpioPlatform()) || (gpio_tx_pin !== 4 && gpio_tx_pin !== 20)) {
         const persistedRp1Pin=rp1RouteUi && (rp1RouteUi.lastPersistableRoute==="GPIO4" || rp1RouteUi.lastPersistableRoute==="GPIO20")
             ? Number(rp1RouteUi.lastPersistableRoute.slice(4)) : 4;
         gpio_tx_pin = persistedRp1Pin;
@@ -4820,6 +4853,9 @@ function suspendConfigAutosave(suspended) {
 }
 
 function syncConfigAutosaveBaseline() {
+    localFormEdited = false;
+    managementBusyRetries = 0;
+    configRevisionConflict = false;
     if (
         typeof validatePage !== "function" ||
         !validatePage({ allowInvalidStationIdentity: true })
@@ -4900,6 +4936,15 @@ function resumeConfigAutosaveAfterControllerRecovery() {
     return true;
 }
 
+function hasConfigRevisionConflict() {
+    return configRevisionConflict;
+}
+
+function showConfigRevisionConflict() {
+    setConfigSaveStatus("error", "Changes not saved",
+        "Settings changed elsewhere. Copy your edits, reload the page, then reapply them.");
+}
+
 function scheduleAutosave() {
     if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
@@ -4915,6 +4960,11 @@ function scheduleAutosave() {
 
     configAutosaveDirty = true;
     persistLocalConfigDraftIfPossible();
+    if (configRevisionConflict) {
+        showConfigRevisionConflict();
+        return;
+    }
+    if (managementBusyRetries > MAX_MANAGEMENT_RETRIES) return;
     showConfigAutosavePendingStatus();
     if (configAutosaveNetworkPaused) {
         return;
@@ -4937,7 +4987,17 @@ function scheduleAutosave() {
     }, CONFIG_AUTOSAVE_DELAY_MS);
 }
 
+function retryLocalConfigSave() {
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return;
+    managementBusyRetries = 0;
+    configAutosaveNetworkPaused = false;
+    clearTimeout(configAutosaveTimer);
+    configAutosaveTimer = null;
+    flushAutosave();
+}
+
 function flushAutosave() {
+    if (managementBusyRetries > MAX_MANAGEMENT_RETRIES || configRevisionConflict) return;
     if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
     if (window.ControllerMode?.active) return;
@@ -4971,6 +5031,7 @@ function flushAutosave() {
     }));
 
     if (payloadJson === lastSavedConfigPayload) {
+        localFormEdited = invalidStationIdentity;
         configAutosaveDirty = false;
         lastFailedConfigPayload = "";
         lastFailedConfigMessage = "";
@@ -5011,6 +5072,7 @@ function flushAutosave() {
         .done(function (data, textStatus, xhr) {
             window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             configAutosaveNetworkPaused = false;
+            managementBusyRetries = 0;
             lastSaveTimestamp = Date.now();
             lastSavedConfigPayload = payloadJson;
             rememberPiSi5351Endpoint(JSON.parse(payloadJson));
@@ -5029,6 +5091,7 @@ function flushAutosave() {
                 if (invalidStationIdentity) {
                     setInvalidIdentitySaveStatus("Other changes saved");
                 } else {
+                    localFormEdited = false;
                     persistedStationIdentity = {
                         callsign: trimIdentityValue($("#callsign").val()),
                         gridsquare: trimIdentityValue($("#gridsquare").val()),
@@ -5048,6 +5111,30 @@ function flushAutosave() {
             let message = "Save failed";
             let parsedError = null;
 
+            if (xhr?.status === 412) {
+                // The server rejected the baseline, including edits queued during this request.
+                configRevisionConflict = true;
+                configAutosaveDirty = true;
+                configAutosavePendingAfterFlight = false;
+                clearTimeout(configAutosaveTimer);
+                configAutosaveTimer = null;
+                showConfigRevisionConflict();
+                window.SetupTargets?.render?.();
+                return;
+            }
+
+            if (xhr?.status === 400 || xhr?.status === 409) {
+                try { parsedError = xhr.responseJSON || JSON.parse(xhr.responseText); } catch {}
+                if (parsedError?.message === "management_busy" || parsedError?.error === "management_busy") {
+                    configAutosaveDirty = true;
+                    if (++managementBusyRetries > MAX_MANAGEMENT_RETRIES) {
+                        setConfigSaveStatus("warning", "Changes not saved", "The station is busy. Your edits are still here.", {
+                            detailActionLabel: "Retry save", onDetailAction: retryLocalConfigSave,
+                        });
+                    }
+                    return;
+                }
+            }
             if (isTransientNetworkFailure(xhr, textStatus)) {
                 const networkMessage = transientConfigSaveMessage(textStatus);
                 debugConsole("warn", "Autosave paused by transient network failure.");
@@ -5107,7 +5194,7 @@ function flushAutosave() {
             configAutosaveInFlight = false;
 
             if (
-                !configAutosaveNetworkPaused &&
+                !configRevisionConflict && !configAutosaveNetworkPaused && managementBusyRetries <= MAX_MANAGEMENT_RETRIES &&
                 (configAutosavePendingAfterFlight || configAutosaveDirty)
             ) {
                 configAutosavePendingAfterFlight = false;
@@ -5527,41 +5614,6 @@ function setHardwareControlsDisabled(disabled) {
         }
     });
     syncBandGpioColumnHeaderStates();
-}
-
-function setOfflineDefaults() {
-    setTransmitFromBackend(false);
-    setTransmitBackendSelection(resolveSupportedTransmitBackend("gpio"));
-    setTxPin(4);
-    populateDriveLevel("gpio-power-range", 7, renderGpioPowerLabel);
-    populateRp1GpioDrive(2);
-    $("#use_system_clock_frequency_estimate").prop("checked", true);
-    $("#use_direct_pps_calibration").prop("checked", false);
-    $("#gpio_frequency_residual_ppm").val(0);
-    $("#gpio_manual_ppm").val(0);
-    populateI2cBuses(1);
-    setSi5351AddressValue(0x60);
-    $("#si5351_reference_frequency").val(27000000);
-    $("#si5351_reference_source").val("external_tcxo").trigger("change");
-    $("#si5351_crystal_load_capacitance").val("10");
-    populateDriveLevel("si5351-power-range", 1, renderSi5351PowerLabel);
-    clickTransmitBackend();
-    $("#use_led").prop("checked", false);
-    $("#use_shutdown").prop("checked", false);
-    setUseAmp(false);
-    setAmpPin(-1);
-    $("#amp_active_high").prop("checked", false);
-    populateBandGpioForm({});
-
-    $("#ledDropdownButton")
-        .text("GPIO18")
-        .attr("title", "GPIO18 (Pin 12 - TAPR LED)");
-
-    $("#shutdownDropdownButton")
-        .text("GPIO19")
-        .attr("title", "GPIO19 (Pin 35 - TAPR Shutdown)");
-
-    setHardwareControlsDisabled(true);
 }
 
 function clearOfflineDefaults() {

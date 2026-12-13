@@ -81,7 +81,7 @@ if __name__ == '__main__' and sys.argv[1:] == ['package-archives']:
 
 class GuestRunner(owner.Runner):
     def run(self, argv, **kwargs):
-        if argv[0] == 'systemctl':
+        if argv[0] == 'systemctl' and not Path('/fixture/populated-test-only').exists():
             return owner.CommandResult('LoadState=not-found\nActiveState=inactive\n', '', 0)
         if 'package-idle' in argv or 'package-applied' in argv:
             recovery.package_idle(Station(), argv[-1], applied='package-applied' in argv)
@@ -97,8 +97,12 @@ def receipt(source, kernel):
                 deploymentPlanSha256='d'*64, activationPlanSha256='e'*64, activationRequestId='request-1234',
                 controllerSession=42, controllerGeneration=0, state='neutral_ready', route=None, output='disabled')
 
+def modeled_binding(runtime):
+    return {key: runtime[key] for key in ('bindingSha256', 'sourceCommit', 'targetKernel')}
+
+
 @contextmanager
-def device_runtime(station, kernel, manifest, old, operations):
+def device_runtime(station, kernel, manifest, old, operations, *, transition=None):
     def runtime(runner, provider, operation, *args):
         operations.append(operation)
         assert station.active is None and not station.configuration()['transmit']
@@ -107,10 +111,21 @@ def device_runtime(station, kernel, manifest, old, operations):
             r = receipt(old, kernel)
             identity = {k: r[k] for k in ('sourceCommit','bindingSha256','artifactSetSha256','deploymentPlanSha256')}
             prepared = operation == 'update-execute'
+            if prepared and transition:
+                transition()
             return dict(schemaVersion=1, contract=owner.RUNTIME_UPDATE_CONTRACT, operation=operation,
                         identity=identity, status='prepared' if prepared else 'planned', plan=body,
                         planSha256=owner.sha256_bytes(owner.canonical(body)),
                         postconditions=dict(runtimeAbsent=prepared, transmissionAuthorized=False))
+        if transition and operation in ('ensure', 'installation-status'):
+            # Only deployment can create the modeled device binding. A status
+            # read must fail on missing or stale evidence, even during retry.
+            binding = recovery.BINDING
+            identity = modeled_binding(receipt(manifest, kernel))
+            if operation == 'ensure' and not binding.exists():
+                binding.parent.mkdir(parents=True, exist_ok=True)
+                owner.atomic_json_new(binding, identity)
+            assert json.loads(binding.read_bytes()) == identity
         if operation == 'installation-status':
             return dict(schemaVersion=1, contract=owner.RUNTIME_UPDATE_CONTRACT, operation=operation,
                         status='neutral_ready', receipt=receipt(manifest, kernel))
@@ -131,13 +146,13 @@ def device_runtime(station, kernel, manifest, old, operations):
         yield
 
 
-def exercise(station=None, *, prepare_only=False):
+def exercise(station=None, *, prepare_only=False, transmit=True, initial_route='gpio4'):
     assert (Path('/.dockerenv').exists() or Path('/fixture/populated-test-only').is_file()) and not state.exists()
     state.mkdir(mode=0o700)
     if station is None:
         station = Station()
-    station.observe_route('exact_ready', 'gpio4')
-    station.config['transmit'] = True
+    station.observe_route('exact_ready' if initial_route else 'neutral_ready', initial_route)
+    station.config['transmit'] = transmit
     facts.write_text(json.dumps(station.config))
     runner = GuestRunner()
     owner.ACTIVE_CLIENT = 'WsprryPi/WsprryPi'
@@ -407,7 +422,7 @@ exec /usr/bin/dpkg "$@"
             try:
                 recovery.takeover_package(station, state, provider, recovery.native_install)
             except owner.ContractError as error:
-                assert 'runtime receipt changed' in str(error)
+                assert str(error) in ('completed native handoff differs from installed ownership', 'completed successor runtime receipt changed')
             else:
                 raise AssertionError('completed journal authorized a changed runtime receipt')
             assert recovery.takeover_phase() == 'package' and station.active is None

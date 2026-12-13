@@ -234,5 +234,16 @@ vm.runInContext(script.slice(script.indexOf("const RP1_ROUTE_STATES"),script.ind
  await controller.pollStatus();
  assert.equal(populated,0,"Do not overwrite a draft on reconnection");
  assert.equal(reloads,1,"Do not reload over pending edits");
+ context.configAutosaveDirty=false;
+ context.window.hasUnsavedLocalConfigChanges=()=>true;
+ context.window.localConfigRefreshWouldLoseEdit=()=>true;
+ controller.beginProgress("switch","GPIO4");
+ await controller.pollStatus();
+ assert.equal(populated,0,"Invalid input survives successful route polling");
+ context.window.localConfigRefreshWouldLoseEdit=()=>false;
+ controller.beginProgress("switch","GPIO4");
+ await controller.pollStatus();
+ assert.equal(populated,1,"Refresh the accepted pin and revision together");
+ assert.equal(reloads,1,"A confirmed change cannot trigger beforeunload");
  console.log("runtime route UI behavior: PASS");
 })().catch(error=>{console.error(error);process.exitCode=1});

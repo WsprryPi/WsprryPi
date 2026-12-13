@@ -16,7 +16,7 @@ public:
         for(int index=1;index<argc;++index){
             const std::string_view option=argv[index];
             if(option=="--state-directory"||option.starts_with("--state-directory="))cleanup_=true;
-            if(option=="--settings"||option=="--route-observation"||option=="--initialize-state"||option=="--migrate-state"||
+            if(option=="--settings"||option=="--resume-scheduling"||option=="--route-observation"||option=="--initialize-state"||option=="--migrate-state"||
                 option=="--check-state"||option=="--route-maintenance"||option=="--storage-format")client_=true;
         }
     }

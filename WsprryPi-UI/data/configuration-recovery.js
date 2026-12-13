@@ -83,7 +83,11 @@
         if (switchingOutput || busy || !local()) return;
         switchingOutput = true;
         if (observing) display(true);
-        else node('transmit_backend').disabled = true;
+        else {
+            // Keep unrelated saves on the committed backend during handoff.
+            node('transmit_backend').checked = false;
+            node('transmit_backend').disabled = true;
+        }
         try {
             try {
                 await request({operation:'select-si5351'});

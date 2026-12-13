@@ -22,6 +22,10 @@ async function main() {
     let holdRecovery = false, readinessState, nextOrdinaryConfig, ambiguousBody, reconciledConfig;
     let maintenance = false, configStatus = 200, holdRuntime = false;
     let verifiedHandback = false, progressReads = 0, removeRequests = 0;
+    let busyReplies = 0;
+    const concurrent = process.argv.includes("--concurrent");
+    let revision = 1, releaseConflict;
+    const revisions = [];
     const handbackActions = [];
     const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
     try {
@@ -32,7 +36,9 @@ async function main() {
         proxy = http.createServer((req, res) => {
             const pathname = new URL(req.url, "http://fixture").pathname;
             const route = pathname.replace(/^\/wsprrypi\//,"/");
-            requests.push({method: req.method, route});
+            // Keep document navigation counts independent of the daemon-free status poll.
+            const warning = route === "/index.php" && new URL(req.url, "http://fixture").search === "?station_warning=1";
+            requests.push({method: req.method, route: warning ? "/index.php?station_warning=1" : route});
             const json = (value, status = 200) => {
                 res.writeHead(status, {"Content-Type": "application/json", "Cache-Control": "no-store"});
                 res.end(JSON.stringify(value));
@@ -50,6 +56,7 @@ async function main() {
                     const action = JSON.parse(bytes);
                     handbackActions.push(action);
                     if (action.operation === "select-si5351") {
+                        if (!config.draft) return json({ok:false, message:"Output selection held."}, 409);
                         config.draft.Operation["Transmit Backend"] = "si5351";
                         return json({ok:true});
                     }
@@ -84,13 +91,34 @@ async function main() {
                     readinessState = undefined;
                     return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"recovery_required",retryable:false}},409);
                 }
+                if (concurrent) res.setHeader("ETag", '"' + revision + '"');
                 if (holdConfig) { heldConfig = () => json(config, configStatus); return; }
                 return json(config, configStatus);
+            }
+            if (concurrent && route === "/config/si5351-addresses" && req.method === "GET") {
+                return json({"I2C Bus":1, Addresses:["0x60"], "Discovery Error":""});
             }
             if (route === "/config" && req.method === "PATCH") {
                 let body = "";
                 req.on("data", chunk => {body += chunk;});
-                req.on("end", () => { config = {...config, ...JSON.parse(body)}; json({}); });
+                req.on("end", () => {
+                    if (concurrent) {
+                        if (busyReplies > 0) {
+                            busyReplies--;
+                            json({error:"invalid_config", message:"management_busy"}, 400);
+                            return;
+                        }
+                        revisions.push(req.headers["if-match"]);
+                        if (req.headers["if-match"] !== '"' + revision + '"') {
+                            releaseConflict = () => json({error:"revision_conflict",
+                                message:"Settings changed elsewhere. Your draft is preserved; reload saved settings before retrying."},412);
+                            return;
+                        }
+                        res.setHeader("ETag", '"' + ++revision + '"');
+                    }
+                    config = {...config, ...JSON.parse(body)};
+                    json({});
+                });
                 return;
             }
             if (recoveryOutput && route.endsWith("/host/management-session") && req.method === "POST") {
@@ -225,6 +253,93 @@ async function main() {
             }
             if (!directory) await client.send("Emulation.clearDeviceMetricsOverride");
         }
+        if (concurrent) {
+            config.Platform["I2C Buses"] = [{Number:1, Name:"Onboard I2C"}];
+            config.Si5351["I2C Bus"] = 1;
+            config.Si5351["I2C Address"] = "0x60";
+            versionStatus = 200;
+            holdConfig = false;
+            const profile2 = h.createBrowserProfile();
+            const peer = await h.launchBrowser({profile:profile2, args:["--headless","--no-sandbox","--disable-gpu"]});
+            try {
+                for (const tab of [client, peer.client]) {
+                    await tab.send("Page.navigate", {url:origin + "/index.php?page=config"});
+                    await h.waitFor(() => tab.evaluate("window.SetupTargets?.localWritable && websocketCurrentlyConnected && DeviceCatalogUi.hostRevision === '\"1\"'"), "loaded same revision", 20000);
+                }
+                async function typeCall(tab, text) {
+                    await tab.evaluate("document.getElementById('callsign').select()");
+                    await tab.send("Input.insertText", {text});
+                }
+                await typeCall(client, "!");
+                configStatus = 503;
+                await run("populateConfig()");
+                await until("!populateConfigRunning", "failed refresh with invalid input");
+                assert.equal(await run("document.getElementById('callsign').value"), "!");
+                assert.equal(revision, 1);
+                configStatus = 200;
+                await run("populateConfig()");
+                await until("!populateConfigRunning", "background refresh with invalid input");
+                assert.equal(await run("document.getElementById('callsign').value"), "!");
+                await typeCall(client, "K1ABC");
+                await until("!configAutosaveDirty && !configAutosaveInFlight", "draft reverted");
+                await refresh(503);
+                versionStatus = 200;
+                await typeCall(client, "W1AW");
+                await until("SetupTargets.retainingLocalDraft", "pending draft during restart");
+                await peer.client.evaluate("document.getElementById('transmit_backend').click()");
+                await h.waitFor(() => revision === 2, "other operator changed output");
+                assert.equal(config.Operation["Transmit Backend"], "si5351");
+                assert.equal(config.Operation.Transmit, false);
+                await refresh(200);
+                await until("SetupTargets.localSelected && SetupTargets.retainingLocalDraft", "review before resume");
+                assert.deepEqual(revisions, ['"1"']);
+                await run("document.getElementById('setup-local-resume').click()");
+                await h.waitFor(() => !!releaseConflict, "stale conditional save");
+                await typeCall(client, "N0XYZ");
+                releaseConflict();
+                await until("!configAutosaveInFlight", "conflict returned");
+                await new Promise(resolve => setTimeout(resolve, 1800));
+                assert.deepEqual(revisions, ['"1"', '"1"'], "No blind retry of a newer draft");
+                assert.equal(config.WSPR["Call Sign"], "K1ABC");
+                assert.equal(config.Operation["Transmit Backend"], "si5351");
+                assert.equal(config.Operation.Transmit, false);
+                assert.equal(await run("document.getElementById('callsign').value"), "N0XYZ");
+                assert(await run("hasUnsavedLocalConfigChanges()"));
+                assert.match(await run("document.getElementById('configSaveStatusDetail').textContent"), /changed elsewhere/);
+                await capture("concurrent-conflict");
+                await typeCall(client, "K2ABC");
+                busyReplies = 4;
+                await typeCall(peer.client, "K1XYZ");
+                await h.waitFor(() => peer.client.evaluate("document.querySelector('#configSaveStatusDetail button')?.textContent === 'Retry save'"), "busy retry bound", 12000);
+                assert.equal(revision, 2);
+                assert.equal(await peer.client.evaluate("isConfigAutosaveNetworkPaused()"), false);
+                await peer.client.evaluate("document.querySelector('#configSaveStatusDetail button').click()");
+                await h.waitFor(() => revision === 3, "other operator saved another edit", 5000);
+                await refresh(503);
+                await typeCall(client, "W2ABC");
+                await until("SetupTargets.retainingLocalDraft", "offline edit retained");
+                await refresh(200);
+                await until("SetupTargets.localSelected && SetupTargets.retainingLocalDraft", "conflicted draft retained");
+                assert(await run("document.getElementById('setup-local-draft').hidden && document.getElementById('setup-local-resume').disabled"));
+                assert.match(await run("document.getElementById('configSaveStatusHint').textContent"), /Autosave is paused/);
+                await new Promise(resolve => setTimeout(resolve, 1200));
+                assert.deepEqual(revisions, ['"1"', '"1"', '"2"']);
+                assert.equal(config.Operation["Transmit Backend"], "si5351");
+                assert.equal(config.Operation.Transmit, false);
+                assert.equal(busyReplies, 0);
+                assert.equal(config.WSPR["Call Sign"], "K1XYZ");
+                await run("populateConfig()");
+                await until("!populateConfigRunning", "refresh while conflicted");
+                assert.equal(await run("DeviceCatalogUi.hostRevision"), '"1"');
+                assert.equal(await run("document.getElementById('callsign').value"), "W2ABC");
+                assert.match(await run("document.getElementById('configSaveStatusDetail').textContent"), /changed elsewhere/);
+                assert.deepEqual(exceptions, []);
+                console.log("PASS: concurrent operator save, interrupted draft, stale revision, and newer edit");
+            } finally {
+                await h.finishFixture({...peer,profile:profile2});
+            }
+            return;
+        }
         // Exercise Operation on the same isolated peer, with its first real settings read pending.
         versionStatus = 200;
         await client.send("Page.navigate", {url: origin + "/index.php?page=operation"});
@@ -337,6 +452,13 @@ async function main() {
         await until("document.querySelector('#controllerOnlyNotice .page-warning__message').textContent.includes('attempt 2 failed')", "Manual retry shows a new result");
         assert.equal(count("GET", "/version"), checks + 1);
         await capture("startup-retry");
+        // A second tab has already exhausted this outage's budget.
+        await run("localStorage.setItem('wsprrypi.host-check:' + (window.WSPRRYPI_PATHS?.versionPath || '/version'), String(Date.now() - 46000))");
+        await run("document.getElementById('hostRoleRetry').click()");
+        await until("document.querySelector('#controllerOnlyNotice .page-warning__message').textContent.includes('timed out')", "Shared deadline");
+        assert.equal(await run("document.getElementById('hostCheckClock').textContent"), "45 s / 45 s");
+        assert(await run("!document.getElementById('hostRoleRetry').disabled"));
+        await capture("startup-timeout");
         assert(await run(mayLeave), "Retry does not create edits");
         await refresh(200);
         await h.waitFor(() => !!heldConfig, "initial settings read");
@@ -367,8 +489,13 @@ async function main() {
         for (let cycle = 0; cycle < 2; cycle++) {
             await refresh(503);
             assert(await run(formVisible), "A transient background failure must keep the previously loaded local form visible");
-            assert(await run(inert));
+            assert.equal(await run(inert), false);
             assert(await run(selectorDisabled));
+            if (cycle === 1) {
+                await run("document.getElementById('callsign').select()");
+                await client.send("Input.insertText", {text: "??"});
+                assert(await run("SetupTargets.retainingLocalDraft"));
+            }
             assert.equal(await run("SetupTargets.localWritable"), false);
             if (cycle === 0) {
                 await until("configAutosaveTimer === null", "pending autosave expires during hold");
@@ -376,16 +503,21 @@ async function main() {
                 await h.waitFor(() => count("GET", "/version") >= polls + 2, "two scheduled failed polls", 14000);
                 assert(failedPolls.at(-1) - failedPolls.at(-2) >= 4500, "Retries respect the five-second polling interval");
                 assert(await run(formVisible));
-                assert(await run(inert));
-                assert.match(await run("document.getElementById('setup-device-state').textContent"), /read-only/);
+                assert.equal(await run(inert), false);
+                assert.match(await run("document.getElementById('setup-device-state').textContent"), /edit this draft/);
                 await capture("interrupted");
             }
             versionStatus = 200;
             await run("document.getElementById('hostRoleRetry').focus()");
             await client.send("Input.dispatchKeyEvent", {type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
             await client.send("Input.dispatchKeyEvent", {type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+            if (cycle === 1) {
+                await until("SetupTargets.localSelected && SetupTargets.retainingLocalDraft", "draft after reconnect");
+                assert.equal(await run("SetupTargets.localWritable"), false);
+                await run("document.getElementById('setup-local-resume').click()");
+            }
             await until("SetupTargets.localWritable", "verified after retry");
-            assert.equal(await run("document.getElementById('callsign').value"), "?");
+            assert.equal(await run("document.getElementById('callsign').value"), cycle ? "??" : "?");
         }
         assert.equal(count("GET", "/config"), baselineReads);
         assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), []);
@@ -443,6 +575,16 @@ async function main() {
             if (backend === "rp1-gpclk") {
                 await until("document.getElementById('tx_pin').value === '' && !document.getElementById('callsign').disabled", "Neutral route keeps native edits available");
                 await until("document.querySelectorAll('#configTabs [role=tab]').length === 6 && Array.from(document.querySelectorAll('#configTabs [role=tab]')).every(tab => !tab.disabled && !tab.closest('[hidden]'))", "All six Setup tabs available without a route");
+                const previous = handbackActions.length;
+                await run(`window.refusedOutput = "";
+                    window.alert = text => { window.refusedOutput = text; };
+                    document.getElementById("transmit_backend").click()`);
+                await until("window.refusedOutput === 'Output selection held.'", "Si5351 handoff refused");
+                assert.equal(handbackActions.length, previous + 1);
+                assert.equal(handbackActions.pop().operation, "select-si5351");
+                await new Promise(resolve => setTimeout(resolve, 1500));
+                assert.equal(count("PATCH", "/config"), before, "No autosave bypass of a refused handoff");
+                assert.equal(await run("document.getElementById('transmit_backend').checked"), false);
             }
             await run("document.getElementById('callsign').select()");
             const call = backend === "si5351" ? "W1AW" : "K1ABC";

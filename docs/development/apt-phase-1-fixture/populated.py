@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -49,18 +50,32 @@ def rendered(unit, binary):
         apt.UNITS[2]: ('browser','--web-service'),
     }[unit]
     text = (Path('/src/systemd')/(template+'.service')).read_text()
+    if unit == apt.UNITS[1]:
+        text += '\n[Service]\nEnvironment=WSPRRYPI_DISABLE_HARDWARE_ACCESS=1\n'
     for key,value in {'%SEMANTIC_VERSION%':'phase1','%DAEMON_NAME%':unit,
                       '%EXEC_START%':f'{binary} {args}','%SYSLOG_IDENTIFIER%':unit[:-8]}.items():
         text = text.replace(key,value)
     return text.encode()
 
 
+def package_checksums(tree):
+    sums = [f"{apt.file_digest(path,'md5')}  {path.relative_to(tree)}" for path in sorted((tree/'usr').rglob('*')) if path.is_file()]
+    put(tree/'DEBIAN/md5sums', ('\n'.join(sums)+'\n').encode())
+
+
 def prepare(driver=False):
+    if Path('/fixture/initial.deb').is_file():
+        from direct_driver import board
+        board()
+        run('dpkg','-i','/fixture/initial.deb')
     ROOT.mkdir(mode=0o755)
     pool = REPO/'pool'
     pool.mkdir(parents=True)
     tree = ROOT/'package'
     put(tree/'DEBIAN/control',b'Package: wsprrypi\nVersion: 4.0~phase1\nArchitecture: arm64\nMaintainer: Test <test@example.invalid>\nDepends: rp1-gpclk-dkms (= 1.1.2-1)\nDescription: Simulated Phase 1 station\n')
+    if Path('/fixture/ordinary').exists() or Path('/fixture/migration').exists():
+        control = tree/'DEBIAN/control'
+        control.write_text(control.read_text().replace('(= 1.1.2-1)', '(>= 1.1.2-1)'))
     put(tree/'DEBIAN/postinst',f'''#!/bin/sh
 set -eu
 test -f {apt.PENDING}
@@ -71,8 +86,7 @@ if test ! -f {ROOT}/retry; then touch {ROOT}/retry; exit 73; fi
     for unit in apt.UNITS:
         put(tree/'usr/lib/systemd/system'/unit, rendered(unit,NEW))
         references[str(apt.OLD_UNITS/unit)] = hashlib.sha256(rendered(unit,OLD)).hexdigest()
-    sums = [f"{apt.file_digest(path,'md5')}  {path.relative_to(tree)}" for path in sorted((tree/'usr').rglob('*')) if path.is_file()]
-    put(tree/'DEBIAN/md5sums', ('\n'.join(sums)+'\n').encode())
+    package_checksums(tree)
     put(ROOT/'reviewed.json',apt.json_bytes(references),0o600)
     run('dpkg-deb','-Zgzip','-z1','--build',tree,pool/'station.deb')
     if driver:
@@ -127,11 +141,13 @@ def ready(binary):
     raise AssertionError(result.stderr)
 
 
-def verify_idle_backend(binary, *, hold=True):
+def verify_idle_backend(binary, *, hold=True, pin=4):
     for _ in range(100):
         result = subprocess.run([binary,'--settings','read'],capture_output=True)
-        if result.returncode == 0 and json.loads(result.stdout)['role']=='pi':
-            break
+        if result.returncode == 0:
+            view = json.loads(result.stdout)
+            if view['role'] == 'pi' and view['editing'] != 'starting':
+                break
         time.sleep(.2)
     else:
         raise AssertionError(result.stderr)
@@ -139,6 +155,7 @@ def verify_idle_backend(binary, *, hold=True):
     with sqlite3.connect(f'file:{db}?mode=ro',uri=True) as conn:
         settings = json.loads(conn.execute("select payload from records where kind='managed-settings'").fetchone()[0])
         assert settings['configuration']['Operation']['Transmit'] is False
+        assert int(settings['configuration']['GPIO']['Transmit Pin']) == pin
     pid = output('systemctl','show',apt.UNITS[1],'-p','MainPID','--value')
     env = Path('/proc',pid,'environ').read_bytes().split(b'\0')
     if hold:
@@ -196,14 +213,14 @@ def retained():
     assert baseline == current, {k:(baseline[k],current[k]) for k in current if baseline[k] != current[k]}
 
 
-def populate():
+def populate(*, pin=4):
     assert Path('/proc/1/comm').read_text().strip() == 'systemd'
     stage_station()
-    verify_idle_backend(OLD,hold=False)
+    verify_idle_backend(OLD,hold=False,pin=pin)
     # Finish the application's first-run schedule adoption before measuring
     # a populated, already running station. This precedes package admission.
     run('systemctl','restart',apt.UNITS[1])
-    verify_idle_backend(OLD,hold=False)
+    verify_idle_backend(OLD,hold=False,pin=pin)
     assert db_state()
     HISTORY.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     run('/input/history-owner','trial',HISTORY.parent,'2',cwd='/src/src',stdout=subprocess.DEVNULL)
@@ -277,6 +294,10 @@ def test():
 
 
 def resume():
+    if (ROOT/'reboot-next').exists():
+        import schedule_guest
+        schedule_guest.retry_boot()
+        return
     assert (ROOT/'reboot-id').read_bytes() != Path('/proc/sys/kernel/random/boot_id').read_bytes()
     assert apt.PENDING.is_file() and provider.recovery.takeover_phase() == 'selection'
     for unit in apt.UNITS:
@@ -319,25 +340,268 @@ def resume():
     original_call = station.call
     def select(op, args=()):
         if op == 'route-ensure':
-            assert args == ['--route','gpio20','--plan-sha256','c'*64]
-            station.observe_route('exact_ready','gpio20')
-            station.config['route'] = 'gpio20'
+            assert args == ['--route','gpio4','--plan-sha256','c'*64]
+            station.observe_route('exact_ready','gpio4')
+            station.config['route'] = 'gpio4'
             provider.facts.write_text(json.dumps(station.config))
             return {'operation':op,'planSha256':'c'*64,'response':{'status':'restored'}}
         return original_call(op,args)
     with patch.object(station,'call',side_effect=select):
-        provider.recovery.operator_switch(station,'gpio20','c'*64,'a'*64,True)
-    assert station.active == 'gpio20' and not station.configuration()['transmit']
+        provider.recovery.operator_switch(station,'gpio4','c'*64,'a'*64,True)
+    assert station.active == 'gpio4' and not station.configuration()['transmit']
     assert provider.recovery.takeover_phase() == 'complete'
     assert apt.takeover_complete(manifest)
     run('/usr/bin/python3','-B','-c', "import sys;sys.path.insert(0,'/src/scripts');import route_application as route;assert route.BINARY == route.PACKAGE_BINARY;route.trusted(route.BINARY)")
+    candidate = Path('/input/schedule-station')
+    if candidate.exists():
+        tree = ROOT/'package'
+        put(tree/'usr/bin/wsprrypi', candidate.read_bytes(), 0o755)
+        package_checksums(tree)
+        run('dpkg-deb', '-Zgzip', '-z1', '--build', tree, REPO/'pool/station.deb')
+        sign_repository()
+        run(*args, 'update')
     run(*args,'--reinstall','install','wsprrypi')
+    if candidate.exists():
+        assert apt.file_digest(NEW) == apt.file_digest(candidate)
     verify_services(NEW,apt.VENDOR)
     assert provider.recovery.takeover_phase() == 'complete'
     persisted = provider.Station()
-    assert persisted.active == 'gpio20' and persisted.configuration() == {'backend':'rp1-gpclk','route':'gpio20','transmit':False}
+    assert persisted.active == 'gpio4' and persisted.configuration() == {'backend':'rp1-gpclk','route':'gpio4','transmit':False}
     retained()
+    if Path('/fixture/ordinary').exists():
+        ordinary_upgrade(Path('/fixture/ordinary').read_text().strip())
     print('POPULATED_TAKEOVER_VERIFIED',flush=True)
+
+
+def ordinary_upgrade(mode):
+    '''Isolated snapshot after a verified, completed application takeover.'''
+    import reconciliation_trace as trace
+    trace.guard()
+    scenario = mode
+    import schedule_guest as schedule
+    scheduled = schedule.matches(mode)
+    if scheduled:
+        mode = scenario.split('-')[0]
+        if '-busy-' in scenario:
+            mode += '-busy'
+        elif '-boot' in scenario or scenario.endswith(('-dpkg', '-retry-edit', '-retry-stop')):
+            mode += '-retry'
+        elif scenario.endswith(('-busy', '-retry')):
+            mode += '-' + scenario.split('-')[-1]
+    busy = mode == 'provider-busy'
+    split = mode in ('provider-retry', 'combined-retry')
+    if busy or mode in ('provider-retry', 'provider-terminal'):
+        mode = 'provider'
+    if mode in ('combined-retry', 'combined-ack'):
+        mode = 'combined'
+    assert mode in ('provider', 'combined', 'app')
+    pool = REPO/'pool'
+    if mode != 'app':
+        import direct_driver as driver
+        driver.board()
+        driver.test_adapters()
+        shutil.copyfile(Path('/input')/driver.owner.MANIFEST_NAME, Path('/previous')/driver.owner.MANIFEST_NAME)
+        shutil.copyfile(Path('/fixture/mirror')/driver.owner.MANIFEST_NAME, Path('/input')/driver.owner.MANIFEST_NAME)
+        units = apt.OLD_UNITS
+        (units/'wsprrypi.service.d/92-rp1-qualification.conf').unlink()
+        for name in (trace.UNIT, '92-rp1-reconcile.conf'):
+            target = units/name if name == trace.UNIT else units/'wsprrypi.service.d'/name
+            put(target, (Path('/src/systemd')/name).read_bytes())
+        run('systemctl','daemon-reload')
+        assert driver.owner.apt_ticket()['phase'] == 'complete'
+        shutil.copyfile('/input/current.deb', pool/'driver.deb')
+    if mode != 'provider':
+        tree = ROOT/'package'
+        if scenario == 'combined-ack':
+            put(tree/'usr/bin/wsprrypi', Path('/input/ack-station').read_bytes(), 0o755)
+            maintenance = tree/'usr/lib/systemd/system'/apt.UNITS[0]
+            put(maintenance, maintenance.read_bytes()+b'\n[Service]\nEnvironment=WSPRRYPI_DISABLE_HARDWARE_ACCESS=1\n')
+        control = tree/'DEBIAN/control'
+        control.write_text(control.read_text().replace('4.0~phase1', '4.0~phase2'))
+        if scenario.endswith('-unpack-fail'):
+            assert mode == 'combined'
+            put(tree/'DEBIAN/preinst', f'''#!/bin/sh
+set -eu
+if test ! -f {ROOT}/unpack-retry; then touch {ROOT}/unpack-retry; exit 75; fi
+'''.encode(), 0o755)
+        if scenario.endswith('-config-fail'):
+            post = tree/'DEBIAN/postinst'
+            post.write_text(post.read_text() + f'if test ! -f {ROOT}/configured-retry; then touch {ROOT}/configured-retry; exit 74; fi\n')
+        package_checksums(tree)
+        run('dpkg-deb', '-Zgzip', '-z1', '--build', tree, pool/'successor.deb')
+    sign_repository()
+    args = ['apt-get' if busy else 'apt', '-y', '-o', 'Dir::Etc::sourcelist='+str(apt.SOURCE), '-o', 'Dir::Etc::sourceparts=-']
+    run(*args, 'update')
+    action = ['upgrade'] if mode == 'combined' else ['install', apt.DRIVER if mode == 'provider' else 'wsprrypi']
+    plan = output(*args, '-s', *action)
+    print(plan, flush=True)
+    chosen = {line.split()[1] for line in plan.splitlines() if line.startswith('Inst ')}
+    assert chosen == {'provider': {apt.DRIVER}, 'combined': {apt.DRIVER, 'wsprrypi'}, 'app': {'wsprrypi'}}[mode]
+    receipt = provider.owner.DEFAULT_RECORD
+    record = json.loads(receipt.read_bytes())
+    assert record['manifest']['debianVersion'] == ('1.1.2-1' if mode == 'app' else '1.1.4-1')
+    put(trace.BINDING, json.dumps(provider.modeled_binding(record['runtime'])).encode(), 0o600)
+    protected = [receipt, trace.BINDING, provider.facts, provider.Station.device]
+    assert provider.Station().active == 'gpio4'
+    assert provider.recovery.takeover_phase() == 'complete'
+    verify_idle_backend(NEW, hold=False)
+    if scheduled:
+        baseline = schedule.seed(scenario)
+    trace.begin()
+    before = [p.read_bytes() for p in protected]
+    pids = [trace.property_of(u, 'MainPID') for u in apt.UNITS]
+    if scenario.endswith(('-release-cuts', '-gap-reboot')):
+        reboot = scenario.endswith('-gap-reboot')
+        schedule.release_cuts([*args, *action], reboot)
+        if reboot:
+            put(ROOT/'reboot-next', apt.json_bytes(dict(boot=trace.BOOT.read_text(), baseline=baseline,
+                previous=apt.file_digest(provider.owner.DEFAULT_RECORD), custody=apt.file_digest(apt.RESUME_RECORD))), 0o600)
+            return
+    if scenario.endswith('-accept-cut'):
+        (ROOT/'interrupt-accept').touch(exist_ok=False)
+    if split:
+        # Keep the original APT invocation and dpkg status logger, but
+        # interrupt after the first archive of a multi-package unpack.
+        wrapper = Path('/fixture/split-dpkg')
+        put(wrapper, b"""#!/bin/bash
+set -eu
+if [[ " $* " == *" --unpack "* ]]; then
+    args=()
+    for arg do
+        args+=("$arg")
+        if [[ $arg == *.deb ]]; then
+            /usr/bin/dpkg "${args[@]}"
+            exit 73
+        fi
+    done
+fi
+exec /usr/bin/dpkg "$@"
+""", 0o755)
+        interrupted = subprocess.run([*args,'-o','Dir::Bin::dpkg='+str(wrapper),*action],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(interrupted.stdout,flush=True)
+        assert interrupted.returncode and 'error code (73)' in interrupted.stdout
+        pending = apt.driver_record()
+        assert set(pending['targets']) == chosen and len(pending['unpacked']) == 1 and not pending['configured']
+        assert provider.recovery.takeover_phase() == 'package'
+        if mode == 'combined':
+            apt.joint_fence(pending)
+        else:
+            assert not apt.PENDING.exists()
+            assert output('dpkg-query','-W','-f=${db:Status-Status}',apt.DRIVER) == 'unpacked'
+            current = [trace.property_of(u, 'MainPID') for u in apt.UNITS]
+            if scheduled and baseline['effective']:
+                assert current[1] != pids[1] and current[::2] == pids[::2]
+            else:
+                assert current == pids
+        assert not trace.BINDING.exists() and provider.Station().active is None
+        print('SPLIT CUSTODY VERIFIED', pending['unpacked'], flush=True)
+        if '-boot' in scenario:
+            trace.audit()
+            put(ROOT/'reboot-next', apt.json_bytes(dict(boot=trace.BOOT.read_text(), baseline=baseline,
+                                                        custody=apt.file_digest(apt.RESUME_RECORD))), 0o600)
+            return
+        if scenario.endswith(('-retry-stop', '-retry-edit')):
+            assert mode == 'provider'
+            schedule.intervene(scenario)
+            assert not schedule.intent()['effective']
+    if scenario.endswith('-dpkg'):
+        assert mode == 'provider' and split
+        result = subprocess.run(['dpkg', '--configure', '-a'], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        print(result.stdout, flush=True)
+    elif scenario == 'provider-terminal':
+        # Check both terminal descriptors. A single named upgrade may omit the prompt.
+        install = "test -t 0 && test -t 1 && exec " + shlex.join([args[0], *args[2:], *action])
+        result = subprocess.run(['script', '-qec', install, '/dev/null'], input='y\n',
+                                env=dict(os.environ, LC_ALL='C', DEBIAN_FRONTEND='readline'),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+        print(result.stdout, flush=True)
+        assert 'Route restored. Transmission is disabled.' in result.stdout
+    else:
+        result = subprocess.run([*args, *action], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(result.stdout, flush=True)
+    if scenario.endswith(('-accept-cut','-ready-cut','-grant-cut')):
+        result = schedule.retry_cut(scenario, result)
+    if scenario.endswith('-unpack-fail'):
+        assert result.returncode and (ROOT/'unpack-retry').exists() and 'exit status 75' in result.stdout
+        assert output('dpkg-query','-W','-f=${Version}','wsprrypi') == '4.0~phase1'
+        pending = apt.driver_record()
+        assert 'wsprrypi' not in pending['unpacked'] and 'wsprrypi' not in pending['configured']
+        assert provider.recovery.takeover_phase() == 'package' and not schedule.GRANT.exists()
+        apt.joint_fence(pending)
+        print('UNPACK REFUSED WITH CUSTODY', flush=True)
+        result = subprocess.run([*args, *action], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(result.stdout, flush=True)
+    if scenario.endswith('-config-fail'):
+        assert mode == 'combined' and result.returncode and (ROOT/'configured-retry').exists()
+        assert output('dpkg-query','-W','-f=${db:Status-Status}','wsprrypi') == 'half-configured'
+        assert provider.recovery.takeover_phase() == 'package'
+        apt.joint_fence(apt.driver_record())
+        print('CONFIGURATION REFUSED WITH CUSTODY', flush=True)
+        result = subprocess.run(['dpkg','--configure','-a'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        print(result.stdout,flush=True)
+    result.check_returncode()
+    version = '1.1.2-1' if mode == 'app' else '1.1.5-1'
+    assert output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == version
+    assert output('dpkg-query','-W','-f=${Version}','wsprrypi') == ('4.0~phase1' if mode == 'provider' else '4.0~phase2')
+    assert not apt.PENDING.exists() and not apt.RESUME.exists()
+    assert not output('dpkg','--audit')
+    if scheduled:
+        schedule.finish(scenario, baseline, result.stdout)
+        if '-busy-' in scenario:
+            schedule.correct(scenario)
+            return
+        print('ORDINARY_VERIFIED', scenario, 'updated', flush=True)
+        return
+    if mode == 'app':
+        assert before == [p.read_bytes() for p in protected]
+    else:
+        assert (ROOT/'retired-once').read_text() == '1.1.4-1'
+        if scenario == 'combined-ack':
+            assert apt.file_digest(NEW) == apt.file_digest(Path('/input/ack-station'))
+            assert (ROOT/'socket-ack').read_text() == trace.property_of(trace.DAEMON, 'MainPID')
+        if busy:
+            coordinator = provider.recovery
+            assert 'Automatic route restoration could not be verified' in result.stdout
+            assert coordinator.takeover_phase() == 'selection' and coordinator.package_switch_available()
+            assert coordinator.ROUTE_NOTICE.read_bytes() == b'route-review\n'
+            verify_idle_backend(NEW, hold=False)
+            assert provider.Station().active is None
+            driver.ordinary_package(2)
+            assert not output('dpkg','--audit')
+            assert coordinator.takeover_phase() == 'selection' and provider.Station().active is None
+            station = driver.RunningStation()
+            assert station.installation_editing_state() == 'ready'
+            original = station.call
+            def corrected(op, args=()):
+                if op == 'route-ensure':
+                    assert args == ['--route','gpio4','--plan-sha256','c'*64]
+                    station.observe_route('exact_ready','gpio4')
+                    # Model acknowledgement here. Managed cases use the daemon socket.
+                    (ROOT/'ack-pid').write_text(str(station.service_pid()))
+                    return {'operation':op,'planSha256':'c'*64,'response':{'status':'restored'}}
+                return original(op,args)
+            with patch.object(station,'call',side_effect=corrected):
+                coordinator.operator_switch(station,'gpio4','c'*64,'a'*64,True)
+            assert not coordinator.ROUTE_NOTICE.exists()
+            print('BUSY CORRECTION VERIFIED',flush=True)
+        apt.rp1_selection(completed=True)
+        assert json.loads(receipt.read_bytes())['manifest']['debianVersion'] == version
+        actual = json.loads(output(NEW, '--route-observation'))
+        assert actual['route'] == provider.Station().active == 'gpio4' and actual['transmit'] is False
+        if mode == 'provider':
+            assert [trace.property_of(u, 'MainPID') for u in apt.UNITS] == pids
+    verify_services(NEW, apt.VENDOR)
+    verify_idle_backend(NEW, hold=False)
+    retained()
+    trace.audit(quiet=mode == 'provider')
+    if mode != 'app':
+        driver.ordinary_package(3)
+        assert not output('dpkg','--audit')
+        apt.rp1_selection(completed=True)
+        retained()
+    print('ORDINARY_VERIFIED', scenario, 'updated', flush=True)
 
 
 if __name__ == '__main__':

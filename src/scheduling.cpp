@@ -1922,26 +1922,28 @@ bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept
            !rp1_route_transaction_inhibited_state();
 }
 
+// Idle RP1 acknowledgement keeps the output gate closed until a finite
+// request is authorized. The scheduler can prepare that request, but cannot
+// use preparation as execution authority. A durable package hold always wins.
+bool schedule_preparation_allowed(const ArgParserConfig &cfg) noexcept
+{
+    if (managed_reload_tx_inhibited || startup_quiesce_inhibited.load(std::memory_order_acquire) ||
+        rp1_apt_takeover_inhibited())
+        return false;
+    if (!rp1_route_transaction_inhibited.load(std::memory_order_acquire))
+        return true;
+    return cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
+           (cfg.mode == ModeType::WSPR ||
+            ((cfg.mode == ModeType::QRSS || cfg.mode == ModeType::FSKCW || cfg.mode == ModeType::DFCW) &&
+             !cfg.rp1_development_confirmation_json.empty()));
+}
+
 bool runtime_transmit_preparation_enabled(
     const ArgParserConfig &cfg) noexcept
 {
-    if (runtime_transmit_enabled(cfg))
-        return true;
-
-    // Bind explicit launch confirmation to a finite request before testing the
-    // resolved RP1 route gate. Managed scheduling has the same ordering as
-    // direct scheduling, while local ownership and all other inhibits still
-    // apply. The ordinary transmit gate is checked again before commitment.
     return runtime_transmit_requested(cfg) &&
            (!cfg.use_ini || pi_local_effective()) &&
-           (cfg.mode == ModeType::WSPR || cfg.mode == ModeType::QRSS ||
-            cfg.mode == ModeType::FSKCW || cfg.mode == ModeType::DFCW) &&
-           cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
-           (cfg.mode == ModeType::WSPR || !cfg.rp1_development_confirmation_json.empty()) &&
-           !managed_reload_tx_inhibited &&
-           !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
-           rp1_route_transaction_inhibited.load(std::memory_order_acquire) &&
-           !rp1_apt_takeover_inhibited();
+           schedule_preparation_allowed(cfg);
 }
 
 static std::string direct_tone_inhibition_reason(const ArgParserConfig &cfg)

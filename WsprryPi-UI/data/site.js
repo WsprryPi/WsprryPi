@@ -306,7 +306,8 @@ function ajaxWithEndpointFallback(endpoint, options = {}) {
                     rejectDeferred(this, [jqXHR, textStatus, errorThrown]);
                     return;
                 }
-                if (endpoint === SETTINGS_ENDPOINT && ([401, 403, 429].includes(jqXHR.status) ||
+                if (endpoint === SETTINGS_ENDPOINT && ([401, 403, 412, 429].includes(jqXHR.status) ||
+                    (guardedWrite && [400, 409].includes(jqXHR.status)) ||
                     (typeof jqXHR.responseJSON?.contract === 'string' &&
                      jqXHR.responseJSON.contract.startsWith('Wsprry-Control/')))) {
                     // Protected recovery is an authoritative host reply, not a
@@ -1758,6 +1759,7 @@ function populateConfig(callback = null) {
     populateConfigRunning = true;
     const requestHostEpoch = window.ControllerMode?.verificationEpoch;
     const requestIdentityEpoch = legacyDriveIdentityEpoch;
+    const requestedRevision = window.DeviceCatalogUi?.hostRevision;
     let refreshIdentity = false;
 
     function hostCanApplyResponse() {
@@ -1787,7 +1789,6 @@ function populateConfig(callback = null) {
             }
             refreshIdentity = requestIdentityEpoch !== legacyDriveIdentityEpoch;
             if (refreshIdentity) return;
-            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             try {
                 if (!configJson || typeof configJson !== "object") {
                     throw new Error("Invalid JSON data received.");
@@ -1801,6 +1802,15 @@ function populateConfig(callback = null) {
                 clearPendingPopulateConfigRetry();
 
                 validateConfigSchema(configJson, configSchema);
+                // A draft and its conditional-write baseline must move together.
+                if (isConfigView() && (window.SetupTargets?.retainingLocalDraft ||
+                    window.localConfigRefreshWouldLoseEdit?.() ||
+                    requestedRevision !== window.DeviceCatalogUi?.hostRevision)) {
+                    pageLoaded();
+                    if (typeof callback === "function") callback();
+                    return;
+                }
+                window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
 
                 const operation = getConfigSection(configJson, "Operation");
                 const gpio = getConfigSection(configJson, "GPIO");
@@ -2149,6 +2159,7 @@ function populateConfig(callback = null) {
                     }
                     if (typeof setTxPin === "function") {
                         setTxPin(tx_pin);
+                        window.rememberLoadedRoutePin?.(tx_pin);
                     }
                     if (typeof initializeRp1RouteUi === "function") {
                         initializeRp1RouteUi();
@@ -2313,7 +2324,7 @@ function populateConfig(callback = null) {
                 backendCurrentlyConnected = false;
                 syncConnectionAlert();
                 setConfigLoadFailureState();
-                if (isRuntimeControlView() && shouldShowBackendLossStatus() && typeof setOfflineDefaults === "function") {
+                if (isOperationView() && shouldShowBackendLossStatus() && typeof setOfflineDefaults === "function") {
                     setOfflineDefaults();
                 }
                 // Only try to load if the system is *not* paused
@@ -2338,7 +2349,7 @@ function populateConfig(callback = null) {
             backendCurrentlyConnected = false;
             syncConnectionAlert();
             setConfigLoadFailureState();
-            if (isRuntimeControlView() && shouldShowBackendLossStatus() && typeof setOfflineDefaults === "function") {
+            if (isOperationView() && shouldShowBackendLossStatus() && typeof setOfflineDefaults === "function") {
                 setOfflineDefaults();
             }
             // Only try to load if the system is *not* paused
@@ -4061,7 +4072,7 @@ function connectWebSocket(endpoint, reconnectDelay = 5000, attemptIndex = 0) {
         } else {
             getTxState();
             syncConnectionAlert();
-            if (isRuntimeControlView() && typeof clearOfflineDefaults === "function") {
+            if (isOperationView() && typeof clearOfflineDefaults === "function") {
                 clearOfflineDefaults();
             }
         }
@@ -8175,3 +8186,34 @@ function installWsprryPiTestHooks() {
 }
 
 installWsprryPiTestHooks();
+
+
+// The PHP shell stays available when the station daemon cannot start.
+(function watchStationWarnings() {
+    const warnings = document.getElementById('stationWarnings');
+    if (!warnings) return;
+    let pending = false;
+    async function refresh() {
+        if (pending || document.hidden) return;
+        pending = true;
+        try {
+            const response = await fetch('index.php?station_warning=1', {
+                cache: 'no-store', signal: AbortSignal.timeout(5000)
+            });
+            if (!response.ok || !response.headers.get('content-type')?.startsWith('text/plain')) return;
+            const value = await response.text();
+            if (!['', 'route', 'reboot', 'unverified'].includes(value)) return;
+            warnings.hidden = value === '';
+            for (const section of warnings.querySelectorAll('[data-station-warning]')) {
+                section.hidden = section.dataset.stationWarning !== value;
+            }
+        } catch {
+            // Keep the last verified notice across an outage.
+        } finally {
+            pending = false;
+        }
+    }
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pageshow', refresh);
+    window.setInterval(refresh, 15000);
+})();

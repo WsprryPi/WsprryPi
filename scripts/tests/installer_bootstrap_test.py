@@ -174,6 +174,25 @@ FGGLD= RESET= FGGRN= FGRED= MOVE_UP= CLEAR_LINE=
 
 
 class InstallerBootstrapTest(unittest.TestCase):
+    def test_legacy_cleanup_reloads_systemd_without_clearing_failures(self):
+        shell = r'''
+source "$1" || exit 1
+systemctl() {
+    case "$1" in
+        is-active|is-enabled) return 1 ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+exec_command() {
+    if [[ "$2" == systemctl ]]; then systemctl "$3"; fi
+}
+remove_legacy_services
+'''
+        result = subprocess.run(["bash", "-c", shell, "fixture", str(INSTALLER)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["daemon-reload"])
+
     def test_streamed_reinstall_never_adopts_or_changes_existing_checkout(self):
         self.checkout.mkdir()
         marker=self.checkout/'operator-work';marker.write_text('unique work\n')
