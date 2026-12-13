@@ -8,9 +8,9 @@ Remaining feature items:
 
 2. ✅ Review HTTP worker sizing for `wsprrypi-web`. Measure page latency, CPU use, resident memory, and backend capacity refusals with concurrent browser clients on a Raspberry Pi. Use the four-worker default as the baseline and assess whether a configurable worker count would help. See related issues [#490](https://github.com/WsprryPi/WsprryPi/issues/490) and [#492](https://github.com/WsprryPi/WsprryPi/issues/492).
 
-3. ⏳ Publish a signed APT repository for Raspberry Pi OS Bookworm and Trixie on `armhf` and `arm64`. Complete the [managed upgrade gate](docs/development/raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md) before Phase 3. Keep non-Pi setup scripts supported until each platform is expressly migrated to its native package system. Follow the [implementation plan](docs/development/raspberry-pi-os-apt-plan.md). Track [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491).
+3. ⏳ Publish a signed APT repository for Raspberry Pi OS Bookworm and Trixie on `armhf` and `arm64`. The [managed upgrade gate](docs/development/raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md) passed. Phase 3 is ready to start. Keep non-Pi setup scripts supported until each platform is expressly migrated to its native package system. Follow the [implementation plan](docs/development/raspberry-pi-os-apt-plan.md). Track [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491).
 
-   - ⏳ **RP1-GPIOCLK-DKMS** — Package the RP1 provider and qualify it as a WsprryPi dependency.
+   - ✅ **RP1-GPIOCLK-DKMS** — Package the RP1 provider and qualify it as a WsprryPi dependency.
    - ▧ **Insights Forwarder** — Package the forwarder for installation and updates through APT.
    - ▧ **Pico support (if needed)** — Determine whether Pico support requires additional packages and provide them if needed.
    - ⏳ **WsprryPi** — Support `sudo apt install wsprrypi` after one-time enrollment. Support a one-time in-place takeover of prerelease stations managed by `install.sh`. Preserve station settings and data and automatically restore valid operating intent after verified recovery.

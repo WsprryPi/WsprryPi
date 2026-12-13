@@ -2,7 +2,7 @@
 
 ## Supplemental reconciliation gate
 
-⏳ Phase 3 remains on hold under the [Phase 2 managed upgrade supplement](raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md). The [original reconciliation prompt](raspberry-pi-os-apt-phase-1-2-reconciliation-prompt.md) remains unchanged for digest verification. Its merge and mandatory-selection instructions are historical. Earlier results below describe their original candidates. They remain valid within their stated scope. The published provider and the WsprryPi installer pin remain unchanged. No new physical wspr5, service deployment, or RF qualification was attempted.
+✅ Phase 3 is ready to start. D01–D13 passed the software requirements of the [Phase 2 managed upgrade supplement](raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md). The [original reconciliation prompt](raspberry-pi-os-apt-phase-1-2-reconciliation-prompt.md) remains unchanged for digest verification. Its merge and mandatory-selection instructions are historical. Earlier results below describe their original candidates. They remain valid within their stated scope. The published provider and the WsprryPi installer pin remain unchanged. No new physical wspr5, service deployment, or RF qualification was attempted.
 
 See the [published 1.1.5 station results](#published-115-station-qualification) and the [D01, D11, and D12 follow-up](#d01-d11-and-d12-guest-results) for the current supplemental status.
 
@@ -54,7 +54,7 @@ The [guest trace](apt-phase-1-fixture/reconciliation_trace.py) checks the real p
 
 The package-owned controls explicitly install the modeled binding before taking their baseline. The simulated daemon retains the saved GPIO4 configuration while separate manager facts represent GPIO20 after simulated selection. This checks retention within each layer. End-to-end agreement on GPIO20, a real daemon acknowledgement of hardware restoration, physical output, and browser editing remain unqualified. Settings readiness is checked through the service. The unrelated failed unit is intentional. Its start timestamp and the failed set must survive each monitored interval. Offline guest hostname resolution warnings during installer calls did not prevent execution.
 
-Keep Phase 3 on hold. The accepted policy now requires coordinated release and restoration for both active managed transactions. Their successful execution and interrupted recovery remain outstanding. The isolated first-driver mechanism cannot authorize the general hook. No receipt bypass, lock change, provider change, or pin change was made.
+At this checkpoint, Phase 3 was on hold pending successful execution and interrupted recovery for both active managed transactions. The isolated first-driver mechanism cannot authorize the general hook. No receipt bypass, lock change, provider change, or pin change was made.
 
 ### Focused validation
 
@@ -94,7 +94,7 @@ The following hashes identify the additional inputs and transient serial capture
 
 ### Published 1.1.5 station qualification
 
-The earlier 1.1.4 refusal and isolated comparison probe remain historical controls. The new run uses WsprryPi `091f943f5cfd17b3cbca125a2f81aeedd108e492` with pending merge `45a24001c035d2d0d3f5e8cf41e5a1286d5bd271`, index tree `967a703ca86977d2fa8e08fa5398c8f2d482b17a`, and local changes identified below. The default in `scripts/rp1_gpclk_dkms_install.py` remains `v1.1.2`. Only the authenticated APT candidate selects the later release. Phase 3 stays on hold.
+The earlier 1.1.4 refusal and isolated comparison probe remain historical controls. The new run uses WsprryPi `091f943f5cfd17b3cbca125a2f81aeedd108e492` with pending merge `45a24001c035d2d0d3f5e8cf41e5a1286d5bd271`, index tree `967a703ca86977d2fa8e08fa5398c8f2d482b17a`, and local changes identified below. The default in `scripts/rp1_gpclk_dkms_install.py` remains `v1.1.2`. Only the authenticated APT candidate selects the later release. Phase 3 was still on hold at this checkpoint.
 
 Evidence directory on the Mac was `/private/tmp/wspr-phase2-115-run`. Run the published checksum check in `1.1.5-1/748b4c82/publication/downloaded` with `shasum -a 256 -c SHA256SUMS`. All six entries matched. Repeating `bash native/downloaded.sh` from that release evidence root passed in isolation. The old owner refused the successor, and the incoming owner retired 1.1.4-1 and accepted 1.1.5-1 from a completed ticket without manual intervention (`succession.log`). The APT cache cleanup warning did not change installed version or receipt checks. This control models station hooks.
 
