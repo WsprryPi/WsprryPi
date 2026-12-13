@@ -30,6 +30,9 @@ def identity(version='12.34.56-rc.2+developer'):
 
 
 class Tests(unittest.TestCase):
+    def test_published_installer_and_ci_default(self):
+        self.assertEqual(client.default_release(), ('v2.0.0', '8a724016587a3ecccf038ee26067c01c15c8473f'))
+
     @patch.object(client,'DEFAULT_RELEASE_TAG','v2.0.0')
     @patch.object(client,'DEFAULT_RELEASE_COMMIT','a'*40)
     def test_pinned_default_and_explicit_release_selection_for_both_application_channels(self):

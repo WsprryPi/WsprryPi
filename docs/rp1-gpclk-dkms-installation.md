@@ -38,7 +38,7 @@ Automatic provider installation on supported Pi 5/CM5 systems is independent of 
 
 `RP1_GPCLK_DKMS_SOURCE` accepts exactly:
 
-- `auto` (default): require the verified release pin on every WsprryPi branch;
+- `auto` (default) selects [v2.0.0](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.0) at commit `8a724016587a3ecccf038ee26067c01c15c8473f` on every WsprryPi branch. CI reads the same installer pin.
 - `release`: select the latest eligible published release, including prereleases;
 - `release:TAG`: select an exact published release, including prereleases;
 - `devel`: resolve upstream `origin/devel` once to a full commit;
@@ -63,7 +63,7 @@ sudo INSTALL_RP1_GPCLK_DKMS=true \
 
 ## Published releases
 
-Automatic selection stops until a verified release tag and exact source commit are pinned. Explicit `release` selection uses the highest semantic version among eligible published releases, including prereleases, from `WsprryPi/RP1-GPCLK-DKMS`. The application authenticates the source and selects a release; the provider verifies its manifest, checksums, package, compatibility, and native installation identity. Failed selection or verification stops the installation without falling back to development source.
+Automatic selection requires the pinned tag to resolve to the exact source commit. Explicit `release` selection uses the highest semantic version among eligible published releases, including prereleases, from `WsprryPi/RP1-GPCLK-DKMS`. The application authenticates the source and selects a release; the provider verifies its manifest, checksums, package, compatibility, and native installation identity. Failed selection or verification stops the installation without falling back to development source.
 
 Installer tooling is resolved from the selected release's exact tag. The package, recovery adapter, and runtime source remain bound to that release and its manifest commit. Release installation does not depend on the provider's moving development branch.
 
@@ -89,4 +89,4 @@ Application-owned installed files have a separate receipt. Unchanged generated s
 
 ## RP1-GPCLK-DKMS source selection
 
-Use `auto` once a release is pinned, `release` for eligible published artifacts, or an exact development selector for testing. The application requires supported UAPI, lifecycle, and runtime interfaces rather than one provider product version. Independent schema and protocol version identifiers remain fixed compatibility contracts.
+Use `auto` for the pinned release, `release` for eligible published artifacts, or an exact development selector for testing. The application requires supported UAPI, lifecycle, and runtime interfaces rather than one provider product version. Independent schema and protocol version identifiers remain fixed compatibility contracts.
