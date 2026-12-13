@@ -24,7 +24,10 @@ async function main() {
         const url = "http://" + host + "/index.php?page=";
         php = h.spawnFixtureChild("php", ["-S", host, "-t", root], {cwd: root});
         await h.waitForPhp(php, url + "config");
-        ({client, browser} = await h.launchBrowser({profile, args: ["--headless", "--disable-gpu", "--disable-background-networking"]}));
+        const args = ["--headless", "--disable-gpu", "--disable-background-networking"];
+        // The Debian Actions container cannot start Chromium's sandbox.
+        if (process.platform === "linux" && process.env.GITHUB_ACTIONS === "true") args.push("--no-sandbox");
+        ({client, browser} = await h.launchBrowser({profile, args}));
         await client.send("Page.enable");
         const evaluate = code => client.evaluate(code);
         const visible = "Array.from(document.querySelectorAll('[data-station-warning]:not([hidden])'), x => x.dataset.stationWarning).join(',')";
