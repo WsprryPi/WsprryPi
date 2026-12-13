@@ -12,6 +12,17 @@ import runtime_reconcile as recovery
 import apt_enrollment as apt
 
 
+class ProviderTest(unittest.TestCase):
+    def test_driver_plan_rejects_pre_import_packages_before_helper(self):
+        with patch.object(apt, 'verify_file'), patch.object(apt.subprocess, 'run') as run:
+            for version in ('1.1.2-1', '0.0.1-1', '02.0.0-1'):
+                with self.assertRaises(ValueError):
+                    apt.prepare_driver_plan(Path('/fixture'), version)
+            run.assert_not_called()
+            apt.prepare_driver_plan(Path('/fixture'), '2.0.0-1')
+            self.assertIn('release:v2.0.0', run.call_args.args[0])
+
+
 class ReinstallTest(unittest.TestCase):
     def test_archive_and_live_image_must_both_match(self):
         item = dict(version='4.0', arch='arm64', sha='a' * 64)

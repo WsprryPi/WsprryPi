@@ -27,6 +27,8 @@ IDLE_ENV = RESUME/'startup.env'
 SKIP_MAINTENANCE = RESUME/'maintenance-inactive'
 RESUME_RECORD = RESUME/'transaction.json'
 DRIVER = 'rp1-gpclk-dkms'
+DRIVER_REPOSITORY = 'WsprryPi/RP1-GPCLK-DKMS'
+DRIVER_RELEASE = re.compile(r'((?:[2-9]|[1-9][0-9]+)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-[0-9]+')
 REBOOT_NOTICE = Path('/var/lib/wsprrypi-apt-status/reboot')
 REBOOT_MARKER = Path('/run/reboot-required')
 REBOOT_PACKAGES = Path('/run/reboot-required.pkgs')
@@ -182,6 +184,22 @@ def rp1_selection(*, completed=False):
          and not os.path.lexists(pending if completed else returned), 'RP1 package handback evidence differs')
 
 
+def installer_driver_version(record):
+    # The installed application may predate this enrollment helper.
+    need(isinstance(record, dict) and record.get('client') == 'WsprryPi/WsprryPi'
+         and record.get('repository') == DRIVER_REPOSITORY and record.get('owner') == 'RP1-GPCLK-DKMS'
+         and record.get('channel') == 'release', 'foreign installer provider')
+    manifest = record['manifest']
+    version = manifest['debianVersion']
+    match = DRIVER_RELEASE.fullmatch(version)
+    need(match and manifest.get('repository') == DRIVER_REPOSITORY and match[1] == manifest.get('productVersion')
+         and manifest.get('releaseTag') == record.get('tag') == 'v'+match[1]
+         and manifest.get('sourceCommit') == record.get('sourceCommit')
+         and re.fullmatch('[0-9a-f]{40}', str(record.get('sourceCommit'))),
+         'unsupported installer provider release')
+    return version
+
+
 def installer_provider_state(policy, *, scheduled=False):
     # Application-first migration must not manufacture a provider handback.
     # Recheck the same idle station under the route lock before and after dpkg.
@@ -198,8 +216,7 @@ def installer_provider_state(policy, *, scheduled=False):
         need(not scheduled and policy == 'disabled' and not os.path.lexists(coordinator.BINDING)
              and not os.path.lexists(coordinator.OWNERSHIP), 'unverified installer provider')
         return dict(settings=config, policy=policy)
-    need(record.get('client') == 'WsprryPi/WsprryPi', 'foreign installer provider')
-    version = record['manifest']['debianVersion']
+    version = installer_driver_version(record)
     need(run('dpkg-query','-W','-f=${Status} ${Version}',DRIVER) == 'install ok installed ' + version,
          'installed provider differs from the reviewed receipt')
     requested = config['route']
@@ -583,7 +600,7 @@ def driver_runtime():
 
 
 def prepare_driver_plan(state, version):
-    match = re.fullmatch(r'(\d+\.\d+\.\d+)-[0-9]+', version)
+    match = DRIVER_RELEASE.fullmatch(version)
     need(match, 'provider candidate has no supported release tag')
     helper = RUNTIME/'rp1_gpclk_dkms_install.py'
     verify_file(helper)
@@ -729,7 +746,7 @@ def driver_before(config, targets, archives, tx):
             need(not any(p.exists() for p in (PENDING, RESUME, RETIRED)), 'station handback pending')
             need(driver_unstarted(coordinator), 'station already has a driver handoff or unresolved intent')
             system.verify_takeover_installation()
-            need(system.ownership() is not None, 'script station has no attributable RP1 runtime')
+            installer_driver_version(system.ownership())
             coordinator.require_isolated_dpkg()
             settings = system.configuration()
             need(settings['backend'] == 'rp1-gpclk' and settings['route'] in ('gpio4','gpio20'),

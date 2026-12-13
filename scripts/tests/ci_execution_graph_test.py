@@ -702,6 +702,15 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertNotIn('shell', prepare)
         self.assertEqual(prepare['run'], 'mkdir -p src/build')
         self.assertLess(steps.index(prepare), steps.index(reference))
+        pin = next(step for step in steps if step.get('id') == 'rp1-pin')
+        self.assertLess(steps.index(pin), steps.index(reference))
+        self.assertIn('client.default_release()', pin['run'])
+        self.assertEqual(reference['with']['repository'], 'WsprryPi/RP1-GPCLK-DKMS')
+        self.assertEqual(reference['with']['ref'], '${{ steps.rp1-pin.outputs.commit }}')
+        self.assertEqual(reference['with']['fetch-depth'], 0)
+        verify = next(step for step in steps if 'client.validate_source(' in step.get('run', ''))
+        self.assertLess(steps.index(reference), steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(next(step for step in steps if step.get('id') == 'traced-installer')))
         for name in ('non-hardware-validation', 'debian-installer-support', 'debian-browser-validation',
                      'linux-native-contracts', 'linux-simulated-management'):
             job = jobs[name]

@@ -99,7 +99,7 @@ class Tests(unittest.TestCase):
               mock.patch.object(A.drive_selection,'consumer_identity',return_value=self.consumer,
                                 side_effect=consumer_identities),
               mock.patch.object(A.drive_selection,'observe',
-                                return_value=(self.ui,self.cli,self.pin,self.requirements)) as observe,
+                                return_value=(self.ui,self.cli,(self.pin,self.identity["sourceCommit"]),self.requirements)) as observe,
               mock.patch.object(A.client,'invoke',side_effect=invoke),
               mock.patch.object(A.subprocess,'run',side_effect=run)):
             result=A.accept(args)
@@ -118,7 +118,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(result['rp1DriveSelection']['consumerSource'],self.consumer)
 
     def test_release_profile_compares_both_routes_even_before_installer_adoption(self):
-        self.pin='v2.0.0'
+        self.pin=None
         result=self.validate(self.args('--release'))
         recorded=result['rp1DriveSelection']
         self.assertEqual(recorded['providerTag'],'v12.34.56')
@@ -144,6 +144,10 @@ class Tests(unittest.TestCase):
         self.metadata['productVersion']='1.0.1'
         self.metadata['debianVersion']='1.0.1-1'
         self.metadata['compatibilityIdentities']={route:'v1.0.1-rp1-'+route for route in A.ROUTE_IDS}
+        self.refuse_release('provider product identity', '--release')
+        self.metadata['productVersion']='2.0.0'
+        self.metadata['debianVersion']='2.0.0-1'
+        self.metadata['compatibilityIdentities']={route:'v2.0.0-rp1-'+route for route in A.ROUTE_IDS}
         self.candidate_record(mask=1)
         self.refuse_release(r'GPIO4 missing 4, 8, 12 mA; GPIO20 missing 4, 8, 12 mA','--release')
         self.refuse_release('capability evidence is missing','--release',
@@ -160,6 +164,15 @@ class Tests(unittest.TestCase):
         self.ui={2,4,8}
         self.cli={2,4,8,12,16}
         self.refuse_release(r'Pi UI missing 12 mA; Pi CLI extra 16 mA','--release')
+
+    def test_unpinned_consumer_is_available_for_candidate_checks_only(self):
+        source = "DEFAULT_RELEASE_TAG=None\nDEFAULT_RELEASE_COMMIT=None"
+        self.assertEqual(A.drive_selection.installer_pin(source), (None, None))
+        for tag in ("v1.1.2", "v2.0.0"):
+            with self.assertRaises(A.client.ContractError):
+                A.drive_selection.installer_pin(source.replace("None", repr(tag), 1))
+        self.pin=None
+        self.refuse_release("audited provider tag", "--verify-publication")
 
     def test_production_sources_supply_observed_options(self):
         observer=A.drive_selection
@@ -278,7 +291,7 @@ class Tests(unittest.TestCase):
     def test_source_authentication_refuses_dirty_hidden_foreign_and_malformed_git_state(self):
         values={('rev-parse','--show-toplevel'):str(self.source),('remote','get-url','origin'):'git@github.com:'+A.client.REPOSITORY+'.git',('status','--porcelain=v1','--untracked-files=all'):'',('ls-files','-v'):'H source',('rev-parse','HEAD'):'a'*40,('rev-parse','HEAD^{tree}'):'b'*40}
         def run(source,*args):return values[args]
-        with mock.patch.object(A.client,'run_git',side_effect=run):
+        with mock.patch.object(A.client,'run_git',side_effect=run), mock.patch.object(A.client,'validate_source'):
             self.assertEqual(A.source_identity(self.source),self.identity)
             for key,bad in [(('remote','get-url','origin'),'https://github.com/foreign/provider.git'),(('status','--porcelain=v1','--untracked-files=all'),' M source'),(('ls-files','-v'),'h source'),(('rev-parse','HEAD'),'short')]:
                 old=values[key];values[key]=bad

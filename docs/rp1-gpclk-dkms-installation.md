@@ -1,10 +1,10 @@
-# RP1-GPIO-CLK-DKMS installation
+# RP1-GPCLK-DKMS installation
 
-WsprryPi installs the independently maintained [`WsprryPi/RP1-GPIO-CLK-DKMS`](https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS) provider. The package and DKMS name remains `rp1-gpclk-dkms`; its kernel-module and UAPI names are unchanged. WsprryPi does not vendor its module source, reproduce its DKMS lifecycle, edit boot configuration, or enable transmission. A source or release that implements the reviewed runtime contract is first activated to route-neutral controller and manager administration. Setup then restores an explicitly saved `rp1-gpclk` GPIO4 or GPIO20 selection through the provider's managed route transaction, with transmission disabled.
+WsprryPi installs the independently maintained [`WsprryPi/RP1-GPCLK-DKMS`](https://github.com/WsprryPi/RP1-GPCLK-DKMS) provider. The package and DKMS name remains `rp1-gpclk-dkms`; its kernel-module and UAPI names are unchanged. WsprryPi does not vendor its module source, reproduce its DKMS lifecycle, edit boot configuration, or enable transmission. A source or release that implements the reviewed runtime contract is first activated to route-neutral controller and manager administration. Setup then restores an explicitly saved `rp1-gpclk` GPIO4 or GPIO20 selection through the provider's managed route transaction, with transmission disabled.
 
 ## Lifecycle ownership
 
-WsprryPi authenticates the selected provider source, requests a public provider plan, waits for its result, and validates its contract and postconditions. RP1-GPIO-CLK-DKMS owns provider identity, version transitions, package/source operations, runtime preparation, rollback, and removal. Its provider-owned receipt is `/var/lib/rp1-gpclk-dkms/provider-installation.json`. The receipt identifies WsprryPi as the invoking client. Application-owned provider receipts are unsupported and block installation; they are never adopted or relabeled.
+WsprryPi authenticates the selected provider source, requests a public provider plan, waits for its result, and validates its contract and postconditions. RP1-GPCLK-DKMS owns provider identity, version transitions, package/source operations, runtime preparation, rollback, and removal. Its provider-owned receipt is `/var/lib/rp1-gpclk-dkms/provider-installation.json`. The receipt identifies WsprryPi as the invoking client. Application-owned provider receipts are unsupported and block installation; they are never adopted or relabeled.
 
 The consumer requires canonical UAPI hashes, runtime/lifecycle interfaces, and capabilities from `config/rp1-provider-requirements.json`. Product versions are derived by the provider from its canonical header. Identical inputs are repeat installations; changed inputs at the same version are replacements. Compatible newer versions are upgrades. Downgrades require owning removal and reinstall. The application does not parse provider Python files. Interface acceptance is independent of the selected product version.
 
@@ -38,7 +38,7 @@ Automatic provider installation on supported Pi 5/CM5 systems is independent of 
 
 `RP1_GPCLK_DKMS_SOURCE` accepts exactly:
 
-- `auto` (default): select published `v1.1.2`, independently of the WsprryPi branch;
+- `auto` (default): require the verified release pin on every WsprryPi branch;
 - `release`: select the latest eligible published release, including prereleases;
 - `release:TAG`: select an exact published release, including prereleases;
 - `devel`: resolve upstream `origin/devel` once to a full commit;
@@ -63,17 +63,15 @@ sudo INSTALL_RP1_GPCLK_DKMS=true \
 
 ## Published releases
 
-An explicit release selector accepts `release:1.0.0-rc.1` or `release:v1.0.0-rc.1`. Both select the published tag `v1.0.0-rc.1`.
-
-Automatic selection uses `v1.1.2`. Explicit `release` selection uses the highest semantic version among eligible published releases, including prereleases, from `WsprryPi/RP1-GPIO-CLK-DKMS`. The application authenticates the source and selects a release; the provider verifies its manifest, checksums, package, compatibility, and native installation identity. Failed selection or verification stops the installation without falling back to development source.
+Automatic selection stops until a verified release tag and exact source commit are pinned. Explicit `release` selection uses the highest semantic version among eligible published releases, including prereleases, from `WsprryPi/RP1-GPCLK-DKMS`. The application authenticates the source and selects a release; the provider verifies its manifest, checksums, package, compatibility, and native installation identity. Failed selection or verification stops the installation without falling back to development source.
 
 Installer tooling is resolved from the selected release's exact tag. The package, recovery adapter, and runtime source remain bound to that release and its manifest commit. Release installation does not depend on the provider's moving development branch.
 
-The v1.0.1 recovery adapter supports an exact inactive v1.0.0 runtime after a kernel update. Keep transmission disabled and retain the previous kernel's module files and recovery records until maintenance completes. Missing or changed recovery inputs still require reviewed recovery.
+Use a clean provider installation for RP1-GPCLK-DKMS 2.x or later. If an earlier provider is present, keep transmission disabled and use its original lifecycle tools to recover and remove it. Verify removal before installing the new provider. Stop if ownership or recovery inputs are uncertain. Never rename or edit receipts. Preserve application settings, both SQLite databases, History, credentials and unrelated station files.
 
 ## Development sources
 
-Development selection resolves a branch once to a complete commit. An explicit local checkout must be clean, have the canonical repository origin, and have attributable source history. The provider snapshots and revalidates its inputs, builds for the exact running kernel, and retains the native removal authority. A changed incoming payload can replace the same product version during testing. Neither an unpublished commit nor a successful build is a release or hardware qualification.
+Only full history descending from the integration merge with a matching repository ID, runtime contract and product major version 2 or higher is eligible. Neither historical lineage qualifies on its own. Development selection resolves a branch once to a complete commit. An explicit local checkout must be clean, have the canonical repository origin, and have attributable source history. The provider snapshots and revalidates its inputs, builds for the exact running kernel, and retains the native removal authority. A changed incoming payload can replace the same product version during testing. Neither an unpublished commit nor a successful build is a release or hardware qualification.
 
 ## Plan, record, and safety boundary
 
@@ -89,6 +87,6 @@ Runtime activation is route-neutral. A Pi awaiting initial transmitter setup kee
 
 Application-owned installed files have a separate receipt. Unchanged generated sidecars, companions, caches, and fresh empty directories are retired. Existing or modified operator data and configured fleet records are retained. Shared APT packages and `picotool` remain available to other consumers. Modified application code produces a cleanup failure. The provider retires its terminal journals, verified facade closures, predecessor recovery inputs, empty runtime directory, and unused provider-created route group. Predecessor removal during upgrade retains recovery inputs. An authenticated current facade can remove the provider without another tooling fetch; older facades are verified before maintained removal tooling is fetched.
 
-## RP1-GPIO-CLK-DKMS source selection
+## RP1-GPCLK-DKMS source selection
 
-Use `auto` for the normal application channel, `release` for eligible published artifacts, or an exact development selector for testing. The application requires supported UAPI, lifecycle, and runtime interfaces rather than one provider product version. Independent schema and protocol version identifiers remain fixed compatibility contracts.
+Use `auto` once a release is pinned, `release` for eligible published artifacts, or an exact development selector for testing. The application requires supported UAPI, lifecycle, and runtime interfaces rather than one provider product version. Independent schema and protocol version identifiers remain fixed compatibility contracts.

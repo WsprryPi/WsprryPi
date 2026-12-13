@@ -68,20 +68,32 @@ class RunningStation(trace.GuestStation):
             schedule_guest.interrupt_hook('idle', 'before')
 
 
+def release_manifest(directory='input'):
+    return json.loads((Path('/')/directory/owner.MANIFEST_NAME).read_bytes())
+
+
 def release_bootstrap(state, selector, policy):
-    # Replace only remote release/source transport in this offline guest.
-    assert policy == 'explicit-source' and selector == 'release:v1.1.5'
-    entry = state/'provider-source/scripts/provider_lifecycle.py'
-    vm.put(entry, (f'import sys\nsys.path.insert(0,{str(HERE)!r})\nfrom direct_driver import lifecycle\nsys.exit(lifecycle())\n').encode())
-    return entry, selector
+    # Preserve the exact Git snapshot. The guest substitutes device effects
+    # at invocation time, outside the source authenticated by the coordinator.
+    manifest = release_manifest()
+    assert policy == 'explicit-source' and selector == 'release:'+manifest['releaseTag']
+    source = state/'provider-source'
+    subprocess.run(['git','clone','--no-local','--no-checkout','/provider',str(source)],check=True)
+    client = recovery.installer
+    client.run_git(source,'remote','set-url','origin',client.REPOSITORY_URL)
+    client.run_git(source,'checkout','--detach',manifest['sourceCommit'])
+    assert client.validate_source(source,manifest['sourceCommit']) == manifest['productVersion']
+    return source/'scripts/provider_lifecycle.py', selector
 
 
-class OfflineGitHub:
+class OfflineGitHub(owner.GitHubClient):
     def __init__(self, token):
         self.release = json.loads(Path('/fixture/release.json').read_bytes())
 
     def json(self, url):
-        assert url == owner.API_BASE+'/releases/tags/v1.1.5'
+        if url == owner.API_BASE:
+            return {'full_name':owner.REPOSITORY, 'id':owner.REPOSITORY_ID}
+        assert url == owner.API_BASE+'/releases/tags/'+release_manifest()['releaseTag']
         return self.release
 
     def tag_commit(self, tag):
@@ -173,8 +185,16 @@ def test_adapters():
         source = Path('/src/scripts')/name
         body = source.read_text()
         if name == 'rp1_gpclk_dkms_install.py':
+            wrapper = vm.ROOT/'fixture-lifecycle.py'
+            vm.put(wrapper, (f'import sys\nsys.path.insert(0,{str(HERE)!r})\nfrom direct_driver import lifecycle\nsys.exit(lifecycle())\n').encode())
             index = body.index("if __name__")
-            body = body[:index]+f"""if __name__=='__main__' and sys.argv[1]=='prepare':
+            body = body[:index]+f"""original_invoke = invoke
+def invoke(entrypoint, operation, *arguments):
+    if pathlib.Path(entrypoint).parents[1].name == 'provider-source':
+        entrypoint = {str(wrapper)!r}
+    return original_invoke(entrypoint, operation, *arguments)
+
+if __name__=='__main__' and sys.argv[1]=='prepare':
     sys.path.insert(0,{str(HERE)!r})
     from direct_driver import release_bootstrap
     bootstrap = release_bootstrap
@@ -225,7 +245,7 @@ def verify_refusal_before_takeover():
     assert not list(apt.ROOT.glob('rp1-plan-*'))
     assert owner.apt_ticket() is None and owner.DEFAULT_RECORD.is_file()
     assert recovery.takeover_phase() is None and RunningStation().active == 'gpio4'
-    assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == '1.1.2-1'
+    assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == release_manifest('previous')['debianVersion']
     vm.retained()
 
 
@@ -270,12 +290,12 @@ def initial():
     history = vm.populate()
     download = vm.ROOT/'operator-download'
     download.mkdir(mode=0o700)
-    filename = 'rp1-gpclk-dkms_1.1.5-1_all.deb'
+    filename = release_manifest()['package']['filename']
     shutil.copyfile('/fixture/released.deb',download/filename)
     ordinary_package(1)
     provider.exercise(prepare_only=True, transmit=False)
     command('install','./'+filename,success=False,cwd=download)
-    assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == '1.1.2-1'
+    assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == release_manifest('previous')['debianVersion']
     assert owner.DEFAULT_RECORD.is_file() and provider.Station().active == 'gpio4'
     assert recovery.takeover_phase() is None
     vm.retained()
@@ -363,7 +383,7 @@ def resume():
     assert recovery.takeover_phase() == 'complete' and recovery.package_switch_available()
     verify_restored()
     trace.restart(idle=False)
-    assert owner.load_ownership_record(owner.DEFAULT_RECORD)[0]['manifest']['debianVersion'] == '1.1.5-1'
+    assert owner.load_ownership_record(owner.DEFAULT_RECORD)[0]['manifest']['debianVersion'] == release_manifest()['debianVersion']
     assert RunningStation().installation_editing_state() == 'ready'
     command('install',apt.DRIVER)
     vm.verify_services(vm.OLD,apt.OLD_UNITS)

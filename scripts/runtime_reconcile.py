@@ -132,7 +132,7 @@ class Linux:
         require(binding.get('uapiSha256')==identity['uapiSha256'], 'runtime UAPI differs from consumer requirements')
         require(installer.sha256_bytes(raw) == runtime['bindingSha256'] and
                 binding['sourceCommit'] == runtime['sourceCommit'] and
-                binding['productVersion'] == runtime['productVersion'] and
+                binding['productVersion'] == runtime['productVersion'] == identity['productVersion'] and
                 binding['artifactSetSha256'] == runtime['artifactSetSha256'] and
                 binding['kernel'] == os.uname().release,
                 'runtime binding differs from application ownership')
@@ -431,10 +431,25 @@ def package_idle(system, digest, applied=False):
             'station must remain idle for native provider maintenance')
 
 
-def verify_package_candidate(state, digest, expected_sha):
+def verified_release_manifest(state, digest):
     plan = strict_json(companion.trusted(state / 'plan.json')[0])
     require(installer.sha256_bytes(installer.canonical(plan)) == digest and
-            plan['resolved']['manifest']['package']['sha256'] == expected_sha,
+            plan.get('providerRepository') == installer.REPOSITORY and
+            plan.get('client') == 'WsprryPi/WsprryPi', 'APT provider plan identity differs')
+    resolved = plan['resolved']
+    manifest = resolved['manifest']
+    require(resolved.get('channel') == 'release' and manifest.get('repository') == installer.REPOSITORY and
+            installer.valid_product(manifest.get('productVersion')) and
+            resolved.get('tag') == manifest.get('releaseTag') == 'v'+manifest['productVersion'] and
+            resolved.get('commit') == manifest.get('sourceCommit') and
+            installer.SHA40.fullmatch(str(resolved.get('commit'))),
+            'APT provider release identity differs')
+    return manifest
+
+
+def verify_package_candidate(state, digest, expected_sha):
+    manifest = verified_release_manifest(state, digest)
+    require(manifest['package']['sha256'] == expected_sha,
             'APT candidate differs from the reviewed provider release')
 
 
@@ -555,6 +570,9 @@ def native_install(archive):
 def package_provider(verb, state, digest):
     entry = state / 'provider-source/scripts/provider_lifecycle.py'
     companion.trusted(entry)
+    manifest = verified_release_manifest(state, digest)
+    product = installer.validate_source(entry.parents[1], manifest['sourceCommit'])
+    require(product == manifest['productVersion'], 'APT provider helper differs from the release')
     return installer.invoke(entry, verb, '--state-dir', state, '--plan-sha256', digest)
 
 

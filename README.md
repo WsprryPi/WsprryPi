@@ -6,7 +6,7 @@ Wsprry Pi (pronounced “Whispery Pi”) transmits WSPR, QRSS, FSKCW, and DFCW u
 
 ## Transmitters and operation
 
-Local output uses the supported Raspberry Pi GPIO backend or a Si5351 clock generator. Pi 5-family GPIO output uses the separately maintained RP1-GPIO-CLK-DKMS provider. Available modes and frequencies depend on the selected backend and its admission policy. Software support does not establish RF power, frequency accuracy, spectral performance, or suitability of a physical setup. Use suitable filtering, attenuation, and a load for the selected output path.
+Local output uses the supported Raspberry Pi GPIO backend or a Si5351 clock generator. Pi 5-family GPIO output uses the separately maintained RP1-GPCLK-DKMS provider. Available modes and frequencies depend on the selected backend and its admission policy. Software support does not establish RF power, frequency accuracy, spectral performance, or suitability of a physical setup. Use suitable filtering, attenuation, and a load for the selected output path.
 
 WsprryPico connects over USB or a supported network connection. Complete jobs execute on the transmitter, so symbol timing does not depend on continuous host delivery. Supporting Pico firmware also provides settings management, independent station-field saves, firmware installation, and retained recovery. Firmware erase is a separate explicit action. Saving settings and applying saved station progress remain separate from transmit readiness.
 

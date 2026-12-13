@@ -183,7 +183,7 @@ source /src/scripts/install.sh || exit 1
 ACTION=install
 DRY_RUN=false
 INSTALL_RP1_GPCLK_DKMS=true
-RP1_GPCLK_DKMS_REPOSITORY=WsprryPi/RP1-GPIO-CLK-DKMS
+RP1_GPCLK_DKMS_REPOSITORY=WsprryPi/RP1-GPCLK-DKMS
 RP1_GPCLK_DKMS_STATE_DIR=/fixture/populated
 RP1_GPCLK_DKMS_HELPER=/fixture/populated/model-provider
 exec_command() {

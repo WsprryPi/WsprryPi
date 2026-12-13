@@ -412,13 +412,17 @@ class Tests(unittest.TestCase):
 
     def test_installer_provider_requires_consistent_idle_custody(self):
         system = System()
-        system.record.update(client='WsprryPi/WsprryPi', manifest={'debianVersion':'1.1.2-1'})
+        system.record.update(client='WsprryPi/WsprryPi', owner='RP1-GPCLK-DKMS', channel='release',
+                             repository=enrollment.DRIVER_REPOSITORY, tag='v2.0.0', sourceCommit='a'*40,
+                             manifest=dict(debianVersion='2.0.0-1', productVersion='2.0.0',
+                                           repository=enrollment.DRIVER_REPOSITORY,
+                                           sourceCommit='a'*40, releaseTag='v2.0.0'))
         system.active, system.state = 'gpio4', 'exact_ready'
         verify = enrollment.installer_provider_state
         with (patch.object(enrollment, 'driver_runtime', return_value=(recovery, system)),
               patch.object(enrollment.os.path, 'lexists', return_value=False) as exists,
               patch.object(enrollment, 'file_digest', return_value='b'*64),
-              patch.object(enrollment, 'run', return_value='install ok installed 1.1.2-1') as query):
+              patch.object(enrollment, 'run', return_value='install ok installed 2.0.0-1') as query):
             self.assertEqual(verify('preserve')['route'], 'gpio4')
             with patch.dict(system.config, transmit=True):
                 self.assertEqual(verify('preserve', scheduled=True)['route'], 'gpio4')
@@ -433,6 +437,9 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify('disabled')
             for target, key, value in ((system.record,'client','other'), (system.config,'transmit',True),
+                                       (system.record,'repository','other'), (system.record,'channel','development'),
+                                       (system.record['manifest'],'sourceCommit','b'*40),
+                                       (system.record['manifest'],'debianVersion','1.1.2-1'),
                                        (system.config,'route','gpio20'), (system.config,'backend','si5351')):
                 with patch.dict(target, {key:value}), self.assertRaises(ValueError):
                     verify('preserve')
@@ -443,7 +450,7 @@ class Tests(unittest.TestCase):
                     verify('preserve')
             system.active, system.state = None, 'neutral_ready'
             self.assertIsNone(verify('preserve')['route'])
-            query.return_value = 'install ok installed 1.1.5-1'
+            query.return_value = 'install ok installed 2.0.1-1'
             with self.assertRaises(ValueError):
                 verify('preserve')
             system.record = None
@@ -776,6 +783,27 @@ class Tests(unittest.TestCase):
             self.assertTrue(station.env)
             self.assertTrue(all(op == 'inspect' for op, _ in station.calls))
 
+    def test_package_helper_requires_matching_post_import_plan(self):
+        installer = recovery.installer
+        manifest = dict(repository=installer.REPOSITORY, productVersion='2.0.0', releaseTag='v2.0.0',
+                        sourceCommit='a'*40, package={'sha256':'b'*64})
+        plan = dict(providerRepository=installer.REPOSITORY, client='WsprryPi/WsprryPi',
+                    resolved=dict(channel='release', commit='a'*40, tag='v2.0.0', manifest=manifest))
+        state = Path('/fixture')
+        with patch.object(recovery.companion, 'trusted', side_effect=lambda path:(installer.canonical(plan),None)), \
+             patch.object(installer, 'validate_source', return_value='2.0.0') as validate, \
+             patch.object(installer, 'invoke') as invoke:
+            for field, bad in [('productVersion','1.1.2'), ('repository','other'), ('sourceCommit','c'*40)]:
+                with patch.dict(manifest,{field:bad}), self.assertRaises(installer.ContractError):
+                    recovery.package_provider('apt-check', state, digest_bytes(installer.canonical(plan)))
+            validate.assert_not_called()
+            invoke.assert_not_called()
+            digest = digest_bytes(installer.canonical(plan))
+            recovery.verify_package_candidate(state, digest, 'b'*64)
+            recovery.package_provider('apt-check', state, digest)
+            validate.assert_called_once_with(state/'provider-source','a'*40)
+            invoke.assert_called_once()
+
     def test_package_takeover_requires_live_neutral_selection(self):
         station = System()
         station.state = 'neutral_ready'
@@ -940,7 +968,7 @@ class Tests(unittest.TestCase):
             binding_path.write_bytes(installer.canonical(binding))
             record = {
                 'schema': installer.RECORD_SCHEMA, 'repository': repository,
-                'owner': 'RP1-GPIO-CLK-DKMS', 'client':'WsprryPi/WsprryPi', 'channel': 'development',
+                'owner': 'RP1-GPCLK-DKMS', 'client':'WsprryPi/WsprryPi', 'channel': 'development',
                 'installationMethod': 'upstream-development-rollback',
                 'sourceCommit': 'a'*40, 'productVersion': version, 'sourceTree': 'c'*40,
                 'uapiSha256': 'd'*64, 'versionSource': 'include/rp1_gpclk/version.h',
@@ -979,7 +1007,8 @@ class Tests(unittest.TestCase):
                 if operation == 'status':return {'receipt':json.loads(ownership.read_bytes()),
                                                 'recordSha256':digest_bytes(ownership.read_bytes())}
                 raise AssertionError('unexpected provider effect: '+operation)
-            with patch.object(installer,'retained_facade',return_value=helper), \
+            with patch.object(installer,'trusted',side_effect=lambda path:path.read_bytes()), \
+                 patch.object(installer,'retained_facade',return_value=helper), \
                  patch.object(installer,'invoke',side_effect=public_call), \
                  patch.object(recovery, 'OWNERSHIP', ownership), \
                  patch.object(recovery, 'BINDING', binding_path), \
@@ -989,7 +1018,7 @@ class Tests(unittest.TestCase):
     def test_owned_repository_drives_real_startup_validation_and_retries(self):
         installer = recovery.installer
         original = (installer.REPOSITORY, installer.REPOSITORY_URL, installer.REPOSITORY_URL)
-        for repository, version in ((installer.REPOSITORY, '0.0.1'),(installer.REPOSITORY,'12.34.56-rc.2+build')):
+        for repository, version in ((installer.REPOSITORY, '2.0.0'),(installer.REPOSITORY,'12.34.56-rc.2+build')):
             for route in ('gpio4', 'gpio20'):
                 with self.subTest(repository=repository, route=route), \
                      self.installed_ownership(repository, version) as (record, path, unused, helper):
@@ -1040,10 +1069,10 @@ class Tests(unittest.TestCase):
             ('attacker/provider', '0.0.1', None),
             ('WsprryPi/RP1-DKMS', '1.0.1', None),
             ('WsprryPi/RP1-GPCLK-DKMS', '0.0.1', None),
-            (installer.REPOSITORY, '0.0.1', 'productVersion'),
-            (installer.REPOSITORY, '0.0.1', 'sourceCommit'),
-            (installer.REPOSITORY, '0.0.1', 'artifactSetSha256'),
-            (installer.REPOSITORY, '0.0.1', 'kernel'),
+            (installer.REPOSITORY, '2.0.0', 'productVersion'),
+            (installer.REPOSITORY, '2.0.0', 'sourceCommit'),
+            (installer.REPOSITORY, '2.0.0', 'artifactSetSha256'),
+            (installer.REPOSITORY, '2.0.0', 'kernel'),
         ]
         for repository, version, changed in cases:
             with self.subTest(repository=repository, version=version, changed=changed), \
@@ -1066,7 +1095,7 @@ class Tests(unittest.TestCase):
 
     def test_startup_refuses_changed_or_duplicate_ownership_before_provider_calls(self):
         installer = recovery.installer
-        with self.installed_ownership(installer.REPOSITORY, '0.0.1') as (record, path, unused, helper):
+        with self.installed_ownership(installer.REPOSITORY, '2.0.0') as (record, path, unused, helper):
             changed = copy.deepcopy(record)
             changed['sourceTree'] = 'f'*40
             with patch.object(installer, 'load_ownership_record', return_value=(changed, path.stat(), None)):
@@ -1078,20 +1107,22 @@ class Tests(unittest.TestCase):
 
     def test_release_ownership_uses_the_same_repository_version_boundary(self):
         installer = recovery.installer
-        for repository, version in ((installer.REPOSITORY, '0.0.1'),):
+        for repository, version in ((installer.REPOSITORY, '2.0.0'),):
             with self.subTest(repository=repository), \
                  self.installed_ownership(repository, version) as (development, path, unused, helper):
                 record = {name: development[name] for name in (
                     'schema', 'repository', 'owner', 'client', 'routeActivation', 'output',
                     'qualificationClaim', 'sourceCommit', 'runtime')}
                 record.update(channel='release', installationMethod='debian-package',
-                              tag='v'+version, manifest={'productVersion': version}, moduleArtifacts=[])
+                              tag='v'+version, manifest={'productVersion': version, 'repository': repository,
+                              'sourceCommit': record['sourceCommit'], 'releaseTag':'v'+version}, moduleArtifacts=[])
                 path.write_bytes(installer.canonical(record))
                 self.assertEqual(recovery.Linux().ownership(), record)
-                record['manifest']['productVersion'] = '1.0.2'
-                record['runtime']['productVersion'] = '1.0.2'
+                record['manifest']['productVersion'] = '2.0.2'
+                record['tag'] = record['manifest']['releaseTag'] = 'v2.0.2'
+                record['runtime']['productVersion'] = '2.0.2'
                 record['runtime']['compatibilityIdentities'] = {
-                    r: f'v1.0.2-rp1-{r}' for r in ('gpio4', 'gpio20')}
+                    r: f'v2.0.2-rp1-{r}' for r in ('gpio4', 'gpio20')}
                 path.write_bytes(installer.canonical(record))
                 with self.assertRaisesRegex(installer.ContractError, 'runtime binding differs'):
                     recovery.Linux().ownership()

@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 
-from rp1_gpclk_dkms_install import ContractError, SHA40, require, strict_json
+from rp1_gpclk_dkms_install import ContractError, SHA40, require, strict_json, valid_product
 
 
 SELECTOR_ID = "rp1_gpio_drive_ma"
@@ -213,15 +213,22 @@ def require_cli_wiring(source):
     )), "production RP1 CLI does not use the checked drive choices")
 
 
-def installer_tag(source):
-    assignments = [node for node in ast.parse(source).body if isinstance(node, ast.Assign)
-                   and any(isinstance(target, ast.Name) and target.id == "DEFAULT_RELEASE_TAG"
-                           for target in node.targets)]
-    require(len(assignments) == 1, "WsprryPi installer RP1 release pin is missing or ambiguous")
-    value = assignments[0].value
-    require(isinstance(value, ast.Constant) and isinstance(value.value, str),
+def installer_pin(source):
+    tree = ast.parse(source)
+    def constant(name):
+        values = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)]
+        require(len(values) == 1 and isinstance(values[0], ast.Constant),
+                "WsprryPi installer RP1 release pin is missing or ambiguous")
+        return values[0].value
+
+    tag, commit = constant("DEFAULT_RELEASE_TAG"), constant("DEFAULT_RELEASE_COMMIT")
+    if tag is None and commit is None:
+        return None, None  # Candidate checks precede adoption by the installer.
+    require(isinstance(tag, str) and tag.startswith("v") and valid_product(tag[1:])
+            and isinstance(commit, str) and SHA40.fullmatch(commit),
             "WsprryPi installer RP1 release pin is malformed")
-    return value.value
+    return tag, commit
 
 
 def observe(source, commit):
@@ -230,4 +237,4 @@ def observe(source, commit):
 
     require_cli_wiring(read(CLI_PARSER))
     return (ui_choices(read(UI_VIEW), read(UI_SCRIPT)), cli_choices(read(CLI_OPTIONS)),
-            installer_tag(read(INSTALLER)), strict_json(read(REQUIREMENTS)))
+            installer_pin(read(INSTALLER)), strict_json(read(REQUIREMENTS)))

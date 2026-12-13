@@ -161,7 +161,7 @@ def exercise(station=None, *, prepare_only=False, transmit=True, initial_route='
     kernel = next(Path('/lib/modules').glob('*2712')).name
     owner.secure_record_parent(owner.DEFAULT_RECORD)
     owner.atomic_json_new(owner.DEFAULT_RECORD, dict(schema=owner.RECORD_SCHEMA, repository=owner.REPOSITORY,
-        owner='RP1-GPIO-CLK-DKMS', client=owner.ACTIVE_CLIENT, createdDirectories=[], channel='release',
+        owner='RP1-GPCLK-DKMS', client=owner.ACTIVE_CLIENT, createdDirectories=[], channel='release',
         installationMethod='debian-package', tag=old['releaseTag'], sourceCommit=old['sourceCommit'],
         manifest=old, moduleArtifacts=owner.module_artifacts(Path('/')), routeActivation='disabled',
         output='disabled', qualificationClaim=False, runtime=receipt(old, kernel)))
@@ -177,9 +177,9 @@ def exercise(station=None, *, prepare_only=False, transmit=True, initial_route='
     digest = owner.sha256_bytes(owner.canonical(plan))
     owner.atomic_json(state / 'client.json', {'skip': False, 'planSha256': digest})
     staged = state / 'provider-source'
-    shutil.copytree('/provider/scripts', staged/'scripts')
-    shutil.copytree('/provider/include', staged/'include')
-    shutil.copyfile('/provider/uapi-identity.json', staged/'uapi-identity.json')
+    subprocess.run(['git','clone','--no-local','--no-checkout','/release',str(staged)],check=True)
+    recovery.installer.run_git(staged,'remote','set-url','origin',recovery.installer.REPOSITORY_URL)
+    recovery.installer.run_git(staged,'checkout','--detach',manifest['sourceCommit'])
     assert recovery.package_provider('apt-check', state, digest)['handoffContract'] == 'rp1-native-apt-v1'
     def provider(verb, directory, expected):
         args = owner.parser().parse_args([verb, '--state-dir', str(directory), '--plan-sha256', expected])

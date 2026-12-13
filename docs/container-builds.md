@@ -74,4 +74,4 @@ python3 scripts/tests/container_build_test.py
 
 Then build all four targets and inspect their exported evidence. The recipes compile and inspect binaries without executing the application. A successful build and resolved dependencies inside its container do not establish startup or installation success on a Pi, nor qualify GPIO, timing, RF, services, or RP1 kernel-provider compatibility. Those require separate validation on the appropriate target and OS. ARMv6 compiler support does not prove that the full application fits the Pi 1A+'s runtime memory budget.
 
-These commands do not produce `.deb` packages, publish releases, install on a Pi, or change the installer. RP1-GPIO-CLK-DKMS remains a separately managed provider.
+These commands do not produce `.deb` packages, publish releases, install on a Pi, or change the installer. RP1-GPCLK-DKMS remains a separately managed provider.

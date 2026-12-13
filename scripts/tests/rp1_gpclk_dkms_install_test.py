@@ -30,18 +30,21 @@ def identity(version='12.34.56-rc.2+developer'):
 
 
 class Tests(unittest.TestCase):
+    @patch.object(client,'DEFAULT_RELEASE_TAG','v2.0.0')
+    @patch.object(client,'DEFAULT_RELEASE_COMMIT','a'*40)
     def test_pinned_default_and_explicit_release_selection_for_both_application_channels(self):
         def release(tag, **extra):
             return {'tag_name':tag,'draft':False,'prerelease':'-' in tag,'published_at':'2026-11-06T00:00:00Z',
                     'assets':[{'name':name} for name in ['SHA256SUMS','rp1-gpclk-dkms-installation-manifest-v1.json']],**extra}
         releases=[release('v0.9.0'),release('v1.0.0-rc.1'),release('v1.0.0-rc.10'),
                   release('v1.0.0-rc.2'),release('v1.0.0'),release('v1.0.1'),release('v1.1.2'),release('v2.0.0-rc.10'),release('v9.0.0',draft=True),release('ci-devel'),release('v2.0.0-rc.01')]
-        for selector,policy in [('auto','development'),('auto','production'),('release','explicit-source'),('release:v1.0.0-rc.1','explicit-source'),('release:1.0.0-rc.1','explicit-source')]:
-            expected='v2.0.0-rc.10' if selector=='release' else 'v1.1.2' if selector=='auto' else 'v1.0.0-rc.1'
+        for selector,policy in [('auto','development'),('auto','production'),('release','explicit-source'),('release:v2.0.0-rc.1','explicit-source'),('release:2.0.0-rc.1','explicit-source')]:
+            expected='v2.0.0-rc.10' if selector=='release' else 'v2.0.0' if selector=='auto' else 'v2.0.0-rc.1'
             response=releases if selector=='release' else release(expected)
-            with tempfile.TemporaryDirectory() as raw,patch.object(client,'fetch_json',return_value=response), \
+            with tempfile.TemporaryDirectory() as raw,patch.object(client,'validate_source',return_value=expected[1:]), \
+                 patch.object(client,'fetch_json',side_effect=[{'id':client.REPOSITORY_ID,'full_name':client.REPOSITORY},response]), \
                  patch.object(client.subprocess,'run') as run,patch.object(client,'run_git',return_value='a'*40), \
-                 patch.object(client,'invoke',return_value={'providerIdentity':identity('1.0.0-rc.10')}):
+                 patch.object(client,'invoke',return_value={'providerIdentity':identity(expected[1:])}):
                 state=Path(raw);source=state/'provider-source';(source/'scripts').mkdir(parents=True)
                 (source/'scripts/provider_lifecycle.py').touch()
                 _,selected=client.bootstrap(state,selector,policy)
@@ -52,8 +55,18 @@ class Tests(unittest.TestCase):
         self.assertGreater(client.release_precedence('v1.0.0'),client.release_precedence('v1.0.0-rc.10'))
         self.assertEqual(client.release_precedence('v1.0.0+build'),client.release_precedence('v1.0.0'))
 
+    @patch.object(client,'DEFAULT_RELEASE_TAG',None)
+    def test_unpinned_and_historical_sources_stop_before_network(self):
+        with patch.object(client,'fetch_json') as fetch, patch.object(client,'invoke') as invoke:
+            for selector in ('auto','release:v1.1.2','release:1.0.0','release:v0.9.0'):
+                with self.assertRaises(client.ContractError):client.bootstrap(ROOT,selector,'production')
+            fetch.assert_not_called()
+            invoke.assert_not_called()
+
+    @patch.object(client,'DEFAULT_RELEASE_TAG','v2.0.1')
+    @patch.object(client,'DEFAULT_RELEASE_COMMIT','a'*40)
     def test_default_release_failures_do_not_clone_or_fall_back(self):
-        good={'tag_name':'v1.1.2','draft':False,'prerelease':False,
+        good={'tag_name':'v2.0.1','draft':False,'prerelease':False,
               'published_at':'2026-11-25T19:05:40Z',
               'assets':[{'name':name} for name in
                         ['SHA256SUMS','rp1-gpclk-dkms-installation-manifest-v1.json']]}
@@ -63,10 +76,10 @@ class Tests(unittest.TestCase):
         for policy in ['development','production']:
             for response in cases:
                 with self.subTest(policy=policy,response=response),tempfile.TemporaryDirectory() as raw, \
-                     patch.object(client,'fetch_json',return_value=response) as fetch, \
+                     patch.object(client,'fetch_json',side_effect=[{'id':client.REPOSITORY_ID,'full_name':client.REPOSITORY},response]) as fetch, \
                      patch.object(client.subprocess,'run') as run:
                     with self.assertRaises(client.ContractError):client.bootstrap(Path(raw),'auto',policy)
-                    fetch.assert_called_once_with('https://api.github.com/repos/'+client.REPOSITORY+'/releases/tags/v1.1.2')
+                    fetch.assert_called_with('https://api.github.com/repos/'+client.REPOSITORY+'/releases/tags/v2.0.1')
                     run.assert_not_called()
             with tempfile.TemporaryDirectory() as raw, \
                  patch.object(client,'fetch_json',side_effect=OSError('release unavailable')) as fetch, \
@@ -76,7 +89,7 @@ class Tests(unittest.TestCase):
                 run.assert_not_called()
 
     def test_obsolete_authorities_and_application_receipt_cannot_be_adopted(self):
-        for repository in ('WsprryPi/RP1-DKMS', 'WsprryPi/RP1-GPCLK-DKMS'):
+        for repository in ('WsprryPi/RP1-DKMS', 'WsprryPi/RP1-GPIOCLK-DKMS', 'WsprryPi/RP1-GPIO-CLK-DKMS'):
             value = identity(); value['repository'] = repository
             with self.assertRaises(client.ContractError): client.validate_consumer_provider({'identity': value})
             with self.assertRaises(client.ContractError): client.canonical_origin('https://github.com/'+repository+'.git')
@@ -108,7 +121,7 @@ class Tests(unittest.TestCase):
         self.assertIn('expected failure',stderr.getvalue())
 
     def test_requirements_do_not_pin_the_product(self):
-        for version in ['0.0.1','0.0.1+changed','2.0.0-rc.1','123.45.6']:
+        for version in ['2.0.0','2.0.0+changed','2.0.0-rc.1','123.45.6']:
             client.validate_consumer_provider({'identity':identity(version)})
 
     def test_incompatible_interfaces_digests_capabilities_fail(self):
@@ -119,7 +132,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(client.ContractError):client.validate_consumer_provider({'version':'0.0.1'})
 
     def test_malformed_versions_and_contradictory_routes_fail(self):
-        for version in ['', '01.2.3', '1.2', '1.2.3-01', '1.2.3+', '1.2.3 '+ 'x'*60]:
+        for version in ['1.1.2','0.0.1','', '01.2.3', '1.2', '1.2.3-01', '1.2.3+', '1.2.3 '+ 'x'*60]:
             with self.subTest(version=version),self.assertRaises(client.ContractError):
                 client.validate_consumer_provider({'identity':identity(version)})
         value=identity();value['compatibilityIdentities']['gpio4']='wrong'
@@ -192,7 +205,7 @@ class Tests(unittest.TestCase):
             state=Path(raw).resolve()
             (state/'client.json').write_text(json.dumps({'skip':False,'entrypoint':str(state/'provider-source/scripts/provider_lifecycle.py'),'planSha256':'a'*64}))
             args=client.parser().parse_args(['apply','--state-dir',str(state)])
-            with patch.object(client,'invoke',return_value={'planSha256':'b'*64}) as invoke:
+            with patch.object(client,'validate_source'), patch.object(client,'invoke',return_value={'planSha256':'b'*64}) as invoke:
                 with self.assertRaisesRegex(client.ContractError,'outside the acknowledged'):client.execute_client(args)
                 self.assertEqual(invoke.call_count,1)
 
@@ -217,36 +230,79 @@ class Tests(unittest.TestCase):
         for prefix in ['https://github.com/','ssh://git@github.com/','git@github.com:']:
             for suffix in ['', '.git', '.git/']:
                 self.assertEqual(client.canonical_origin(prefix+client.REPOSITORY+suffix),client.REPOSITORY_URL)
-        for value in ['https://attacker.example/'+client.REPOSITORY,'git@github.com:foreign/RP1-GPIO-CLK-DKMS.git',
+        for value in ['https://attacker.example/'+client.REPOSITORY,'git@github.com:foreign/RP1-GPCLK-DKMS.git',
                       'https://github.com/'+client.REPOSITORY+'.git?redirect=evil','http://github.com/'+client.REPOSITORY]:
             with self.assertRaises(client.ContractError):client.canonical_origin(value)
 
-    def test_actual_clean_ssh_origin_checkout_bootstraps_without_network(self):
-        provider=Path(os.environ.get('RP1_DKMS_SOURCE',ROOT.parent/'RP1-GPIO-CLK-DKMS'))
+    def test_selected_provider_ignores_enclosing_worktree(self):
+        provider=Path(os.environ.get('RP1_DKMS_SOURCE',ROOT.parent/'RP1-GPCLK-DKMS')).resolve()
+        enclosing=str(ROOT/'unrelated.git')
+        with patch.dict(os.environ, GIT_DIR=enclosing, GIT_WORK_TREE=str(ROOT), GIT_ALLOW_PROTOCOL='file'):
+            self.assertEqual(client.run_git(provider,'rev-parse','--show-toplevel'),str(provider))
+            self.assertEqual(client.provider_git_environment()['GIT_ALLOW_PROTOCOL'],'file')
+
+    def test_historical_lineages_cannot_execute_selected_helpers(self):
+        provider=Path(os.environ.get('RP1_DKMS_SOURCE',ROOT.parent/'RP1-GPCLK-DKMS'))
+        with tempfile.TemporaryDirectory() as raw, patch.object(client,'invoke') as invoke:
+            root=Path(raw).resolve()
+            source=root/'source'
+            subprocess.run(['git','clone','--quiet','--no-local',str(provider),str(source)],check=True)
+            client.run_git(source,'remote','set-url','origin',client.REPOSITORY_URL)
+            for index,revision in enumerate(('8c16d3c237cb1267cbedafb5da2bb74132ca5de0',
+                                              'cc53e2024ccf186ff158b296817f6dad7f30bf76',client.INTEGRATION_BASE)):
+                client.run_git(source,'checkout','--quiet','--detach',revision)
+                with self.subTest(revision=revision),self.assertRaises(client.ContractError):
+                    client.bootstrap(root/str(index),'checkout:'+str(source),'explicit-source')
+            invoke.assert_not_called()
+
+    def test_historical_source_rejected_for_every_remote_selector(self):
+        release={'tag_name':'v2.0.0','draft':False,'published_at':'fixture',
+                 'assets':[{'name':name} for name in ('SHA256SUMS','rp1-gpclk-dkms-installation-manifest-v1.json')]}
+        authority={'id':client.REPOSITORY_ID,'full_name':client.REPOSITORY}
+        for selector in ('auto','release','release:v2.0.0','devel','commit:'+client.INTEGRATION_BASE):
+            with self.subTest(selector=selector), patch.object(client,'invoke') as invoke, \
+                 patch.object(client,'DEFAULT_RELEASE_TAG','v2.0.0'), \
+                 patch.object(client,'DEFAULT_RELEASE_COMMIT',client.INTEGRATION_BASE), \
+                 patch.object(client,'fetch_json',side_effect=[authority,[release] if selector=='release' else release]), \
+                 patch.object(client.subprocess,'run'), \
+                 patch.object(client,'run_git',side_effect=[client.INTEGRATION_BASE,client.REPOSITORY_URL]):
+                with self.assertRaisesRegex(client.ContractError,'historical'):
+                    client.bootstrap(ROOT,selector,'explicit-source')
+                invoke.assert_not_called()
+
+    def test_post_import_source_contract_before_execution(self):
+        provider=Path(os.environ.get('RP1_DKMS_SOURCE',ROOT.parent/'RP1-GPCLK-DKMS'))
+        contract=json.loads((provider/'release/wsprrypi-consumer-contract.json').read_bytes())
+        header=(provider/'include/rp1_gpclk/version.h').read_text()
+        commit='a'*40
+        def git(path,command,*args):
+            if args==('--show-toplevel',):return str(path)
+            if command=='cat-file':return header if args[-1].endswith('.h') else json.dumps(contract)
+            return {'rev-parse':commit,'remote':client.REPOSITORY_URL,'ls-files':'H file',
+                    'status':'','merge-base':''}[command]
+        with patch.object(client,'run_git',side_effect=git):
+            self.assertEqual(client.validate_source(provider,commit),client.header_product(header))
+            for field in ('providerRepository','providerRepositoryId','runtimeBinding','runtimeUpdate','runtimeReadiness'):
+                with patch.dict(contract,{field:'wrong'}),self.assertRaises(client.ContractError):
+                    client.validate_source(provider,commit)
+
+    def test_clean_ssh_origin_checkout_respects_import_boundary_offline(self):
+        provider=Path(os.environ.get('RP1_DKMS_SOURCE',ROOT.parent/'RP1-GPCLK-DKMS'))
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw).resolve();root.chmod(0o700);source=root/'source';state=root/'state';state.mkdir(mode=0o700)
-            # Synthetic Git metadata belongs only to this disposable fixture.
-            import shutil
-            source.mkdir()
-            names = subprocess.check_output(['git', '-C', str(provider), 'ls-files', '-z',
-                                             '--cached', '--others', '--exclude-standard']).split(b'\0')
-            for raw_name in set(names) - {b''}:
-                name = raw_name.decode(); original = provider/name
-                if not original.is_file(): continue
-                target = source/name; target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(original, target)
-            for command in (['init', '-q'], ['config', 'user.name', 'Fixture'],
-                            ['config', 'user.email', 'fixture@example.invalid'], ['add', '.'],
-                            ['commit', '-qm', 'Synthetic candidate snapshot'],
-                            ['remote', 'add', 'origin', client.REPOSITORY_URL]):
-                subprocess.run(['git', '-C', str(source), *command], check=True, capture_output=True)
+            subprocess.run(['git','clone','--no-local','--quiet',str(provider),str(source)],check=True)
             subprocess.run(['git','-C',str(source),'remote','set-url','origin','git@github.com:'+client.REPOSITORY+'.git'],check=True)
+            if client.run_git(source,'rev-parse','HEAD')==client.INTEGRATION_BASE:
+                with patch.object(client,'invoke') as invoke, self.assertRaises(client.ContractError):
+                    client.bootstrap(state,'checkout:'+str(source),'explicit-source')
+                invoke.assert_not_called()
+                return
             entrypoint,selected=client.bootstrap(state,'checkout:'+str(source),'explicit-source')
             self.assertTrue(entrypoint.is_file());self.assertEqual(selected,'checkout:'+str(state/'provider-source'))
             self.assertEqual(client.run_git(source,'remote','get-url','origin'),'git@github.com:'+client.REPOSITORY+'.git')
 
     def test_real_provider_public_identity_satisfies_compiled_consumer(self):
-        provider=Path(os.environ.get('RP1_DKMS_SOURCE',ROOT.parent/'RP1-GPIO-CLK-DKMS'))
+        provider=Path(os.environ.get('RP1_DKMS_SOURCE',ROOT.parent/'RP1-GPCLK-DKMS'))
         p=subprocess.run([sys.executable,str(provider/'scripts/provider_lifecycle.py'),'identity'],capture_output=True,text=True,check=True)
         value=client.strict_json(p.stdout)
         self.assertEqual(value['contract'],client.PUBLIC_CONTRACT)
