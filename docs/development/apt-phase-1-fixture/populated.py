@@ -72,10 +72,10 @@ def prepare(driver=False):
     pool = REPO/'pool'
     pool.mkdir(parents=True)
     tree = ROOT/'package'
-    put(tree/'DEBIAN/control',b'Package: wsprrypi\nVersion: 4.0~phase1\nArchitecture: arm64\nMaintainer: Test <test@example.invalid>\nDepends: rp1-gpclk-dkms (= 1.1.2-1)\nDescription: Simulated Phase 1 station\n')
+    put(tree/'DEBIAN/control',b'Package: wsprrypi\nVersion: 4.0~phase1\nArchitecture: arm64\nMaintainer: Test <test@example.invalid>\nDepends: rp1-gpclk-dkms (= 2.0.0-1)\nDescription: Simulated Phase 1 station\n')
     if Path('/fixture/ordinary').exists() or Path('/fixture/migration').exists():
         control = tree/'DEBIAN/control'
-        control.write_text(control.read_text().replace('(= 1.1.2-1)', '(>= 1.1.2-1)'))
+        control.write_text(control.read_text().replace('(= 2.0.0-1)', '(>= 2.0.0-1)'))
     put(tree/'DEBIAN/postinst',f'''#!/bin/sh
 set -eu
 test -f {apt.PENDING}
@@ -117,7 +117,7 @@ def db_state():
         return {row[0]:hashlib.sha256(row[1] if isinstance(row[1],bytes) else row[1].encode()).hexdigest() for row in conn.execute('select kind,payload from records')}
 
 
-def verify_services(binary, base):
+def verify_services(binary, base, *, unchanged=None):
     for unit in apt.UNITS:
         actual = Path(output('systemctl','show',unit,'-p','FragmentPath','--value')).resolve()
         assert actual == base/unit, (actual,base/unit)
@@ -126,7 +126,15 @@ def verify_services(binary, base):
         pid = int(output('systemctl','show',unit,'-p','MainPID','--value'))
         assert (pid > 1) == active
         if active:
-            assert os.path.samefile(f'/proc/{pid}/exe',binary)
+            exe = Path(f'/proc/{pid}/exe')
+            if unchanged is not None:
+                # Identical archive reinstall keeps the process even when
+                # dpkg unlinks its inode. Check PID, original path, and bytes.
+                assert pid == unchanged[unit]
+                assert os.readlink(exe) in (str(binary), str(binary)+' (deleted)')
+                assert apt.file_digest(exe) == apt.file_digest(binary)
+            else:
+                assert os.path.samefile(exe, binary)
         if binary == NEW:
             assert output('dpkg-query','-S',actual) == f'wsprrypi: {actual}'
     print('SERVICES VERIFIED',binary,base,flush=True)
@@ -360,10 +368,14 @@ def resume():
         run('dpkg-deb', '-Zgzip', '-z1', '--build', tree, REPO/'pool/station.deb')
         sign_repository()
         run(*args, 'update')
+    unchanged = None
+    if not candidate.exists():
+        unchanged = {unit: int(output('systemctl','show',unit,'-p','MainPID','--value'))
+                     for unit in apt.UNITS[:2]}
     run(*args,'--reinstall','install','wsprrypi')
     if candidate.exists():
         assert apt.file_digest(NEW) == apt.file_digest(candidate)
-    verify_services(NEW,apt.VENDOR)
+    verify_services(NEW,apt.VENDOR,unchanged=unchanged)
     assert provider.recovery.takeover_phase() == 'complete'
     persisted = provider.Station()
     assert persisted.active == 'gpio4' and persisted.configuration() == {'backend':'rp1-gpclk','route':'gpio4','transmit':False}
@@ -439,7 +451,7 @@ if test ! -f {ROOT}/unpack-retry; then touch {ROOT}/unpack-retry; exit 75; fi
     assert chosen == {'provider': {apt.DRIVER}, 'combined': {apt.DRIVER, 'wsprrypi'}, 'app': {'wsprrypi'}}[mode]
     receipt = provider.owner.DEFAULT_RECORD
     record = json.loads(receipt.read_bytes())
-    assert record['manifest']['debianVersion'] == ('1.1.2-1' if mode == 'app' else '1.1.4-1')
+    assert record['manifest']['debianVersion'] == '2.0.0-1'
     put(trace.BINDING, json.dumps(provider.modeled_binding(record['runtime'])).encode(), 0o600)
     protected = [receipt, trace.BINDING, provider.facts, provider.Station.device]
     assert provider.Station().active == 'gpio4'
@@ -542,7 +554,7 @@ exec /usr/bin/dpkg "$@"
         result = subprocess.run(['dpkg','--configure','-a'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         print(result.stdout,flush=True)
     result.check_returncode()
-    version = '1.1.2-1' if mode == 'app' else '1.1.5-1'
+    version = '2.0.0-1' if mode == 'app' else '2.0.1-1'
     assert output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == version
     assert output('dpkg-query','-W','-f=${Version}','wsprrypi') == ('4.0~phase1' if mode == 'provider' else '4.0~phase2')
     assert not apt.PENDING.exists() and not apt.RESUME.exists()
@@ -557,7 +569,7 @@ exec /usr/bin/dpkg "$@"
     if mode == 'app':
         assert before == [p.read_bytes() for p in protected]
     else:
-        assert (ROOT/'retired-once').read_text() == '1.1.4-1'
+        assert (ROOT/'retired-once').read_text() == '2.0.0-1'
         if scenario == 'combined-ack':
             assert apt.file_digest(NEW) == apt.file_digest(Path('/input/ack-station'))
             assert (ROOT/'socket-ack').read_text() == trace.property_of(trace.DAEMON, 'MainPID')

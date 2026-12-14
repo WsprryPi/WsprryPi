@@ -44,7 +44,8 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 
 **2A. ⏳ Restore RP1-GPCLK-DKMS and qualify the replacement provider** · [Implementation prompt](raspberry-pi-os-apt-phase-2a-prompt.md)
    - ✅ [RP1-GPCLK-DKMS v2.0.0](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.0) resolves to `8a724016587a3ecccf038ee26067c01c15c8473f`. All seven downloads matched the retained release. Package `rp1-gpclk-dkms_2.0.0-1_all.deb` has SHA-256 `348b9fbce0425630fcd17b104d3328577653fecb313e8de0314beb0000b541ad`. The independent release-profile rebuild, UI and CLI drive comparison, and separate provider publication audit passed.
-   - ⏳ WsprryPi installer and CI share the v2.0.0 pin. Production source selection and local CI reference verification passed. Formal published-release consumer acceptance requires a clean WsprryPi commit containing the pin. The earlier `32ae346f` candidate lacks it. Run `scripts/maintainer/accept_rp1_release.py` with `--verify-publication --release-tag v2.0.0` against that clean pinned commit before accepting the release downstream. Replacement-provider lifecycle, D01–D13, and independence checks remain open.
+   - ✅ WsprryPi installer and CI pin v2.0.0. Formal published-release acceptance passed on clean WsprryPi `05c46b33`. The [replacement station qualification](raspberry-pi-os-apt-phase-1-results.md#phase-2a-replacement-station-qualification) records the provider lifecycle evidence, 51 ARM64 guest scenarios covering D01–D13, three enrollment runs, browser checks, and test-only inputs.
+   - ⏳ Independence and authorized retirement remain open. Phase 3 stays on hold.
 
 3. ▧ Held until Phase 2A passes. Build WsprryPi packages and port provisioning · [Implementation prompt](raspberry-pi-os-apt-phase-3-prompt.md)
 4. ▧ Qualify prerelease takeover and APT-owned recovery · [Implementation prompt](raspberry-pi-os-apt-phase-4-prompt.md)

@@ -31,7 +31,7 @@ def pending_module(before, boots):
     assert recovery.takeover_phase() == 'package' and not trace.BINDING.exists()
     assert not schedule.intent()['effective'] and not schedule.GRANT.exists()
     assert not vm.output('dpkg', '--audit')
-    assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == '1.1.5-1'
+    assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER) == '2.0.1-1'
     for _ in range(2):
         vm.run('systemctl','start',apt.REBOOT_UNIT)
         assert apt.REBOOT_NOTICE.read_bytes() == b'module-loading-disabled\n'
@@ -153,7 +153,7 @@ def migrate(name):
 
     if subprocess.run(['dpkg-query', '-W', apt.DRIVER]).returncode != 0:
         vm.run('dpkg', '-i', '/fixture/released.deb')
-    assert vm.output('dpkg-query', '-W', '-f=${Version}', apt.DRIVER) == '1.1.2-1'
+    assert vm.output('dpkg-query', '-W', '-f=${Version}', apt.DRIVER) == '2.0.0-1'
     shutil.copyfile('/input/current.deb', '/fixture/released.deb')
     pin = 20 if name == 'gpio20' else 4
     if pin == 20 or name == 'si5351':
@@ -213,8 +213,8 @@ Unattended-Upgrade::MinimalSteps "true";
         vm.run('unattended-upgrade','--debug')
         print('DRIVER UNCHANGED', snapshot(), flush=True)
         assert snapshot() == baseline
-        assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER)=='1.1.5-1'
-        assert (vm.ROOT/'retired-once').read_text()=='1.1.2-1'
+        assert vm.output('dpkg-query','-W','-f=${Version}',apt.DRIVER)=='2.0.1-1'
+        assert (vm.ROOT/'retired-once').read_text()=='2.0.0-1'
         retained(vm.OLD, apt.OLD_UNITS)
         apt.rp1_selection(completed=True)
         trace.audit(quiet=True)
@@ -312,9 +312,9 @@ Unattended-Upgrade::MinimalSteps "true";
     assert trace.failed() == {trace.SENTINEL}
     version = vm.output('dpkg-query', '-W', '-f=${Version}', apt.DRIVER)
     if name in ('fresh', 'si5351', 'disabled'):
-        assert version == '1.1.2-1' and not (vm.ROOT/'retired-once').exists()
+        assert version == '2.0.0-1' and not (vm.ROOT/'retired-once').exists()
     else:
-        assert version == '1.1.5-1' and (vm.ROOT/'retired-once').read_text() == '1.1.2-1'
+        assert version == '2.0.1-1' and (vm.ROOT/'retired-once').read_text() == '2.0.0-1'
     assert json.loads(apt.CONFIG.read_text())['rp1'] == ('disabled' if name == 'disabled' else 'preserve')
     history.close()
     MARKER.write_text(json.dumps(dict(boot=trace.BOOT.read_text(), name=name, actual=actual,

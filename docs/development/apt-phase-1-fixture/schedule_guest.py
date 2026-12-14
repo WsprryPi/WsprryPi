@@ -184,9 +184,9 @@ def finish(name, before, output, *, migration=None):
     if app_only:
         assert not (vm.ROOT/'retired-once').exists() and vm.provider.owner.apt_ticket() is None
     else:
-        assert (vm.ROOT/'retired-once').read_text() == ('1.1.2-1' if migration else '1.1.4-1')
+        assert (vm.ROOT/'retired-once').read_text() == '2.0.0-1'
     assert json.loads(vm.provider.owner.DEFAULT_RECORD.read_bytes())['manifest']['debianVersion'] == (
-        '1.1.2-1' if app_only else '1.1.5-1')
+        '2.0.0-1' if app_only else '2.0.1-1')
     busy = '-busy' in name
     resumed = before['effective'] and not busy and not name.endswith(('-edit', '-stop', '-stale-ack', '-ready-cut'))
     if name.endswith('-stale-ack'):
@@ -281,7 +281,7 @@ def retry_boot():
         assert (vm.ROOT/'cut-binding').exists()
         assert vm.apt.file_digest(vm.provider.owner.DEFAULT_RECORD) == prior['previous']
         assert vm.apt.driver_record()['phase'] == 'releasing'
-        assert vm.output('dpkg-query','-W','-f=${Version}',vm.apt.DRIVER) == '1.1.4-1'
+        assert vm.output('dpkg-query','-W','-f=${Version}',vm.apt.DRIVER) == '2.0.0-1'
     assert vm.apt.file_digest(vm.apt.RESUME_RECORD) == prior['custody']
     assert vm.provider.recovery.takeover_phase() == 'package'
     assert not trace.BINDING.exists() and vm.provider.Station().active is None
@@ -306,7 +306,7 @@ def retry_boot():
     print(result.stdout, flush=True)
     result.check_returncode()
     assert not vm.apt.PENDING.exists() and not vm.apt.RESUME.exists()
-    assert vm.output('dpkg-query','-W','-f=${Version}',vm.apt.DRIVER) == '1.1.5-1'
+    assert vm.output('dpkg-query','-W','-f=${Version}',vm.apt.DRIVER) == '2.0.1-1'
     assert vm.output('dpkg-query','-W','-f=${Version}','wsprrypi') == ('4.0~phase2' if name.startswith('combined-') else '4.0~phase1')
     finish(name, prior['baseline'], result.stdout)
     print('ORDINARY_VERIFIED', name, 'updated', flush=True)
@@ -377,7 +377,7 @@ def verify_correction(name, prior):
     verify_choice(name, station)
     time.sleep(61)
     verify_choice(name, station)
-    vm.verify_services(executable(), vm.apt.OLD_UNITS if migration == 'driver' else vm.apt.VENDOR)
+    vm.verify_services(vm.NEW, vm.apt.VENDOR)
     trace.audit()
     assert not vm.output('dpkg','--audit')
     print('ORDINARY_VERIFIED', name, 'updated', flush=True)
@@ -444,7 +444,7 @@ def retry_cut(name, result):
     if point == 'accept':
         assert not (vm.ROOT/'interrupt-accept').exists() and vm.provider.Station().active is None
         assert vm.provider.owner.apt_ticket()['phase'] == 'complete'
-        assert json.loads(vm.provider.owner.DEFAULT_RECORD.read_bytes())['manifest']['debianVersion'] == '1.1.5-1'
+        assert json.loads(vm.provider.owner.DEFAULT_RECORD.read_bytes())['manifest']['debianVersion'] == '2.0.1-1'
     else:
         assert (vm.ROOT/('cut-' + point)).exists() and vm.provider.Station().active == 'gpio4'
     print('INTERRUPTION VERIFIED', point, flush=True)

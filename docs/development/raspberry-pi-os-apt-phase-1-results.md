@@ -1,8 +1,56 @@
 # Phase 1 — APT transaction order and station ownership
 
+## Phase 2A replacement station qualification
+
+The published-release acceptance record at `/private/tmp/pi2a.kzabf3/verified1/acceptance.json` identifies WsprryPi `05c46b338f9266964fd31c94cf999176666cd57f` and RP1-GPCLK-DKMS `8a724016587a3ecccf038ee26067c01c15c8473f`. Publication verification passed. All seven asset hashes were checked again against the retained release. The separate [Phase 2A](raspberry-pi-os-apt-phase-2a-prompt.md) provider lifecycle evidence in `/private/tmp/rp1-step1.YQQRCY` covers 69 obligations in 25 scenarios and 16 platform runs. The results below apply to the same application revision with local fixture changes. Phase 3 remains held pending independence and retirement.
+
+| Input | SHA-256 of the Debian archive | Use |
+| --- | --- | --- |
+| `2.0.0~0-1` | `83569b9c4ce605f61cf9a55028c727600456107d6489d2e8d6baad60ef3294c2` | Synthetic predecessor for the first managed handoff only |
+| `2.0.0-1` | `348b9fbce0425630fcd17b104d3328577653fecb313e8de0314beb0000b541ad` | Published first successor, application-only retention, and stable installer migration baseline |
+| `2.0.1-1` | `0ada001ab1de24a6147e816c0eda36d6fd7eeaccf1b118fb7745d4cdf9596496` | Step 1 test successor for completed-ticket rollover and migration. The disposable source object `17012b0f530ae19b316456257f9fa881c066bab5` changes only the version header. No release or production pin exists for this fixture. |
+
+The guest discards the image's unowned 1.1.1-1 package before setup. No historical ownership transfer is implied. Stable receipt validation correctly rejected the synthetic prerelease as an installer migration baseline. The installed package tests use disposable signed APT sources, real dpkg, systemd, committed SQLite WAL, and DKMS builds for 6.18.50+rpt-rpi-2712 and v8. Board identity, device effects, module recovery, GitHub transport, and application scheduling hardware are modeled. The station packages are ordering fixtures. Actual published provider verification is independent of the modeled successor.
+
+| Decision | Evidence in the isolated ARM64 runs |
+| --- | --- |
+| D01, D04, D06 | Direct APT and dpkg retries, unattended-upgrades, application-only retention, provider-only and joint updates, interrupted unpack and configuration, and completed-ticket rollover. The native enrollment runs separately exercise fresh, application-only, and combined ordering with an opted-out provider, modeled systemctl, native process identities, and a linked maintenance worker. |
+| D02, D03 | Enabled and disabled scheduling, both boot policies, interrupted slots, subsequent simulated eligibility, repeated release interruptions, the release gap across reboot, acceptance, grant, readiness, and stale acknowledgement. |
+| D05, D10 | Busy GPIO correction through reboot with the same pin, GPIO20, clear, or external output. Stop and edits during takeover and retry supersede the snapshot. |
+| D07 | Fresh, GPIO4, GPIO20, cleared, disabled, and Si5351 states. Application-first, driver-first, and joint migration include scheduled and interrupted cases. |
+| D08, D09 | Module-related reboot holds for both policies, repeated pending checks, post-boot reconciliation, and station-warning browser tests. |
+| D11–D13 | Bounded retry and terminal outcomes, service policies, preservation of an unrelated failed unit, and distinct package and restoration failures. |
+
+The additional installed-station browser run used two Chrome profiles with the local PHP interface and a proxy to the guest web service. At upgrade, recovery, and restoration, both profiles exposed all six Setup tabs. The desktop saved repeat intervals 2, 3, and 4. The disconnected mobile profile retained drafts 99, 98, and 97. Si5351 was observed during restoration before returning to GPIO4. Some route requests returned HTTP 409, and clear was unavailable while already neutral. The guest finished off with interval 4. This run began the browser interactions with transmission already suspended. Separate guest cases exercise Stop and accepted route corrections. Synthetic DOM edits did not reproduce trusted input, so the draft checks used Chrome input events. The browser driver resumed at the upgrade checkpoint after correcting a result-field lookup.
+
+The first runs exposed stale receipt and version assumptions, incomplete mock release metadata, writable source caches across reboots, a deleted-inode check on identical reinstall, and an undefined variable after busy correction. The revised fixture checks PID, executable path, and bytes for an identical reinstall. Other replacements still require the installed inode. Enrollment now checks the actual lost-hold diagnostic and uses a native executable for the process check. Setup failures included missing board data, an opt-out applied after registration, and a worker linked against unavailable GPIO libraries. Final ordering tests model Pi 5, opt out before installation, and use the simulated-only worker. Guest warnings include missing optional depmod indexes, unsigned test modules, hostname resolution, and unsupported automounts. Injected failures are expected only within their recovery assertions.
+
+### Step 2 reproduction and evidence
+
+Local evidence is temporary. From the APT checkout, use the retained inputs below. The preparation command needs a new output path. It creates the synthetic Git object only in a disposable clone. For a new runner, mount the generated previous and successor directories at `/previous` and `/successor`, the original release checkout at `/release`, and the successor source at `/provider` for driver, migration, provider, and combined scenarios. Use the release checkout at `/provider` otherwise. Mount the release assets and predecessor at `/candidate` and `/baseline`. The runner also requires the original station, schedule, and unattended-upgrade inputs.
+
+```sh
+export T=/private/tmp/wspr-2a-step2.lmkm2w R=/private/tmp/rp1-step1.YQQRCY
+export D=/private/tmp/pi2a.kzabf3 E=/Users/lbussy/Release-Evidence/RP1-GPCLK-DKMS/2.0.0-1/8a724016
+export f=docs/development/apt-phase-1-fixture
+python3 -B "$f/prepare_station_inputs.py" "$D/provider" "$E/assets" "$E/evidence/synthetic-predecessor" "$R/upgrade-b/candidate" "$T/rebuilt"
+python3 -B "$f/completed_ticket_probe.py" "$D/provider/scripts"
+bash "$T/compile"
+bash "$T/recovery-compile"
+bash "$T/enroll"
+bash "$T/recheck" driver-apt
+RP1_DKMS_SOURCE="$D/provider" bash "$T/tests"
+bash "$T/offline"
+python3 -B "$T/assess.py"
+```
+
+The 51 named scenarios in `$T/cases` passed, including 22 migrations. The `run` driver starts fresh guests. The `fast` driver replays isolated copies of the post-takeover disk from `snaprun provider` for provider and combined variants. The last entry per name in `results` followed by `final.results` identifies the reviewed run. Earlier failed attempts are excluded. The audit requires zero status, a scenario-specific terminal marker, power down, and no traceback, panic, or guest failure marker. The browser evidence is in `live/{upgrade,recovery,restore}.json`, `live/job.result`, `live/client.log`, and `live/log`. It used `bash "$T/browser" provider-on-Always-retry` with the separate model built by `live/compile`. The offline ARM64 suite reported 424 unittest cases including four skips. The seven local Python suites reported 160 cases including 14 platform skips. The UI unit suite, five browser suites, `node tests/setup_startup_browser_test.js --concurrent`, and `node tests/rp1_route_ui_test.js` passed. No production, hosted CI, physical Pi, live GPIO, or RF changes or qualification are implied.
+
+The independent fresh `driver-apt` rerun with regenerated inputs passed through three guest reboots and powered down cleanly. The audit rejected altered packages, manifests, tag references, checksums, duplicate release assets, and an incorrect source revision. The local `assessment.json` evidence index has SHA-256 `c63c4fb0b5e7e0ad8868b09b52e4148afe6e2e461b657b6aa89784907718d8af`. The audit reuses recorded runs. The setup list render review covered light desktop at 1440 px and dark mobile at 390 px. Longer device names can be clipped in the narrow list. No UI source changed.
+
 ## Supplemental reconciliation gate
 
-✅ Phase 3 is ready to start. D01–D13 passed the software requirements of the [Phase 2 managed upgrade supplement](raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md). The [original reconciliation prompt](raspberry-pi-os-apt-phase-1-2-reconciliation-prompt.md) remains unchanged for digest verification. Its merge and mandatory-selection instructions are historical. Earlier results below describe their original candidates. They remain valid within their stated scope. The published provider and the WsprryPi installer pin remain unchanged. No new physical wspr5, service deployment, or RF qualification was attempted.
+The original Phase 2 gate passed before the replacement-provider hold. D01–D13 passed the software requirements of the [Phase 2 managed upgrade supplement](raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md). The [original reconciliation prompt](raspberry-pi-os-apt-phase-1-2-reconciliation-prompt.md) remains unchanged for digest verification. Its merge and mandatory-selection instructions are historical. Earlier results below describe their original candidates. They remain valid within their stated scope. That result applies to the earlier provider and installer pin. No new physical wspr5, service deployment, or RF qualification was attempted.
 
 See the [published 1.1.5 station results](#published-115-station-qualification) and the [D01, D11, and D12 follow-up](#d01-d11-and-d12-guest-results) for the current supplemental status.
 

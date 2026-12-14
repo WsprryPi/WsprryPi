@@ -78,7 +78,27 @@ def package(version, output):
     (tree/'DEBIAN/control').write_text(f'Package: wsprrypi\nVersion: {version}\nArchitecture: all\nMaintainer: Fixture <fixture@example.invalid>\nDescription: Enrollment fixture\n')
     binary = tree/'usr/bin/wsprrypi'
     binary.parent.mkdir(parents=True)
-    executable(binary, 'exec ' + ' '.join(PREFIX) + ' "$@"\n')
+    # The handback check compares /proc/PID/exe to the installed inode.
+    # Use a native stand-in for the modeled units, and forward maintenance
+    # requests to the same linked worker as the independent socket client.
+    launcher = r"""
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--fixture-unit")) {
+        sleep(300);
+        return 0;
+    }
+    if (argc != 3 || strcmp(argv[1], "--maintenance") || strcmp(argv[2], "package-idle"))
+        return 64;
+    execl(WORKER, PREFIX_ARGS, argv[1], argv[2], (char *)0);
+    return 127;
+}
+"""
+    subprocess.run(['cc', '-Wall', '-Werror', '-x', 'c', '-', '-o', str(binary),
+                    '-DWORKER='+json.dumps(PREFIX[0]),
+                    '-DPREFIX_ARGS='+','.join(map(json.dumps, PREFIX))],
+                   input=launcher, text=True, check=True)
     if version == '2':
         executable(tree/'DEBIAN/postinst', f'''test -f {enrollment.PENDING}
 if test -S {SOCKET}; then
@@ -119,6 +139,8 @@ def test(scenario):
     if not (Path('/.dockerenv').is_file() and Path('/fixture/released.deb').is_file()
             and os.environ.get('WSPRRYPI_DISPOSABLE_APT_FIXTURE') == '1'):
         raise RuntimeError('requires the explicitly selected disposable provider fixture container')
+    if not __debug__:
+        raise RuntimeError('the enrollment fixture requires assertions')
     if scenario == "app":
         image_startup_regression()
     combined = scenario == "combined"
@@ -154,6 +176,10 @@ def test(scenario):
     executable(Path('/usr/bin/systemctl'), f"""case "$1" in
 daemon-reload) ;;
 show) if test "$2" = wsprrypi-web.service || test -f {ROOT}/fresh; then echo LoadState=not-found; echo ActiveState=inactive; exit 4; fi
+if test "$3" = --property=MainPID; then
+    cat {ROOT}/pid-"$2"
+    exit 0
+fi
 echo LoadState=loaded
 exe=/usr/bin/wsprrypi
 if test -f {ROOT}/foreign-command; then exe=/usr/bin/false; fi
@@ -161,12 +187,18 @@ args="$exe"
 if test "$2" = wsprrypi-maintenance.service; then args="$exe --maintenance-worker --role pi"; fi
 echo "ExecStart={{ path=$exe ; argv[]=$args ; }}"
 if test -f {ROOT}/stopped-"$2"; then echo ActiveState=inactive; else echo ActiveState=active; fi ;;
-stop) touch {ROOT}/stopped-"$2" ;;
+stop) touch {ROOT}/stopped-"$2"
+ if test -f {ROOT}/pid-"$2"; then
+     kill "$(cat {ROOT}/pid-"$2")"
+     rm {ROOT}/pid-"$2"
+ fi ;;
 start) test ! -e {enrollment.PENDING}
 if test "$2" = wsprrypi.service; then grep -qx WSPRRYPI_UPGRADE_IDLE=1 {enrollment.IDLE_ENV}; fi
  if test -f {ROOT}/interrupt-handback && test "$2" = wsprrypi.service; then exit 75; fi
  if test -f {ROOT}/skip-start && test "$2" = wsprrypi.service; then exit 0; fi
  if test "$2" = wsprrypi.service && test ! -e {enrollment.SKIP_MAINTENANCE}; then rm -f {ROOT}/stopped-wsprrypi-maintenance.service; fi
+ /usr/bin/wsprrypi --fixture-unit </dev/null >/dev/null 2>&1 &
+ echo $! >{ROOT}/pid-"$2"
  rm -f {ROOT}/stopped-"$2" ;;
 *) exit 88 ;;
 esac
@@ -299,7 +331,7 @@ exec /usr/bin/dpkg "$@"
         lost = ROOT/'stopped-wsprrypi.service'
         lost.unlink()
         refused = subprocess.run(['dpkg','--configure','-a'],capture_output=True)
-        assert refused.returncode and b'dpkg requires a held, inactive station' in refused.stderr
+        assert refused.returncode and b'WsprryPi package transaction refused: station hold lost' in refused.stderr
         assert not (ROOT/'configure-interrupted').exists()
         lost.touch()
         if combined:
@@ -380,7 +412,8 @@ exec /usr/bin/dpkg "$@"
         # when systemd reports maintenance inactive. The backend Wants= edge
         # must preserve that initial service state on handback.
         inactive = ROOT/'stopped-wsprrypi-maintenance.service'
-        inactive.touch()
+        execute('systemctl', 'stop', 'wsprrypi-maintenance.service')
+        assert inactive.is_file()
         execute(*apt,'--reinstall','install',*names)
         assert inactive.is_file() and not enrollment.SKIP_MAINTENANCE.exists()
         if not combined:
