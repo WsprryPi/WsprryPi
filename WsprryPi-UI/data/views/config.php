@@ -843,27 +843,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </section>
                                     </div>
 
-                                    <div class="modal fade" id="rp1-route-progress-modal" tabindex="-1" aria-labelledby="rp1-route-progress-title" aria-describedby="rp1-route-progress-message" aria-hidden="true">
-                                        <div class="modal-dialog modal-dialog-centered">
-                                            <div class="modal-content">
-                                                <div class="modal-header">
-                                                    <h3 class="modal-title h5" id="rp1-route-progress-title">Updating transmit route</h3>
-                                                </div>
-                                                <div class="modal-body" aria-busy="true">
-                                                    <div class="rp1-route-progress-heading">
-                                                        <span id="rp1-route-progress-state" class="rp1-route-state" data-state="checking">Checking</span>
-                                                        <span id="rp1-route-progress-retry" class="rp1-route-progress-retry">Preparing route change…</span>
-                                                    </div>
-                                                    <p id="rp1-route-progress-message" class="mb-0" role="status" aria-live="polite" aria-atomic="true">Checking the current route…</p>
-                                                </div>
-                                                <div class="modal-footer">
-                                                    <button type="button" id="rp1-route-progress-retry-button" class="btn btn-outline-secondary" hidden>Retry status</button>
-                                                    <button type="button" id="rp1-route-progress-close" class="btn btn-primary" data-bs-dismiss="modal" disabled>Close</button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
                                     <div class="col-12 col-lg-4" id="legacy-gpio-power-group">
                                         <label for="gpio-power-range" class="form-label">Legacy GPIO power level</label>
                                         <div class="config-range-control">
@@ -1351,3 +1330,14 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                     </div>
                 </div>
             </div>
+
+<section class="card shadow p-3" role="status" id="rp1-route-progress" aria-labelledby="rp1-route-progress-title" aria-describedby="rp1-route-progress-message" hidden>
+    <h3 class="h5" id="rp1-route-progress-title">Updating transmit route</h3>
+    <div id="rp1-route-elapsed" class="form-text mb-2" aria-live="off"></div>
+    <div class="rp1-route-progress-heading">
+        <span id="rp1-route-progress-state" class="rp1-route-state"></span>
+        <span id="rp1-route-progress-retry" class="rp1-route-progress-retry"></span>
+    </div>
+    <p id="rp1-route-progress-message" class="form-text" role="status"></p>
+    <button type="button" id="rp1-route-progress-retry-button" class="btn btn-outline-secondary" hidden>Retry status</button>
+</section>

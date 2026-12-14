@@ -68,6 +68,8 @@ int main() {
     assert(listener_start != std::string::npos);
     assert(idle_startup < listener_start);
     const auto restoration_ack = scheduling.find("acknowledge_rp1_restoration(");
+    const auto endpoint_required = scheduling.find("config.use_ini && !endpoint_ready", endpoint_open);
+    assert(endpoint_open < endpoint_required && endpoint_required < restoration_ack);
     const auto listener_ready = scheduling.find("!webServer.isListening()");
     assert(restoration_ack != std::string::npos && listener_ready > listener_start && listener_ready < restoration_ack);
     assert(http.find("return svr && svr->is_running();") != std::string::npos);

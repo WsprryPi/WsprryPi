@@ -4,6 +4,7 @@
 #include "pi_band_selector_domain.hpp"
 #include "application_storage/application_state.hpp"
 #include "config_handler.hpp"
+#include "scheduling_internal.hpp"
 #include "pi_output_control.hpp"
 #include "local_output/runtime.hpp"
 #include "local_output/identity.hpp"
@@ -21,6 +22,23 @@ PicoHttpResponse closed(const Json &value,const char *family){
     if(!valid_controller_document(value,family)||value.dump().size()>32768)return controller_target_error(503,"invalid_shape");
     return {200,value.dump(),{}};
 }
+}
+void finish_pi_host_startup(PiManagedHost &host, bool quiesced, bool endpoint_ready) {
+    if (quiesced && endpoint_ready && !startup_quiesce_inhibited_state()) {
+        pi_with_configuration([&] { host.activate(pi_with_configuration); });
+    } else if (!endpoint_ready && startup_quiesce_inhibited_state() &&
+               config.transmit_backend == TransmitBackendKind::RP1_GPCLK && !config.transmit) {
+        // No output runtime was created. Serialize settings changes under the
+        // configuration lock while the process-lifetime output latch is set.
+        host.activate([](const auto &action) {
+            std::lock_guard lock(config_update_mutex());
+            if (!startup_quiesce_inhibited_state() || config.transmit)
+                throw std::runtime_error("native_configuration_unavailable");
+            action();
+        });
+    } else {
+        host.hold_output();
+    }
 }
 std::optional<std::string> pi_managed_ini_argument(int argc,char *argv[]){
     for(int i=1;i+1<argc;++i)if(std::string_view(argv[i])=="-i"||std::string_view(argv[i])=="--ini-file")return std::string(argv[i+1]);
@@ -92,6 +110,8 @@ bool pi_managed_host_observation(std::string_view method,std::string_view path){
 bool pi_managed_host_http_allowed(std::string_view method,std::string_view path){
     if(pi_managed_host_observation(method,path))return true;
     if(!pi_managed_host_held())return true;
+    if (path=="/api/rp1-gpclk-route/handback" && (method=="GET" || method=="POST"))
+        return pi_managed_host_state()==PiHostReadiness::OutputRecovery;
     if (path=="/config/band-selector" && (method=="GET" || method=="POST"))
         return pi_managed_host_state()==PiHostReadiness::OutputRecovery && pi_selector::domain().startup_output_recovery.load();
     if(method=="GET"&&(path=="/"||path=="/config"))return true;

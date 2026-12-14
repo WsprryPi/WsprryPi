@@ -21,6 +21,12 @@ async function main() {
     let recoveryOutput, submittedRecovery, releaseRecovery, si5351Support = "yes";
     let holdRecovery = false, readinessState, nextOrdinaryConfig, ambiguousBody, reconciledConfig;
     let maintenance = false, configStatus = 200, holdRuntime = false;
+    let verifiedHandback = false, progressReads = 0, removeRequests = 0;
+    let busyReplies = 0;
+    const concurrent = process.argv.includes("--concurrent");
+    let revision = 1, releaseConflict;
+    const revisions = [];
+    const handbackActions = [];
     const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
     try {
         const phpPort = await h.freePort();
@@ -30,11 +36,52 @@ async function main() {
         proxy = http.createServer((req, res) => {
             const pathname = new URL(req.url, "http://fixture").pathname;
             const route = pathname.replace(/^\/wsprrypi\//,"/");
-            requests.push({method: req.method, route});
+            // Keep document navigation counts independent of the daemon-free status poll.
+            const warning = route === "/index.php" && new URL(req.url, "http://fixture").search === "?station_warning=1";
+            requests.push({method: req.method, route: warning ? "/index.php?station_warning=1" : route});
             const json = (value, status = 200) => {
                 res.writeHead(status, {"Content-Type": "application/json", "Cache-Control": "no-store"});
                 res.end(JSON.stringify(value));
             };
+            if (route === "/api/rp1-gpclk-route/handback") {
+                if (req.method === "GET") {
+                    if (++progressReads === 1) return json({},503);
+                    return json({handbackAvailable:false,progress:removeRequests
+                        ? {ok:true,state:"runtime_neutral_running",active:"None"}
+                        : {ok:true,state:"runtime_ready",active:"GPIO20"}});
+                }
+                let bytes = "";
+                req.on("data", part => { bytes += part; });
+                req.on("end", () => {
+                    const action = JSON.parse(bytes);
+                    handbackActions.push(action);
+                    if (action.operation === "select-si5351") {
+                        if (!config.draft) return json({ok:false, message:"Output selection held."}, 409);
+                        config.draft.Operation["Transmit Backend"] = "si5351";
+                        return json({ok:true});
+                    }
+                    if (!verifiedHandback && action.operation === "recovery-switch") return json({ok:false,message:"RP1 manager unavailable."},409);
+                    return json(action.operation === "recovery-preflight"
+                        ? {ok:true, requested:action.route, preflightValidated:true, generation:7}
+                        : {ok:true,state:"runtime_switch_queued"});
+                });
+                return;
+            }
+            if (route === "/api/rp1-gpclk-route" && req.method === "GET") {
+                if (recoveryOutput) return json({},503);
+                return json({ok:true,profile:"runtime",state:"runtime_neutral_running",compatible:true,
+                    active:"None",configured:"None",requested:"GPIO4",persisted:"GPIO4",generation:1});
+            }
+            if (route === "/api/rp1-gpclk-route" && req.method === "POST") {
+                let bytes = "";
+                req.on("data", part => { bytes += part; });
+                req.on("end", () => {
+                    if (JSON.parse(bytes).operation !== "remove") return json({},400);
+                    ++removeRequests;
+                    return json({ok:true,profile:"runtime",state:"runtime_remove_queued",active:"GPIO20"});
+                });
+                return;
+            }
             if (route === "/version") {
                 if (versionStatus === 503) failedPolls.push(performance.now());
                 return json({host_status: role, wspr_version: "Browser fixture"}, versionStatus);
@@ -44,13 +91,34 @@ async function main() {
                     readinessState = undefined;
                     return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"recovery_required",retryable:false}},409);
                 }
+                if (concurrent) res.setHeader("ETag", '"' + revision + '"');
                 if (holdConfig) { heldConfig = () => json(config, configStatus); return; }
                 return json(config, configStatus);
+            }
+            if (concurrent && route === "/config/si5351-addresses" && req.method === "GET") {
+                return json({"I2C Bus":1, Addresses:["0x60"], "Discovery Error":""});
             }
             if (route === "/config" && req.method === "PATCH") {
                 let body = "";
                 req.on("data", chunk => {body += chunk;});
-                req.on("end", () => { config = {...config, ...JSON.parse(body)}; json({}); });
+                req.on("end", () => {
+                    if (concurrent) {
+                        if (busyReplies > 0) {
+                            busyReplies--;
+                            json({error:"invalid_config", message:"management_busy"}, 400);
+                            return;
+                        }
+                        revisions.push(req.headers["if-match"]);
+                        if (req.headers["if-match"] !== '"' + revision + '"') {
+                            releaseConflict = () => json({error:"revision_conflict",
+                                message:"Settings changed elsewhere. Your draft is preserved; reload saved settings before retrying."},412);
+                            return;
+                        }
+                        res.setHeader("ETag", '"' + ++revision + '"');
+                    }
+                    config = {...config, ...JSON.parse(body)};
+                    json({});
+                });
                 return;
             }
             if (recoveryOutput && route.endsWith("/host/management-session") && req.method === "POST") {
@@ -101,7 +169,11 @@ async function main() {
                 });
                 return;
             }
-            if (route === "/api/control/v1/status") return json({host:{firmware_maintenance:maintenance}});
+            if (route === "/api/control/v1/status") {
+                if (readinessState === "output_recovery") return json({error:{code:"authority_pending"}},503);
+                return json({host:{firmware_maintenance:maintenance}});
+            }
+            if (route.endsWith("/insights-presence")) return json({device_id:"a".repeat(32),package:"installed"});
             if (route.endsWith("/host/devices")) return json({scope: "wsprrypi-device-catalog/1", profiles: []});
             if (route.endsWith("/host/fleet")) {
                 res.setHeader("ETag", '"1"');
@@ -151,6 +223,9 @@ async function main() {
             for (const [name,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
                 await client.send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:name === "mobile"});
                 await run("window.scrollTo({top:0,behavior:'instant'})");
+                if (state === "rp1-handback" || state === "rp1-progress") {
+                    await run("document.getElementById('gpio-output-heading').scrollIntoView({block:'center',behavior:'instant'})");
+                }
                 await client.settleRendering();
                 assert(await run("document.documentElement.scrollWidth <= innerWidth"));
                 if (checkLayout) {
@@ -177,6 +252,93 @@ async function main() {
                 fs.writeFileSync(path.join(directory, name + "-" + state + ".png"), shot.data, "base64");
             }
             if (!directory) await client.send("Emulation.clearDeviceMetricsOverride");
+        }
+        if (concurrent) {
+            config.Platform["I2C Buses"] = [{Number:1, Name:"Onboard I2C"}];
+            config.Si5351["I2C Bus"] = 1;
+            config.Si5351["I2C Address"] = "0x60";
+            versionStatus = 200;
+            holdConfig = false;
+            const profile2 = h.createBrowserProfile();
+            const peer = await h.launchBrowser({profile:profile2, args:["--headless","--no-sandbox","--disable-gpu"]});
+            try {
+                for (const tab of [client, peer.client]) {
+                    await tab.send("Page.navigate", {url:origin + "/index.php?page=config"});
+                    await h.waitFor(() => tab.evaluate("window.SetupTargets?.localWritable && websocketCurrentlyConnected && DeviceCatalogUi.hostRevision === '\"1\"'"), "loaded same revision", 20000);
+                }
+                async function typeCall(tab, text) {
+                    await tab.evaluate("document.getElementById('callsign').select()");
+                    await tab.send("Input.insertText", {text});
+                }
+                await typeCall(client, "!");
+                configStatus = 503;
+                await run("populateConfig()");
+                await until("!populateConfigRunning", "failed refresh with invalid input");
+                assert.equal(await run("document.getElementById('callsign').value"), "!");
+                assert.equal(revision, 1);
+                configStatus = 200;
+                await run("populateConfig()");
+                await until("!populateConfigRunning", "background refresh with invalid input");
+                assert.equal(await run("document.getElementById('callsign').value"), "!");
+                await typeCall(client, "K1ABC");
+                await until("!configAutosaveDirty && !configAutosaveInFlight", "draft reverted");
+                await refresh(503);
+                versionStatus = 200;
+                await typeCall(client, "W1AW");
+                await until("SetupTargets.retainingLocalDraft", "pending draft during restart");
+                await peer.client.evaluate("document.getElementById('transmit_backend').click()");
+                await h.waitFor(() => revision === 2, "other operator changed output");
+                assert.equal(config.Operation["Transmit Backend"], "si5351");
+                assert.equal(config.Operation.Transmit, false);
+                await refresh(200);
+                await until("SetupTargets.localSelected && SetupTargets.retainingLocalDraft", "review before resume");
+                assert.deepEqual(revisions, ['"1"']);
+                await run("document.getElementById('setup-local-resume').click()");
+                await h.waitFor(() => !!releaseConflict, "stale conditional save");
+                await typeCall(client, "N0XYZ");
+                releaseConflict();
+                await until("!configAutosaveInFlight", "conflict returned");
+                await new Promise(resolve => setTimeout(resolve, 1800));
+                assert.deepEqual(revisions, ['"1"', '"1"'], "No blind retry of a newer draft");
+                assert.equal(config.WSPR["Call Sign"], "K1ABC");
+                assert.equal(config.Operation["Transmit Backend"], "si5351");
+                assert.equal(config.Operation.Transmit, false);
+                assert.equal(await run("document.getElementById('callsign').value"), "N0XYZ");
+                assert(await run("hasUnsavedLocalConfigChanges()"));
+                assert.match(await run("document.getElementById('configSaveStatusDetail').textContent"), /changed elsewhere/);
+                await capture("concurrent-conflict");
+                await typeCall(client, "K2ABC");
+                busyReplies = 4;
+                await typeCall(peer.client, "K1XYZ");
+                await h.waitFor(() => peer.client.evaluate("document.querySelector('#configSaveStatusDetail button')?.textContent === 'Retry save'"), "busy retry bound", 12000);
+                assert.equal(revision, 2);
+                assert.equal(await peer.client.evaluate("isConfigAutosaveNetworkPaused()"), false);
+                await peer.client.evaluate("document.querySelector('#configSaveStatusDetail button').click()");
+                await h.waitFor(() => revision === 3, "other operator saved another edit", 5000);
+                await refresh(503);
+                await typeCall(client, "W2ABC");
+                await until("SetupTargets.retainingLocalDraft", "offline edit retained");
+                await refresh(200);
+                await until("SetupTargets.localSelected && SetupTargets.retainingLocalDraft", "conflicted draft retained");
+                assert(await run("document.getElementById('setup-local-draft').hidden && document.getElementById('setup-local-resume').disabled"));
+                assert.match(await run("document.getElementById('configSaveStatusHint').textContent"), /Autosave is paused/);
+                await new Promise(resolve => setTimeout(resolve, 1200));
+                assert.deepEqual(revisions, ['"1"', '"1"', '"2"']);
+                assert.equal(config.Operation["Transmit Backend"], "si5351");
+                assert.equal(config.Operation.Transmit, false);
+                assert.equal(busyReplies, 0);
+                assert.equal(config.WSPR["Call Sign"], "K1XYZ");
+                await run("populateConfig()");
+                await until("!populateConfigRunning", "refresh while conflicted");
+                assert.equal(await run("DeviceCatalogUi.hostRevision"), '"1"');
+                assert.equal(await run("document.getElementById('callsign').value"), "W2ABC");
+                assert.match(await run("document.getElementById('configSaveStatusDetail').textContent"), /changed elsewhere/);
+                assert.deepEqual(exceptions, []);
+                console.log("PASS: concurrent operator save, interrupted draft, stale revision, and newer edit");
+            } finally {
+                await h.finishFixture({...peer,profile:profile2});
+            }
+            return;
         }
         // Exercise Operation on the same isolated peer, with its first real settings read pending.
         versionStatus = 200;
@@ -283,6 +445,21 @@ async function main() {
         await until("document.getElementById('hostRoleRetry')?.hidden === false", "initial verification failed");
         assert(await run(selectorDisabled));
         assert.equal(await run(formVisible), false);
+        const mayLeave = "window.dispatchEvent(new Event('beforeunload', {cancelable:true}))";
+        assert(await run(mayLeave), "No draft warning before the first configuration read");
+        const checks = count("GET", "/version");
+        await run("document.getElementById('hostRoleRetry').click()");
+        await until("document.querySelector('#controllerOnlyNotice .page-warning__message').textContent.includes('attempt 2 failed')", "Manual retry shows a new result");
+        assert.equal(count("GET", "/version"), checks + 1);
+        await capture("startup-retry");
+        // A second tab has already exhausted this outage's budget.
+        await run("localStorage.setItem('wsprrypi.host-check:' + (window.WSPRRYPI_PATHS?.versionPath || '/version'), String(Date.now() - 46000))");
+        await run("document.getElementById('hostRoleRetry').click()");
+        await until("document.querySelector('#controllerOnlyNotice .page-warning__message').textContent.includes('timed out')", "Shared deadline");
+        assert.equal(await run("document.getElementById('hostCheckClock').textContent"), "45 s / 45 s");
+        assert(await run("!document.getElementById('hostRoleRetry').disabled"));
+        await capture("startup-timeout");
+        assert(await run(mayLeave), "Retry does not create edits");
         await refresh(200);
         await h.waitFor(() => !!heldConfig, "initial settings read");
         await until("!document.getElementById('setup-device').disabled", "catalog available independently of settings");
@@ -303,6 +480,7 @@ async function main() {
         assert.equal(await run("document.activeElement.id"), "callsign");
         await run("document.getElementById('callsign').select()");
         await client.send("Input.insertText", {text: "?"});
+        assert.equal(await run(mayLeave), false, "A real unsaved edit still warns");
         const healthyPolls = count("GET", "/version");
         await h.waitFor(() => count("GET", "/version") >= healthyPolls + 2, "ordinary verification with focused draft", 14000);
         assert.equal(await run("document.activeElement.id"), "callsign");
@@ -311,8 +489,13 @@ async function main() {
         for (let cycle = 0; cycle < 2; cycle++) {
             await refresh(503);
             assert(await run(formVisible), "A transient background failure must keep the previously loaded local form visible");
-            assert(await run(inert));
+            assert.equal(await run(inert), false);
             assert(await run(selectorDisabled));
+            if (cycle === 1) {
+                await run("document.getElementById('callsign').select()");
+                await client.send("Input.insertText", {text: "??"});
+                assert(await run("SetupTargets.retainingLocalDraft"));
+            }
             assert.equal(await run("SetupTargets.localWritable"), false);
             if (cycle === 0) {
                 await until("configAutosaveTimer === null", "pending autosave expires during hold");
@@ -320,16 +503,21 @@ async function main() {
                 await h.waitFor(() => count("GET", "/version") >= polls + 2, "two scheduled failed polls", 14000);
                 assert(failedPolls.at(-1) - failedPolls.at(-2) >= 4500, "Retries respect the five-second polling interval");
                 assert(await run(formVisible));
-                assert(await run(inert));
-                assert.match(await run("document.getElementById('setup-device-state').textContent"), /read-only/);
+                assert.equal(await run(inert), false);
+                assert.match(await run("document.getElementById('setup-device-state').textContent"), /edit this draft/);
                 await capture("interrupted");
             }
             versionStatus = 200;
             await run("document.getElementById('hostRoleRetry').focus()");
             await client.send("Input.dispatchKeyEvent", {type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
             await client.send("Input.dispatchKeyEvent", {type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+            if (cycle === 1) {
+                await until("SetupTargets.localSelected && SetupTargets.retainingLocalDraft", "draft after reconnect");
+                assert.equal(await run("SetupTargets.localWritable"), false);
+                await run("document.getElementById('setup-local-resume').click()");
+            }
             await until("SetupTargets.localWritable", "verified after retry");
-            assert.equal(await run("document.getElementById('callsign').value"), "?");
+            assert.equal(await run("document.getElementById('callsign').value"), cycle ? "??" : "?");
         }
         assert.equal(count("GET", "/config"), baselineReads);
         assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), []);
@@ -384,6 +572,20 @@ async function main() {
             await until("window.SetupTargets?.localWritable && typeof transmitBackendForPersistence === 'function' && !configAutosaveSuspended && transmitBackendForPersistence() === " +
                 JSON.stringify(backend), "Ordinary Setup loads " + backend);
             assert.equal(count("PATCH","/config"), before);
+            if (backend === "rp1-gpclk") {
+                await until("document.getElementById('tx_pin').value === '' && !document.getElementById('callsign').disabled", "Neutral route keeps native edits available");
+                await until("document.querySelectorAll('#configTabs [role=tab]').length === 6 && Array.from(document.querySelectorAll('#configTabs [role=tab]')).every(tab => !tab.disabled && !tab.closest('[hidden]'))", "All six Setup tabs available without a route");
+                const previous = handbackActions.length;
+                await run(`window.refusedOutput = "";
+                    window.alert = text => { window.refusedOutput = text; };
+                    document.getElementById("transmit_backend").click()`);
+                await until("window.refusedOutput === 'Output selection held.'", "Si5351 handoff refused");
+                assert.equal(handbackActions.length, previous + 1);
+                assert.equal(handbackActions.pop().operation, "select-si5351");
+                await new Promise(resolve => setTimeout(resolve, 1500));
+                assert.equal(count("PATCH", "/config"), before, "No autosave bypass of a refused handoff");
+                assert.equal(await run("document.getElementById('transmit_backend').checked"), false);
+            }
             await run("document.getElementById('callsign').select()");
             const call = backend === "si5351" ? "W1AW" : "K1ABC";
             await client.send("Input.insertText", {text:call});
@@ -677,6 +879,7 @@ async function main() {
         // The owner can finish startup between the readiness and draft reads.
         // Its read-only response must lead back to ordinary settings automatically.
         config = {...structuredClone(base),writable:false,validation:"unvalidated"};
+        config.draft.Operation["Transmit Backend"] = "si5351";
         readinessState = "output_recovery";
         await client.send("Page.navigate", {url: "about:blank"});
         const beforeOutputHold = writes();
@@ -686,7 +889,61 @@ async function main() {
         assert(await run("document.getElementById('setup-device-state').hidden"));
         assert.equal(await run("document.querySelector('#configurationOutputHold a').href"), origin + "/index.php?page=logs");
         await capture("output-recovery");
-        assert.equal(writes(), beforeOutputHold);
+        assert(await run("!document.getElementById('tx_pin').getClientRects().length"));
+        config.draft.Operation["Transmit Backend"] = "rp1-gpclk";
+        await client.send("Page.navigate", {url: "about:blank"});
+        await client.send("Page.navigate", {url: origin + "/index.php?page=config#configurationRecoveryPanel"});
+        await until("window.Rp1Handback?.visible && !document.getElementById('wsprform').hidden", "Saved settings visible");
+        assert(await run("!document.getElementById('tx_pin').getClientRects().length"));
+        await capture("rp1-signal");
+        await run("document.getElementById('transmitter-hardware-tab').click()");
+        await until("document.getElementById('tx_pin').getClientRects().length > 0", "Transmitter route picker");
+        await run("document.getElementById('radio-tab').click()");
+        await until("!document.getElementById('tx_pin').getClientRects().length", "Route picker hidden on Signal Setup");
+        await run("document.getElementById('transmitter-hardware-tab').click()");
+        await until("document.getElementById('tx_pin').getClientRects().length > 0", "Transmitter route picker restored");
+        assert(await run("document.getElementById('rp1-route-apply').disabled && document.getElementById('configurationSettingsReview').hidden"));
+        assert(await run("!document.getElementById('wsprform').hidden && !document.getElementById('configTabs').hidden && document.getElementById('callsign').disabled"));
+        assert(await run("window.PicoFirmwareSafety.locked"), "Ordinary changes stay held when firmware status is unavailable");
+        assert.equal(await run("document.getElementById('callsign').value"), String(config.draft.WSPR["Call Sign"]));
+        await run("window.routeErrors=[];window.routeConfirms=0;window.confirm=()=>{window.routeConfirms++;return false};window.alert=message=>window.routeErrors.push(message); const firstPin=document.getElementById('tx_pin');firstPin.value='4';firstPin.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('rp1-route-apply').click()");
+        await until("window.routeErrors[0]?.includes('RP1 manager unavailable') && !document.getElementById('tx_pin').disabled && !document.getElementById('rp1-route-apply').disabled", "Rejected route leaves Setup usable");
+        assert(await run("document.querySelectorAll('#gpio-backend-panel #tx_pin').length === 1 && !document.querySelector('#rp1Handback')"));
+        await capture("rp1-handback");
+        verifiedHandback = true;
+        await run("const pin=document.getElementById('tx_pin');pin.value='20';pin.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('rp1-route-apply').click()");
+        await until("!document.getElementById('rp1-route-progress').hidden","Route reviewed");
+        await h.waitFor(() => handbackActions.length === 4, 'One-click route request', 5000);
+        assert.deepEqual(await run('[window.routeConfirms,window.routeErrors.length]'),[0,1]);
+        assert.deepEqual(handbackActions,[{operation:'recovery-preflight',route:'GPIO4',generation:0},{operation:'recovery-switch',route:'GPIO4',generation:7},{operation:'recovery-preflight',route:'GPIO20',generation:0},{operation:'recovery-switch',route:'GPIO20',generation:7}]);
+        await until("!document.getElementById('rp1-route-progress').hidden && !document.querySelector('.modal-backdrop')", "Progress stays visible outside the form");
+        await until("document.getElementById('rp1-route-elapsed').textContent.includes('1 s elapsed') && document.getElementById('rp1-route-progress').parentNode === document.body", "Timed popup outside the form");
+        await run("window.beforeRouteReload = true");
+        await capture("rp1-progress");
+        await h.waitFor(() => progressReads >= 2, "Switch confirmed after reconnect", 10000);
+        await until("!window.beforeRouteReload && window.Rp1Handback?.visible && document.getElementById('rp1-route-progress').hidden && document.getElementById('tx_pin').getClientRects().length", "Transmitter restored after restart");
+        progressReads = 0;
+        await run("window.beforeRouteReload=true;window.confirm=()=>{throw Error('Unexpected remove confirmation')};const ui=getRp1RouteUi();ui.runtimeProfile=true;ui.active='GPIO20';setTxPin(null);ui.applyAndReboot()");
+        await until("!document.getElementById('rp1-route-progress').hidden && !document.querySelector('.modal-backdrop') && document.getElementById('rp1-route-progress-title').textContent.includes('Removing')", "Removal progress opens");
+        await refresh(503);
+        await until("ControllerMode.transmitterInterrupted", "Daemon disconnect during removal");
+        assert(await run("document.getElementById('rp1-route-progress').getClientRects().length > 0"));
+        await refresh(200);
+        await until("ControllerMode.transmitter", "Daemon reconnect during removal");
+        await h.waitFor(() => progressReads >= 2, "Removal confirmed after disconnect", 10000);
+        await until("!window.beforeRouteReload && window.Rp1Handback?.visible && document.getElementById('rp1-route-progress').hidden && document.getElementById('tx_pin').getClientRects().length", "Transmitter restored after removal");
+        assert.equal(removeRequests,1);
+        assert(progressReads >= 2);
+        assert(await run("!document.getElementById('tx-pin-error').textContent && !document.getElementById('configTabs').hidden"));
+        await until("!document.querySelector('.modal-backdrop') && document.getElementById('tx_pin').getClientRects().length > 0", "Removal returns to Transmitter");
+        await until("document.getElementById('tx_pin').getClientRects().length && !document.getElementById('tx_pin').disabled && !document.getElementById('configTabs').hidden", "Reconnected transmitter has usable route controls");
+        assert(await run("document.querySelector('#gpio-backend-panel #tx_pin') && !document.getElementById('transmit_backend').disabled && !document.getElementById('transmit_backend').closest('[inert]')"));
+        await run("document.getElementById('transmit_backend').click()");
+        await h.waitFor(() => handbackActions.some(action => action.operation === "select-si5351"), "External output selection without GPIO", 5000);
+        assert.strictEqual(config.draft.Operation.Transmit, false);
+        verifiedHandback = false;
+
+        assert.equal(writes(), beforeOutputHold + handbackActions.length + removeRequests);
         await client.send("Page.navigate", {url: "about:blank"});
         readinessState = undefined;
         nextOrdinaryConfig = ordinaryConfig;

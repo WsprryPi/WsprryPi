@@ -71,6 +71,11 @@
         }
         if (focused && root.document.activeElement !== select) select.focus({preventScroll:true});
     }
+    function canDraftOffline() {
+        return choice === 'local' && localReady && root.ControllerMode?.transmitterInterrupted &&
+            !root.ConfigurationRecovery?.active && !root.PicoFirmwareSafety?.locked;
+    }
+
     function render() {
         if (!initialized || !node('setup-device')) return;
         options();
@@ -91,27 +96,30 @@
         const fleet = node('fleet-tab')?.classList.contains('active'), scheduling=node('scheduling-tab')?.classList.contains('active');
         const insights = node('insights-tab')?.classList.contains('active');
         const sharedTab = fleet || insights;
-        const staleForm = choice === 'local' && localReady && !sharedTab && !scheduling && root.ControllerMode?.transmitterInterrupted;
+        const staleForm = canDraftOffline();
+        const conflict = root.hasConfigRevisionConflict?.() === true;
+        const handback = own && root.Rp1Handback?.visible;
         const showLocal = own || staleForm;
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
         node('setup-device').disabled = hostBlocked || recovery || locked || !root.DeviceCatalogUi?.catalogReady && !managedPis.length && !managedProfiles.length;
-        node('wsprform').hidden = !showLocal || (!localReady && !initial) || scheduling || insights;
-        node('wsprform').inert = !own || (!initial && (!localReady || recovery || locked));
+        node('wsprform').hidden = !showLocal || (!localReady && !initial && !handback) || scheduling || insights;
+        node('wsprform').inert = !showLocal || (!initial && !handback && (!localReady || recovery || locked));
         node('setup-pico-workspace').hidden = !pico || sharedTab || recovery;
         node('setup-pico-workspace').inert = hostBlocked || locked || recovery;
         if(node('setup-pi-workspace')){node('setup-pi-workspace').hidden=!pi||scheduling||sharedTab||recovery;node('setup-pi-workspace').inert=hostBlocked||locked||recovery;}
         if (node('setup-local-output')) {node('setup-local-output').hidden = !own;node('setup-local-output').inert = !own || locked || recovery;}
         if (node('setup-controller-output-fields')) node('setup-controller-output-fields').inert = !own || !localReady || locked || recovery;
-        node('setup-local-draft').hidden = !own || !localDraft || scheduling || insights || recovery;
-        node('setup-local-resume').disabled = locked || recovery;
+        node('setup-local-draft').hidden = !own || conflict || !localDraft || scheduling || insights || recovery;
+        node('setup-local-resume').disabled = locked || recovery || conflict;
         node('setup-device-reconnect').hidden = !(pico || pi) || loading || !!state && !state.paused;
         node('setup-device-reconnect').disabled = locked || recovery || !!state?.pending || !(pi?managedPis.some(item=>item.device_id===current?.device_id):availableProfiles().some(item => item.id === current?.id && Boolean(item.managed) === Boolean(current?.managed)));
         for (let i=0;i<tabs.length;++i) {
             const tab = node(tabs[i]);if (!tab) continue;
             const pane = pi ? (i===1?'setup-scheduling':'setup-pi-workspace') : pico ? picoPanes[i] : localPanes[i];
             tab.setAttribute('data-bs-target','#'+pane);tab.setAttribute('aria-controls',pane);
+            const reviewTab = handback && ['radio-tab','transmitter-hardware-tab','pi-hardware-tab'].includes(tab.id);
             const deferred = initial && tab.id === 'scheduling-tab';
-            const unavailable = deferred || hostBlocked || (recovery && !initial) || !(own || pi || pico && state?.profile === current?.id);
+            const unavailable = deferred || (hostBlocked && !staleForm) || (recovery && !initial && !reviewTab) || !(showLocal || pi || pico && state?.profile === current?.id);
             tab.closest('li').hidden = deferred || !showLocal && !pi && !pico;
             tab.disabled = unavailable;tab.setAttribute('aria-disabled',String(unavailable));
             for (const id of [localPanes[i],picoPanes[i]]) {
@@ -143,7 +151,7 @@
             status.textContent = 'Identify and add this device in Fleet before managing settings. Selection does not enroll it.';
         } else {
             detail.textContent = '';
-            status.textContent = staleForm ? 'Settings are read-only until this Pi’s connection is verified.'
+            status.textContent = conflict ? '' : staleForm ? 'You can edit this draft. Review and save your changes when this Pi reconnects.'
                 : hostBlocked || recovery && !initial ? ''
                 : root.ControllerMode?.active ? 'Select a saved Pico or a paired Pi to manage it. Use Fleet to add a Pico.'
                 : localDraft ? 'Local draft retained. Review it and choose Save retained local draft to resume saving.'
@@ -154,12 +162,12 @@
         if(pi&&!scheduling){root.PiTargetEditors?.showTab?.([0,-1,1,2][Math.max(0,tabs.indexOf(activeTab()))]);node('setup-pi-workspace')?.setAttribute('aria-labelledby',activeTab()||tabs[0]);}
         const schedulePanel=node('setup-scheduling');
         if(schedulePanel){
-            schedulePanel.hidden=!scheduling||!(own||pi)||fleet||recovery;
+            schedulePanel.hidden=!scheduling||!(showLocal||pi)||fleet||recovery;
             schedulePanel.classList.toggle('active',!schedulePanel.hidden);schedulePanel.classList.toggle('show',!schedulePanel.hidden);
             schedulePanel.inert=locked||recovery;
-            const target=own?local:pi?current:null,key=!recovery&&!schedulePanel.hidden&&target?(own?'local:':'pi:')+target.device_id:null;
+            const target=showLocal?local:pi?current:null,key=!recovery&&!schedulePanel.hidden&&target?(showLocal?'local:':'pi:')+target.device_id:null;
             if(key!==schedulingKey){schedulingKey=key;root.SchedulingEditor?.leave?.();
-                if(key){if(own)retainLocal();void root.SchedulingEditor?.select?.(target,own);}
+                if(key){if(showLocal)retainLocal();void root.SchedulingEditor?.select?.(target,showLocal);}
                 else if(own&&!localDraft)root.suspendConfigAutosave?.(false);
             }
         }
@@ -168,7 +176,9 @@
         for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail']) {
             const item = node(id);if (!item || recovery) continue;
             if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || sharedTab || (id === 'configSaveStatusHint' && !localReady);
-            if (id === 'configSaveStatusHint' && own) item.textContent = localDraft
+            if (id === 'configSaveStatusHint' && own) item.textContent = conflict
+                ? 'Autosave is paused. Your edits are still in this tab.'
+                : localDraft
                 ? 'Autosave is paused. Review the retained local draft before saving it.'
                 : 'Changes save automatically. Invalid entries stay in this browser until corrected.';
         }
@@ -284,11 +294,20 @@
     });
     function init() {
         if (!node('setup-device')) return;initialized = true;
+        // Only a real edit on a previously verified Pi creates a retained
+        // draft. A connection event alone must never trigger a leave warning.
+        function retainInterruptedEdit(event) {
+            if (!event.isTrusted || !canDraftOffline() || !event.target.matches('input,select,textarea')) return;
+            localDraft = true;
+            root.suspendConfigAutosave?.(true);
+            root.persistLocalConfigDraftIfPossible?.();
+        }
+        node('wsprform')?.addEventListener('input', retainInterruptedEdit, true);
         node('setup-device').addEventListener('change',event => {void select(event.target.value);});
         node('setup-device-reconnect').addEventListener('click',() => {if(choice.startsWith('pi:')){void select(choice);return;}const profile = availableProfiles().find(item => item.id === current?.id && Boolean(item.managed)===Boolean(current?.managed));if (profile) {node('setup-device').focus({preventScroll:true});void selectProfile(profile);}});
         node('setup-local-resume').addEventListener('click',() => {
-            if (choice !== 'local' || root.ControllerMode?.active || root.ConfigurationRecovery?.active || root.PicoFirmwareSafety?.locked) return;
-            localDraft = false;root.suspendConfigAutosave?.(false);render();root.flushAutosave?.();
+            if (root.hasConfigRevisionConflict?.() || !root.SetupTargets.localSelected || !localReady || root.ConfigurationRecovery?.active || root.PicoFirmwareSafety?.locked) return;
+            localDraft = false;root.suspendConfigAutosave?.(false);render();root.retryLocalConfigSave?.();
         });
         for (const id of [...tabs,'fleet-tab','insights-tab']) node(id)?.addEventListener('shown.bs.tab',() => {if (tabs.includes(id)) lastTab = id;render();});
         if (root.DeviceCatalogUi?.catalogReady) root.SetupTargets.catalogChanged(root.DeviceCatalogUi.savedProfiles,root.DeviceCatalogUi.nearbyDevices);

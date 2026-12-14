@@ -11,6 +11,22 @@ let configAutosaveInFlight = false;
 let configAutosavePendingAfterFlight = false;
 let configAutosaveDirty = false;
 let configAutosaveNetworkPaused = false;
+let configRevisionConflict = false;
+const MAX_MANAGEMENT_RETRIES = 3;
+let managementBusyRetries = 0;
+let localFormEdited = false;
+
+function localConfigRefreshWouldLoseEdit() {
+    return configRevisionConflict || configAutosaveInFlight || configAutosavePendingAfterFlight ||
+        (localFormEdited && (configAutosaveDirty || !!lastFailedConfigPayload ||
+            !!document.querySelector("#wsprform :invalid") || currentConfigPayloadSnapshot() !== lastSavedConfigPayload));
+}
+
+function rememberLoadedRoutePin(pin) {
+    if (rp1RouteUi && [4, 20].includes(Number(pin))) {
+        rp1RouteUi.lastPersistableRoute = "GPIO" + Number(pin);
+    }
+}
 let lastSavedConfigPayload = "";
 let savedPiSi5351Endpoint = null;
 let persistedStationIdentity = null;
@@ -327,7 +343,7 @@ function hasUnsavedLocalConfigChanges() {
         return false;
     }
 
-    return snapshot !== lastSavedConfigPayload;
+    return !!lastSavedConfigPayload && snapshot !== lastSavedConfigPayload;
 }
 
 function bindConfigNavigationGuard() {
@@ -335,6 +351,12 @@ function bindConfigNavigationGuard() {
         return;
     }
     configNavigationGuardBound = true;
+    // Invalid input can stop before the delegated autosave handler runs.
+    document.getElementById("wsprform")?.addEventListener("input", event => {
+        if (event.isTrusted && event.target.matches("input, select, textarea") &&
+            !event.target.closest("[data-manual-save], #tx_pin, #transmit, #transmit_backend") &&
+            window.SetupTargets?.localSelected !== false) localFormEdited = true;
+    }, true);
 
     window.addEventListener("beforeunload", (event) => {
         if (!hasUnsavedLocalConfigChanges()) {
@@ -776,7 +798,10 @@ function bindIndexActions() {
     $("#wsprform").on(
         "change input",
         'input:not(#transmit, [name="mode_toggle"], [name="qrss_type"]), select:not(#tx_pin), textarea',
-        function () {
+        function (event) {
+            // The neutral RP1 handoff owns change. Its preceding input must
+            // never schedule a second, unconditional settings mutation.
+            if (this.id === "transmit_backend" && event.type === "input") return;
             if (!this.closest("[data-manual-save]")) scheduleAutosave();
         }
     );
@@ -2577,7 +2602,7 @@ function clickTransmitPin() {
     refreshGpioConflictOptions();
     validatePage();
     if (rp1RouteUi && rp1RouteUi.visible()) {
-        rp1RouteUi.select(`GPIO${getTxPin()}`);
+        rp1RouteUi.select(rp1RouteUi.selectedRoute());
         return;
     }
     scheduleAutosave();
@@ -2589,10 +2614,10 @@ const RP1_ROUTE_STATES = Object.freeze({
     runtime_ready: ["Route selected", "The selected route is active and Wsprry Pi is online in idle mode. This does not start or authorize transmission."],
     runtime_neutral_running: ["Route removed", "The RP1 clock route is removed and Wsprry Pi is back online. Transmission remains disabled."],
     runtime_neutral_stopped: ["Route removed; service stopped", "The RP1 clock route is removed. Wsprry Pi remains stopped because it was stopped before removal or is administrator-masked."],
-    runtime_switch_queued: ["Route switch queued", "Wsprry Pi may disconnect briefly while the status dialog checks the selected route. Transmission remains disabled."],
+    runtime_switch_queued: ["Route switch queued", "Checking the selected route. Wsprry Pi may disconnect briefly. Transmission stays off."],
     runtime_remove_queued: ["Removing route", "Wsprry Pi may disconnect while the route is removed and neutral state is verified. If it was running, it will return automatically. Transmission remains disabled."],
     runtime_recovery_queued: ["Recovery queued", "Wsprry Pi may disconnect and remain stopped while recovery establishes a neutral inhibited state. Transmission remains disabled."],
-    runtime_restoring: ["Restoring application", "Wsprry Pi is reconnecting on the selected route. The status dialog will check again automatically."],
+    runtime_restoring: ["Restoring application", "Wsprry Pi is reconnecting on the selected route. Checking again automatically."],
     runtime_restoration_failed: ["Application restoration failed", "Run runtime_route_client.py restore --execute to retry application restoration without switching the overlay."],
     runtime_neutral_restoration_failed: ["Route removed; service unavailable", "The RP1 clock route is neutral, but Wsprry Pi could not be restored. Correct the reported service error, then retry with the installed runtime route client."],
     runtime_preflight_ready: ["Route plan ready", "No route change has started. Transmission remains disabled until you confirm the switch."],
@@ -2623,12 +2648,10 @@ class Rp1RouteUiController {
     visible() { return isRp1GpioPlatform() && rp1GpioOperatorVisible(); }
     routeValue(value) { return value === "GPIO4" || value === "GPIO20" || value === "None" ? value : "Unavailable"; }
     selectedRoute() { const pin=getTxPin(); return pin===4 || pin===20 ? `GPIO${pin}` : "None"; }
-    async requestWithTimeout(options,timeoutMs=8000) {
-        if(typeof AbortController==="undefined")return this.request(this.endpoint,options);
-        const abortController=new AbortController();
-        const timeout=window.setTimeout(()=>abortController.abort(),timeoutMs);
-        try{return await this.request(this.endpoint,{...options,signal:abortController.signal});}
-        finally{window.clearTimeout(timeout);}
+    async requestWithTimeout(options,timeoutMs=8000,endpoint=this.endpoint) {
+        // Keep the timeout in force while the response body is being read.
+        if (typeof AbortSignal === "undefined" || !AbortSignal.timeout) return this.request(endpoint,options);
+        return this.request(endpoint,{...options,signal:AbortSignal.timeout(timeoutMs)});
     }
     setState(state, message="") {
         this.state=state;
@@ -2650,7 +2673,7 @@ class Rp1RouteUiController {
         const draft=this.selectedRoute();
         const changed=draft!=="Unavailable" && draft!==this.active;
         const recovery=["staged","mismatch","rollback_required","runtime_recovery"].includes(state);
-        $("#rp1-route-apply").prop("disabled",this.inFlight || this.completionUnknown || ["runtime_switch_queued","runtime_remove_queued","runtime_recovery_queued","runtime_restoring","runtime_restoration_failed"].includes(state) || recovery || state==="runtime_unknown" || !changed);
+        $("#rp1-route-apply").prop("disabled",this.inFlight || this.progressActive || this.completionUnknown || ["runtime_switch_queued","runtime_remove_queued","runtime_recovery_queued","runtime_restoring","runtime_restoration_failed"].includes(state) || recovery || state==="runtime_unknown" || !changed);
         $("#rp1-route-cancel").prop("disabled",this.inFlight || draft===this.persisted);
         $("#rp1-route-rollback").prop("hidden",!recovery).prop("disabled",this.inFlight);
         $("#rp1-route-apply").text(draft==="None" ? "Remove route" : (this.runtimeProfile ? "Switch route" : (this.developmentCompatible ? "Apply route and reboot" : "Check route")));
@@ -2713,7 +2736,7 @@ class Rp1RouteUiController {
         this.confirmedState=displayed;
         this.setState(displayed,
             typeof data.message==="string" ? data.message : "");
-        if(this.progressActive) this.handleProgressData(data,displayed);
+        if(this.progressActive) this.handleProgressData(data,reported);
     }
     select(route) {
         const requested=this.routeValue(route); this.requested=requested; $("#rp1-route-requested").text(requested);
@@ -2722,14 +2745,18 @@ class Rp1RouteUiController {
             : (requested===this.active ? "active" : "reboot_required"));
     }
     async query() {
+        if (this.inFlight || this.progressActive) return;
         this.inFlight=true; this.setState("checking");
         try { const response=await this.requestWithTimeout({headers:{Accept:"application/json"}});
-            if(!response.ok) throw new Error(); this.inFlight=false; this.render(await response.json());
+            if(!response.ok) throw new Error();
+            const data = await response.json();
+            this.inFlight=false;
+            this.render(data);
         } catch(_){this.inFlight=false;this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");}
     }
     async operate(operation) {
         if(this.runtimeProfile && operation==="rollback") {
-            if(!window.confirm("Recover to no route? Wsprry Pi will stop and remain inhibited. The status dialog will check the result without repeating recovery."))return;
+            if(!window.confirm("Recover to no route? Wsprry Pi will stop and remain inhibited. Setup will check the result."))return;
             operation="recover";this.beginProgress("recover","None");
         }
         const requested=["remove","recover"].includes(operation)
@@ -2741,41 +2768,48 @@ class Rp1RouteUiController {
                 body:JSON.stringify({operation, route:requested, generation:this.generation})});
             const data=await response.json(); this.inFlight=false;
             if(!response.ok && !data.state) throw new Error(); this.render(data);
-            if(this.progressActive && ["runtime_switch_queued","runtime_remove_queued","runtime_recovery_queued","runtime_restoring","runtime_unknown"].includes(this.state)) this.scheduleProgressPoll();
+            if(this.progressActive) this.scheduleProgressPoll();
         } catch(_){this.inFlight=false;this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");if(this.progressActive)this.scheduleProgressPoll();}
     }
     async applyAndReboot() {
-        if(this.inFlight || this.progressActive)return;
+        if(this.inFlight || this.progressActive || this.completionUnknown)return;
         const requested=this.selectedRoute();
         if(this.runtimeProfile && requested==="None") {
-            const confirmed=window.confirm("Remove the active RP1 clock route? Transmission will remain disabled. If Wsprry Pi is running, it will disconnect briefly and return after the neutral route is verified. A service that was already stopped or administrator-masked will remain stopped.");
-            if(!confirmed){this.cancel();return;}
             this.beginProgress("remove","None");
             await this.operate("remove");
             return;
         }
         this.inFlight=true; this.setState("checking");
+        const reviewingRuntime = this.runtimeProfile;
+        let reviewed = false;
         try {
             const preflightResponse=await this.requestWithTimeout({method:"POST",
                 headers:{"Content-Type":"application/json",Accept:"application/json"},
                 body:JSON.stringify({operation:"preflight",route:requested,generation:this.generation})});
             const preflight=await preflightResponse.json();
+            if (reviewingRuntime && preflight.profile !== "runtime") throw new Error();
             if(!preflightResponse.ok || preflight.ok!==true){
                 this.inFlight=false;
-                if(["runtime_preflight_failed","runtime_unknown"].includes(preflight.state) &&
-                    preflight.changeStarted===false &&
-                    preflight.recoveryRequired!==true) {
+                const rejectedBeforeSwitch = ["not_idle", "provider_unavailable", "route_plan_failed", "invalid_route"].includes(preflight.result);
+                if (reviewingRuntime && preflight.recoveryRequired !== true && preflight.changeStarted !== true &&
+                    (rejectedBeforeSwitch || (["runtime_preflight_failed","runtime_unknown"].includes(preflight.state) &&
+                        preflight.changeStarted === false))) {
                     this.setState("runtime_preflight_failed",
                         typeof preflight.message==="string" ? preflight.message : "");
+                    window.alert(preflight.message || "The route could not be assigned. Choose a route and try again.");
                 } else {
                     this.render(preflight);
                 }
                 return;
             }
+            if (reviewingRuntime && (preflight.state !== "runtime_preflight_ready" ||
+                preflight.preflightValidated !== true || preflight.changeStarted !== false ||
+                preflight.requested !== requested || this.selectedRoute() !== requested ||
+                !Number.isSafeInteger(preflight.generation) || preflight.generation < 1)) throw new Error();
+            reviewed = true;
             this.generation=preflight.generation;
-            const confirmed=window.confirm(this.runtimeProfile
-                ? `Switch to ${requested} and keep WsprryPi idle? A running Wsprry Pi will restart in idle mode. The status dialog will remain open and check the route while the browser reconnects. Transmission will not resume. No reboot is requested.`
-                :
+            if(this.runtimeProfile) { this.beginProgress("switch",requested); await this.operate("switch"); return; }
+            const confirmed=window.confirm(
                 `Apply ${requested} and reboot? The package executor will stop only wsprrypi.service and soapyremote-server.service before changing its owned boot block.`
             );
             if(!confirmed){
@@ -2785,13 +2819,19 @@ class Rp1RouteUiController {
                     "Route switch canceled. No changes were made. Transmission remains disabled.");
                 return;
             }
-            if(this.runtimeProfile) { this.beginProgress("switch",requested); await this.operate("switch"); return; }
             this.setState("applying");
             const applyResponse=await this.requestWithTimeout({method:"POST",
                 headers:{"Content-Type":"application/json",Accept:"application/json"},
                 body:JSON.stringify({operation:"apply-and-reboot",route:requested,generation:this.generation})});
             const applied=await applyResponse.json(); this.inFlight=false; this.render(applied);
-        } catch(_){this.inFlight=false;this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");}
+        } catch (_) {
+            this.inFlight = false;
+            if (reviewingRuntime && !reviewed) {
+                const message = "Could not check " + requested + ". No switch was requested. Choose a route and try again.";
+                this.setState("runtime_preflight_failed", message);
+                window.alert(message);
+            } else this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");
+        }
     }
     cancel() {
         const restored=this.active!=="Unavailable" ? this.active : this.persisted;
@@ -2799,17 +2839,30 @@ class Rp1RouteUiController {
         else if(restored!=="Unavailable") setTxPin(Number(restored.slice(4)));
         this.select(restored);
     }
-    modalElement() { return document.getElementById("rp1-route-progress-modal"); }
+    progressElement() { return document.getElementById("rp1-route-progress"); }
     beginProgress(operation,route) {
-        this.stopProgressPoll(); this.progressActive=true; this.progressOperation=operation;this.progressRoute=route;this.pollAttempt=0;
-        const modal=this.modalElement(); if(!modal)return;
-        modal.querySelector(".modal-body")?.setAttribute("aria-busy","true");
+        this.stopProgressPoll(); this.progressActive=true; this.statusPolled=false; this.progressOperation=operation;this.progressRoute=route;this.pollAttempt=0;
+        const panel = this.progressElement();
+        if (panel) document.body.appendChild(panel);
+        const started = Date.now();
+        const tick = () => {
+            const seconds = Math.floor((Date.now() - started) / 1000);
+            $("#rp1-route-elapsed").text(`Checking backend restart · ${seconds} s elapsed`);
+        };
+        tick();
+        window.clearInterval(this.elapsedTimer);
+        this.elapsedTimer = window.setInterval(tick, 1000);
+        this.updateProgressVisibility();
+        this.progressElement()?.setAttribute("aria-busy","true");
         $("#rp1-route-progress-title").text(operation==="remove" ? "Removing transmit route" : operation==="recover" ? "Recovering route controller" : `Switching transmit route to ${route}`);
-        $("#rp1-route-progress-close").prop("disabled",true);
+
         $("#rp1-route-progress-retry-button").prop("hidden",true);
         this.renderProgress("checking","Confirming the route operation…");
         if(typeof syncConnectionAlert==="function")syncConnectionAlert();
-        if(typeof bootstrap!=="undefined" && bootstrap.Modal) bootstrap.Modal.getOrCreateInstance(modal,{backdrop:"static",keyboard:false}).show();
+    }
+    updateProgressVisibility() {
+        const panel=this.progressElement();
+        if (panel) panel.hidden = !this.progressActive;
     }
     renderProgress(state,message) {
         if(!this.progressActive)return;
@@ -2822,26 +2875,38 @@ class Rp1RouteUiController {
     }
     handleProgressData(data,state) {
         const switchComplete=this.progressOperation==="switch" && state==="runtime_ready" && this.active===this.progressRoute;
-        const removalComplete=this.progressOperation==="remove" && ["runtime_neutral_running","runtime_neutral_stopped"].includes(state);
+        const removalComplete=["remove","recover"].includes(this.progressOperation) && ["runtime_neutral_running","runtime_neutral_stopped"].includes(state);
         const failed=data.ok===false && !["runtime_unknown","runtime_restoring"].includes(state);
-        if(switchComplete || removalComplete || failed) this.finishProgress();
-    }
-    finishProgress() {
-        this.stopProgressPoll();
-        const modal=this.modalElement();modal?.querySelector(".modal-body")?.setAttribute("aria-busy","false");
-        $("#rp1-route-progress-retry").text("Status check complete");
-        $("#rp1-route-progress-retry-button").prop("hidden",true);
-        $("#rp1-route-progress-close").prop("disabled",false);
+        if((data.ok === true && (switchComplete || removalComplete)) || failed) {
+            this.completionUnknown=false;
+            this.closeProgress();
+            this.syncActions(state);
+            if (failed) window.alert(data.message || "The route operation failed. Choose a route and try again.");
+            if (window.SetupTargets?.localSelected === false || window.ConfigurationRecovery?.unsaved ||
+                configAutosaveDirty || configAutosaveInFlight || configAutosavePendingAfterFlight) return;
+            if (window.localConfigRefreshWouldLoseEdit?.()) return;
+            // Confirmed pin changes can differ from the previous form baseline.
+            // Refresh the form and its ETag together without a leave-page prompt.
+            if (!failed && window.hasUnsavedLocalConfigChanges?.()) {
+                window.populateConfig?.();
+                return;
+            }
+            if (!failed && this.statusPolled && window.location) {
+                // A new backend owns the settings and host verification epoch.
+                // Rebuild the entire page, retaining the current Setup tab.
+                window.location.reload();
+            } else if (window.SetupTargets?.localSelected) window.populateConfig?.();
+        }
     }
     stopProgressPoll() { if(this.pollTimer!==null){window.clearTimeout(this.pollTimer);this.pollTimer=null;} }
     scheduleProgressPoll() {
         if(!this.progressActive || this.pollTimer!==null)return;
         if(this.pollAttempt>=this.maxAutomaticPolls){
-            this.modalElement()?.querySelector(".modal-body")?.setAttribute("aria-busy","false");
+            this.progressElement()?.setAttribute("aria-busy","false");
             $("#rp1-route-progress-retry").text("Automatic checks paused");
             this.renderProgress("runtime_unknown","Automatic status checks paused. Retry status, or run runtime_route_client.py query from the operator client. Do not repeat the route action.");
             $("#rp1-route-progress-retry-button").prop("hidden",false);
-            $("#rp1-route-progress-close").prop("disabled",false);
+
             return;
         }
         const delays=[1000,2000,3000,5000,8000,10000];
@@ -2851,25 +2916,39 @@ class Rp1RouteUiController {
     }
     async pollStatus() {
         if(!this.progressActive)return;
+        this.statusPolled = true;
         $("#rp1-route-progress-retry").text("Checking current status…");
         try {
             const response=await this.requestWithTimeout({headers:{Accept:"application/json"}});
-            if(!response.ok)throw new Error();
-            this.render(await response.json());
+            if (!this.progressActive) return;
+            if (response.ok) this.render(await response.json());
+            else {
+                const held=await this.requestWithTimeout({headers:{Accept:"application/json"}},8000,this.endpoint+"/handback");
+                if (!held.ok) throw new Error();
+                const progress=(await held.json()).progress;
+                if (!this.progressActive) return;
+                if (!progress || (progress.ok !== true && !["runtime_restoration_failed","runtime_neutral_restoration_failed"].includes(progress.state))) throw new Error();
+                this.active=this.routeValue(progress.active);
+                this.renderProgress(progress.state,progress.message);
+                this.handleProgressData(progress,progress.state);
+            }
         } catch(_) {
             this.completionUnknown=true;this.state="runtime_unknown";
             this.renderProgress("runtime_unknown",RP1_ROUTE_STATES.runtime_unknown[1]);
         }
-        if(this.progressActive && this.modalElement()?.querySelector(".modal-body")?.getAttribute("aria-busy")==="true") this.scheduleProgressPoll();
+        if(this.progressActive && this.progressElement()?.getAttribute("aria-busy")==="true") this.scheduleProgressPoll();
     }
     retryProgress() {
-        if(!this.progressActive)return;
-        this.pollAttempt=0;this.modalElement()?.querySelector(".modal-body")?.setAttribute("aria-busy","true");
-        $("#rp1-route-progress-retry-button").prop("hidden",true);$("#rp1-route-progress-close").prop("disabled",true);
-        this.pollStatus();
+        if(!this.progressActive || this.progressElement()?.getAttribute("aria-busy") === "true")return;
+        this.pollAttempt=0;this.progressElement()?.setAttribute("aria-busy","true");
+        $("#rp1-route-progress-retry-button").prop("hidden",true);
+        return this.pollStatus();
     }
     closeProgress() {
+        window.clearInterval(this.elapsedTimer);
         this.stopProgressPoll();this.progressActive=false;this.progressOperation="";this.progressRoute="";
+        this.progressElement()?.setAttribute("aria-busy","false");
+        this.updateProgressVisibility();
         if(typeof syncConnectionAlert==="function")syncConnectionAlert();
     }
 }
@@ -2884,17 +2963,30 @@ function initializeRp1RouteUi() {
     if(action)action.hidden=!visible;if(badge)badge.hidden=!visible;
     if(noneOption){noneOption.hidden=true;noneOption.disabled=true;}
     if(!visible) return;
+    const ui=getRp1RouteUi();
+    if (!ui.progressActive) ui.query();
+}
+
+function getRp1RouteUi() {
     if(!rp1RouteUi) {
         rp1RouteUi=new Rp1RouteUiController(window.WSPRRYPI_PATHS?.rp1RoutePath || "/api/rp1-gpclk-route");
         $("#rp1-route-apply").on("click",()=>rp1RouteUi.applyAndReboot());
         $("#rp1-route-cancel").on("click",()=>rp1RouteUi.cancel());
         $("#rp1-route-rollback").on("click",()=>rp1RouteUi.operate("rollback"));
         $("#rp1-route-progress-retry-button").on("click",()=>rp1RouteUi.retryProgress());
-        document.getElementById("rp1-route-progress-modal")?.addEventListener("hidden.bs.modal",()=>rp1RouteUi.closeProgress());
+        document.addEventListener("shown.bs.tab",()=>rp1RouteUi.updateProgressVisibility());
     }
-    rp1RouteUi.query();
+    return rp1RouteUi;
 }
 
+window.startRp1RouteSwitchProgress=route=>{
+    const ui=getRp1RouteUi();
+    ui.beginProgress("switch",route);
+    ui.renderProgress("runtime_switch_queued","");
+    return ui;
+};
+window.isNeutralRp1Output = () => rp1RouteUi?.runtimeProfile && rp1RouteUi.active === "None" &&
+    !rp1RouteUi.progressActive && !rp1RouteUi.inFlight && !rp1RouteUi.completionUnknown;
 window.isRp1RouteStatusModalActive=()=>!!(rp1RouteUi && rp1RouteUi.progressActive);
 
 function parseDriveLevel(value, field) {
@@ -4537,7 +4629,8 @@ function buildConfigPayload(options = {}) {
     if (!Number.isFinite(ppm_val)) ppm_val = 0.0;
 
     let gpio_tx_pin = parseInt(getTxPin(), 10);
-    if (gpio_tx_pin !== 4 && gpio_tx_pin !== 20) {
+    // A route preview (including a refused switch) is never a settings edit.
+    if ((rp1RouteUi && isRp1GpioPlatform()) || (gpio_tx_pin !== 4 && gpio_tx_pin !== 20)) {
         const persistedRp1Pin=rp1RouteUi && (rp1RouteUi.lastPersistableRoute==="GPIO4" || rp1RouteUi.lastPersistableRoute==="GPIO20")
             ? Number(rp1RouteUi.lastPersistableRoute.slice(4)) : 4;
         gpio_tx_pin = persistedRp1Pin;
@@ -4760,6 +4853,9 @@ function suspendConfigAutosave(suspended) {
 }
 
 function syncConfigAutosaveBaseline() {
+    localFormEdited = false;
+    managementBusyRetries = 0;
+    configRevisionConflict = false;
     if (
         typeof validatePage !== "function" ||
         !validatePage({ allowInvalidStationIdentity: true })
@@ -4840,6 +4936,15 @@ function resumeConfigAutosaveAfterControllerRecovery() {
     return true;
 }
 
+function hasConfigRevisionConflict() {
+    return configRevisionConflict;
+}
+
+function showConfigRevisionConflict() {
+    setConfigSaveStatus("error", "Changes not saved",
+        "Settings changed elsewhere. Copy your edits, reload the page, then reapply them.");
+}
+
 function scheduleAutosave() {
     if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
@@ -4855,6 +4960,11 @@ function scheduleAutosave() {
 
     configAutosaveDirty = true;
     persistLocalConfigDraftIfPossible();
+    if (configRevisionConflict) {
+        showConfigRevisionConflict();
+        return;
+    }
+    if (managementBusyRetries > MAX_MANAGEMENT_RETRIES) return;
     showConfigAutosavePendingStatus();
     if (configAutosaveNetworkPaused) {
         return;
@@ -4877,7 +4987,17 @@ function scheduleAutosave() {
     }, CONFIG_AUTOSAVE_DELAY_MS);
 }
 
+function retryLocalConfigSave() {
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return;
+    managementBusyRetries = 0;
+    configAutosaveNetworkPaused = false;
+    clearTimeout(configAutosaveTimer);
+    configAutosaveTimer = null;
+    flushAutosave();
+}
+
 function flushAutosave() {
+    if (managementBusyRetries > MAX_MANAGEMENT_RETRIES || configRevisionConflict) return;
     if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
     if (window.ControllerMode?.active) return;
@@ -4911,6 +5031,7 @@ function flushAutosave() {
     }));
 
     if (payloadJson === lastSavedConfigPayload) {
+        localFormEdited = invalidStationIdentity;
         configAutosaveDirty = false;
         lastFailedConfigPayload = "";
         lastFailedConfigMessage = "";
@@ -4951,6 +5072,7 @@ function flushAutosave() {
         .done(function (data, textStatus, xhr) {
             window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             configAutosaveNetworkPaused = false;
+            managementBusyRetries = 0;
             lastSaveTimestamp = Date.now();
             lastSavedConfigPayload = payloadJson;
             rememberPiSi5351Endpoint(JSON.parse(payloadJson));
@@ -4969,6 +5091,7 @@ function flushAutosave() {
                 if (invalidStationIdentity) {
                     setInvalidIdentitySaveStatus("Other changes saved");
                 } else {
+                    localFormEdited = false;
                     persistedStationIdentity = {
                         callsign: trimIdentityValue($("#callsign").val()),
                         gridsquare: trimIdentityValue($("#gridsquare").val()),
@@ -4988,6 +5111,30 @@ function flushAutosave() {
             let message = "Save failed";
             let parsedError = null;
 
+            if (xhr?.status === 412) {
+                // The server rejected the baseline, including edits queued during this request.
+                configRevisionConflict = true;
+                configAutosaveDirty = true;
+                configAutosavePendingAfterFlight = false;
+                clearTimeout(configAutosaveTimer);
+                configAutosaveTimer = null;
+                showConfigRevisionConflict();
+                window.SetupTargets?.render?.();
+                return;
+            }
+
+            if (xhr?.status === 400 || xhr?.status === 409) {
+                try { parsedError = xhr.responseJSON || JSON.parse(xhr.responseText); } catch {}
+                if (parsedError?.message === "management_busy" || parsedError?.error === "management_busy") {
+                    configAutosaveDirty = true;
+                    if (++managementBusyRetries > MAX_MANAGEMENT_RETRIES) {
+                        setConfigSaveStatus("warning", "Changes not saved", "The station is busy. Your edits are still here.", {
+                            detailActionLabel: "Retry save", onDetailAction: retryLocalConfigSave,
+                        });
+                    }
+                    return;
+                }
+            }
             if (isTransientNetworkFailure(xhr, textStatus)) {
                 const networkMessage = transientConfigSaveMessage(textStatus);
                 debugConsole("warn", "Autosave paused by transient network failure.");
@@ -5047,7 +5194,7 @@ function flushAutosave() {
             configAutosaveInFlight = false;
 
             if (
-                !configAutosaveNetworkPaused &&
+                !configRevisionConflict && !configAutosaveNetworkPaused && managementBusyRetries <= MAX_MANAGEMENT_RETRIES &&
                 (configAutosavePendingAfterFlight || configAutosaveDirty)
             ) {
                 configAutosavePendingAfterFlight = false;
@@ -5467,41 +5614,6 @@ function setHardwareControlsDisabled(disabled) {
         }
     });
     syncBandGpioColumnHeaderStates();
-}
-
-function setOfflineDefaults() {
-    setTransmitFromBackend(false);
-    setTransmitBackendSelection(resolveSupportedTransmitBackend("gpio"));
-    setTxPin(4);
-    populateDriveLevel("gpio-power-range", 7, renderGpioPowerLabel);
-    populateRp1GpioDrive(2);
-    $("#use_system_clock_frequency_estimate").prop("checked", true);
-    $("#use_direct_pps_calibration").prop("checked", false);
-    $("#gpio_frequency_residual_ppm").val(0);
-    $("#gpio_manual_ppm").val(0);
-    populateI2cBuses(1);
-    setSi5351AddressValue(0x60);
-    $("#si5351_reference_frequency").val(27000000);
-    $("#si5351_reference_source").val("external_tcxo").trigger("change");
-    $("#si5351_crystal_load_capacitance").val("10");
-    populateDriveLevel("si5351-power-range", 1, renderSi5351PowerLabel);
-    clickTransmitBackend();
-    $("#use_led").prop("checked", false);
-    $("#use_shutdown").prop("checked", false);
-    setUseAmp(false);
-    setAmpPin(-1);
-    $("#amp_active_high").prop("checked", false);
-    populateBandGpioForm({});
-
-    $("#ledDropdownButton")
-        .text("GPIO18")
-        .attr("title", "GPIO18 (Pin 12 - TAPR LED)");
-
-    $("#shutdownDropdownButton")
-        .text("GPIO19")
-        .attr("title", "GPIO19 (Pin 35 - TAPR Shutdown)");
-
-    setHardwareControlsDisabled(true);
 }
 
 function clearOfflineDefaults() {

@@ -41,7 +41,7 @@ RecoveryPaths recovery_paths(){
             value.age = (bin / "recovery-age").string();
         }
 #else
-        if(path=="/usr/local/bin/wsprrypi"||path=="/usr/local/bin/wsprrypi_debug")value.backend_command={path};
+        if(path=="/usr/bin/wsprrypi"||path=="/usr/local/bin/wsprrypi"||path=="/usr/local/bin/wsprrypi_debug")value.backend_command={path};
 #endif
     }
 #endif

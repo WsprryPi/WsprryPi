@@ -95,6 +95,15 @@ class Tests(unittest.TestCase):
                 Q.validate_assets(changed, self.lock)
         with self.assertRaises(ValueError): Q.strict_json('{"x":1,"x":2}')
 
+    def test_same_repository_does_not_transfer_evidence_to_replacement(self):
+        for route in ('gpio4', 'gpio20'):
+            report, owner = observed(self.metadata, route)
+            owner.update(repository='WsprryPi/RP1-GPCLK-DKMS', tag='v2.0.0', sourceCommit='a'*40)
+            report['identities']['installedBinding']['value'].update(productVersion='2.0.0', sourceCommit='a'*40)
+            result = Q.status(self.lock, route, report, owner)
+            self.assertEqual(result['status'], 'unattributed')
+            self.assertFalse(result['permissionGate'])
+
     def test_patch_release_does_not_inherit_original_route_evidence(self):
         current = Q.strict_json((ROOT/'scripts/tests/fixtures/rp1-release-1.0.1.json').read_bytes())
         for route in ('gpio4', 'gpio20'):

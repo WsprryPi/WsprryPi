@@ -28,6 +28,8 @@ int main(int argc,char **argv){
     for(int i=2;i<argc;++i){
         const std::string_view option(argv[i]);
         if(option=="--web-service"){state_command=true;web=true;}
+        if(argc==4 && i==2 && ((option=="--route-observation" && std::string_view(argv[3])=="--scheduling-intent") ||
+           option=="--resume-scheduling"))state_command=true;
         if(option=="--diagnostic-export"||option=="--initialize-state"||option=="--migrate-state"||option=="--check-state"||option=="--route-maintenance")state_command=true;
         if(option=="--backend"){
             if(simulated||i+1>=argc||std::string_view(argv[++i])!="simulated")return 2;

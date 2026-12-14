@@ -18,11 +18,14 @@ struct Rp1GpclkRouteExecutorOperations {
                      const std::string &)>
       runtime_route_launch;
   std::function<nlohmann::json(const std::string &)> qualification_status;
+  std::function<std::string()> startup_output_fault{};
+  std::function<bool()> verified_handback{};
 };
 class Rp1GpclkRouteService {
 public:
   explicit Rp1GpclkRouteService(Rp1GpclkRouteExecutorOperations);
   nlohmann::json query(bool include_qualification = true);
+  nlohmann::json handbackStatus();
   bool acknowledgeRestoration(const std::string &token, bool transmit);
   nlohmann::json operate(const std::string &, const std::string &,
                          std::uint64_t);
@@ -38,6 +41,7 @@ private:
   nlohmann::json withQualification(nlohmann::json) const;
   nlohmann::json reconcileRuntime(const std::string &, bool);
   bool idle() const;
+  bool handbackAvailable() const;
   static std::string routeForGpio(int);
   static int gpioForRoute(const std::string &);
   static std::string requestId(const char *, std::uint64_t);

@@ -160,7 +160,7 @@ void gateway(const nlohmann::json &valid,int port){
 int main(int argc,char **argv){
  try{
     if(argc==1){
-        for(const auto *mode:{"--valid","--unavailable-path","--invalid-http"}){
+        for(const auto *mode:{"--valid","--idle-rp1","--unavailable-path","--invalid-http"}){
             const auto child=fork();check(child>=0,"Fork isolated process-owned fixture");
             if(!child){execl(argv[0],argv[0],mode,nullptr);_exit(127);}int status{};
             check(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0,"Production OS identity and runtime guard child");
@@ -219,6 +219,19 @@ int main(int argc,char **argv){
         }
         check(pi_managed_host()==host&&pi_managed_host_state()==PiHostReadiness::Starting&&!pi_management_ready(),"Saved validation alone does not qualify native startup");
         check(pi_managed_host_target_path("/api/control/v1/targets/"+host->device_id()+"/context"),"Local target routing uses server identity");
+        if (std::string(argv[1]) == "--idle-rp1") {
+            config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
+            config.transmit = false;
+            set_startup_quiesce_invoker_for_test([] { return StartupQuiesceResult{false, "missing provider"}; });
+            const bool quiesced = run_startup_quiesce_gate_for_test(config);
+            check(!quiesced && startup_quiesce_inhibited_for_test(), "Expected inhibited startup");
+            refuses([] { pi_with_configuration([] {}); });
+            finish_pi_host_startup(*host, quiesced, false);
+            check(pi_management_ready() && !config.transmit && startup_quiesce_inhibited_for_test(),
+                  "Idle RP1 settings available without an output runtime");
+            refuses([] { pi_with_configuration([] {}); });
+            return 0;
+        }
         if(!invalid_http){
             // Exercise the final handler without its earlier admission guard:
             // an owner can become held between those two boundaries.
@@ -236,7 +249,11 @@ int main(int argc,char **argv){
             direct.stop();worker.join();
             pi_selector::domain().route.store(pi_selector::Route::I2c);
             pi_selector::hardware_fault("Fixture selector startup fault");
+            check(!pi_managed_host_http_allowed("POST","/api/rp1-gpclk-route/handback"),"Handback blocked before output recovery");
             host->hold_output();
+            check(pi_managed_host_http_allowed("GET","/api/rp1-gpclk-route/handback") &&
+                pi_managed_host_http_allowed("POST","/api/rp1-gpclk-route/handback") &&
+                !pi_managed_host_http_allowed("POST","/api/rp1-gpclk-route"),"Output recovery admits only restricted RP1 handback");
             check(pi_managed_host_http_allowed("POST","/config/band-selector"),"Restricted selector repair admitted");
             pi_selector::domain().route.store(pi_selector::Route::Native);
             pi_selector::hardware_fault("");

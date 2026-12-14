@@ -19,6 +19,7 @@ if (!isset($cardClass)) {
     <main id="main-content" class="page-shell" tabindex="-1">
         <div class="container page-shell__inner">
             <?php
+            renderStationRouteNotice();
             renderPageWarning('pico-firmware-safety');
             renderPageWarning('uiConsistencyDiagnostic', 'ui-consistency-diagnostic', 'UI consistency could not be confirmed', true);
             ?>
@@ -28,6 +29,7 @@ if (!isset($cardClass)) {
                     <p class="page-warning__message mb-0">Checking the host before enabling controls.</p>
                     <p id="controllerHostIdentity" class="small text-break mb-0 mt-1" hidden></p>
                 </div>
+                <span id="hostCheckClock" class="small me-2" role="timer" hidden></span>
                 <button type="button" id="hostRoleRetry" class="btn btn-sm page-warning__retry mt-2" hidden>Retry connection</button>
             </section>
             <section id="configurationRecoveryNotice" class="alert alert-warning page-warning" role="status" aria-live="polite" hidden>

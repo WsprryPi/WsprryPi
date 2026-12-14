@@ -304,6 +304,9 @@ extern void json_to_ini();
  * @return true when Operation.Transmit was set and persisted by the policy.
  */
 bool apply_enable_on_boot_startup_policy();
+// Startup-only witness, available to the local administrator after readiness.
+std::string maintenance_suppressed_generation();
+void resume_maintenance_schedule(const std::function<void()> &check);
 
 /**
  * @brief Loads the global JSON configuration by merging default JSON and INI file data.

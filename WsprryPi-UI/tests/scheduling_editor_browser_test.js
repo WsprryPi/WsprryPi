@@ -162,6 +162,17 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert.equal(await run("document.getElementById('schedule-identity').textContent.includes('local Pi')"),true);
   const beforeLocal=writeCount();assert.equal(await run("document.getElementById('schedule-enabled')"),null);await field('Use solar day/night selection',false);await run("document.getElementById('schedule-preview').click()");assert.equal(writeCount(),beforeLocal,'Local drafts and review never save');
   assert.equal(await run(`document.querySelectorAll('#setup-device option[value="pi:${device}"]').length`),0,'This Pi never acquires a paired alias');
+  // A concurrent saved policy must not replace this tab's unsaved policy on readback.
+  await field('Target-site locator','EM18JJ');
+  settings.saved.scheduling.solar.location.locator='FN42AB';
+  settings.revision=context.configuration_revision='7'.repeat(64);
+  settings.candidate_digest='8'.repeat(64);
+  await run("document.getElementById('schedule-read').click()");
+  await waitFor(()=>run("SchedulingEditor.state.paused&&document.getElementById('schedule-feedback').textContent.includes('Saved values changed')"),'local schedule conflict');
+  assert(await run("document.getElementById('schedule-save').disabled"));
+  assert.equal(await run("(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-site locator');return document.getElementById(label.htmlFor).value})()"),'EM18JJ');
+  assert.equal(settings.saved.scheduling.solar.location.locator,'FN42AB');
+  assert.equal(writeCount(),beforeLocal);
   // One snapshot remains <=64; lifetime churn must not evict retained drafts
   // or leave the old target editable when the bounded editor cache is full.
   const churn=[];

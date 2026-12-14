@@ -146,7 +146,8 @@ void verify_interruptible_wait_cancellation()
 
     expect(entered_wait, "execution did not enter its interruptible wait");
     expect(execution.stopped, "interrupted wait did not report cancellation");
-    expect(!execution.ok, "interrupted wait reported success");
+    expect(execution.ok && !execution.faulted && execution.error.empty(),
+           "a requested stop must not fail the worker");
     expect(elapsed < 1500ms, "interrupted wait did not return promptly");
     expect(
         backend.traceJson().find("\"kind\":\"cancelled\"") != std::string::npos,

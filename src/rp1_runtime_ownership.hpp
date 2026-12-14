@@ -69,10 +69,23 @@ inline std::string readRp1RuntimeOwnership(const char *path,
           "rp1-gpclk-dkms-provider-installation-v1" ||
       record.value("repository", std::string{}) !=
           Rp1GpclkConsumerContract::repository ||
-      record.value("owner", std::string{}) != "RP1-GPIO-CLK-DKMS" ||
+      record.value("owner", std::string{}) != "RP1-GPCLK-DKMS" ||
       record.value("client", std::string{}) != "WsprryPi/WsprryPi" ||
       !record.contains("runtime") || !record["runtime"].is_object())
     throw std::runtime_error("WsprryPi runtime ownership contract differs.");
+  const auto channel = record.value("channel", std::string{});
+  if (channel == "release") {
+    const auto &manifest = record.at("manifest");
+    const auto commit = record.value("sourceCommit", std::string{});
+    if (record.contains("productVersion") || manifest.value("repository", std::string{}) != Rp1GpclkConsumerContract::repository ||
+        !std::regex_match(commit, std::regex("[0-9a-f]{40}")) ||
+        manifest.value("sourceCommit", std::string{}) != commit ||
+        manifest.value("releaseTag", std::string{}) != record.value("tag", std::string{}) ||
+        record.value("tag", std::string{}) != "v" + manifest.value("productVersion", std::string{}))
+      throw std::runtime_error("RP1 release ownership differs.");
+  } else if (channel != "development" || record.contains("manifest")) {
+    throw std::runtime_error("RP1 ownership channel differs.");
+  }
   const auto &runtime = record["runtime"];
   const auto digest = runtime.contains("bindingSha256") &&
                               runtime["bindingSha256"].is_string()
