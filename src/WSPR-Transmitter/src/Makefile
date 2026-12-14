@@ -99,11 +99,15 @@ SI5351_TRANSITION_TEST_OBJECTS := \
 	$(OBJ_DIR_DEBUG)/./$(SI5351_TRANSPORT_SOURCE:.cpp=.o) \
 	$(OBJ_DIR_DEBUG)/./si5351_device.o \
 	$(OBJ_DIR_DEBUG)/./si5351_planner.o
+RPI_BACKEND_OBJECTS := \
+	$(OBJ_DIR_DEBUG)/./wspr_transmit_backend_rpi.o \
+	$(OBJ_DIR_DEBUG)/./rpi_standard_feld_execution.o \
+	$(OBJ_DIR_DEBUG)/./standard_feld_execution_gate.o
 STARTUP_QUIESCE_TEST_OBJECTS := \
 	$(OBJ_DIR_DEBUG)/./startup_quiesce_test.o \
 	$(OBJ_DIR_DEBUG)/./legacy_gpio_clock_model.o \
 	$(OBJ_DIR_DEBUG)/./transmission_controller.o \
-	$(OBJ_DIR_DEBUG)/./wspr_transmit_backend_rpi.o \
+	$(RPI_BACKEND_OBJECTS) \
 	$(OBJ_DIR_DEBUG)/./gpio_frequency_plan.o \
 	$(OBJ_DIR_DEBUG)/./wspr_transmit_backend_si5351.o \
 	$(OBJ_DIR_DEBUG)/./$(SI5351_TRANSPORT_SOURCE:.cpp=.o) \
@@ -137,7 +141,7 @@ $(OBJ_DIR_DEBUG)/./si5351_min_drive_qualification_test.o: \
 	si5351_min_drive_qualification.hpp
 GPIO_QUALIFICATION_OBJECTS := \
 	$(OBJ_DIR_DEBUG)/./gpio_startup_quiesce_qualification.o \
-	$(OBJ_DIR_DEBUG)/./wspr_transmit_backend_rpi.o \
+	$(RPI_BACKEND_OBJECTS) \
 	$(OBJ_DIR_DEBUG)/./legacy_gpio_clock_model.o \
 	$(OBJ_DIR_DEBUG)/./gpio_frequency_plan.o \
 	$(OBJ_DIR_DEBUG)/Mailbox/src/mailbox.o \
