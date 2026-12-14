@@ -63,6 +63,7 @@
     let firstDeadline, refreshTimer, cycle = 0, parked = false, initial = true, dueVisible = false;
     let inventoryHost = null;
     function displayAvailability(visible) {
+        if (root.ConfigurationRecovery?.initializing) visible = false;
         dueVisible = visible;
         const tab = node('tab'), item = tab.parentElement;
         if (!visible && (busy || review)) return;
@@ -86,7 +87,7 @@
     async function refreshAvailability() {
         clearTimeout(refreshTimer);
         const generation = ++cycle;
-        if (parked) return;
+        if (parked || root.ConfigurationRecovery?.initializing) return;
         let host = root.ControllerMode?.deviceId || inventoryHost;
         const local = root.ControllerMode?.transmitter;
         let station = local ? 'unknown' : 'missing', paired = 'unknown';

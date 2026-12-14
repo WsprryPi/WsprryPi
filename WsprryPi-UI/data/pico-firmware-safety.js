@@ -7,6 +7,8 @@
     const held = new Map();
     const safeIds = new Set(["pico-firmware-read", "pico-firmware-recover", "fleet-refresh", "updateCheckToggle", "hostRoleRetry"]);
     function allowed(control) {
+        if (control.closest('#rp1-route-progress') && control.id === 'rp1-route-progress-retry-button')
+            return true;
         if(control.closest('#backupRestore')) {
             // Independent maintenance remains reachable through backend loss.
             // Its own protected owner validates capture, restore, and review;
@@ -18,10 +20,20 @@
             // dispatch Pico settings, firmware, or output work.
             held.delete(control);return true;
         }
-        if(root.ConfigurationRecovery?.active && (control.closest('#configurationRecoveryPanel') || root.ConfigurationRecovery.initialControl?.(control))) {
+        if(root.ConfigurationRecovery?.active && (root.Rp1Handback?.ownsControl(control) || control.closest('#configurationRecoveryPanel') || root.ConfigurationRecovery.initialControl?.(control))) {
             // Native startup recovery has its own protected owner. Keep the
             // Pico hold intact without retaining/restoring its controls.
             held.delete(control);return true;
+        }
+        // The shared dialog can also confirm machine actions. Only this use
+        // navigates to a new UI build or dismisses the refresh prompt.
+        if ((control.id === "confirmActionBtn" || control.id === "confirmCancelBtn") &&
+            root.document.getElementById("confirmActionBtn")?.classList.contains("ui-refresh-action")) {
+            if (held.has(control)) {
+                control.disabled = held.get(control);
+                held.delete(control);
+            }
+            return true;
         }
         return safeIds.has(control.id) || !!control.closest("nav") ||
             control.matches('[role="tab"], [data-bs-toggle="tab"], .navbar-toggler, .btn-close');

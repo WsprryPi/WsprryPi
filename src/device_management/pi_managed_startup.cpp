@@ -204,6 +204,14 @@ void PiManagedStartup::prepare(){
                         jConfig["Operation"][key] = candidate.configuration.at("Operation").at(key);
                 });
             });
+        },
+        [state](const auto &internal, const auto &persist) {
+            // Interactive Enable holds this runtime's output authority through
+            // this entire durable decision. Ordinary saves take state->gate.
+            state->source(internal);
+            require(state->phase == State::Phase::Ready && state->gate &&
+                    !state->recovery_operation && state->store.initialized());
+            state->store.persist(internal, persist);
         });
     // Recover committed images before the component or application reads INI.
     state->store.validate_initial_source();

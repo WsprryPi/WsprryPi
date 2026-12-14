@@ -1783,7 +1783,7 @@ rp1-gpclk-dkms-installer-test:
 
 .PHONY: rp1-gpclk-update-contract-test
 rp1-gpclk-update-contract-test:
-	@test -n "$(RP1_PROVIDER_SOURCE)" || { echo "RP1_PROVIDER_SOURCE=/path/to/RP1-GPIO-CLK-DKMS is required"; exit 2; }
+	@test -n "$(RP1_PROVIDER_SOURCE)" || { echo "RP1_PROVIDER_SOURCE=/path/to/RP1-GPCLK-DKMS is required"; exit 2; }
 	$(Q)python3 ../scripts/tests/rp1_gpclk_update_contract_test.py "$(RP1_PROVIDER_SOURCE)"
 
 ui-publication-test:
@@ -2018,6 +2018,8 @@ rp1-gpclk-route-service-test: $(BIN_DIR)/$(RP1_GPCLK_ROUTE_SERVICE_TEST_OUT) $(B
 	$(Q)./$(BIN_DIR)/rp1_runtime_ownership_test
 	$(Q)python3 ../scripts/tests/route_application_test.py
 	$(Q)python3 ../scripts/tests/runtime_reconcile_test.py
+	$(Q)python3 ../scripts/tests/apt_reboot_test.py
+	$(Q)python3 ../scripts/tests/apt_retry_test.py
 
 $(BIN_DIR)/$(RP1_GPCLK_TRANSMIT_BACKEND_TEST_OUT): WSPR-Transmitter/src/execution_plan_compiler.cpp WSPR-Transmitter/src/rp1_gpclk_transmit_backend_test.cpp WSPR-Transmitter/src/rp1_gpclk_transmit_backend.cpp WSPR-Transmitter/src/rp1_gpclk_development_policy.cpp WSPR-Transmitter/src/rp1_gpclk_event_program.cpp WSPR-Transmitter/src/rp1_gpclk_backend.cpp WSPR-Transmitter/src/rp1_gpclk_linux_provider.cpp WSPR-Transmitter/src/rp1_gpclk_planner.cpp WSPR-Transmitter/src/rp1_gpclk_planner.hpp WSPR-Transmitter/src/rp1_gpclk_reconciliation.cpp Chipset-Offsets/src/chipset_offsets.hpp WSPR-Transmitter/src/rp1_gpclk_consumer_contract.hpp WSPR-Transmitter/src/rp1_gpclk_backend.hpp WSPR-Transmitter/src/rp1_gpclk_transmit_backend.hpp
 	$(Q)mkdir -p $(BIN_DIR)
@@ -2551,6 +2553,8 @@ ifneq ($(filter rp1-gpclk,$(BACKEND_LIST)),)
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 pending
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20 first-save-refused
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 first-save-ready
 else
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
 endif

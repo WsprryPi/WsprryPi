@@ -3,6 +3,7 @@
 #include "application_storage/sqlite_catalog.hpp"
 #include "config_handler.hpp"
 #include "pi_band_selector_domain.hpp"
+#include "local_output/runtime.hpp"
 #include "pi_band_selector_hardware.hpp"
 #include "wspr_transmit.hpp"
 #include "config_handler_serialization.hpp"
@@ -292,6 +293,37 @@ int main(int argc,char **argv){
             check(load_json(name,&error,nullptr),error.c_str());
             check(restarted.store().settings()["configuration"]["CW"]["Message"]=="HELLO"&&
                 !restarted.admission_ready(),"Restart restores exact saved state without activating output");
+            if (!native) {
+                testing::set_pi_private_state_path(root + "/enable-ledger");
+                check(config.transmit_backend == TransmitBackendKind::SIMULATED, "Explicit simulated runtime");
+                std::string start_error;
+                if (!start_pi_output_runtime(config, &start_error)) throw std::runtime_error(start_error);
+                struct StopRuntime { ~StopRuntime() { stop_pi_output_runtime(); } } stop_runtime;
+                restarted.activate(pi_with_configuration);
+                ::alarm(15); // Bound a regression that wedges inside a synchronous managed save.
+                patch_all_from_web({{"WSPR", {{"Call Sign", "AA0NT"}, {"Grid Square", "EM18"}, {"TX Power", 20}}}});
+                const auto before = get_public_config_snapshot();
+                const auto durable = database_configuration_input().record_revision;
+                const auto output = native_output_status_json();
+                const nlohmann::json enable{{"Operation", {{"Transmit", true}}}};
+                pi_selector::domain().activation_held = true;
+                try {
+                    patch_all_from_web_revision(enable, before.second, LocalEnableAction::EndNow);
+                    throw std::logic_error("Enable ignored selector persistence hold");
+                } catch (const std::runtime_error &failure) {
+                    check(std::string(failure.what()) == "Band selection activation is incomplete.",
+                          failure.what());
+                }
+                pi_selector::domain().activation_held = false;
+                check(database_configuration_input().record_revision == durable &&
+                      get_public_config_snapshot() == before && !config.transmit &&
+                      native_output_status_json() == output, "Pre-commit refusal preserves saved and live state");
+                patch_all_from_web_revision(enable, before.second, LocalEnableAction::EndNow);
+                check(config.transmit && database_configuration_input().settings.configuration["Operation"]["Transmit"] == true,
+                      "The same managed save succeeds after the hold clears");
+                patch_all_from_web({{"Operation", {{"Transmit", false}}}});
+                ::alarm(0);
+            }
         }
         std::cout<<"PASS: real native startup recovery, SQL parsing, activation gate, hybrid local save and restart without INI\n";
         return 0;

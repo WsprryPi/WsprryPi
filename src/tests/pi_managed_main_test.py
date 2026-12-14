@@ -4,14 +4,16 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import configparser
 import copy
+import errno
 import json
 import os
+import socket
 import sqlite3
 from pathlib import Path
 import subprocess
 import tempfile
 import time
-from controller_only_test import free_port, request as raw_request
+from controller_only_test import request as raw_request
 from software_backend_admission import backend_admission
 from software_web_service import read_with_persistent_http_client, start_software_web_service, stop_software_web_service, wait_for_pairing_transport
 
@@ -71,6 +73,37 @@ def read_target_snapshot(port, device_id, resource):
     return document
 
 
+def scheduling_intent(executable, ledger):
+    return json.loads(subprocess.check_output(
+        [executable, str(ledger), "--route-observation", "--scheduling-intent"], timeout=5, stderr=subprocess.PIPE))
+
+
+def check_interactive_enable(executable, ledger, port, record, context):
+    route = "/api/control/v1/host/local-output/enable"
+    status, body, before = request(port, "GET", "/api/control/v1/host/config", with_revision=True)
+    assert status == 200 and before and json.loads(body)["config"]["Operation"]["Transmit"] is False
+    status, body = request(port, "POST", route, "{}", {**context, "If-Match": '"stale"'})
+    assert status == 412, (status, body)
+    assert record("configuration")["configuration"]["Operation"]["Transmit"] is False
+
+    status, body, committed = request(port, "POST", route, "{}", {**context, "If-Match": before},
+                                      with_revision=True)
+    assert status == 200 and committed and committed != before, (status, body, committed)
+    output = json.loads(body)
+    assert output["local_requested"] and output["local_effective"] and output["remote_admission_closed"], output
+    status, body, current = request(port, "GET", "/api/control/v1/host/config", with_revision=True)
+    assert status == 200 and current == committed and json.loads(body)["config"]["Operation"]["Transmit"] is True
+    assert record("configuration")["configuration"]["Operation"]["Transmit"] is True
+    assert scheduling_intent(executable, ledger)["effective"] is True
+    status, body = request(port, "GET", "/version")
+    assert status == 200 and json.loads(body)["wspr_version_raw"], (status, body)
+    export = subprocess.run([executable, str(ledger), "--diagnostic-export"],
+                            timeout=10, capture_output=True, text=True, check=True)
+    document = json.loads(export.stdout)
+    assert document["status"] == "available" and document["saved_settings"]["configuration"]["Operation"]["Transmit"] is True
+    print("PASS: managed interactive enable commits its revision and the running daemon serves version and diagnostic reads")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", required=True)
@@ -107,7 +140,19 @@ def main():
             source["Operation"].update({"Transmit": "true", "Enable on Boot": "Always", "Mode": "QRSS"})
             source["CW"].update({"Message": "E", "Dot Seconds": "0.02", "Start Minute": str(start.tm_min),
                                   "Start Second": str(start.tm_sec), "Repeat Minutes": "1"})
-        port = free_port()
+        # Keep both listeners outside Linux's ephemeral client range. A
+        # startup readiness probe can otherwise connect to its own socket.
+        for port in range(24000, 25000, 2):
+            with socket.socket() as http, socket.socket() as websocket:
+                try:
+                    http.bind(("127.0.0.1", port))
+                    websocket.bind(("127.0.0.1", port + 1))
+                    break
+                except OSError as error:
+                    if error.errno != errno.EADDRINUSE:
+                        raise
+        else:
+            raise AssertionError("No free managed listener pair")
         source["Operation"]["Web Port"] = str(port)
         source["Operation"]["Socket Port"] = str(port + 1)
         with ini.open("w") as output:
@@ -179,6 +224,12 @@ def main():
                     assert saved["saved"]["configuration"]["Operation"]["Transmit"] is False
                     assert saved["saved"]["configuration"]["Operation"]["Enable on Boot"] == "Always"
                     assert record("recurrence-authority")["state"] == "native"
+                    probe = [executable, str(ledger), "--route-observation", "--scheduling-intent"]
+                    intent = json.loads(subprocess.check_output(probe, timeout=5))
+                    assert intent["station"] == ready["device_id"] and intent["schema"] == "scheduling-intent/1", intent
+                    assert intent["effective"] is False and intent["transmit"] is False, intent
+                    assert all(int(intent[key]) > 0 for key in ("configuration", "settings", "recurrence")), intent
+                    assert json.loads(subprocess.check_output(probe, timeout=5)) == intent
                     time.sleep(3.5)
                     assert process.poll() is None, (root / "service.log").read_text()
                     events = json.loads(trace.read_text())["events"] if trace.exists() else []
@@ -194,7 +245,7 @@ def main():
                             break
                     except OSError:
                         pass
-                    assert time.monotonic() < deadline, "Production recovery readiness deadline"
+                    assert web.poll() is None and time.monotonic() < deadline, (root / "service.log").read_text()
                     time.sleep(0.03)
                 if not (args.initialization or args.network_safety_off):
                     # Leave a full rate window for eight first-attempt reads. The
@@ -359,10 +410,14 @@ def main():
                     status, retry_stop = request(port, "POST", stop_path, stop_command, stop_headers)
                     assert status == 200, (status, retry_stop)
                     assert retry_stop == stop_receipt and records() == stop_bytes, (status, retry_stop, stop_receipt, records() == stop_bytes)
+                before_intent = scheduling_intent(executable, ledger)
                 before_stop = record("managed-settings")
                 status, stopped = request(port, "POST", "/control/stop", json.dumps({"command": "stop"}), context)
                 assert status == 200 and json.loads(stopped)["persisted"] is True, stopped
                 after_stop = record("managed-settings")
+                after_intent = scheduling_intent(executable, ledger)
+                assert after_intent["generation"] != before_intent["generation"]
+                assert after_intent["effective"] is False
                 assert after_stop["configuration_generation"] != before_stop["configuration_generation"]
                 assert after_stop["configuration"]["Operation"]["Transmit"] is False
                 assert after_stop["scheduling"] == before_stop["scheduling"]
@@ -370,8 +425,39 @@ def main():
                 assert status == 200 and json.loads(readiness)["state"] == "ready", readiness
                 status, replay = request(port, "PUT", "/api/control/v1/host/configuration-recovery", mutation, context)
                 assert status == 200 and replay == reply, ("Existing Stop must preserve the accepted recovery receipt", status, replay, reply)
-                state = json.loads(trace.read_bytes())
-                assert all(not event["rf_on"] for event in state["events"])
+                trace_document = json.loads(trace.read_bytes())
+                assert all(not event["rf_on"] for event in trace_document["events"])
+                if not (args.initialization or args.network_safety_off):
+                    check_interactive_enable(executable, ledger, port, record, context)
+                    enabled = scheduling_intent(executable, ledger)
+                    saved = record("managed-settings")
+                    for attempt in range(2):
+                        process.terminate()
+                        assert process.wait(timeout=10) == 0
+                        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                                                   env=dict(env, WSPRRYPI_UPGRADE_IDLE="1"))
+                        deadline = time.monotonic() + 15
+                        while True:
+                            assert process.poll() is None, (root / "service.log").read_text()
+                            try:
+                                idle = scheduling_intent(executable, ledger)
+                                break
+                            except subprocess.CalledProcessError:
+                                assert time.monotonic() < deadline, (root / "service.log").read_text()
+                                time.sleep(.1)
+                        assert idle["effective"] is False and idle["transmit"] is False, idle
+                        assert idle["station"] == enabled["station"] and idle["process"] != enabled["process"]
+                        assert record("managed-settings")["scheduling"] == saved["scheduling"]
+                        assert record("managed-settings")["configuration"]["Operation"]["Enable on Boot"] == saved["configuration"]["Operation"]["Enable on Boot"]
+                        refused = subprocess.run([executable, str(ledger), "--resume-scheduling", "0"*64],
+                                                 capture_output=True, timeout=5)
+                        assert refused.returncode != 0 and scheduling_intent(executable, ledger) == idle
+                        assert idle["suppressedFrom"] == (None if attempt else enabled["generation"]), (enabled, idle)
+                        assert int(idle["generation"]) == int(enabled["generation"]) + 1, (enabled, idle)
+                        if not attempt:
+                            witness = idle
+                        else:
+                            assert all(idle[key] == witness[key] for key in ("configuration", "settings", "recurrence")), (witness, idle)
                 process.terminate()
                 assert process.wait(timeout=10) == 0, (root / "service.log").read_text()
             finally:

@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_reconcile as recovery
+import apt_enrollment as enrollment
 
 
 def digest(value):
@@ -47,7 +48,8 @@ class System:
 
     def inspect_service_command(self): pass
     def backend(self, *, wait_for_backend=False): return self.config["backend"]
-    def installation_editing_state(self): return 'ready'
+    def installation_editing_state(self, *, allow_starting=False): return 'starting' if allow_starting else 'ready'
+    def service_pid(self): return 123
     def bootstrap_capable(self): pass
     def lock(self, wait=False): return contextlib.nullcontext()
     def ownership(self): return copy.deepcopy(self.record)
@@ -69,7 +71,9 @@ class System:
                 'activation': {'value': {'activationJournal': copy.deepcopy(self.journal)}},
                 'routes': {'active': self.active, **{key: self.config['route'] for key in
                     ('requested', 'configured', 'persisted')}},
-                'manager': {'query': {'state': {'outputEnabled': False}}},
+                'manager': {'query': {'state': {'outputEnabled': False,
+                    'application': {'phase': 'restored', 'ready': {'pid': 123, 'route': self.active}}
+                        if self.active else None}}},
                 'safety': {'owner': False, 'lease': False, 'operationalReady': self.state == 'exact_ready', 'endpointOpen': False,
                            'clock': 'quiescent', 'gpio': 'quiescent', 'dma': 'quiescent'}}
         if operation == 'activation-plan':
@@ -81,7 +85,7 @@ class System:
             if self.interrupt == operation: raise KeyboardInterrupt()
             return {'operation': operation, 'response': {'status': 'activated-neutral'}}
         if operation == 'route-plan':
-            body = {'version': 1, 'operation': 'select',
+            body = {'version': 1, 'operation': 'select', 'alreadyReady': self.state == 'exact_ready',
                 'route': self.config['route'], 'bindingSha256': 'a'*64,
                 **{key: self.config['route'] for key in
                    ('requestedRoute', 'configuredRoute', 'persistedRoute')}}
@@ -89,15 +93,743 @@ class System:
         if operation == 'route-ensure':
             assert arguments[:8] == ['--route', self.config['route'], '--requested-route', self.config['route'],
                                      '--configured-route', self.config['route'], '--persisted-route', self.config['route']]
+            already_ready = self.state == 'exact_ready'
             self.state = 'exact_ready'
             self.active = self.config['route']
             if self.interrupt == operation: raise KeyboardInterrupt()
             return {'operation': operation, 'planSha256': arguments[-1],
-                    'response': {'status': 'restored'}}
+                    'response': {'status': 'idempotent-ready' if already_ready else 'restored'}}
         raise AssertionError(operation)
 
 
 class Tests(unittest.TestCase):
+    def schedule_case(self):
+        system = System()
+        system.config['transmit'] = True
+        system.state, system.active = 'exact_ready', 'gpio4'
+        system.verify_takeover_installation = lambda: None
+        source = dict(schema='scheduling-intent/1', station='a'*32, process='b'*32,
+                      generation='7', configuration='11', settings='11', recurrence='11',
+                      suppressedFrom=None, effective=True, **system.config)
+        system.scheduling_intent = lambda: source.copy()
+        station = recovery.capture_driver_intent(system, system.configuration())
+        idle = dict(source, transmit=False, effective=False, suppressedFrom='7', generation='8',
+                    process='c'*32, configuration='12', settings='12', recurrence='12')
+        current = dict(idle, process='d'*32, suppressedFrom=None)
+        system.scheduling_intent = lambda: current.copy()
+        system.config['transmit'] = False
+        return system, dict(driver=True, restoring=True, station=station, suspended=idle), current
+
+    def test_scheduler_owner_refuses_malformed_or_unstable_observations(self):
+        system, tx, current = self.schedule_case()
+        for field in current:
+            bad = current.copy()
+            del bad[field]
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.checked_schedule(bad)
+        for key, value in [('station', 'a'), ('extra', True), ('generation', '01'), ('settings', '١'),
+                           ('process', None), ('transmit', 0), ('effective', True), ('recurrence', 1),
+                           ('configuration', str(2**64)), ('backend', 'gpio'), ('route', 'gpio8')]:
+            with self.subTest(key=key), self.assertRaises(recovery.installer.ContractError):
+                recovery.checked_schedule(dict(current, **{key:value}))
+        with patch.object(system, 'service_pid', side_effect=[10,11]), self.assertRaises(recovery.installer.ContractError):
+            recovery.observe_schedule(system, system.configuration())
+
+    def test_scheduler_ack_needs_fresh_effective_readback(self):
+        system, tx, current = self.schedule_case()
+        station, idle = tx['station'], tx['suspended']
+        grant = recovery.schedule_grant(system, station, idle)
+        current.update(effective=True, transmit=True, generation='9')
+        recovery.verify_schedule_commit(system, station, idle, grant)
+        for change in (dict(generation='10'), dict(effective=False), dict(process='f'*32),
+                       dict(station='b'*32), dict(route='gpio20'), dict(transmit=False)):
+            with patch.dict(current, change), self.assertRaises(recovery.installer.ContractError):
+                recovery.verify_schedule_commit(system, station, idle, grant)
+
+    def test_maintenance_schedule_only_once_for_current_owner(self):
+        for fault in ('success','lost-response','explicit-stop','suspended','same-value','schedule',
+                      'changed-route','changed-backend','foreign','legacy','failure','unverified','masked'):
+            system, tx, current = self.schedule_case()
+            if fault == 'explicit-stop': tx['suspended']['suppressedFrom'] = None
+            if fault == 'suspended': tx['station']['schedule']['effective'] = False
+            if fault == 'same-value': current['generation'] = '9'
+            if fault == 'schedule': current['recurrence'] = '13'
+            if fault == 'changed-route': current['route'] = 'gpio20'
+            if fault == 'changed-backend': current['backend'] = 'si5351'
+            if fault == 'foreign': current['station'] = 'e'*32
+            if fault == 'legacy': del tx['suspended']
+            if fault == 'masked': system.service_state['UnitFileState'] = 'masked'
+            phase = 'selection' if fault == 'failure' else 'complete'
+            with (self.subTest(fault=fault), patch.object(recovery, 'takeover_phase', return_value=phase),
+                  patch.object(enrollment, 'rp1_selection'), patch.object(recovery, 'verify_completed_route') as verify,
+                  patch.object(enrollment, 'write') as write, patch.object(subprocess, 'run') as submit,
+                  contextlib.redirect_stderr(io.StringIO()) as messages):
+                if fault == 'success':
+                    def commit(*args, **kwargs):
+                        current.update(effective=True, transmit=True, generation='9')
+                        return submit.return_value
+                    submit.side_effect = commit
+                if fault == 'unverified': verify.side_effect = ValueError('lost acknowledgement')
+                if fault == 'lost-response': submit.side_effect = subprocess.TimeoutExpired('resume',15)
+                submit.return_value.stdout = b'{"scheduled":true}'
+                enrollment.finish_schedule(recovery, system, tx)
+                enrollment.finish_schedule(recovery, system, tx)
+                self.assertEqual('Scheduling resumed' in messages.getvalue(), fault == 'success')
+                if fault in ('success','lost-response'):
+                    write.assert_called_once_with(enrollment.RESUME_RECORD,enrollment.json_bytes(tx))
+                    self.assertEqual(submit.call_count, 1)
+                    self.assertEqual(submit.call_args.args[0][1:], ['--resume-scheduling', digest_bytes(enrollment.json_bytes(tx))])
+                    self.assertEqual(tx['resumeSchedule']['process'], current['process'])
+                else:
+                    write.assert_not_called()
+                    submit.assert_not_called()
+
+    def test_verified_successor_restarts_after_each_station_write(self):
+        old = dict(state='/old', digest='a'*64)
+        new = dict(state='/new', digest='b'*64)
+        for interruption in (1, 2, None):
+            with self.subTest(interruption=interruption), contextlib.ExitStack() as stack:
+                root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+                for key in ('PACKAGE_INTENT', 'PACKAGE_COMPLETE', 'HANDED_BACK', 'HOLD'):
+                    stack.enter_context(patch.object(recovery, key, root/key))
+                stack.enter_context(patch.object(recovery.companion, 'trusted',
+                                                  side_effect=lambda path: (path.read_bytes(), path.stat())))
+                writes = []
+                def save(path, value):
+                    path.write_bytes(recovery.installer.canonical(value))
+                    path.chmod(0o600)
+                    writes.append(path)
+                    if len(writes) == interruption:
+                        raise InterruptedError()
+                stack.enter_context(patch.object(recovery.installer, 'atomic_json', side_effect=save))
+                for path, value in ((recovery.PACKAGE_COMPLETE, old), (recovery.PACKAGE_INTENT, old),
+                                    (recovery.HANDED_BACK, 'selection')):
+                    path.write_bytes(recovery.installer.canonical(value))
+                    path.chmod(0o600)
+                for bad in (old, dict(old, state='/elsewhere')):
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.begin_successor(bad, old)
+                with self.assertRaises(recovery.installer.ContractError):
+                    recovery.begin_successor(new, dict(old, digest='c'*64))
+                self.assertFalse(writes)
+                if interruption:
+                    with self.assertRaises(InterruptedError):
+                        recovery.begin_successor(new, old)
+                    self.assertEqual(recovery.takeover_phase(), 'maintenance')
+                recovery.begin_successor(new, old)
+                self.assertEqual(recovery.takeover_phase(), 'maintenance')
+                self.assertFalse(recovery.HANDED_BACK.exists())
+                self.assertEqual(recovery.strict_json(recovery.PACKAGE_INTENT.read_bytes()), new)
+                self.assertEqual(recovery.strict_json(recovery.PACKAGE_COMPLETE.read_bytes()), old)
+
+    def test_grant_checkpoint_interruption_never_submits_on_retry(self):
+        driver = enrollment.DRIVER
+        for durable in (False, True):
+            system, tx, current = self.schedule_case()
+            tx.update(phase='held', legacy=False, intent={}, attempt={}, state='/plan',
+                      targets={driver:dict(version='2', arch='all')}, configured=[driver])
+            saved = enrollment.json_bytes(tx)
+
+            def checkpoint(path, data):
+                nonlocal saved
+                if path == recovery.PACKAGE_APPLIED:
+                    return
+                self.assertEqual(path, enrollment.RESUME_RECORD)
+                self.assertIn('resumeSchedule', json.loads(data))
+                if durable:
+                    saved = data
+                raise KeyboardInterrupt()
+
+            with self.subTest(durable=durable), contextlib.ExitStack() as stack:
+                def stub(module, name, **kwargs):
+                    return stack.enter_context(patch.object(module, name, **kwargs))
+                stub(enrollment, 'write', side_effect=checkpoint)
+                stub(enrollment, 'driver_runtime', return_value=(recovery, system))
+                stub(enrollment, 'run', return_value='install ok installed 2 all')
+                stub(enrollment, 'contents', return_value=b'{}')
+                for name in ('verify_enrollment', 'require_active_driver_policy', 'application_ownership',
+                             'verify_held_attempt', 'rp1_selection', 'sync', 'clean_retired'):
+                    stub(enrollment, name)
+                retired = stub(enrollment.os, 'rename')
+                stub(recovery, 'takeover_phase', return_value='complete')
+                stub(recovery, 'finish_package')
+                verify = stub(recovery, 'verify_completed_route')
+                submit = stub(subprocess, 'run')
+                with self.assertRaises(KeyboardInterrupt):
+                    enrollment.finish_schedule(recovery, system, tx)
+                self.assertEqual('resumeSchedule' in json.loads(saved), durable)
+                verify.reset_mock()
+                with contextlib.redirect_stderr(io.StringIO()) as messages:
+                    enrollment.driver_finish(json.loads(saved))
+                self.assertIn('already attempted' if durable else 'handback interrupted', messages.getvalue())
+                self.assertEqual(verify.call_count, int(not durable))
+                submit.assert_not_called()
+                retired.assert_called_once_with(enrollment.RESUME, enrollment.RETIRED)
+                self.assertFalse(current['effective'])
+
+    def test_joint_handback_rechecks_archive_and_fence_before_service_start(self):
+        driver = enrollment.DRIVER
+        item = dict(version='1', arch='all', sha='a'*64)
+        intent = dict(state='/plan', digest='b'*64)
+        attempt = dict(digest=intent['digest'], archiveSha256=item['sha'], id='current')
+        tx = dict(phase='held', legacy=False, intent=intent, attempt=attempt, state='/plan',
+                  targets={driver:item, 'wsprrypi':item}, configured=[driver,'wsprrypi'])
+        coordinator = SimpleNamespace(PACKAGE_INTENT=Path('/intent'), PACKAGE_ATTEMPT=Path('/attempt'),
+                                      PACKAGE_SEEN=Path('/seen'), takeover_phase=lambda:'package')
+        records = {enrollment.CONFIG:{}, coordinator.PACKAGE_INTENT:intent,
+                   coordinator.PACKAGE_ATTEMPT:attempt, coordinator.PACKAGE_SEEN:attempt}
+        with contextlib.ExitStack() as stack:
+            def stub(name, **kwargs):
+                return stack.enter_context(patch.object(enrollment,name,**kwargs))
+            stub('run',return_value='install ok installed 1 all')
+            stub('contents',side_effect=lambda path: enrollment.json_bytes(records[path]))
+            stub('driver_runtime',return_value=(coordinator,None))
+            for name in ('verify_enrollment', 'require_active_driver_policy', 'application_ownership'):
+                stub(name)
+            start = stub('finish_joint_services')
+            stack.enter_context(patch.object(Path,'exists',return_value=False))
+            for key in (coordinator.PACKAGE_INTENT, coordinator.PACKAGE_ATTEMPT, coordinator.PACKAGE_SEEN):
+                with patch.dict(records,{key:{}}), self.assertRaises(ValueError):
+                    enrollment.driver_finish(tx)
+            with (patch.object(enrollment, 'run', side_effect=['install ok installed 1 all', 'install ok installed 0 all']),
+                  self.assertRaisesRegex(ValueError, 'configured application differs')):
+                enrollment.driver_finish(tx)
+            with self.assertRaisesRegex(ValueError,'lost service fence'):
+                enrollment.driver_finish(tx)
+            start.assert_not_called()
+
+    def test_split_package_status_cuts_keep_custody_until_both_configure(self):
+        driver, app = enrollment.DRIVER, 'wsprrypi'
+        targets = {driver:dict(version='2', arch='all'), app:dict(version='2', arch='arm64')}
+        for unpack in ((app, driver), (driver, app)):
+            for configure in ((app, driver), (driver, app)):
+                tx = dict(driver=True, phase='held', targets=targets, unpacked=[], configured=[])
+                def checkpoint(path, data):
+                    self.assertEqual(path, enrollment.RESUME_RECORD)
+                    tx.update(json.loads(data))
+                with (self.subTest(unpack=unpack, configure=configure),
+                      patch.object(Path, 'exists', return_value=True),
+                      patch.object(enrollment, 'lock', side_effect=contextlib.nullcontext),
+                      patch.object(enrollment, 'driver_record', return_value=tx),
+                      patch.object(enrollment, 'contents', side_effect=lambda _: enrollment.json_bytes(tx)),
+                      patch.object(enrollment, 'write', side_effect=checkpoint),
+                      patch.object(enrollment, 'run', return_value='install ok unpacked 2 all'),
+                      patch.object(subprocess, 'run') as query,
+                      patch.object(enrollment, 'driver_runtime') as runtime):
+                    def native(args, **kwargs):
+                        name = args[-1]
+                        state = 'unpacked' if name in tx['unpacked'] else 'installed'
+                        version = '2' if state == 'unpacked' else '1'
+                        return SimpleNamespace(returncode=0, stdout=f"install ok {state} {version} {targets[name]['arch']}")
+                    query.side_effect = native
+                    for action, status, order, key in [('upgrade','unpacked',unpack,'unpacked'),
+                                                       ('configure','installed',configure,'configured')]:
+                        for index, name in enumerate(order):
+                            start = f'processing: {action}: {name}'
+                            end = f'status: {name}: {status}'
+                            # A new logger cannot inherit the previous process's in-flight event.
+                            enrollment.progress([start])
+                            enrollment.progress([end])
+                            self.assertEqual(tx[key], list(order[:index]))
+                            enrollment.driver_finish(copy.deepcopy(tx))
+                            runtime.assert_not_called()
+                            for _ in range(2):
+                                enrollment.progress([start, end])
+                                self.assertEqual(tx[key], list(order[:index+1]))
+                    self.assertEqual(set(tx['configured']), set(targets))
+
+    def test_preinst_rollback_does_not_witness_successor_unpack(self):
+        app, driver = 'wsprrypi', enrollment.DRIVER
+        for outcome in ('half-installed', 'installed', 'not-installed', 'unpacked'):
+            tx = dict(driver=True, phase='held', targets={app:{}, driver:{}}, unpacked=[driver], configured=[])
+            with (self.subTest(outcome=outcome), patch.object(Path, 'exists', return_value=True),
+                  patch.object(enrollment, 'lock', side_effect=contextlib.nullcontext),
+                  patch.object(enrollment, 'driver_record', return_value=tx),
+                  patch.object(enrollment, 'contents', side_effect=lambda _: enrollment.json_bytes(tx)),
+                  patch.object(enrollment, 'write', side_effect=lambda path, data: tx.update(json.loads(data)))):
+                enrollment.progress(['processing: upgrade: wsprrypi:arm64',
+                                     'status: wsprrypi:arm64: unpacked',
+                                     'status: wsprrypi:arm64: ' + outcome,
+                                     'processing: configure: wsprrypi:arm64',
+                                     'status: wsprrypi:arm64: installed'])
+                self.assertEqual(tx['unpacked'], [driver, app] if outcome == 'unpacked' else [driver])
+                self.assertEqual(tx['configured'], [app] if outcome == 'unpacked' else [])
+
+    def test_interrupted_status_logger_requires_matching_native_package(self):
+        app, driver = 'wsprrypi', enrollment.DRIVER
+        targets = {app:dict(version='2', arch='arm64'), driver:dict(version='2', arch='all')}
+        for native in ('installed 1 arm64', 'unpacked 2 armhf', 'half-configured 2 arm64', 'unpacked 2 arm64'):
+            tx = dict(phase='held', targets=targets, unpacked=[driver, app], configured=[driver])
+            with (self.subTest(native=native), patch.object(enrollment,'run',return_value='install ok installed 2 all'),
+                  patch.object(subprocess,'run',return_value=SimpleNamespace(returncode=0, stdout='install ok '+native)),
+                  patch.object(enrollment,'write') as write):
+                enrollment.driver_finish(tx)
+                self.assertEqual(app in tx['unpacked'], native.endswith('2 arm64'))
+                self.assertEqual(write.call_count, int(app not in tx['unpacked']))
+                self.assertEqual(tx['configured'], [driver])
+
+    def test_application_migration_requires_current_installer_and_unedited_schedule(self):
+        for fault in ('success', 'lost-response', 'stop', 'route', 'boot', 'receipt', 'settings',
+                      'ticket', 'masked', 'other-package', 'process', 'foreign', 'replay'):
+            system, tx, current = self.schedule_case()
+            current.update(tx.pop('suspended'))
+            del tx['driver'], tx['restoring']
+            settings = dict(system.configuration())
+            provider = dict(route=settings['route'], settings=settings, receipt='b'*64, policy='preserve')
+            tx.update(applicationMigration=True, predecessor={'script':'digest'}, targets={'wsprrypi':{}},
+                      installer_provider=dict(provider, settings=dict(settings, transmit=True)))
+            if fault == 'stop': current['suppressedFrom'] = None
+            if fault == 'route': current['route'] = 'gpio20'
+            if fault == 'boot': tx['station']['boot'] = 'different'
+            if fault == 'receipt': provider['receipt'] = 'c'*64
+            if fault == 'masked': system.service_state['UnitFileState'] = 'masked'
+            if fault == 'other-package': tx['targets']['other'] = {}
+            if fault == 'foreign': current['station'] = 'f'*32
+            if fault == 'replay': tx['resumeSchedule'] = {}
+            def observe():
+                value = current.copy()
+                if fault == 'settings': current['settings'] = '13'
+                if fault == 'process': current['process'] = 'e'*32
+                return value
+            system.scheduling_intent = observe
+            with (self.subTest(fault=fault), patch.object(recovery, 'takeover_phase',
+                  return_value='complete' if fault == 'ticket' else None),
+                  patch.object(enrollment, 'installer_provider_state', return_value=provider),
+                  patch.object(enrollment, 'write'), patch.object(subprocess, 'run') as submit,
+                  contextlib.redirect_stderr(io.StringIO()) as messages):
+                def commit(*args, **kwargs):
+                    if fault == 'lost-response':
+                        raise subprocess.TimeoutExpired('resume', 15)
+                    current.update(effective=True, transmit=True, generation='9', suppressedFrom=None)
+                    return submit.return_value
+                submit.side_effect = commit
+                submit.return_value.stdout = b'{"scheduled":true}'
+                enrollment.finish_schedule(recovery, system, tx)
+                if 'resumeSchedule' in tx:
+                    enrollment.finish_schedule(recovery, system, tx)
+                self.assertEqual(submit.call_count, int(fault in ('success','lost-response')))
+                self.assertEqual('Scheduling resumed' in messages.getvalue(), fault == 'success')
+
+    def test_installer_provider_requires_consistent_idle_custody(self):
+        system = System()
+        system.record.update(client='WsprryPi/WsprryPi', owner='RP1-GPCLK-DKMS', channel='release',
+                             repository=enrollment.DRIVER_REPOSITORY, tag='v2.0.0', sourceCommit='a'*40,
+                             manifest=dict(debianVersion='2.0.0-1', productVersion='2.0.0',
+                                           repository=enrollment.DRIVER_REPOSITORY,
+                                           sourceCommit='a'*40, releaseTag='v2.0.0'))
+        system.active, system.state = 'gpio4', 'exact_ready'
+        verify = enrollment.installer_provider_state
+        with (patch.object(enrollment, 'driver_runtime', return_value=(recovery, system)),
+              patch.object(enrollment.os.path, 'lexists', return_value=False) as exists,
+              patch.object(enrollment, 'file_digest', return_value='b'*64),
+              patch.object(enrollment, 'run', return_value='install ok installed 2.0.0-1') as query):
+            self.assertEqual(verify('preserve')['route'], 'gpio4')
+            with patch.dict(system.config, transmit=True):
+                self.assertEqual(verify('preserve', scheduled=True)['route'], 'gpio4')
+                with patch.object(system, 'active', None), self.assertRaises(ValueError):
+                    verify('preserve', scheduled=True)
+                with patch.object(system, 'record', None), self.assertRaises(ValueError):
+                    verify('disabled', scheduled=True)
+                with patch.dict(system.config, backend='si5351'), self.assertRaises(ValueError):
+                    verify('preserve', scheduled=True)
+            with self.assertRaises(ValueError):
+                verify('preserve', scheduled=True)
+            with self.assertRaises(ValueError):
+                verify('disabled')
+            for target, key, value in ((system.record,'client','other'), (system.config,'transmit',True),
+                                       (system.record,'repository','other'), (system.record,'channel','development'),
+                                       (system.record['manifest'],'sourceCommit','b'*40),
+                                       (system.record['manifest'],'debianVersion','1.1.2-1'),
+                                       (system.config,'route','gpio20'), (system.config,'backend','si5351')):
+                with patch.dict(target, {key:value}), self.assertRaises(ValueError):
+                    verify('preserve')
+            for field, key, value in [('safety','lease',True), ('routes','persisted','gpio20')]:
+                observation = system.call('inspect')
+                observation[field][key] = value
+                with patch.object(system,'call',return_value=observation), self.assertRaises(ValueError):
+                    verify('preserve')
+            system.active, system.state = None, 'neutral_ready'
+            self.assertIsNone(verify('preserve')['route'])
+            query.return_value = 'install ok installed 2.0.1-1'
+            with self.assertRaises(ValueError):
+                verify('preserve')
+            system.record = None
+            with self.assertRaises(ValueError):
+                verify('preserve')
+            self.assertEqual(verify('disabled')['settings'], system.config)
+            for path in (recovery.BINDING, recovery.OWNERSHIP, recovery.HOLD, recovery.PACKAGE_INTENT,
+                         Path('/var/lib/rp1-gpclk-dkms/apt-handoff.json')):
+                exists.side_effect = lambda candidate: candidate == path
+                with self.assertRaises(ValueError):
+                    verify('disabled')
+
+    def test_joint_retirement_rechecks_fence_before_moving_fragments(self):
+        targets = {enrollment.DRIVER: {}, 'wsprrypi': {}}
+        config = dict(predecessor={'path':'digest'}, rp1='preserve', suite='trixie', arch='arm64')
+        tx = dict(phase='retiring', targets=targets, legacy=True, predecessor=config['predecessor'],
+                  state='private', intent={'digest':'expected'})
+        with (patch.object(enrollment,'takeover_complete',return_value=False),
+              patch.object(enrollment,'suite_arch',return_value=('trixie','arm64')),
+              patch.object(enrollment.os.path,'lexists',return_value=False),
+              patch.dict(enrollment.os.environ, SYSTEMD_OFFLINE='0'),
+              patch.object(enrollment,'driver_runtime',return_value=(recovery,System())),
+              patch.object(enrollment,'verify_held_attempt'),
+              patch.object(enrollment,'contents',side_effect=lambda path: enrollment.json_bytes(
+                  dict(driverState='private') if path == enrollment.PENDING else tx['intent'])),
+              patch.object(enrollment,'unit_state',return_value=False) as running,
+              patch.object(recovery,'takeover_phase',return_value='selection') as phase,
+              patch.object(enrollment,'retire_predecessor') as retire,
+              patch.object(enrollment,'resume_joint') as resume):
+            for state, active, count in [('selection',False,2), ('package',True,2), ('package',False,3)]:
+                phase.return_value, running.return_value = state, active
+                with self.assertRaises(ValueError):
+                    enrollment.driver_before(config, targets, ['archive']*count, tx)
+            retire.assert_not_called()
+            resume.assert_not_called()
+            enrollment.driver_before(config, targets, ['archive']*2, tx)
+            retire.assert_called_once_with(config['predecessor'])
+            self.assertEqual(tx['phase'], 'held')
+            resume.assert_called_once()
+
+    def test_retiring_restarts_from_each_prefix_and_refuses_replacement(self):
+        for count in range(len(enrollment.PREDECESSOR)+1):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as work:
+                paths = [Path(work)/p.name for p in enrollment.PREDECESSOR]
+                for path in paths:
+                    path.write_text(path.name)
+                manifest = {str(p):enrollment.file_digest(p) for p in paths}
+                for path in paths[:count]:
+                    path.rename(enrollment.retained(path))
+                with (patch.object(enrollment,'PREDECESSOR',paths),
+                      patch.object(enrollment,'verify_file'), patch.object(enrollment,'sync'),
+                      patch.object(enrollment.subprocess,'run') as reload,
+                      patch.object(enrollment,'write') as write):
+                    if count:
+                        old = enrollment.retained(paths[0])
+                        old.write_text('replacement')
+                        with self.assertRaises(ValueError):
+                            enrollment.retire_predecessor(manifest)
+                        self.assertEqual(old.read_text(), 'replacement')
+                        reload.assert_not_called()
+                        old.write_text(paths[0].name)
+                    enrollment.retire_predecessor(manifest)
+                    reload.assert_called_once_with(['systemctl','daemon-reload'],check=True)
+                    for path in paths:
+                        self.assertFalse(path.exists())
+                        self.assertEqual(enrollment.retained(path).read_text(), path.name)
+                    enrollment.complete_migration(dict(predecessor=manifest))
+                    write.assert_called_once_with(enrollment.ROOT/'rp1-application-takeover.json',
+                                                  enrollment.json_bytes(manifest))
+                    self.assertFalse(list(Path(work).iterdir()))
+
+    def test_joint_recovery_authenticates_remaining_archives(self):
+        driver, app = enrollment.DRIVER, 'wsprrypi'
+        targets = {driver: dict(sha='a'*64), app: dict(sha='b'*64)}
+        tx = dict(state='/plan', targets=targets, intent={'digest':'x'}, unpacked=[driver], configured=[driver])
+        coordinator = SimpleNamespace(takeover_phase=lambda: 'package', PACKAGE_INTENT=Path('/intent'))
+        with (patch.object(enrollment, 'joint_fence'), patch.object(enrollment, 'verify_held_attempt'),
+              patch.object(enrollment, 'contents', return_value=enrollment.json_bytes(tx['intent'])),
+              patch.object(enrollment, 'write') as save):
+            for subset in ({driver:targets[driver]}, {app:dict(sha='changed')}, {'other':{}}):
+                with self.assertRaises(ValueError):
+                    enrollment.resume_joint(coordinator, tx, subset)
+            save.assert_not_called()
+            enrollment.resume_joint(coordinator, tx, {app:targets[app]})
+            self.assertEqual(tx['configured'], [driver])
+            enrollment.resume_joint(coordinator, tx, targets)
+            self.assertEqual((tx['configured'],tx['unpacked']), ([],[]))
+
+
+    def test_fresh_grant_requires_current_route_acknowledgement(self):
+        # D03/D10. A restarted service can have the same configuration and
+        # revisions while the provider still reports its predecessor.
+        for fault in ('none', 'missing', 'old-pid', 'wrong-route', 'changed-pid', 'not-ready'):
+            system, tx, current = self.schedule_case()
+            recovery.restore_installation(system)
+            original = system.call
+            def inspect(*args):
+                value = original(*args)
+                state = value['manager']['query']['state']
+                if fault == 'missing':
+                    state['application'] = None
+                elif fault == 'old-pid':
+                    state['application']['ready']['pid'] = 122
+                elif fault == 'wrong-route':
+                    state['application']['ready']['route'] = 'gpio20'
+                elif fault == 'changed-pid':
+                    system.service_pid = lambda: 124
+                elif fault == 'not-ready':
+                    state['application']['phase'] = 'starting'
+                return value
+            system.call = inspect
+            with (self.subTest(fault=fault), patch.object(recovery, 'takeover_phase', return_value='complete'),
+                  patch.object(enrollment, 'rp1_selection'), patch.object(enrollment, 'write') as write,
+                  patch.object(subprocess, 'run') as submit, contextlib.redirect_stderr(io.StringIO())):
+                submit.side_effect = subprocess.TimeoutExpired('resume', 15)
+                enrollment.finish_schedule(recovery, system, tx)
+                self.assertEqual(submit.call_count, int(fault == 'none'))
+                self.assertEqual(write.call_count, submit.call_count)
+
+    def test_completed_driver_proof_is_bound_to_boot_route_and_provider(self):
+        s = System('gpio20')
+        s.state, s.active = 'exact_ready', 'gpio20'
+        recovery.restore_installation(s)
+        with patch.object(recovery, 'takeover_phase', return_value='complete'):
+            recovery.verify_completed_route(s, 'gpio20')
+            for key in ('route', 'bootId', 'bindingSha256', 'activationPlanSha256', 'phase'):
+                with self.subTest(key=key), patch.dict(s.saved, {key: 'changed'}):
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.verify_completed_route(s, 'gpio20')
+            s.config['transmit'] = True
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.verify_completed_route(s, 'gpio20')
+
+    def test_native_completion_transfers_route_failure_without_replay(self):
+        s = System()
+        station = dict(route='gpio4', service=s.service(), transmit=True)
+        tx = dict(station=station)
+        writes = []
+        def record(path, data, mode=0o600):
+            writes.append((path, data, mode))
+        with patch.object(enrollment, 'write', side_effect=record), patch.object(
+                recovery, 'takeover_phase', return_value='selection') as phase, patch.object(
+                recovery, 'restore_driver_locked', side_effect=recovery.installer.ContractError('private failure')) as restore, contextlib.redirect_stderr(io.StringIO()) as output:
+            for previous in ({}, {'station':dict(station, route=None)}, {'station':dict(station, service={'ActiveState':'inactive'})}):
+                enrollment.finish_route(recovery, s, previous)
+            restore.assert_not_called()
+            self.assertFalse(writes)
+            enrollment.finish_route(recovery, s, tx)
+            enrollment.finish_route(recovery, s, tx)
+            restore.assert_called_once_with(s, station)
+            self.assertEqual(writes[0][0], enrollment.RESUME_RECORD)
+            self.assertTrue(json.loads(writes[0][1])['restoring'])
+            self.assertEqual(writes[1:], [(recovery.ROUTE_NOTICE, b'route-review\n', 0o644)]*2)
+            self.assertNotIn('private failure', output.getvalue())
+            self.assertIn('Transmission remains disabled', output.getvalue())
+            with patch.object(enrollment, 'write', side_effect=OSError('private failure')):
+                enrollment.finish_route(recovery, s, tx)
+            self.assertIn('Could not publish', output.getvalue())
+            self.assertNotIn('private failure', output.getvalue())
+            restore.assert_called_once_with(s, station)
+            phase.return_value = None
+            with self.assertRaises(ValueError):
+                enrollment.finish_route(recovery, s, dict(station=station))
+
+    def test_driver_restoration_requires_attributable_live_selection(self):
+        for fault in ('none', 'cleared', 'changed', 'masked', 'stopped', 'bootstrapping',
+                      'enabled', 'stale-pid', 'foreign-binding', 'lost-hold'):
+            with self.subTest(fault=fault), patch.object(recovery, 'takeover_phase', return_value='selection') as phase, patch.object(recovery, 'complete_selection') as done:
+                s = System()
+                s.verify_takeover_installation = lambda: None
+                s.state, s.active = 'exact_ready', 'gpio4'
+                if fault == 'cleared':
+                    s.state, s.active = 'neutral_ready', None
+                intent = recovery.capture_driver_intent(s, s.configuration())
+                self.assertEqual(intent['route'], None if fault == 'cleared' else 'gpio4')
+                s.state, s.active = 'neutral_ready', None
+                if fault == 'changed': s.config['route'] = 'gpio20'
+                if fault == 'enabled': s.config['transmit'] = True
+                if fault == 'masked': s.service_state['UnitFileState'] = 'masked'
+                if fault == 'stopped': s.service_state['ActiveState'] = 'inactive'
+                if fault == 'bootstrapping': s.installation_editing_state = lambda: 'setup_required'
+                if fault == 'stale-pid': s.service_pid = lambda: 999
+                if fault == 'foreign-binding': s.record['runtime']['bindingSha256'] = 'f'*64
+                if fault == 'lost-hold': phase.return_value = 'complete'
+                if fault == 'none':
+                    recovery.restore_driver_locked(s, intent)
+                    done.assert_called_once_with()
+                    self.assertFalse(s.configuration()['transmit'])
+                else:
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.restore_driver_locked(s, intent)
+                    done.assert_not_called()
+                self.assertEqual(sum(op == 'route-ensure' for op, _ in s.calls), int(fault in ('none', 'stale-pid')))
+
+    def test_output_changes_at_restore_are_not_overwritten_on_retry_or_reboot(self):
+        for choice in ('clear', 'replace', 'external'):
+            for boundary in ('planning', 'acknowledgement'):
+                system, tx, _ = self.schedule_case()
+                tx.pop('restoring')
+                system.active, system.state = None, 'neutral_ready'
+                original = system.call
+                change = 'route-plan' if boundary == 'planning' else 'route-ensure'
+                def intervene(operation, arguments=()):
+                    result = original(operation, arguments)
+                    if operation == change:
+                        if choice == 'clear':
+                            system.active, system.state = None, 'neutral_ready'
+                            system.config['route'] = None
+                        elif choice == 'replace':
+                            system.config['route'] = 'gpio20'
+                        else:
+                            system.config['backend'] = 'si5351'
+                    return result
+                system.call = intervene
+                with (self.subTest(choice=choice, boundary=boundary),
+                      patch.object(recovery, 'takeover_phase', return_value='selection'),
+                      patch.object(recovery, 'complete_selection') as complete,
+                      patch.object(enrollment, 'write') as write,
+                      patch.object(subprocess, 'run') as submit, contextlib.redirect_stderr(io.StringIO())):
+                    enrollment.finish_route(recovery, system, tx)
+                    selected = system.configuration()
+                    self.assertNotEqual(selected, dict(backend='rp1-gpclk', route='gpio4', transmit=False))
+                    for boot in (system.boot(), '00000000-0000-0000-0000-000000000003'):
+                        system.current_boot = boot
+                        enrollment.finish_route(recovery, system, tx)
+                        enrollment.finish_schedule(recovery, system, tx)
+                        self.assertEqual(system.configuration(), selected)
+                    self.assertFalse(selected['transmit'])
+                    self.assertEqual(sum(op == 'route-ensure' for op, _ in system.calls),
+                                     int(boundary == 'acknowledgement'))
+                    self.assertNotIn('resumeSchedule', tx)
+                    self.assertTrue(write.called)
+                    complete.assert_not_called()
+                    submit.assert_not_called()
+
+    def test_interrupted_handback_requires_same_idle_owner_and_selection(self):
+        for fault in ('none', 'other', 'stale', 'restarted', 'binding', 'enabled', 'editing', 'late-edit'):
+            station = System()
+            station.active, station.state = 'gpio4', 'exact_ready'
+            if fault == 'enabled':
+                station.config['transmit'] = True
+            if fault == 'editing':
+                station.installation_editing_state = lambda: 'starting'
+            if fault == 'late-edit':
+                def change_route():
+                    station.config['route'] = 'gpio20'
+                    return 'ready'
+                station.installation_editing_state = change_route
+            if fault in ('stale', 'restarted'):
+                pids = iter([124] if fault == 'stale' else [123, 124])
+                station.service_pid = lambda: next(pids)
+            route = 'gpio20' if fault == 'other' else 'gpio4'
+            binding = 'b'*64 if fault == 'binding' else 'a'*64
+            with (self.subTest(fault=fault), patch.object(recovery, 'takeover_phase', return_value='selection'),
+                  patch.object(recovery, 'package_switch_available', return_value=True),
+                  patch.object(recovery, 'complete_selection') as complete):
+                if fault == 'none':
+                    recovery.operator_switch(station, route, 'c'*64, binding, True)
+                    complete.assert_called_once()
+                    self.assertEqual(station.saved['phase'], 'complete')
+                else:
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.operator_switch(station, route, 'c'*64, binding, True)
+                    complete.assert_not_called()
+                    self.assertIsNone(station.saved)
+                self.assertTrue(all(op == 'inspect' for op, _ in station.calls))
+
+    def test_clear_after_route_failure_keeps_neutral_custody(self):
+        for fault in ('none', 'pending', 'changed', 'enabled', 'busy', 'ordinary', 'late-edit'):
+            station = System()
+            station.state = 'neutral_ready'
+            if fault == 'changed':
+                station.config['route'] = 'gpio20'
+            if fault == 'enabled':
+                station.config['transmit'] = True
+            if fault == 'busy':
+                station.active = 'gpio4'
+            if fault == 'late-edit':
+                inspect = station.call
+                def change_route(*args):
+                    result = inspect(*args)
+                    station.config['route'] = 'gpio20'
+                    return result
+                station.call = change_route
+            phase = 'complete' if fault == 'ordinary' else 'selection'
+            with (self.subTest(fault=fault), patch.object(recovery, 'takeover_phase', return_value=phase),
+                  patch.object(recovery, 'package_switch_available', return_value=fault != 'pending'),
+                  patch.object(recovery, 'clear_route_notice') as clear,
+                  patch.object(recovery, 'complete_selection') as complete,
+                  patch.object(station, 'release_route', create=True) as release):
+                if fault in ('ordinary', 'none'):
+                    recovery.operator_remove(station, 'gpio4')
+                else:
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.operator_remove(station, 'gpio4')
+                self.assertEqual(clear.call_count, int(fault == 'none'))
+                self.assertEqual(release.call_count, int(fault == 'ordinary'))
+                complete.assert_not_called()
+
+    def test_select_si5351_from_idle_without_applying_a_gpio_route(self):
+        station = System()
+        station.state = 'neutral_ready'
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            intent = Path(directory).resolve() / 'selection.json'
+            stack.enter_context(patch.object(recovery, 'EXTERNAL_SELECTION', intent))
+            gate = stack.enter_context(patch.object(recovery, 'package_switch_available', return_value=True))
+            stack.enter_context(patch.object(recovery, 'takeover_phase', return_value='complete'))
+            stack.enter_context(patch.object(station, 'installation_editing_state', return_value='output_recovery'))
+            stack.enter_context(patch.object(recovery.companion, 'trusted', side_effect=lambda path: (path.read_bytes(), path.stat())))
+            execute = stack.enter_context(patch.object(recovery.subprocess, 'run'))
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.select_external_output(station, 111)
+            recovery.select_external_output(station, 123)
+            self.assertEqual(execute.call_args.args[0], ['/usr/bin/systemctl', '--no-block', 'try-restart', 'wsprrypi.service'])
+            self.assertEqual(station.config['backend'], 'rp1-gpclk')
+            gate.return_value = False
+            recovery.prepare(station)
+            self.assertTrue(station.env)
+            self.assertFalse(intent.exists())
+            self.assertEqual(execute.call_count, 1)
+            gate.return_value = True
+            recovery.select_external_output(station, 123)
+            def persist(args, **kwargs):
+                self.assertEqual(args[-1], '--select-si5351')
+                station.config['backend'] = 'si5351'
+            execute.side_effect = persist
+            recovery.prepare(station)
+            self.assertFalse(intent.exists())
+            self.assertEqual(station.config, {'backend':'si5351','transmit':False,'route':'gpio4'})
+            self.assertTrue(station.env)
+            self.assertTrue(all(op == 'inspect' for op, _ in station.calls))
+
+    def test_package_helper_requires_matching_post_import_plan(self):
+        installer = recovery.installer
+        manifest = dict(repository=installer.REPOSITORY, productVersion='2.0.0', releaseTag='v2.0.0',
+                        sourceCommit='a'*40, package={'sha256':'b'*64})
+        plan = dict(providerRepository=installer.REPOSITORY, client='WsprryPi/WsprryPi',
+                    resolved=dict(channel='release', commit='a'*40, tag='v2.0.0', manifest=manifest))
+        state = Path('/fixture')
+        with patch.object(recovery.companion, 'trusted', side_effect=lambda path:(installer.canonical(plan),None)), \
+             patch.object(installer, 'validate_source', return_value='2.0.0') as validate, \
+             patch.object(installer, 'invoke') as invoke:
+            for field, bad in [('productVersion','1.1.2'), ('repository','other'), ('sourceCommit','c'*40)]:
+                with patch.dict(manifest,{field:bad}), self.assertRaises(installer.ContractError):
+                    recovery.package_provider('apt-check', state, digest_bytes(installer.canonical(plan)))
+            validate.assert_not_called()
+            invoke.assert_not_called()
+            digest = digest_bytes(installer.canonical(plan))
+            recovery.verify_package_candidate(state, digest, 'b'*64)
+            recovery.package_provider('apt-check', state, digest)
+            validate.assert_called_once_with(state/'provider-source','a'*40)
+            invoke.assert_called_once()
+
+    def test_package_takeover_requires_live_neutral_selection(self):
+        station = System()
+        station.state = 'neutral_ready'
+        with patch.object(recovery, 'takeover_phase', return_value='selection'):
+            recovery.verify_takeover_selection(station)
+            for key, value in [('backend', 'si5351'), ('route', 'gpio17')]:
+                with self.subTest(key=key), patch.dict(station.config, {key: value}):
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.verify_takeover_selection(station)
+            observed = station.call('inspect')
+            for key, value in [('owner', True), ('lease', True), ('endpointOpen', True), ('clock', 'active'),
+                               ('gpio', 'active'), ('dma', 'active'), ('operationalReady', True)]:
+                with self.subTest(key=key), patch.dict(observed['safety'], {key: value}), patch.object(station, 'call', return_value=observed):
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.verify_takeover_selection(station)
+            for route, transmit in [('gpio4', False), (None, True)]:
+                with self.subTest(route=route, transmit=transmit):
+                    station.active = route
+                    station.config['transmit'] = transmit
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.verify_takeover_selection(station)
+        with patch.object(recovery, 'takeover_phase', return_value='complete'):
+            station.config['transmit'] = False
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.verify_takeover_selection(station)
+
     def test_clean_install_waits_for_setup_without_selecting_a_route(self):
         system = System()
         system.state = 'neutral_ready'
@@ -109,6 +841,32 @@ class Tests(unittest.TestCase):
             system.active = 'gpio4'
             with self.assertRaises(recovery.installer.ContractError):
                 recovery.restore_installation(system)
+
+    def test_first_save_restores_only_the_selected_idle_route(self):
+        for route in ('gpio4', 'gpio20'):
+            system = System(route)
+            system.state = 'neutral_ready'
+            recovery.restore_installation(system, setup_pid=123, setup_route=route)
+            self.assertEqual([op for op, args in system.calls], ['inspect', 'route-plan', 'route-ensure', 'inspect'])
+            self.assertEqual(system.saved['route'], route)
+            self.assertFalse(system.config['transmit'])
+
+    def test_first_save_refuses_changed_authority_before_route_ensure(self):
+        for backend, transmit, route, pid, states in (
+                ('si5351', False, 'gpio4', 123, ['starting']),
+                ('rp1-gpclk', True, 'gpio4', 123, ['starting']),
+                ('rp1-gpclk', False, 'gpio20', 123, ['starting']),
+                ('rp1-gpclk', False, 'gpio4', 234, ['starting']),
+                ('rp1-gpclk', False, 'gpio4', 123, ['setup_required']),
+                ('rp1-gpclk', False, 'gpio4', 123, ['starting', 'storage_recovery'])):
+            with self.subTest(backend=backend, transmit=transmit, route=route, pid=pid, states=states):
+                system = System(route)
+                system.state = 'neutral_ready'
+                system.config.update(backend=backend, transmit=transmit)
+                with patch.object(system, 'installation_editing_state', side_effect=states), self.assertRaises(recovery.installer.ContractError):
+                    recovery.restore_installation(system, setup_pid=pid, setup_route='gpio4')
+                self.assertNotIn('route-ensure', [op for op, args in system.calls])
+                self.assertIsNone(system.saved)
 
     def test_fresh_setup_requires_confirmed_idle_provider(self):
         for field in ('outputEnabled', 'clock', 'gpio', 'dma', 'active', 'endpointOpen', 'operationalReady'):
@@ -127,6 +885,28 @@ class Tests(unittest.TestCase):
                         self.assertRaises(recovery.installer.ContractError):
                     recovery.restore_installation(system)
                 call.assert_called_once_with('inspect')
+
+    def test_takeover_waits_for_idle_startup_before_reading_route(self):
+        system = recovery.Linux()
+        observed = []
+        def run(command, **kwargs):
+            if command[0] == '/usr/bin/systemctl':
+                observed.append('restart')
+                return subprocess.CompletedProcess(command, 0)
+            phase = 'starting' if len(observed) == 1 else 'ready'
+            observed.append(phase)
+            return subprocess.CompletedProcess(command, 0, json.dumps(dict(
+                schema='advanced-settings/1', role='pi', editing=phase)))
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(system, 'bootstrap_capable'))
+            stack.enter_context(patch.object(system, 'service', return_value=dict(
+                ActiveState='active', LoadState='loaded', UnitFileState='enabled')))
+            stack.enter_context(patch.object(recovery.subprocess, 'run', side_effect=run))
+            stack.enter_context(patch.object(recovery.time, 'sleep'))
+            stack.enter_context(patch.object(system, 'backend', side_effect=lambda **kw: observed.append('route')))
+            system.quiesce_for_takeover()
+        self.assertEqual(observed, ['restart', 'starting', 'ready', 'route'])
 
     def test_setup_readback_waits_for_startup_and_refuses_other_holds(self):
         def readback(state, role='pi'):
@@ -188,7 +968,7 @@ class Tests(unittest.TestCase):
             binding_path.write_bytes(installer.canonical(binding))
             record = {
                 'schema': installer.RECORD_SCHEMA, 'repository': repository,
-                'owner': 'RP1-GPIO-CLK-DKMS', 'client':'WsprryPi/WsprryPi', 'channel': 'development',
+                'owner': 'RP1-GPCLK-DKMS', 'client':'WsprryPi/WsprryPi', 'channel': 'development',
                 'installationMethod': 'upstream-development-rollback',
                 'sourceCommit': 'a'*40, 'productVersion': version, 'sourceTree': 'c'*40,
                 'uapiSha256': 'd'*64, 'versionSource': 'include/rp1_gpclk/version.h',
@@ -227,7 +1007,8 @@ class Tests(unittest.TestCase):
                 if operation == 'status':return {'receipt':json.loads(ownership.read_bytes()),
                                                 'recordSha256':digest_bytes(ownership.read_bytes())}
                 raise AssertionError('unexpected provider effect: '+operation)
-            with patch.object(installer,'retained_facade',return_value=helper), \
+            with patch.object(installer,'trusted',side_effect=lambda path:path.read_bytes()), \
+                 patch.object(installer,'retained_facade',return_value=helper), \
                  patch.object(installer,'invoke',side_effect=public_call), \
                  patch.object(recovery, 'OWNERSHIP', ownership), \
                  patch.object(recovery, 'BINDING', binding_path), \
@@ -237,7 +1018,7 @@ class Tests(unittest.TestCase):
     def test_owned_repository_drives_real_startup_validation_and_retries(self):
         installer = recovery.installer
         original = (installer.REPOSITORY, installer.REPOSITORY_URL, installer.REPOSITORY_URL)
-        for repository, version in ((installer.REPOSITORY, '0.0.1'),(installer.REPOSITORY,'12.34.56-rc.2+build')):
+        for repository, version in ((installer.REPOSITORY, '2.0.0'),(installer.REPOSITORY,'12.34.56-rc.2+build')):
             for route in ('gpio4', 'gpio20'):
                 with self.subTest(repository=repository, route=route), \
                      self.installed_ownership(repository, version) as (record, path, unused, helper):
@@ -288,10 +1069,10 @@ class Tests(unittest.TestCase):
             ('attacker/provider', '0.0.1', None),
             ('WsprryPi/RP1-DKMS', '1.0.1', None),
             ('WsprryPi/RP1-GPCLK-DKMS', '0.0.1', None),
-            (installer.REPOSITORY, '0.0.1', 'productVersion'),
-            (installer.REPOSITORY, '0.0.1', 'sourceCommit'),
-            (installer.REPOSITORY, '0.0.1', 'artifactSetSha256'),
-            (installer.REPOSITORY, '0.0.1', 'kernel'),
+            (installer.REPOSITORY, '2.0.0', 'productVersion'),
+            (installer.REPOSITORY, '2.0.0', 'sourceCommit'),
+            (installer.REPOSITORY, '2.0.0', 'artifactSetSha256'),
+            (installer.REPOSITORY, '2.0.0', 'kernel'),
         ]
         for repository, version, changed in cases:
             with self.subTest(repository=repository, version=version, changed=changed), \
@@ -314,7 +1095,7 @@ class Tests(unittest.TestCase):
 
     def test_startup_refuses_changed_or_duplicate_ownership_before_provider_calls(self):
         installer = recovery.installer
-        with self.installed_ownership(installer.REPOSITORY, '0.0.1') as (record, path, unused, helper):
+        with self.installed_ownership(installer.REPOSITORY, '2.0.0') as (record, path, unused, helper):
             changed = copy.deepcopy(record)
             changed['sourceTree'] = 'f'*40
             with patch.object(installer, 'load_ownership_record', return_value=(changed, path.stat(), None)):
@@ -326,20 +1107,22 @@ class Tests(unittest.TestCase):
 
     def test_release_ownership_uses_the_same_repository_version_boundary(self):
         installer = recovery.installer
-        for repository, version in ((installer.REPOSITORY, '0.0.1'),):
+        for repository, version in ((installer.REPOSITORY, '2.0.0'),):
             with self.subTest(repository=repository), \
                  self.installed_ownership(repository, version) as (development, path, unused, helper):
                 record = {name: development[name] for name in (
                     'schema', 'repository', 'owner', 'client', 'routeActivation', 'output',
                     'qualificationClaim', 'sourceCommit', 'runtime')}
                 record.update(channel='release', installationMethod='debian-package',
-                              tag='v'+version, manifest={'productVersion': version}, moduleArtifacts=[])
+                              tag='v'+version, manifest={'productVersion': version, 'repository': repository,
+                              'sourceCommit': record['sourceCommit'], 'releaseTag':'v'+version}, moduleArtifacts=[])
                 path.write_bytes(installer.canonical(record))
                 self.assertEqual(recovery.Linux().ownership(), record)
-                record['manifest']['productVersion'] = '1.0.2'
-                record['runtime']['productVersion'] = '1.0.2'
+                record['manifest']['productVersion'] = '2.0.2'
+                record['tag'] = record['manifest']['releaseTag'] = 'v2.0.2'
+                record['runtime']['productVersion'] = '2.0.2'
                 record['runtime']['compatibilityIdentities'] = {
-                    r: f'v1.0.2-rp1-{r}' for r in ('gpio4', 'gpio20')}
+                    r: f'v2.0.2-rp1-{r}' for r in ('gpio4', 'gpio20')}
                 path.write_bytes(installer.canonical(record))
                 with self.assertRaisesRegex(installer.ContractError, 'runtime binding differs'):
                     recovery.Linux().ownership()
@@ -404,6 +1187,64 @@ class Tests(unittest.TestCase):
                     count = len(system.calls)
                     recovery.restore_installation(system)
                     self.assertGreater(len(system.calls), count)
+
+    def test_upgrade_requires_ready_application_after_neutral_bootstrap(self):
+        for final in ('ready', 'output_recovery', 'setup_required', 'storage_recovery', 'stopping'):
+            with self.subTest(final=final):
+                system = System()
+                system.state = 'neutral_ready'
+                with patch.object(system, 'installation_editing_state',
+                                  side_effect=['output_recovery', final]):
+                    if final == 'ready':
+                        recovery.restore_installation(system)
+                        self.assertEqual(system.saved['phase'], 'complete')
+                    else:
+                        with self.assertRaisesRegex(recovery.installer.ContractError, 'ready state'):
+                            recovery.restore_installation(system)
+                        self.assertIsNone(system.saved)
+                self.assertEqual(system.active, 'gpio4')
+                self.assertFalse(system.config['transmit'])
+
+    def test_restoration_rejects_missing_replaced_or_unacknowledged_process(self):
+        for pids in ([0], [124], [123, 124]):
+            with self.subTest(pids=pids):
+                system = System()
+                system.state = 'neutral_ready'
+                with patch.object(system, 'service_pid', side_effect=pids), self.assertRaises(
+                        recovery.installer.ContractError):
+                    recovery.restore_installation(system)
+                self.assertIsNone(system.saved)
+
+    def test_already_ready_route_accepts_stable_restarted_process(self):
+        system = System()
+        system.state = 'exact_ready'
+        system.active = 'gpio4'
+        with patch.object(system, 'service_pid', return_value=124):
+            recovery.restore_installation(system)
+        self.assertEqual(system.saved['phase'], 'complete')
+
+    def test_fresh_restore_cannot_skip_acknowledgement(self):
+        for fault in ('idempotent', 'missing', 'wrong-route', 'wrong-type'):
+            with self.subTest(fault=fault):
+                system = System()
+                system.state = 'neutral_ready'
+                call = system.call
+                def changed(operation, arguments=()):
+                    result = call(operation, arguments)
+                    if operation == 'route-ensure' and fault == 'idempotent':
+                        result['response']['status'] = 'idempotent-ready'
+                    if operation == 'inspect' and system.active:
+                        app = result['manager']['query']['state']['application']
+                        if fault == 'missing':
+                            del app['ready']
+                        elif fault == 'wrong-route':
+                            app['ready']['route'] = 'gpio20'
+                        elif fault == 'wrong-type':
+                            app['ready']['pid'] = 123.0
+                    return result
+                with patch.object(system, 'call', changed), self.assertRaises(recovery.installer.ContractError):
+                    recovery.restore_installation(system)
+                self.assertIsNone(system.saved)
 
     def test_installation_ignores_other_backends_without_provider_calls(self):
         for backend in ('gpio', 'si5351'):

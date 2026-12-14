@@ -100,6 +100,9 @@ int main() {
     expect_http("PUT", "/api/network-safety", Classification::reject);
     expect_http("POST", "/api/rp1-gpclk-route", Classification::protected_operation);
     expect_http("GET", "/api/rp1-gpclk-route", Classification::read_only);
+    expect_http("GET", "/api/rp1-gpclk-route/handback", Classification::protected_operation);
+    expect_http("POST", "/api/rp1-gpclk-route/handback", Classification::protected_operation);
+    expect_http("PATCH", "/api/rp1-gpclk-route/handback", Classification::reject);
     expect_http("PUT", "/api/rp1-gpclk-route", Classification::reject);
     for (const auto &request : std::vector<std::pair<std::string, std::string>>{
              {"POST", "/api/support-bundles"},

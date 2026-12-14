@@ -544,7 +544,7 @@ def run(fixture, helper, fault_phase=None):
                 print('RECOVERY_PROCESS_EXITS', [child.poll() for child in processes], flush=True)
                 # Only allowlisted state/error fields, never archive/settings/secrets.
                 for record_path in sorted((Path(str(ledger) + '.maintenance') / 'jobs').glob('*/*.json')):
-                    if record_path.name not in ('job.json', 'validation-result.json'):
+                    if record_path.name not in ('job.json', 'validation-result.json', 'capture-result.json'):
                         continue
                     try:
                         if record_path.stat().st_size > 1048576:
@@ -552,8 +552,16 @@ def run(fixture, helper, fault_phase=None):
                         value = json.loads(record_path.read_text())
                         if type(value) is not dict:
                             continue
-                        safe = {key: value[key][:64] if type(value[key]) is str else None
-                                for key in ('job_id', 'state', 'error', 'phase') if key in value}
+                        if record_path.name == 'capture-result.json':
+                            job_id = value.get('job_id')
+                            safe = {
+                                'job_id': job_id if isinstance(job_id, str) and re.fullmatch(r'[0-9a-f]{32}', job_id) else None,
+                                'state': value.get('state') if value.get('state') in ('ready', 'failed') else None,
+                                'error': value.get('error') if value.get('error') in ('busy', 'storage_unavailable') else None,
+                            }
+                        else:
+                            safe = {key: value[key][:64] if type(value[key]) is str else None
+                                    for key in ('job_id', 'state', 'error', 'phase') if key in value}
                         print('RECOVERY_FAILURE', record_path.name, safe, flush=True)
                     except (OSError, ValueError):
                         pass

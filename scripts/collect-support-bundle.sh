@@ -356,14 +356,23 @@ def pairs(items):
     return value
 
 def summarize(value):
-    if (not isinstance(value, dict) or value.get('owner') != 'RP1-GPIO-CLK-DKMS' or value.get('client') != 'WsprryPi/WsprryPi' or
-        value.get('repository') not in ('WsprryPi/RP1-GPIO-CLK-DKMS',) or
+    if (not isinstance(value, dict) or value.get('owner') != 'RP1-GPCLK-DKMS' or value.get('client') != 'WsprryPi/WsprryPi' or
+        value.get('repository') not in ('WsprryPi/RP1-GPCLK-DKMS',) or
         value.get('schema') != 'rp1-gpclk-dkms-provider-installation-v1' or
         value.get('channel') not in ('development', 'release') or
         value.get('qualificationClaim') is not False):
         raise ValueError('untrusted record')
     manifest = value.get('manifest', {})
     if not isinstance(manifest, dict): raise ValueError('invalid manifest')
+    product = (manifest if value['channel'] == 'release' else value).get('productVersion')
+    if not isinstance(product, str) or not re.match(r'^(?:[2-9]|[1-9][0-9]+)\.', product):
+        raise ValueError('unsupported product')
+    if value['channel'] == 'development' and 'manifest' in value:
+        raise ValueError('mixed development identity')
+    if value['channel'] == 'release' and ('productVersion' in value or manifest.get('repository') != value['repository'] or
+            manifest.get('sourceCommit') != value.get('sourceCommit') or
+            manifest.get('releaseTag') != 'v'+product or value.get('tag') != 'v'+product):
+        raise ValueError('mixed release identity')
     result = {'status': 'recorded-only', 'liveValidated': False,
               'selection': value['channel'], 'qualificationEstablished': False,
               'publicationVerified': False}
@@ -371,7 +380,7 @@ def summarize(value):
               'sourceTree': (value.get('sourceTree'), '[0-9a-f]{40}'),
               'productVersion': (value.get('productVersion', manifest.get('productVersion')), r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?'),
               'debianVersion': (manifest.get('debianVersion'), r'[0-9]+\.[0-9]+\.[0-9]+-[0-9]+'),
-              'recordedReleaseTag': (value.get('tag'), r'v[0-9]+\.[0-9]+\.[0-9]+'),
+              'recordedReleaseTag': (value.get('tag'), re.escape('v'+product)),
               'consumerUapiSha256': (value.get('uapiSha256', manifest.get('uapi', {}).get('sha256'))
                    if isinstance(manifest.get('uapi', {}), dict) else None, '[0-9a-f]{64}')}
     for key, (item, pattern) in fields.items():
@@ -393,7 +402,7 @@ def summarize(value):
     for route in ('gpio4', 'gpio20'):
         if route in identities:
             item = identities[route]
-            if not isinstance(item, str) or re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-rp1-'+route, item) is None:
+            if item != 'v'+product+'-rp1-'+route:
                 raise ValueError('invalid route identity')
             result['compatibilityIdentities'][route] = item
     return result

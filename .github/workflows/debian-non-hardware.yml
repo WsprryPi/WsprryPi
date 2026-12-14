@@ -875,17 +875,35 @@ jobs:
       - name: Prepare writable installer build directory
         run: mkdir -p src/build
 
-      - name: Read-only RP1-GPIO-CLK-DKMS stable reference
+      - name: Require the verified installer release pin
+        id: rp1-pin
+        shell: bash
+        run: |
+          runuser -u wsprrypi-ci -- env PYTHONPATH=scripts python3 -B -c 'import rp1_gpclk_dkms_install as client; print("commit=" + client.default_release()[1])' >> "$GITHUB_OUTPUT"
+
+      - name: Read-only RP1-GPCLK-DKMS stable reference
         uses: actions/checkout@v7
         with:
-          repository: WsprryPi/RP1-GPIO-CLK-DKMS
-          ref: cc53e2024ccf186ff158b296817f6dad7f30bf76 # v1.1.2 provider source; package remains release-selected
+          repository: WsprryPi/RP1-GPCLK-DKMS
+          ref: ${{ steps.rp1-pin.outputs.commit }}
+          fetch-depth: 0
           path: src/build/rp1-provider-reference
           persist-credentials: false
 
       - name: Set reference checkout ownership
         shell: bash
         run: chown -R wsprrypi-ci:wsprrypi-ci "$GITHUB_WORKSPACE/src/build/rp1-provider-reference"
+
+      - name: Verify reference ancestry and release identity
+        run: |
+          PYTHONPATH=scripts python3 -B - <<'PY'
+          import pathlib
+          import rp1_gpclk_dkms_install as client
+          source = pathlib.Path('src/build/rp1-provider-reference').resolve()
+          tag, commit = client.default_release()
+          client.require(client.run_git(source, 'rev-parse', 'refs/tags/'+tag+'^{commit}') == commit
+                         and tag == 'v'+client.validate_source(source, commit), 'provider pin differs')
+          PY
 
       - name: Execute offline installer and maintenance obligations
         id: traced-installer

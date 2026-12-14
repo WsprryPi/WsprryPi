@@ -4,12 +4,13 @@
 import ast
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-from rp1_gpclk_dkms_install import ContractError, SHA40, require, strict_json
+from rp1_gpclk_dkms_install import ContractError, SHA40, require, strict_json, valid_product
 
 
 SELECTOR_ID = "rp1_gpio_drive_ma"
@@ -23,9 +24,21 @@ PROBE_ENV = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "LC_ALL":
 
 
 def git(source, *args):
+    # Keep only the harness's explicit trust for this read-only bind mount.
+    trust = []
+    count = os.environ.get("GIT_CONFIG_COUNT", "")
+    if re.fullmatch(r"[0-9]{1,4}", count) and source.is_absolute() and not str(source).endswith("/*"):
+        for i in range(int(count)):
+            if os.environ.get(f"GIT_CONFIG_KEY_{i}") != "safe.directory":
+                continue
+            value = os.environ.get(f"GIT_CONFIG_VALUE_{i}")
+            if value == "":
+                trust = []
+            elif value == str(source):
+                trust = ["-c", f"safe.directory={source}"]
     return subprocess.check_output(
         ["git", "--no-replace-objects", "--no-optional-locks", "-c",
-         "core.fsmonitor=false", "-C", str(source), *args],
+         "core.fsmonitor=false", *trust, "-C", str(source), *args],
         env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
              "GIT_CONFIG_GLOBAL": "/dev/null"},
         timeout=30, text=True,
@@ -213,15 +226,22 @@ def require_cli_wiring(source):
     )), "production RP1 CLI does not use the checked drive choices")
 
 
-def installer_tag(source):
-    assignments = [node for node in ast.parse(source).body if isinstance(node, ast.Assign)
-                   and any(isinstance(target, ast.Name) and target.id == "DEFAULT_RELEASE_TAG"
-                           for target in node.targets)]
-    require(len(assignments) == 1, "WsprryPi installer RP1 release pin is missing or ambiguous")
-    value = assignments[0].value
-    require(isinstance(value, ast.Constant) and isinstance(value.value, str),
+def installer_pin(source):
+    tree = ast.parse(source)
+    def constant(name):
+        values = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)]
+        require(len(values) == 1 and isinstance(values[0], ast.Constant),
+                "WsprryPi installer RP1 release pin is missing or ambiguous")
+        return values[0].value
+
+    tag, commit = constant("DEFAULT_RELEASE_TAG"), constant("DEFAULT_RELEASE_COMMIT")
+    if tag is None and commit is None:
+        return None, None  # Candidate checks precede adoption by the installer.
+    require(isinstance(tag, str) and tag.startswith("v") and valid_product(tag[1:])
+            and isinstance(commit, str) and SHA40.fullmatch(commit),
             "WsprryPi installer RP1 release pin is malformed")
-    return value.value
+    return tag, commit
 
 
 def observe(source, commit):
@@ -230,4 +250,4 @@ def observe(source, commit):
 
     require_cli_wiring(read(CLI_PARSER))
     return (ui_choices(read(UI_VIEW), read(UI_SCRIPT)), cli_choices(read(CLI_OPTIONS)),
-            installer_tag(read(INSTALLER)), strict_json(read(REQUIREMENTS)))
+            installer_pin(read(INSTALLER)), strict_json(read(REQUIREMENTS)))

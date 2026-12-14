@@ -28,11 +28,12 @@ PROVENANCE = "release-metadata.json"
 def source_identity(source):
     require(source.is_absolute() and source.resolve(strict=True)==source and source.is_dir(),'canonical provider source required')
     require(Path(client.run_git(source,'rev-parse','--show-toplevel')).resolve()==source,'provider source is not a repository root')
-    client.canonical_origin(client.run_git(source,'remote','get-url','origin'))
+    client.validate_origin(source)
     require(not client.run_git(source,'status','--porcelain=v1','--untracked-files=all'),'provider source is dirty')
     require(all(line.startswith('H ') for line in client.run_git(source,'ls-files','-v').splitlines()),'provider source has hidden index state')
     commit=client.run_git(source,'rev-parse','HEAD');tree=client.run_git(source,'rev-parse','HEAD^{tree}')
     require(client.SHA40.fullmatch(commit) and client.SHA40.fullmatch(tree),'provider Git identity malformed')
+    client.validate_source(source,commit)
     return {'sourceCommit':commit,'sourceTree':tree}
 
 
@@ -190,7 +191,7 @@ def accept(args):
         require(snapshot(checked_candidate)==captured,'candidate changed during independent validation')
         if args.compare_retained:require(snapshot(args.compare_retained)==captured,'retained candidate differs')
         if release:
-            ui, cli, installer_tag, consumer_requirements=drive_selection.observe(
+            ui, cli, (installer_tag, installer_commit), consumer_requirements=drive_selection.observe(
                 args.consumer_source, consumer["sourceCommit"])
             require(consumer_requirements == client.strict_json(client.requirements_path().read_bytes()),
                     "selected WsprryPi source has different provider requirements")
@@ -198,8 +199,9 @@ def accept(args):
             drive_result["consumerSource"]=consumer
         if args.verify_publication:
             require(drive_result["providerTag"] == installer_tag
+                    and installer_commit == identity["sourceCommit"]
                     and args.release_tag in (None, installer_tag),
-                    "audited provider tag differs from the selected Pi installer's pin")
+                    "audited provider tag differs or commit differs from the selected Pi installer's pin")
             state=output/'publication';state.mkdir(mode=0o700)
             requirements=output/'consumer-requirements.json'
             client.atomic_json(requirements,consumer_requirements)

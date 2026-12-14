@@ -6,6 +6,7 @@
 #include "web_server_routes.hpp"
 
 #include "httplib.hpp"
+#include "rp1_gpclk_route_service.hpp"
 #include "web_server_admin_http.hpp"
 
 namespace web_server_routes
@@ -37,6 +38,17 @@ void register_privileged_admin(
                     request.body, privileged_network_admin),
                 CorsHeaderSetter{});
         });
+
+    server.Get("/api/rp1-gpclk-route/handback", [&rp1_gpclk_route_service](
+        const httplib::Request &, httplib::Response &response) {
+        response.set_header("Cache-Control", "no-store");
+        response.set_content(rp1_gpclk_route_service.handbackStatus().dump(), "application/json");
+    });
+    server.Post("/api/rp1-gpclk-route/handback", [&rp1_gpclk_route_service](
+        const httplib::Request &request, httplib::Response &response) {
+        write_route_response(response, apply_rp1_gpclk_route(request.body, rp1_gpclk_route_service, true),
+                             CorsHeaderSetter{});
+    });
 
     server.Get(
         "/api/rp1-gpclk-route",

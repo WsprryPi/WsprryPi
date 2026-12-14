@@ -106,6 +106,7 @@ void log_scheduler_path_selection(ModeType);
 void log_transmit_disabled_skip(const ArgParserConfig &);
 bool runtime_transmit_requested(const ArgParserConfig &) noexcept;
 bool runtime_transmit_enabled(const ArgParserConfig &) noexcept;
+bool schedule_preparation_allowed(const ArgParserConfig &) noexcept;
 bool runtime_transmit_preparation_enabled(const ArgParserConfig &) noexcept;
 bool managed_reload_generation_changed(std::uint64_t) noexcept;
 void set_managed_reload_tx_inhibited(bool, std::string_view = {});

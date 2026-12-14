@@ -24,6 +24,7 @@ public:
     // current parser observation. This never publishes RF configuration.
     void restore_recovery_listener_ports();
     bool ready_for_native_startup();
+    bool began_initial_setup() const noexcept { return initial_setup_; }
     void activate(PiManagedStartup::ConfigurationGate);
     void hold_output();
     PiHostReadiness state();
@@ -46,6 +47,6 @@ private:
     PiRecoveryService recovery_;
     PiLocalManagementService management_;
     std::string ini_,last_attempt_;
-    bool prepared_{},parsed_{};
+    bool prepared_{},parsed_{},initial_setup_{};
 };
 } // namespace wsprrypi

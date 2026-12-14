@@ -45,7 +45,7 @@ Preserve existing user edits, unique source, Git metadata, branches, tags, relea
 
 Keep application/firmware behavior, protocols, APIs, RF settings, and device state unchanged. Preserve component source and public interfaces; cleanup is not authority for a refactor or behavior change. Keep installed binaries, configuration, provider ownership/journals, device identities, and runtime state. Permission-limited artifacts stay on hold; do not use sudo mutation, chmod, or chown to force their removal. Cleanup alone does not authorize flashing, rebooting, device commands, GPIO or debugger activity, opening an SDR, transmitting, changing network profiles, stopping active work, or restarting services. Respect any separately authorized hardware task and its current setup limits, but do not manufacture a hardware test to validate deletion of old evidence.
 
-The maintained WsprryPico, WsprryPi-Docs, WsprryPi-Qualification-Harness, RP1-GPIO-CLK-DKMS, and GPSDO repositories are independent. Do not edit their maintained files under this prompt. A disposable paired-source test snapshot can be removed only after its role, lack of unique work, and source availability are verified; a name containing `pi` or `pico` establishes none of these facts.
+The maintained WsprryPico, WsprryPi-Docs, WsprryPi-Qualification-Harness, RP1-GPCLK-DKMS, and GPSDO repositories are independent. Do not edit their maintained files under this prompt. A disposable paired-source test snapshot can be removed only after its role, lack of unique work, and source availability are verified; a name containing `pi` or `pico` establishes none of these facts.
 
 ## Stage 1: Read-only discovery and inventory
 

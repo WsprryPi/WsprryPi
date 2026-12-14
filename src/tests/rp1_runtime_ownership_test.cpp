@@ -43,7 +43,7 @@ struct Fixture {
 nlohmann::json owned() {
   return {{"schema", "rp1-gpclk-dkms-provider-installation-v1"},
           {"repository", wsprrypi::Rp1GpclkConsumerContract::repository},
-          {"owner", "RP1-GPIO-CLK-DKMS"}, {"client", "WsprryPi/WsprryPi"},
+          {"owner", "RP1-GPCLK-DKMS"}, {"client", "WsprryPi/WsprryPi"},
           {"channel", "development"}, {"productVersion", "12.34.56"},
           {"runtime", {{"readinessContract", "rp1-gpclk-runtime-readiness-v1"},
                        {"productVersion", "12.34.56"},
@@ -53,6 +53,22 @@ nlohmann::json owned() {
 } // namespace
 
 int main() try {
+  const std::string binding(64, 'a');
+  const nlohmann::json neutral = {
+      {"version", 1}, {"phase", "complete-neutral"}, {"error", nullptr},
+      {"plan", {{"bootId", "boot"}, {"bindingSha256", binding}}},
+      {"manager", {{"contract", "rp1-gpclk-route-manager-runtime"}, {"status", "ok"},
+          {"state", {{"bootId", "boot"}, {"bindingSha256", binding},
+                     {"activeRoute", nullptr}, {"pendingTransaction", nullptr},
+                     {"outputEnabled", false}}}}}};
+  require(wsprrypi::rp1NeutralActivation(neutral, binding, "boot"), "neutral activation");
+  require(!wsprrypi::rp1NeutralActivation(neutral, binding, "previous"), "stale boot");
+  require(!wsprrypi::rp1NeutralActivation(neutral, "other", "boot"), "wrong binding");
+  for (const auto *key : {"activeRoute", "pendingTransaction", "outputEnabled", "bootId", "bindingSha256"}) {
+    auto changed = neutral;
+    changed["manager"]["state"][key] = true;
+    require(!wsprrypi::rp1NeutralActivation(changed, binding, "boot"), key);
+  }
   Fixture fixture;
   const auto current = owned();
   fixture.write(current.dump());
@@ -67,7 +83,14 @@ int main() try {
     catch (const std::exception &) { denied = true; }
     require(denied, "production default accepted non-root ownership");
   }
-  for (const auto &repository : {"WsprryPi/RP1-DKMS", "WsprryPi/RP1-GPCLK-DKMS", "foreign/provider"}) {
+  for (const auto &version : {"0.0.1", "1.1.2"}) {
+    auto historical = current;
+    historical["productVersion"] = version;
+    historical["runtime"]["productVersion"] = version;
+    fixture.write(historical.dump());
+    fixture.rejects("historical product");
+  }
+  for (const auto &repository : {"WsprryPi/RP1-DKMS", "WsprryPi/RP1-GPIO-CLK-DKMS", "foreign/provider"}) {
     auto value = current;
     value["repository"] = repository;
     fixture.write(value.dump());

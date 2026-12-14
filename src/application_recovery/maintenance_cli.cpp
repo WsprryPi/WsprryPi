@@ -163,7 +163,8 @@ std::optional<int> maintenance_cli_main(int argc,char *argv[]){
         const auto allowed=[&](std::initializer_list<const char *> names){for(const auto &[key,value]:options){bool found=false;for(const auto *name:names)if(key==name)found=true;require(found);}if(action!="release")require(!local&&!remote);};
         const auto id=[&]{const auto found=options.find("--job-id");require(found!=options.end()&&hex(found->second,32));return found->second;};
         Json result;
-        if(action=="jobs"){allowed({});result=command({{"action","list.summary"}});}
+        if(action=="package-idle"){allowed({});result=command({{"action","package.idle"}});}
+        else if(action=="jobs"){allowed({});result=command({{"action","list.summary"}});}
         else if(action=="status"||action=="cancel"||action=="resume"){allowed({"--job-id"});result=command({{"action",action=="resume"?"restore.resume":action},{"job_id",id()}});}
         else if(action=="backup"){
             allowed({"--passphrase-fd","--confirmation-fd"});require(options.contains("--passphrase-fd")==options.contains("--confirmation-fd"));

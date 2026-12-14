@@ -34,6 +34,22 @@ class Tests(unittest.TestCase):
             'compatibilityIdentities':{r:'v12.34.56-rp1-'+r for r in ['gpio4','gpio20']}}
         self.candidate_record(mask=15)
 
+    def test_read_only_consumer_trust_is_exact(self):
+        for value in ('*','/consumer/*','/source','/consumer',''):
+            env={'GIT_CONFIG_COUNT':'2','GIT_CONFIG_KEY_0':'include.path',
+                 'GIT_CONFIG_VALUE_0':'/untrusted','GIT_CONFIG_KEY_1':'safe.directory',
+                 'GIT_CONFIG_VALUE_1':value}
+            if value=='':
+                env.update(GIT_CONFIG_KEY_0='safe.directory',GIT_CONFIG_VALUE_0='/consumer')
+            with self.subTest(value=value), mock.patch.dict('os.environ',env,clear=True), \
+                    mock.patch.object(subprocess,'check_output') as call:
+                A.drive_selection.git(Path('/consumer'),'status')
+                args=call.call_args.args[0]
+                self.assertEqual([a for a in args if a.startswith('safe.directory=')],
+                                 ['safe.directory=/consumer'] if value=='/consumer' else [])
+                self.assertNotIn('/untrusted',args)
+                self.assertFalse(set(env).intersection(call.call_args.kwargs['env']))
+
     def candidate_record(self, mask):
         tag='v'+self.metadata['productVersion']
         filename='rp1-gpclk-dkms_'+self.metadata['debianVersion']+'_all.deb'
@@ -99,7 +115,7 @@ class Tests(unittest.TestCase):
               mock.patch.object(A.drive_selection,'consumer_identity',return_value=self.consumer,
                                 side_effect=consumer_identities),
               mock.patch.object(A.drive_selection,'observe',
-                                return_value=(self.ui,self.cli,self.pin,self.requirements)) as observe,
+                                return_value=(self.ui,self.cli,(self.pin,self.identity["sourceCommit"]),self.requirements)) as observe,
               mock.patch.object(A.client,'invoke',side_effect=invoke),
               mock.patch.object(A.subprocess,'run',side_effect=run)):
             result=A.accept(args)
@@ -118,7 +134,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(result['rp1DriveSelection']['consumerSource'],self.consumer)
 
     def test_release_profile_compares_both_routes_even_before_installer_adoption(self):
-        self.pin='v2.0.0'
+        self.pin=None
         result=self.validate(self.args('--release'))
         recorded=result['rp1DriveSelection']
         self.assertEqual(recorded['providerTag'],'v12.34.56')
@@ -144,6 +160,10 @@ class Tests(unittest.TestCase):
         self.metadata['productVersion']='1.0.1'
         self.metadata['debianVersion']='1.0.1-1'
         self.metadata['compatibilityIdentities']={route:'v1.0.1-rp1-'+route for route in A.ROUTE_IDS}
+        self.refuse_release('provider product identity', '--release')
+        self.metadata['productVersion']='2.0.0'
+        self.metadata['debianVersion']='2.0.0-1'
+        self.metadata['compatibilityIdentities']={route:'v2.0.0-rp1-'+route for route in A.ROUTE_IDS}
         self.candidate_record(mask=1)
         self.refuse_release(r'GPIO4 missing 4, 8, 12 mA; GPIO20 missing 4, 8, 12 mA','--release')
         self.refuse_release('capability evidence is missing','--release',
@@ -160,6 +180,15 @@ class Tests(unittest.TestCase):
         self.ui={2,4,8}
         self.cli={2,4,8,12,16}
         self.refuse_release(r'Pi UI missing 12 mA; Pi CLI extra 16 mA','--release')
+
+    def test_unpinned_consumer_is_available_for_candidate_checks_only(self):
+        source = "DEFAULT_RELEASE_TAG=None\nDEFAULT_RELEASE_COMMIT=None"
+        self.assertEqual(A.drive_selection.installer_pin(source), (None, None))
+        for tag in ("v1.1.2", "v2.0.0"):
+            with self.assertRaises(A.client.ContractError):
+                A.drive_selection.installer_pin(source.replace("None", repr(tag), 1))
+        self.pin=None
+        self.refuse_release("audited provider tag", "--verify-publication")
 
     def test_production_sources_supply_observed_options(self):
         observer=A.drive_selection
@@ -277,10 +306,11 @@ class Tests(unittest.TestCase):
         self.assertFalse((self.root/'output').exists())
     def test_source_authentication_refuses_dirty_hidden_foreign_and_malformed_git_state(self):
         values={('rev-parse','--show-toplevel'):str(self.source),('remote','get-url','origin'):'git@github.com:'+A.client.REPOSITORY+'.git',('status','--porcelain=v1','--untracked-files=all'):'',('ls-files','-v'):'H source',('rev-parse','HEAD'):'a'*40,('rev-parse','HEAD^{tree}'):'b'*40}
+        values[('config','--get-all','remote.origin.url')]=A.client.REPOSITORY_URL
         def run(source,*args):return values[args]
-        with mock.patch.object(A.client,'run_git',side_effect=run):
+        with mock.patch.object(A.client,'run_git',side_effect=run), mock.patch.object(A.client,'validate_source'):
             self.assertEqual(A.source_identity(self.source),self.identity)
-            for key,bad in [(('remote','get-url','origin'),'https://github.com/foreign/provider.git'),(('status','--porcelain=v1','--untracked-files=all'),' M source'),(('ls-files','-v'),'h source'),(('rev-parse','HEAD'),'short')]:
+            for key,bad in [(('config','--get-all','remote.origin.url'),'https://github.com/foreign/provider.git'),(('remote','get-url','origin'),'https://github.com/foreign/provider.git'),(('status','--porcelain=v1','--untracked-files=all'),' M source'),(('ls-files','-v'),'h source'),(('rev-parse','HEAD'),'short')]:
                 old=values[key];values[key]=bad
                 with self.assertRaises(A.client.ContractError):A.source_identity(self.source)
                 values[key]=old

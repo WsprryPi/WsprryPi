@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""WsprryPi selection, authentication, and client of the RP1-GPIO-CLK-DKMS public facade."""
+"""WsprryPi selection, authentication, and client of the RP1-GPCLK-DKMS public facade."""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -19,10 +19,14 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 sys.dont_write_bytecode = True
 
-REPOSITORY = 'WsprryPi/RP1-GPIO-CLK-DKMS'
+REPOSITORY = 'WsprryPi/RP1-GPCLK-DKMS'
 REPOSITORY_URL='https://github.com/'+REPOSITORY+'.git'
 PUBLIC_CONTRACT='rp1-gpclk-provider-lifecycle-v1'
-DEFAULT_RELEASE_TAG='v1.1.2'
+REPOSITORY_ID=1334244961
+INTEGRATION_BASE='3cbc438324d62d16bf325ea8a39e2f081a43ba7c'
+# Set together only after independent verification of the published release.
+DEFAULT_RELEASE_TAG='v2.0.0'
+DEFAULT_RELEASE_COMMIT='8a724016587a3ecccf038ee26067c01c15c8473f'
 RECORD_SCHEMA='rp1-gpclk-dkms-provider-installation-v1'
 RUNTIME_READINESS_CONTRACT='rp1-gpclk-runtime-readiness-v1'
 RUNTIME_PROVIDER=pathlib.Path('/usr/lib/rp1-gpclk-dkms/runtime_provider.py')
@@ -244,7 +248,7 @@ def requirements_path():
 def valid_product(value):
     if not isinstance(value,str) or len(value)>48:return False
     match=re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?',value)
-    return bool(match) and not any(x.isdigit() and len(x)>1 and x.startswith('0') for x in (match[4] or '').split('.'))
+    return bool(match) and int(match[1])>=2 and not any(x.isdigit() and len(x)>1 and x.startswith('0') for x in (match[4] or '').split('.'))
 
 
 def validate_consumer_provider(resolved, *, repository=None):
@@ -294,6 +298,10 @@ def retained_facade():
     for name,digest in value['files'].items():
         require(isinstance(digest,str) and SHA256.fullmatch(digest) and sha256_bytes(trusted(root/name))==digest,
                 'retained provider facade file changed')
+    header_product(trusted(root/'include/rp1_gpclk/version.h').decode())
+    constants=trusted(root/'scripts/version_identity.py').decode().splitlines()
+    require(f"REPOSITORY = '{REPOSITORY}'" in constants and f"REPOSITORY_ID = {REPOSITORY_ID}" in constants,
+            'retained provider authority differs')
     return root/'scripts/provider_lifecycle.py'
 
 
@@ -321,9 +329,22 @@ def load_ownership_record(path, *, repository=None):
         require((repository or REPOSITORY)==REPOSITORY,'provider repository differs')
         if not path.exists() and not path.is_symlink(): return None,None,'provider receipt absent'
         before=record_file_identity(path)
+        raw=strict_json(trusted(path))
+        require(isinstance(raw,dict) and raw.get('schema')==RECORD_SCHEMA and raw.get('owner')=='RP1-GPCLK-DKMS'
+                and raw.get('repository')==REPOSITORY and raw.get('client')=='WsprryPi/WsprryPi'
+                and raw.get('channel') in ('development','release'),'provider receipt contract/client differs')
+        if raw['channel']=='release':
+            manifest=raw.get('manifest')
+            require('productVersion' not in raw and isinstance(manifest,dict) and manifest.get('repository')==REPOSITORY
+                    and valid_product(manifest.get('productVersion'))
+                    and raw.get('tag')==manifest.get('releaseTag')=='v'+manifest['productVersion']
+                    and raw.get('sourceCommit')==manifest.get('sourceCommit')
+                    and SHA40.fullmatch(str(raw.get('sourceCommit'))),'provider release receipt differs')
+        else:
+            require('manifest' not in raw and valid_product(raw.get('productVersion')),'provider development receipt differs')
         reply=invoke(retained_facade(),'status','--record',path)
         record=reply.get('receipt')
-        require(isinstance(record,dict) and record.get('schema')==RECORD_SCHEMA
+        require(record==raw and isinstance(record,dict) and record.get('schema')==RECORD_SCHEMA
                 and record.get('repository')==REPOSITORY and record.get('client')=='WsprryPi/WsprryPi','provider receipt contract/client differs')
         require(reply.get('recordSha256')==sha256_file(path),'provider receipt changed during inspection')
         after=record_file_identity(path)
@@ -334,8 +355,19 @@ def load_ownership_record(path, *, repository=None):
         return None,None,str(error)
 
 
+def provider_git_environment():
+    # An enclosing Git hook or worktree must not redirect provider provenance.
+    # Keep transport restrictions (including offline file-only tests) in force.
+    routing={'GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY',
+             'GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_SHALLOW_FILE','GIT_GRAFT_FILE','GIT_NAMESPACE'}
+    return {key:value for key,value in os.environ.items() if key not in routing}
+
+
 def run_git(source,*args):
-    return subprocess.check_output(['git','-c','safe.directory='+str(source),'-C',str(source),*args],text=True).strip()
+    return subprocess.check_output(
+        ['git','--no-replace-objects','--no-optional-locks','-c','core.fsmonitor=false',
+         '-c','safe.directory='+str(source),'-C',str(source),*args],
+        env=provider_git_environment(),text=True).strip()
 
 
 def source_policy(source):
@@ -343,10 +375,17 @@ def source_policy(source):
     return 'production' if source in {'main','master','release'} or re.fullmatch(r'v?\d+\.\d+\.\d+',source) else 'development'
 
 
+class _RejectProviderRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ContractError('provider API redirected')
+
+
 def fetch_json(url):
     headers={'User-Agent':'WsprryPi-provider-bootstrap','Accept':'application/vnd.github+json'}
     if os.environ.get('GITHUB_TOKEN'): headers['Authorization']='Bearer '+os.environ['GITHUB_TOKEN']
-    with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=60) as response:
+    opener=urllib.request.build_opener(_RejectProviderRedirects)
+    with opener.open(urllib.request.Request(url,headers=headers),timeout=60) as response:
+        require(response.geturl()==url,'provider API redirected')
         data=response.read(MAX_API_BYTES+1)
     return strict_json(data)
 
@@ -360,6 +399,12 @@ def canonical_origin(value):
     raise ContractError('provider checkout authority differs')
 
 
+def validate_origin(source):
+    # Git expands insteadOf for get-url. Verify the stored identity as well.
+    canonical_origin(run_git(source,'config','--get-all','remote.origin.url'))
+    canonical_origin(run_git(source,'remote','get-url','origin'))
+
+
 def release_precedence(tag):
     match=re.fullmatch(r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?',tag)
     require(match is not None,'release tag is not a semantic version')
@@ -369,14 +414,58 @@ def release_precedence(tag):
     return tuple(map(int,match.group(1,2,3))),not prerelease,tuple((0,int(item)) if item.isdigit() else (1,item) for item in prerelease)
 
 
+def default_release():
+    require(isinstance(DEFAULT_RELEASE_TAG,str) and DEFAULT_RELEASE_TAG.startswith('v')
+            and valid_product(DEFAULT_RELEASE_TAG[1:]) and isinstance(DEFAULT_RELEASE_COMMIT,str)
+            and SHA40.fullmatch(DEFAULT_RELEASE_COMMIT),'no verified post-import RP1-GPCLK-DKMS release pinned')
+    return DEFAULT_RELEASE_TAG,DEFAULT_RELEASE_COMMIT
+
+
+def header_product(header):
+    versions=re.findall(r'^#define RP1_GPCLK_MODULE_VERSION "([^"]+)"$',header,re.M)
+    require(len(versions)==1 and valid_product(versions[0]),'unsupported provider product')
+    return versions[0]
+
+
+def validate_source(checkout,commit):
+    validate_origin(checkout)
+    require(isinstance(commit,str) and SHA40.fullmatch(commit) and commit!=INTEGRATION_BASE
+            and run_git(checkout,'rev-parse','HEAD')==commit,'provider snapshot is historical or changed')
+    require(checkout.resolve()==checkout and run_git(checkout,'rev-parse','--show-toplevel')==str(checkout),
+            'provider snapshot must be a canonical repository root')
+    require(not run_git(checkout,'status','--porcelain=v1','--untracked-files=all','--ignored')
+            and all(line.startswith('H ') for line in run_git(checkout,'ls-files','-v').splitlines()),
+            'provider snapshot has local changes')
+    try:
+        run_git(checkout,'merge-base','--is-ancestor',INTEGRATION_BASE,commit)
+        contract=strict_json(run_git(checkout,'cat-file','blob',commit+':release/wsprrypi-consumer-contract.json'))
+        header=run_git(checkout,'cat-file','blob',commit+':include/rp1_gpclk/version.h')
+    except subprocess.CalledProcessError as error:
+        raise ContractError('full post-import provider history and contract required') from error
+    interfaces=strict_json(requirements_path().read_bytes())['interfaces']
+    require(isinstance(contract,dict) and contract.get('providerRepository')==REPOSITORY
+            and type(contract.get('providerRepositoryId')) is int and contract['providerRepositoryId']==REPOSITORY_ID
+            and all(contract.get('runtime'+key.title())==interfaces[key] for key in ('binding','readiness','update'))
+            and contract.get('providerLifecycle')==PUBLIC_CONTRACT,'provider source contract differs')
+    return header_product(header)
+
+
 def bootstrap(state, selector, policy):
-    if selector=='auto': selector='release:'+DEFAULT_RELEASE_TAG
+    pinned=None
+    if selector=='auto':
+        tag,pinned=default_release()
+        selector='release:'+tag
     selected=selector
     if selector=='release' or selector.startswith('release:'):
         requested_tag=selector.partition(':')[2]
         if requested_tag:
             release_precedence(requested_tag)
             requested_tag='v'+requested_tag.removeprefix('v')
+            require(valid_product(requested_tag[1:]),'historical provider release is unsupported')
+        authority=fetch_json('https://api.github.com/repos/'+REPOSITORY)
+        require(isinstance(authority,dict) and authority.get('full_name')==REPOSITORY
+                and type(authority.get('id')) is int and authority['id']==REPOSITORY_ID,'provider authority differs')
+        if requested_tag:
             releases=[fetch_json('https://api.github.com/repos/'+REPOSITORY+'/releases/tags/'+requested_tag)]
         else:
             releases=fetch_json('https://api.github.com/repos/'+REPOSITORY+'/releases?per_page=100')
@@ -386,7 +475,7 @@ def bootstrap(state, selector, policy):
             require(isinstance(value,dict),'release listing contains a malformed entry')
             tag=value.get('tag_name','')
             if (not value.get('draft',True) and value.get('published_at')
-                    and isinstance(tag,str)):
+                    and isinstance(tag,str) and tag.startswith('v') and valid_product(tag[1:])):
                 try: precedence=release_precedence(tag)
                 except ContractError: continue
                 names={item.get('name') for item in value.get('assets',[]) if isinstance(item,dict)}
@@ -406,23 +495,38 @@ def bootstrap(state, selector, policy):
     elif selector.startswith('checkout:'):
         source=pathlib.Path(selector[9:])
         require(source.is_absolute() and source.resolve()==source,'provider checkout must be canonical and absolute')
-        canonical_origin(run_git(source,'remote','get-url','origin'))
+        validate_origin(source)
         require(not run_git(source,'status','--porcelain=v1','--untracked-files=all'),'provider checkout is dirty')
         require(not any(line and line[0] not in {'H','?'} for line in run_git(source,'ls-files','-v').splitlines()),
                 'provider checkout has hidden tracked-file state')
         reference=run_git(source,'rev-parse','HEAD');origin=str(source)
     else: raise ContractError('invalid provider source selector')
     checkout=state/'provider-source'
-    subprocess.run(['git','clone','--no-local','--no-checkout',origin,str(checkout)],check=True,stdout=sys.stderr,stderr=sys.stderr)
+    environment=provider_git_environment()
+    # Resolve insteadOf locally before Git can contact a different repository.
+    # Clone ignores the caller's repository config. A longer local rewrite
+    # must not mask a global one during this network-free check.
+    effective=run_git(pathlib.Path('/'),'ls-remote','--get-url',origin)
+    if origin==REPOSITORY_URL:
+        canonical_origin(effective)
+    else:
+        require(effective==origin,'provider checkout path rewritten')
+    subprocess.run(['git','-c','http.followRedirects=false','-c','http.'+REPOSITORY_URL+'.followRedirects=false',
+                    'clone','--no-local','--no-checkout',origin,str(checkout)],
+                   env=environment,check=True,stdout=sys.stderr,stderr=sys.stderr)
     if origin!=REPOSITORY_URL:
-        subprocess.run(['git','-C',str(checkout),'remote','set-url','origin',REPOSITORY_URL],check=True)
-    subprocess.run(['git','-C',str(checkout),'checkout','--detach',reference],check=True,stdout=sys.stderr,stderr=sys.stderr)
+        subprocess.run(['git','-C',str(checkout),'remote','set-url','origin',REPOSITORY_URL],env=environment,check=True)
+    subprocess.run(['git','-C',str(checkout),'checkout','--detach',reference],env=environment,check=True,stdout=sys.stderr,stderr=sys.stderr)
     commit=run_git(checkout,'rev-parse','HEAD')
-    if selector.startswith('checkout:'):require(commit==reference,'provider snapshot changed')
+    if selector.startswith(('checkout:','commit:')):require(commit==reference,'provider snapshot changed')
+    if pinned:require(commit==pinned,'provider release commit differs')
+    product=validate_source(checkout,commit)
+    if selected.startswith('release:'):require(selected=='release:v'+product,'provider release version differs')
     entrypoint=checkout/'scripts/provider_lifecycle.py'
     require(entrypoint.is_file() and not entrypoint.is_symlink(),'selected provider lacks the public lifecycle interface')
     metadata=invoke(entrypoint,'identity')['providerIdentity']
     validate_consumer_provider({'identity':metadata})
+    require(metadata['productVersion']==product,'provider source and identity differ')
     # Development resolution uses the authenticated frozen snapshot. Release
     # resolution remains release-channel verification inside the provider.
     return entrypoint, (selected if selected.startswith('release:') else 'checkout:'+str(checkout))
@@ -442,7 +546,7 @@ def prepare_client(args):
     state=args.state_dir
     if skipped_auto(args):
         atomic_json(state/'client.json',{'skip':True})
-        print('RP1-GPIO-CLK-DKMS installation skipped by platform/operator selection.')
+        print('RP1-GPCLK-DKMS installation skipped by platform/operator selection.')
         return
     policy=source_policy(args.wsprry_source) if args.source=='auto' else 'explicit-source'
     if args.dry_run:
@@ -451,14 +555,19 @@ def prepare_client(args):
         return
     require(not (UNRECOGNIZED_RECORD.exists() or UNRECOGNIZED_RECORD.is_symlink()), 'unrecognized application-owned provider receipt blocks installation')
     entrypoint,source=bootstrap(state,args.source,policy)
+    commit=run_git(entrypoint.parents[1],'rev-parse','HEAD')
     req=state/'consumer-requirements.json'
     atomic_json(req,strict_json(requirements_path().read_bytes()))
     response=invoke(entrypoint,'prepare','--state-dir',state,'--install',args.install,'--source',source,
                     '--source-policy',policy,'--requirements',req)
     require(response.get('decision',{}).get('install') is True,'provider did not plan installation')
     require(isinstance(response.get('planSha256'),str) and SHA256.fullmatch(response['planSha256']), 'provider preparation omitted its plan digest')
-    atomic_json(state/'client.json',{'skip':False,'entrypoint':str(entrypoint),'planSha256':response['planSha256']})
-    print('RP1-GPIO-CLK-DKMS public plan: '+str(response.get('transition')))
+    if source.startswith('release:'):
+        plan=strict_json((state/'plan.json').read_bytes())
+        require(sha256_bytes(canonical(plan))==response['planSha256'] and plan['resolved']['commit']==commit
+                and source=='release:'+plan['resolved']['tag'],'provider plan differs from selected release')
+    atomic_json(state/'client.json',{'skip':False,'commit':commit,'entrypoint':str(entrypoint),'planSha256':response['planSha256']})
+    print('RP1-GPCLK-DKMS public plan: '+str(response.get('transition')))
 
 
 def removal_result(args,outcome):
@@ -491,6 +600,7 @@ def _execute_client(args, removal_source=None):
         if record['skip']: return
         entrypoint=pathlib.Path(record['entrypoint'])
         require(entrypoint==state/'provider-source/scripts/provider_lifecycle.py','provider staging reference differs')
+        validate_source(entrypoint.parents[1],record.get('commit'))
         plan=invoke(entrypoint,'plan-status','--state-dir',state)
         require(plan.get('planSha256')==record.get('planSha256'),'provider plan changed outside the acknowledged transaction')
         arguments=['--state-dir',state]
@@ -534,7 +644,7 @@ def _execute_client(args, removal_source=None):
         require(response.get('postconditions')=={'providerAbsent':True,'transmissionAuthorized':False},
                 'provider removal did not prove absence')
         removal_result(args,'absent')
-    print('RP1-GPIO-CLK-DKMS '+args.command+' completed through its public lifecycle interface.')
+    print('RP1-GPCLK-DKMS '+args.command+' completed through its public lifecycle interface.')
 
 
 def parser():
@@ -565,7 +675,7 @@ def main(argv=None):
         else: execute_client(args)
         return 0
     except (ContractError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
-        print('RP1-GPIO-CLK-DKMS operation refused: '+str(error),file=sys.stderr)
+        print('RP1-GPCLK-DKMS operation refused: '+str(error),file=sys.stderr)
         return 1
 
 

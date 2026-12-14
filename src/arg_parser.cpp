@@ -2633,6 +2633,15 @@ bool parse_command_line(int argc, char *argv[], bool *history_observation)
         std::string error;std::vector<std::string> warnings;bool loaded=false;
         try{loaded=load_json(name,&error,&warnings);}catch(const std::exception &failure){error=failure.what();}
         for(const auto &warning:warnings)defer_startup_diagnostic(WARN,warning);
+#ifndef _WIN32
+        // The database path normally reloads later. During maintenance the
+        // validated candidate must pass through the idle policy before any
+        // scheduler or route owner can observe the saved enable.
+        if (loaded && (std::getenv("WSPRRYPI_UPGRADE_IDLE") ||
+                       std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") ||
+                       std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE")))
+            startup_config_handoff_ready.store(true, std::memory_order_release);
+#endif
         if(!loaded){
             defer_startup_diagnostic(ERROR,"Saved settings unavailable or unconfirmed: "+error);
             init_default_config();config.use_ini=true;config.ini_filename=name;config.transmit=false;

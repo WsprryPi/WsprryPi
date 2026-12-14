@@ -99,6 +99,7 @@ nlohmann::json jConfig;
 
 namespace {
 ConfigPersistenceCoordinator config_persistence_owner;
+ConfigPersistenceCoordinator config_interactive_enable_owner;
 ConfigSnapshotValidator config_snapshot_validator;
 ConfigStockCoordinator config_stock_coordinator;
 ConfigIniDraftObserver config_ini_draft_observer;
@@ -114,9 +115,10 @@ struct ExplicitConfigPersistence {
 };
 }
 void set_config_persistence_owner(ConfigPersistenceCoordinator owner,ConfigSnapshotValidator validator,
-    ConfigStockCoordinator stock,ConfigIniDraftObserver draft,ConfigIniInputGuard input,ConfigPrivateCoordinator private_owner,ConfigAdvancedCoordinator advanced_owner,ConfigPrivateCoordinator selector_owner) {
+    ConfigStockCoordinator stock,ConfigIniDraftObserver draft,ConfigIniInputGuard input,ConfigPrivateCoordinator private_owner,ConfigAdvancedCoordinator advanced_owner,ConfigPrivateCoordinator selector_owner,
+    ConfigPersistenceCoordinator interactive_enable_owner) {
     std::lock_guard lock(config_update_mutex());
-    if(bool(owner)!=bool(validator)||bool(owner)!=bool(stock)||((draft||input||private_owner||advanced_owner||selector_owner)&&!owner))throw std::invalid_argument("Configuration persistence, snapshot and stock owners must be installed together");
+    if(bool(owner)!=bool(validator)||bool(owner)!=bool(stock)||((draft||input||private_owner||advanced_owner||selector_owner||interactive_enable_owner)&&!owner))throw std::invalid_argument("Configuration persistence, snapshot and stock owners must be installed together");
     config_persistence_owner=std::move(owner);
     config_snapshot_validator=std::move(validator);
     config_stock_coordinator=std::move(stock);
@@ -125,6 +127,7 @@ void set_config_persistence_owner(ConfigPersistenceCoordinator owner,ConfigSnaps
     config_private_coordinator=std::move(private_owner);
     config_advanced_coordinator=std::move(advanced_owner);
     config_selector_coordinator=std::move(selector_owner);
+    config_interactive_enable_owner=std::move(interactive_enable_owner);
 }
 void validate_config_ini_input(const std::string &filename){
     std::lock_guard lock(config_update_mutex());
@@ -2354,11 +2357,11 @@ build_persistent_ini_data(const nlohmann::json &source)
     return new_data;
 }
 
-void persist_config_json(const nlohmann::json &source)
+void persist_config_json(const nlohmann::json &source, const ConfigPersistenceCoordinator &owner = config_persistence_owner)
 {
-    if(config_persistence_owner&&!explicit_config_persistence){
+    if(owner&&!explicit_config_persistence){
         bool attempted=false,completed=false;
-        config_persistence_owner(source,[&]{
+        owner(source,[&]{
             if(attempted)throw std::logic_error("Configuration persistence already attempted");
             attempted=true;ExplicitConfigPersistence raw;persist_config_json(source);completed=true;
         });
@@ -2431,8 +2434,15 @@ void json_to_ini()
     persist_config_json(jConfig);
 }
 
+namespace {
+std::string suppressed_generation;
+}
+
+std::string maintenance_suppressed_generation() { return suppressed_generation; }
+
 bool apply_enable_on_boot_startup_policy()
 {
+    suppressed_generation.clear();
 #ifndef _WIN32
     // Route restoration and software upgrades start the transmitter idle.
     // This startup-only override leaves the saved boot preference unchanged.
@@ -2440,9 +2450,27 @@ bool apply_enable_on_boot_startup_policy()
         std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr ||
         std::getenv("WSPRRYPI_UPGRADE_IDLE") != nullptr)
     {
+        const bool requested = config.transmit;
         config.transmit = false;
         config_to_json();
+        // A repeated inhibited startup must not look like an operator Stop.
+        // Only attest a saved on -> off write made here before admission.
+        auto db = wsprrypi::application_database();
+        std::string source;
+        if (db && db->role() == wsprrypi::StateRole::Pi && config.use_ini)
+        {
+            const auto record = db->record(wsprrypi::StateRecord::ManagedSettings);
+            if (record.bytes)
+            {
+                const auto saved = nlohmann::json::parse(*record.bytes);
+                const auto &enabled = saved.at("configuration").at("Operation").at("Transmit");
+                if (!requested && enabled == false) return true;
+                if (requested && enabled == true)
+                    source = saved.at("configuration_generation").get<std::string>();
+            }
+        }
         json_to_ini();
+        suppressed_generation = source;
         return true;
     }
 #endif
@@ -2619,13 +2647,14 @@ void patch_all_from_web(const nlohmann::json &j) { (void)patch_all_from_web_revi
 static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, const std::string &expected_revision,
     LocalEnableAction action, bool confirmed,
     const std::string& observed_owner, const std::string& observed_job,
-    const ConfigPersistenceCoordinator &coordinator)
+    const ConfigPersistenceCoordinator &coordinator, const std::function<void()> &maintenance_check = {})
 {
     std::unique_lock tone_transaction(test_tone_lifecycle_mutex());
     std::unique_lock update_lock(config_update_mutex());
     if (!expected_revision.empty() && expected_revision != config_revision_locked())
         throw std::runtime_error("revision_conflict");
     const auto initial_revision = config_revision_locked();
+    if (maintenance_check) maintenance_check();
     const bool interactive = action != LocalEnableAction::Noninteractive;
     const bool writes_enable = j.contains("Operation") && j.at("Operation").is_object() &&
                                j.at("Operation").contains("Transmit");
@@ -2804,15 +2833,21 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
             std::string("Configuration update rejected: ") + e.what());
     }
 
+    // Validation may release the locks. Recheck the scheduler and the live
+    // package grant under both locks immediately before owner persistence.
+    if (maintenance_check) maintenance_check();
+
     // Publish the candidate only after persistence succeeds.
+    const bool managed_enable = interactive && candidate_config.use_ini && bool(config_interactive_enable_owner);
     auto persist = [&] {
-        if (candidate_config.use_ini) persist_config_json(candidate_json);
+        if (candidate_config.use_ini)
+            persist_config_json(candidate_json, managed_enable ? config_interactive_enable_owner : config_persistence_owner);
         interactive_enable_file_stamp = (interactive || retain_interactive_choice) && candidate_config.use_ini
             ? config_file_stamp(candidate_config.ini_filename) : std::string{};
     };
     if (interactive)
         wsprrypi::pi_enable_interactive(action == LocalEnableAction::FinishCurrent,
-                                           confirmed, persist, observed_owner, observed_job);
+                                           confirmed, persist, observed_owner, observed_job, managed_enable);
     else if (coordinator)
     {
         if (!candidate_config.use_ini)
@@ -2846,6 +2881,13 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
         notify_saved_configuration_changed();
     }
     return revision;
+}
+
+void resume_maintenance_schedule(const std::function<void()> &check)
+{
+    if (!check) throw std::invalid_argument("Missing maintenance check");
+    patch_all_from_web_revision_impl({{"Operation", {{"Transmit", true}}}}, {},
+        LocalEnableAction::Noninteractive, false, {}, {}, {}, check);
 }
 
 std::string patch_all_from_web_revision(const nlohmann::json &j, const std::string &expected_revision,

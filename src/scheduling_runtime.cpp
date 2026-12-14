@@ -44,6 +44,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <mutex>
@@ -728,15 +729,26 @@ bool wspr_loop()
     // design: ordinary reloads and toggles cannot clear a hardware-safety
     // failure; Pico retains its separate explicit reconciliation boundary.
     const bool startup_quiesced=run_startup_quiesce_gate(config);
-    if (!startup_quiesced)
-    {
-        llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
-    }
-
+    bool awaiting_upgrade_route = false;
+    bool upgrade_route_failed = false;
     if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
     {
-        const auto reconciliation = reconcile_rp1_idle_startup(config.gpio_tx_pin);
-        if (!reconciliation.ok)
+        const char *upgrade = std::getenv("WSPRRYPI_UPGRADE_IDLE");
+        const bool upgrading = config.use_ini && upgrade && std::strcmp(upgrade, "1") == 0;
+        const bool upgrade_hold = upgrading && !startup_quiesced && !config.transmit &&
+            std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") == nullptr &&
+            std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") == nullptr;
+        const auto reconciliation = reconcile_rp1_idle_startup(config.gpio_tx_pin, upgrade_hold);
+        // Even an already-attached route must pass idle reconciliation before
+        // --settings read can report a ready application to the installer.
+        upgrade_route_failed = upgrading && !reconciliation.ok;
+        awaiting_upgrade_route = upgrade_hold && reconciliation.policy_domain == "upgrade-pending";
+        if (awaiting_upgrade_route)
+        {
+            llog.logS(INFO, reconciliation.message, " Transmission remains inhibited: ",
+                      startup_quiesce_error_state());
+        }
+        else if (!reconciliation.ok)
         {
             llog.logS(ERROR,
                 "RP1 GPCLK startup reconciliation failed; transmission remains inhibited: ",
@@ -749,8 +761,11 @@ bool wspr_loop()
         }
     }
 
+    if (!startup_quiesced && !awaiting_upgrade_route)
+        llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
+
     bool endpoint_ready=false;
-    if (config.use_ini && !startup_quiesce_inhibited_state())
+    if (config.use_ini && !upgrade_route_failed && !startup_quiesce_inhibited_state())
     {
         std::string endpoint_error;
         endpoint_ready=wsprrypi::start_pi_output_runtime(config, &endpoint_error);
@@ -766,9 +781,7 @@ bool wspr_loop()
         catch (const std::exception&) { llog.logS(ERROR, "USB log collector unavailable; review its saved settings."); }
     }
     if(const auto host=wsprrypi::pi_managed_host()){
-        if(startup_quiesced&&!startup_quiesce_inhibited_state()&&endpoint_ready){
-            wsprrypi::pi_with_configuration([&]{host->activate(wsprrypi::pi_with_configuration);});
-        }else host->hold_output();
+        wsprrypi::finish_pi_host_startup(*host, startup_quiesced, endpoint_ready);
     }
     recovery.finish_native_startup();
     const bool start_web = web_server_start_enabled(config)&&!wsprrypi::application_database_selected();
@@ -985,7 +998,10 @@ bool wspr_loop()
         while (start_web && !webServer.isListening() &&
                std::chrono::steady_clock::now() < listener_deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        if (startup_quiesce_inhibited_state() ||
+        // A reconciled route alone cannot acknowledge a managed daemon
+        // whose local output endpoint is still in recovery.
+        if ((config.use_ini && !endpoint_ready) ||
+            startup_quiesce_inhibited_state() ||
             (start_web && !webServer.isListening()) ||
             config.transmit_backend != TransmitBackendKind::RP1_GPCLK ||
             !acknowledge_rp1_restoration(restoration, config.transmit))

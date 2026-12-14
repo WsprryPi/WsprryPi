@@ -9,6 +9,11 @@
 #include "logging.hpp"
 #include "privileged_network_admin.hpp"
 #include "rp1_gpclk_route_service.hpp"
+#include "backend_capabilities.hpp"
+#if defined(__linux__) && WSPRRYPI_BACKEND_SI5351 && WSPRRYPI_BACKEND_RP1_GPCLK
+#include "rp1_provider_process.hpp"
+#include <unistd.h>
+#endif
 
 #include <cstdint>
 #include <optional>
@@ -124,11 +129,24 @@ RouteResponse build_rp1_gpclk_route_status(
 
 RouteResponse apply_rp1_gpclk_route(
     const std::string &request_body,
-    wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service)
+    wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service, bool handback)
 {
     try
     {
         const auto request = nlohmann::json::parse(request_body);
+#if defined(__linux__) && WSPRRYPI_BACKEND_SI5351 && WSPRRYPI_BACKEND_RP1_GPCLK
+        if (handback && request == nlohmann::json{{"operation","select-si5351"}}) {
+            try {
+                wsprrypi::runRp1ProviderProcess({"/usr/bin/python3", "-EsB",
+                    "/usr/local/lib/wsprrypi/runtime_reconcile.py", "select-si5351", std::to_string(::getpid())},
+                    std::chrono::seconds{20}, false);
+            } catch (const std::runtime_error &) {
+                return {409, R"({"ok":false,"message":"The station could not select Si5351. Check the station log and try again."})",
+                        "application/json", false};
+            }
+            return {200,R"({"ok":true})","application/json",false};
+        }
+#endif
         if (!request.contains("operation") ||
             !request["operation"].is_string() ||
             !request.contains("route") ||
@@ -139,8 +157,12 @@ RouteResponse apply_rp1_gpclk_route(
             throw std::invalid_argument(
                 "operation, route, and generation are required");
         }
+        const auto operation = request["operation"].get<std::string>();
+        if (handback != (operation == "handback-preflight" || operation == "handback-switch" ||
+                         operation == "recovery-preflight" || operation == "recovery-switch"))
+            throw std::invalid_argument("Unsupported route operation for this endpoint.");
         const auto body = rp1_gpclk_route_service.operate(
-            request["operation"].get<std::string>(),
+            operation,
             request["route"].get<std::string>(),
             request["generation"].get<std::uint64_t>());
         return {

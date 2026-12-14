@@ -911,8 +911,7 @@ legend {
 .transmitter-output-panel > legend,
 .transmitter-output-panel > .config-panel__summary,
 .transmitter-output-panel > #backendStatus,
-.transmitter-output-panel #rp1-route-panel,
-.transmitter-output-panel #rp1-route-progress-modal {
+.transmitter-output-panel #rp1-route-panel {
     grid-column: 1 / -1;
 }
 
@@ -1354,6 +1353,17 @@ legend {
 .rp1-route-state[data-state="checking"], .rp1-route-state[data-state="applying"], .rp1-route-state[data-state="rollback"] { color: var(--bs-primary-text-emphasis); }
 .rp1-route-state[data-state="reboot_required"], .rp1-route-state[data-state="staged"], .rp1-route-state[data-state="runtime_unsaved"], .rp1-route-state[data-state="runtime_switch_queued"], .rp1-route-state[data-state="runtime_recovery_queued"], .rp1-route-state[data-state="runtime_restoring"], .rp1-route-state[data-state="runtime_unknown"], .rp1-route-state[data-state="compatible_unqualified"] { color: var(--bs-warning-text-emphasis); }
 .rp1-route-state[data-state="mismatch"], .rp1-route-state[data-state="unavailable"], .rp1-route-state[data-state="rollback_required"], .rp1-route-state[data-state="runtime_preflight_failed"], .rp1-route-state[data-state="runtime_restoration_failed"], .rp1-route-state[data-state="runtime_recovery"] { color: var(--bs-danger-text-emphasis); }
+#rp1-route-progress {
+    position: fixed;
+    z-index: 1060;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(28rem, calc(100vw - 2rem));
+    max-height: 90vh;
+    overflow: auto;
+}
+#rp1-route-progress[hidden] { display: none; }
 .rp1-route-progress-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
 .rp1-route-progress-retry { color: var(--bs-secondary-color); font-size: var(--text-caption); text-align: end; }
 .rp1-route-identities { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .75rem; margin: 1rem 0; }

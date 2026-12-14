@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "application_storage/application_state.hpp"
+#include "pi_managed_host_runtime.hpp"
+#include "pi_recovery_runtime.hpp"
+#include <future>
+#include <thread>
 #include "application_storage/state_migration.hpp"
 #include "application_storage/sqlite_catalog.hpp"
 #include "config_handler.hpp"
@@ -56,7 +60,7 @@ int main(int argc,char **argv){
         std::string directory = root + "/state";
         char exe[]="wsprrypi", initialize[]="--initialize-state", directory_option[]="--state-directory";
         char *command[]{exe,initialize,directory_option,directory.data()};
-        const bool old_seed = argc == 5;
+        const bool old_seed = argc == 5 && std::string_view(argv[4]) == "pending";
         if (old_seed) {
             // A different, otherwise valid stock variant must not pass the
             // first-use proof for an installation bound to the RP1 seed.
@@ -110,6 +114,57 @@ int main(int argc,char **argv){
                 "Simulated runtime retains host settings identity without claiming provider status");
         }
         config_to_json();
+        if (argc == 5 && !old_seed) {
+            const bool accepted = std::string_view(argv[4]) == "first-save-ready";
+            check(accepted || std::string_view(argv[4]) == "first-save-refused","Known initial save test mode");
+            check(rp1 && std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS") &&
+                std::string_view(std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS")) == "1",
+                "RP1 first-save fixture requires disabled hardware");
+            auto host = prepare_pi_managed_host(database);
+            check(host && host->began_initial_setup(), "Real first-install owner");
+            std::string error;
+            bool loaded = false;
+            try { loaded = load_json(name,&error,nullptr); }
+            catch (const std::exception &e) { check(std::string_view(e.what()) == "pi_management_storage_hold","Expected held initial parse"); }
+            check(!loaded, "Initial settings require a save");
+            host->parsed();
+            const std::string route = "/api/control/v1/host/configuration-recovery";
+            const auto initial = host->recovery({"GET",route},true);
+            const auto doc = nlohmann::json::parse(initial.body);
+            auto desired = doc.at("draft");
+            desired["GPIO"]["Transmit Pin"] = pin;
+            desired["WSPR"]["Call Sign"] = "AA0NT"; desired["WSPR"]["Grid Square"] = "EM18";
+            nlohmann::json command = {{"contract",doc.at("contract")},{"schema","configuration-recovery-save"},
+                {"operation_id",std::string(32,'e')},{"binding",doc.at("binding")},{"expected_revision",doc.at("revision")},
+                {"capability_revision",doc.at("capability_revision")},{"configuration",desired}};
+            check(host->recovery({"PUT",route,command.dump(),initial.etag,true},true).status == 200,
+                "First-save committed");
+            if (accepted) {
+                static int restored_pin = 0;
+                PiRecoveryRuntime recovery([](const ArgParserConfig &saved) {
+                    check(saved.transmit_backend == TransmitBackendKind::RP1_GPCLK && !saved.transmit &&
+                          pi_managed_host_state() == PiHostReadiness::Starting,
+                          "Idle restoration runs after validated save and before native readiness");
+                    restored_pin = saved.gpio_tx_pin;
+                });
+                auto startup = std::async(std::launch::async,[&]{return recovery.await_configuration();});
+                if (startup.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+                    request_wspr_shutdown("Initial route handoff timed out");
+                check(startup.get() && restored_pin == pin,"Verified route permits native startup");
+            } else {
+                PiRecoveryRuntime recovery;
+                auto startup = std::async(std::launch::async,[&]{return recovery.await_configuration();});
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (host->state()!=PiHostReadiness::OutputRecovery && std::chrono::steady_clock::now()<deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                const bool held = host->state()==PiHostReadiness::OutputRecovery;
+                request_wspr_shutdown("End hardware-free first-save fixture");
+                check(!startup.get() && held,"Refused RP1 restoration holds startup before reaching the endpoint");
+            }
+            expect("rp1-gpclk",pin);
+            std::cout << "PASS: first-save RP1 handoff on GPIO" << pin << (accepted ? " verified" : " refused") << ", Transmit off\n";
+            return 0;
+        }
         unsigned events=0;
         const auto provision=[&](PiPairInitializationProof proof){++events;check(proof.valid()&&proof.device_id()==self,
             "Explicit first-install authority issues the existing device-bound move-only proof");};

@@ -4,7 +4,7 @@
 #include "WSPR-Transmitter/src/rp1_gpclk_development_policy.hpp"
 #ifndef WSPRRYPI_ROUTE_SERVICE_TEST
 #include "config_handler.hpp"
-#include "scheduling.hpp"
+#include "scheduling_internal.hpp"
 #endif
 #include <cerrno>
 #include <cstring>
@@ -41,7 +41,7 @@ nlohmann::json providerCommand(const std::string &operation,
       (digest.size() != 64 ||
        digest.find_first_not_of("0123456789abcdef") != std::string::npos))
     throw std::runtime_error("Invalid reviewed RP1 route-plan digest.");
-  std::vector<std::string> arguments{"/usr/bin/python3", "-I",
+  std::vector<std::string> arguments{"/usr/bin/python3", "-EsB",
       "/usr/lib/rp1-gpclk-dkms/runtime_provider.py", operation, "--route", route};
   if (operation == "route-ensure") {
     arguments.push_back("--plan-sha256");
@@ -53,14 +53,15 @@ nlohmann::json providerCommand(const std::string &operation,
 void launchRuntimeRouteOperation(const std::string &operation,
                                  const std::string &route,
                                  const std::string &digest,
-                                 const std::string &request_id) {
-  if ((operation != "switch" && operation != "remove" &&
+                                 const std::string &request_id,
+                                 const std::string &binding) {
+  if ((operation != "handback" && operation != "switch" && operation != "remove" &&
        operation != "recover") ||
       (route != "gpio4" && route != "gpio20") ||
       request_id.empty() || request_id.find_first_not_of(
           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
           std::string::npos ||
-      (operation == "switch" &&
+      ((operation == "switch" || operation == "handback") &&
        (digest.size() != 64 ||
         digest.find_first_not_of("0123456789abcdef") != std::string::npos)) ||
       ((operation == "remove" || operation == "recover") && !digest.empty()))
@@ -71,14 +72,19 @@ void launchRuntimeRouteOperation(const std::string &operation,
                            "-" + request_id;
   std::vector<std::string> arguments{"/usr/bin/systemd-run", "--quiet", "--no-block",
       "--collect", "--unit", unit, "--property=Type=exec",
-      "--property=TimeoutStartSec=60s", "--property=RuntimeMaxSec=90s", "/usr/bin/python3"};
-  if (operation == "switch") {
-    arguments.insert(arguments.end(), {"/usr/lib/rp1-gpclk-dkms/runtime_provider.py",
-        "route-ensure", "--route", route, "--plan-sha256", digest});
+      "--property=TimeoutStartSec=60s", "--property=RuntimeMaxSec=90s", "/usr/bin/python3", "-EsB"};
+  if (operation == "switch" || operation == "handback") {
+    const std::string worker = "/usr/local/lib/wsprrypi/runtime_reconcile.py";
+    const auto authority = nlohmann::json::parse(runRp1ProviderProcess(
+        {"/usr/bin/python3", "-EsB", worker, "switch-authority"})).get<std::string>();
+    if (operation == "handback" && authority != "operator-handback")
+      throw std::runtime_error("Route selection is no longer pending.");
+    if (authority != "operator-handback" && authority != "operator-switch")
+      throw std::runtime_error("Invalid RP1 switch authority.");
+    arguments.insert(arguments.end(), {worker, authority, route, digest, binding});
   } else {
-    arguments.insert(arguments.end(), {"/usr/lib/rp1-gpclk-dkms/runtime_route_client.py", operation});
-    if (operation == "remove") arguments.push_back(route);
-    arguments.push_back("--execute");
+    arguments.insert(arguments.end(), {"/usr/local/lib/wsprrypi/runtime_reconcile.py",
+        operation == "remove" ? "operator-remove" : "operator-recover", route});
   }
   (void)runRp1ProviderProcess(arguments, std::chrono::seconds{3}, false);
 }
@@ -417,6 +423,14 @@ bool Rp1GpclkRouteService::acknowledgeRestoration(const std::string &token,
   return field(reply, "status") == "ok";
 }
 
+bool Rp1GpclkRouteService::handbackAvailable() const {
+  // Only the missing consumer is expected while the RP1 controller is neutral.
+  // All other startup faults keep the operator in output recovery.
+  return operations_.startup_output_fault && operations_.verified_handback &&
+      operations_.startup_output_fault() == std::string("Could not open canonical RP1 GPCLK provider: ") + std::strerror(ENOENT) &&
+      operations_.verified_handback();
+}
+
 nlohmann::json Rp1GpclkRouteService::query(bool include_qualification) {
   nlohmann::json result;
   {
@@ -427,10 +441,27 @@ nlohmann::json Rp1GpclkRouteService::query(bool include_qualification) {
   // hold route/configuration locks or delay scheduler status and STOP delivery.
   return include_qualification ? withQualification(std::move(result)) : result;
 }
-nlohmann::json Rp1GpclkRouteService::operate(const std::string &operation,
+nlohmann::json Rp1GpclkRouteService::handbackStatus() {
+  const auto result = query(false);
+  return {{"handbackAvailable", result.value("ok", false) &&
+            result.value("profile", std::string{}) == "runtime" && handbackAvailable()},
+          {"progress", {{"ok", result.value("ok", false)}, {"state", result.value("state", std::string{"runtime_unknown"})},
+                        {"active", result.value("active", std::string{"Unavailable"})}, {"message", result.value("message", std::string{})}}}};
+}
+
+nlohmann::json Rp1GpclkRouteService::operate(const std::string &requested_operation,
                                              const std::string &route,
                                              std::uint64_t generation) {
   std::lock_guard<std::mutex> guard(mutex_);
+  const bool handback = requested_operation == "handback-preflight" || requested_operation == "handback-switch";
+  if (handback && (!runtime_profile_ || !handbackAvailable()))
+    return failure("handback_unavailable", "The station is no longer verified for route selection.");
+  const bool recovery = requested_operation == "recovery-preflight" || requested_operation == "recovery-switch";
+  if (recovery && !runtime_profile_)
+    request({{"operation", "query"}});
+  if (recovery && !runtime_profile_)
+    return failure("provider_unavailable", "The RP1 runtime route manager is unavailable.");
+  const std::string operation = (handback || recovery) ? requested_operation.substr(9) : requested_operation;
   invalidateRp1WsprFrame();
   try {
   invalidateRp1GpclkDevelopmentOperation();
@@ -553,7 +584,7 @@ nlohmann::json Rp1GpclkRouteService::operate(const std::string &operation,
         return failure("provider_unavailable", "The detached runtime route executor is unavailable.");
       const auto request_id = requestId("switch", ++generation_);
       try {
-        operations_.runtime_route_launch("switch", executor_route,
+        operations_.runtime_route_launch(handback ? "handback" : "switch", executor_route,
                                          runtime_plan_digest_,
                                          runtime_binding_digest_, request_id);
       } catch (const std::exception &error) {
@@ -748,8 +779,39 @@ nlohmann::json Rp1GpclkRouteService::reconcileRuntime(
   }
 }
 
+// Recognize only a freshly activated runtime controller. A recovered route
+// or an interrupted transaction also can have no active GPIO.
+static bool neutralUpgradeQuery(const nlohmann::json &reply) {
+  if (field(reply, "operation") != "query" || field(reply, "status") != "ok" ||
+      reply.contains("error") || !reply.contains("state"))
+    return false;
+  const auto &state = reply["state"];
+  if (field(state, "profile") != "runtime" ||
+      !state.contains("applicationRestoration") || state["applicationRestoration"] != true ||
+      !state.contains("controller"))
+    return false;
+  for (const auto *key : {"activeRoute", "configuredRoute", "pendingTransaction", "application"})
+    if (!state.contains(key) || !state[key].is_null())
+      return false;
+  for (const auto *key : {"outputEnabled", "applicationInhibited", "qualification"})
+    if (!state.contains(key) || state[key] != false)
+      return false;
+  const auto &controller = state["controller"];
+  for (const auto *key : {"generation", "id", "route", "flags", "error"})
+    if (!controller.contains(key) || !controller[key].is_number_integer() ||
+        controller[key] != 0)
+      return false;
+  if (!controller.contains("session"))
+    return false;
+  // The provider uses the full unsigned 64-bit range. Comparing JSON with a
+  // signed zero can misclassify sessions above INT64_MAX.
+  const auto &session = controller["session"];
+  return session.is_number_unsigned() ? session.get<std::uint64_t>() != 0
+                                      : session.is_number_integer() && session.get<std::int64_t>() > 0;
+}
+
 nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
-    const std::string &route) {
+    const std::string &route, bool upgrade_hold) {
   std::lock_guard<std::mutex> guard(mutex_);
   invalidateRp1WsprFrame();
   operations_.set_transmission_inhibited(
@@ -767,6 +829,18 @@ nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
 
   auto discovered = request({{"operation", "query"}});
   if (runtime_profile_) {
+    // The installer needs a live administration socket before route-ensure.
+    // This process remains inhibited. Only a fresh startup can acknowledge
+    // restoration after the provider has attached the configured route.
+    if (upgrade_hold) {
+      startup_failure_latched_ = true;
+      if (!neutralUpgradeQuery(discovered))
+        return failure("upgrade_route_unverified",
+                       "Cannot confirm a neutral RP1 controller during upgrade.");
+      auto held = failure("upgrade_pending", "Awaiting RP1 route restoration during upgrade.");
+      held["policyDomain"] = "upgrade-pending";
+      return held;
+    }
     auto result = reconcileRuntime(expected, false);
     startup_failure_latched_ = !result.value("ok", false);
     return result;
@@ -895,15 +969,27 @@ Rp1GpclkRouteService &productionRp1GpclkRouteService() {
           const std::string &digest, const std::string &binding,
           const std::string &request_id) {
          const auto owned_binding = ownedRuntimeBinding();
-         if (operation == "switch" && binding != owned_binding)
+         if ((operation == "switch" || operation == "handback") && binding != owned_binding)
            throw std::runtime_error("WsprryPi runtime ownership is unavailable.");
-         launchRuntimeRouteOperation(operation, route, digest, request_id);
+         launchRuntimeRouteOperation(operation, route, digest, request_id, binding);
        },
        [](const std::string &route) {
          std::vector<std::string> arguments{"/usr/bin/python3", "-I",
              "/usr/local/lib/wsprrypi/rp1_qualification.py", "status"};
          if (!route.empty()) arguments.insert(arguments.end(), {"--route", route});
          return nlohmann::json::parse(runRp1ProviderProcess(arguments, std::chrono::seconds{10}));
+       },
+       [] {
+         return startup_quiesce_inhibited_state() ? startup_quiesce_error_state() : std::string{};
+       },
+       [] {
+         try {
+           return runRp1ProviderProcess({"/usr/bin/python3", "-EsB",
+               "/usr/local/lib/wsprrypi/runtime_reconcile.py", "verify-operator-handback"},
+               std::chrono::seconds{10}) == "neutral\n";
+         } catch (const std::exception &) {
+           return false;
+         }
        }});
   return service;
 }
