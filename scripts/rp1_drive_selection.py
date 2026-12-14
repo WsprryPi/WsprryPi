@@ -4,6 +4,7 @@
 import ast
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -23,9 +24,21 @@ PROBE_ENV = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "LC_ALL":
 
 
 def git(source, *args):
+    # Keep only the harness's explicit trust for this read-only bind mount.
+    trust = []
+    count = os.environ.get("GIT_CONFIG_COUNT", "")
+    if re.fullmatch(r"[0-9]{1,4}", count) and source.is_absolute() and not str(source).endswith("/*"):
+        for i in range(int(count)):
+            if os.environ.get(f"GIT_CONFIG_KEY_{i}") != "safe.directory":
+                continue
+            value = os.environ.get(f"GIT_CONFIG_VALUE_{i}")
+            if value == "":
+                trust = []
+            elif value == str(source):
+                trust = ["-c", f"safe.directory={source}"]
     return subprocess.check_output(
         ["git", "--no-replace-objects", "--no-optional-locks", "-c",
-         "core.fsmonitor=false", "-C", str(source), *args],
+         "core.fsmonitor=false", *trust, "-C", str(source), *args],
         env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
              "GIT_CONFIG_GLOBAL": "/dev/null"},
         timeout=30, text=True,

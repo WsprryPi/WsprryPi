@@ -34,6 +34,22 @@ class Tests(unittest.TestCase):
             'compatibilityIdentities':{r:'v12.34.56-rp1-'+r for r in ['gpio4','gpio20']}}
         self.candidate_record(mask=15)
 
+    def test_read_only_consumer_trust_is_exact(self):
+        for value in ('*','/consumer/*','/source','/consumer',''):
+            env={'GIT_CONFIG_COUNT':'2','GIT_CONFIG_KEY_0':'include.path',
+                 'GIT_CONFIG_VALUE_0':'/untrusted','GIT_CONFIG_KEY_1':'safe.directory',
+                 'GIT_CONFIG_VALUE_1':value}
+            if value=='':
+                env.update(GIT_CONFIG_KEY_0='safe.directory',GIT_CONFIG_VALUE_0='/consumer')
+            with self.subTest(value=value), mock.patch.dict('os.environ',env,clear=True), \
+                    mock.patch.object(subprocess,'check_output') as call:
+                A.drive_selection.git(Path('/consumer'),'status')
+                args=call.call_args.args[0]
+                self.assertEqual([a for a in args if a.startswith('safe.directory=')],
+                                 ['safe.directory=/consumer'] if value=='/consumer' else [])
+                self.assertNotIn('/untrusted',args)
+                self.assertFalse(set(env).intersection(call.call_args.kwargs['env']))
+
     def candidate_record(self, mask):
         tag='v'+self.metadata['productVersion']
         filename='rp1-gpclk-dkms_'+self.metadata['debianVersion']+'_all.deb'
@@ -290,10 +306,11 @@ class Tests(unittest.TestCase):
         self.assertFalse((self.root/'output').exists())
     def test_source_authentication_refuses_dirty_hidden_foreign_and_malformed_git_state(self):
         values={('rev-parse','--show-toplevel'):str(self.source),('remote','get-url','origin'):'git@github.com:'+A.client.REPOSITORY+'.git',('status','--porcelain=v1','--untracked-files=all'):'',('ls-files','-v'):'H source',('rev-parse','HEAD'):'a'*40,('rev-parse','HEAD^{tree}'):'b'*40}
+        values[('config','--get-all','remote.origin.url')]=A.client.REPOSITORY_URL
         def run(source,*args):return values[args]
         with mock.patch.object(A.client,'run_git',side_effect=run), mock.patch.object(A.client,'validate_source'):
             self.assertEqual(A.source_identity(self.source),self.identity)
-            for key,bad in [(('remote','get-url','origin'),'https://github.com/foreign/provider.git'),(('status','--porcelain=v1','--untracked-files=all'),' M source'),(('ls-files','-v'),'h source'),(('rev-parse','HEAD'),'short')]:
+            for key,bad in [(('config','--get-all','remote.origin.url'),'https://github.com/foreign/provider.git'),(('remote','get-url','origin'),'https://github.com/foreign/provider.git'),(('status','--porcelain=v1','--untracked-files=all'),' M source'),(('ls-files','-v'),'h source'),(('rev-parse','HEAD'),'short')]:
                 old=values[key];values[key]=bad
                 with self.assertRaises(A.client.ContractError):A.source_identity(self.source)
                 values[key]=old

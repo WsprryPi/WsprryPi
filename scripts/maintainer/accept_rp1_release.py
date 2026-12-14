@@ -28,7 +28,7 @@ PROVENANCE = "release-metadata.json"
 def source_identity(source):
     require(source.is_absolute() and source.resolve(strict=True)==source and source.is_dir(),'canonical provider source required')
     require(Path(client.run_git(source,'rev-parse','--show-toplevel')).resolve()==source,'provider source is not a repository root')
-    client.canonical_origin(client.run_git(source,'remote','get-url','origin'))
+    client.validate_origin(source)
     require(not client.run_git(source,'status','--porcelain=v1','--untracked-files=all'),'provider source is dirty')
     require(all(line.startswith('H ') for line in client.run_git(source,'ls-files','-v').splitlines()),'provider source has hidden index state')
     commit=client.run_git(source,'rev-parse','HEAD');tree=client.run_git(source,'rev-parse','HEAD^{tree}')

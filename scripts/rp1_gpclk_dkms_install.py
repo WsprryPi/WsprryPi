@@ -375,10 +375,16 @@ def source_policy(source):
     return 'production' if source in {'main','master','release'} or re.fullmatch(r'v?\d+\.\d+\.\d+',source) else 'development'
 
 
+class _RejectProviderRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ContractError('provider API redirected')
+
+
 def fetch_json(url):
     headers={'User-Agent':'WsprryPi-provider-bootstrap','Accept':'application/vnd.github+json'}
     if os.environ.get('GITHUB_TOKEN'): headers['Authorization']='Bearer '+os.environ['GITHUB_TOKEN']
-    with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=60) as response:
+    opener=urllib.request.build_opener(_RejectProviderRedirects)
+    with opener.open(urllib.request.Request(url,headers=headers),timeout=60) as response:
         require(response.geturl()==url,'provider API redirected')
         data=response.read(MAX_API_BYTES+1)
     return strict_json(data)
@@ -391,6 +397,12 @@ def canonical_origin(value):
             require(path==REPOSITORY,'provider checkout authority differs')
             return REPOSITORY_URL
     raise ContractError('provider checkout authority differs')
+
+
+def validate_origin(source):
+    # Git expands insteadOf for get-url. Verify the stored identity as well.
+    canonical_origin(run_git(source,'config','--get-all','remote.origin.url'))
+    canonical_origin(run_git(source,'remote','get-url','origin'))
 
 
 def release_precedence(tag):
@@ -416,7 +428,7 @@ def header_product(header):
 
 
 def validate_source(checkout,commit):
-    canonical_origin(run_git(checkout,'remote','get-url','origin'))
+    validate_origin(checkout)
     require(isinstance(commit,str) and SHA40.fullmatch(commit) and commit!=INTEGRATION_BASE
             and run_git(checkout,'rev-parse','HEAD')==commit,'provider snapshot is historical or changed')
     require(checkout.resolve()==checkout and run_git(checkout,'rev-parse','--show-toplevel')==str(checkout),
@@ -483,7 +495,7 @@ def bootstrap(state, selector, policy):
     elif selector.startswith('checkout:'):
         source=pathlib.Path(selector[9:])
         require(source.is_absolute() and source.resolve()==source,'provider checkout must be canonical and absolute')
-        canonical_origin(run_git(source,'remote','get-url','origin'))
+        validate_origin(source)
         require(not run_git(source,'status','--porcelain=v1','--untracked-files=all'),'provider checkout is dirty')
         require(not any(line and line[0] not in {'H','?'} for line in run_git(source,'ls-files','-v').splitlines()),
                 'provider checkout has hidden tracked-file state')
@@ -491,7 +503,17 @@ def bootstrap(state, selector, policy):
     else: raise ContractError('invalid provider source selector')
     checkout=state/'provider-source'
     environment=provider_git_environment()
-    subprocess.run(['git','clone','--no-local','--no-checkout',origin,str(checkout)],env=environment,check=True,stdout=sys.stderr,stderr=sys.stderr)
+    # Resolve insteadOf locally before Git can contact a different repository.
+    # Clone ignores the caller's repository config. A longer local rewrite
+    # must not mask a global one during this network-free check.
+    effective=run_git(pathlib.Path('/'),'ls-remote','--get-url',origin)
+    if origin==REPOSITORY_URL:
+        canonical_origin(effective)
+    else:
+        require(effective==origin,'provider checkout path rewritten')
+    subprocess.run(['git','-c','http.followRedirects=false','-c','http.'+REPOSITORY_URL+'.followRedirects=false',
+                    'clone','--no-local','--no-checkout',origin,str(checkout)],
+                   env=environment,check=True,stdout=sys.stderr,stderr=sys.stderr)
     if origin!=REPOSITORY_URL:
         subprocess.run(['git','-C',str(checkout),'remote','set-url','origin',REPOSITORY_URL],env=environment,check=True)
     subprocess.run(['git','-C',str(checkout),'checkout','--detach',reference],env=environment,check=True,stdout=sys.stderr,stderr=sys.stderr)

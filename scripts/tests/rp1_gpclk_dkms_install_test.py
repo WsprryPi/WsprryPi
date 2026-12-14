@@ -30,6 +30,66 @@ def identity(version='12.34.56-rc.2+developer'):
 
 
 class Tests(unittest.TestCase):
+    def test_api_redirect_stops_before_a_second_request(self):
+        from email.message import Message
+        from urllib.request import BaseHandler, addinfourl
+
+        calls=[]
+        class Redirect(BaseHandler):
+            handler_order=100
+
+            def https_open(self, request):
+                calls.append(request.full_url)
+                headers=Message()
+                headers['Location']='https://example.invalid/retired'
+                response=addinfourl(io.BytesIO(b'{}'),headers,request.full_url,302)
+                response.msg='Moved'
+                return response
+
+        url='https://api.github.com/repos/'+client.REPOSITORY
+        build=client.urllib.request.build_opener
+        with patch.object(client.urllib.request,'build_opener',side_effect=lambda *handlers: build(Redirect(),*handlers)), \
+             self.assertRaisesRegex(client.ContractError,'redirected'):
+            client.fetch_json(url)
+        self.assertEqual(calls,[url])
+
+    def test_old_checkout_cannot_be_aliased_to_the_current_provider(self):
+        with tempfile.TemporaryDirectory() as raw:
+            path=Path(raw)
+            subprocess.run(['git','init','-q',raw],check=True)
+            old='https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS.git'
+            client.run_git(path,'remote','add','origin',old)
+            client.run_git(path,'config','url.'+client.REPOSITORY_URL+'.insteadOf',old)
+            self.assertEqual(client.run_git(path,'remote','get-url','origin'),client.REPOSITORY_URL)
+            with self.assertRaisesRegex(client.ContractError,'authority'):
+                client.validate_origin(path)
+
+    def test_git_rewrite_stops_before_clone(self):
+        for alternate in ('https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS.git','file:///unused'):
+            config={'GIT_CONFIG_COUNT':'1','GIT_CONFIG_KEY_0':'url.'+alternate+'.insteadOf',
+                    'GIT_CONFIG_VALUE_0':client.REPOSITORY_URL,'GIT_ALLOW_PROTOCOL':'file'}
+            with self.subTest(alternate=alternate), patch.dict(os.environ,config), tempfile.TemporaryDirectory() as raw:
+                with self.assertRaisesRegex(client.ContractError,'authority'):
+                    client.bootstrap(Path(raw),'devel','development')
+                self.assertFalse((Path(raw)/'provider-source').exists())
+
+    def test_enclosing_repository_cannot_hide_transport_rewrite(self):
+        url=client.REPOSITORY_URL
+        config={'GIT_CONFIG_COUNT':'1','GIT_CONFIG_KEY_0':'url.file:///unused.insteadOf',
+                'GIT_CONFIG_VALUE_0':url[:-4],'GIT_ALLOW_PROTOCOL':'file'}
+        with patch.dict(os.environ,config), tempfile.TemporaryDirectory() as raw:
+            path=Path(raw).resolve()
+            subprocess.run(['git','init','-q',str(path)],check=True)
+            client.run_git(path,'config','url.'+url+'.insteadOf',url)
+            before=Path.cwd()
+            try:
+                os.chdir(path)
+                self.assertEqual(client.run_git(path,'ls-remote','--get-url',url),url)
+                with self.assertRaisesRegex(client.ContractError,'authority'):
+                    client.bootstrap(path,'devel','development')
+            finally:
+                os.chdir(before)
+
     def test_published_installer_and_ci_default(self):
         self.assertEqual(client.default_release(), ('v2.0.0', '8a724016587a3ecccf038ee26067c01c15c8473f'))
 
@@ -46,7 +106,7 @@ class Tests(unittest.TestCase):
             response=releases if selector=='release' else release(expected)
             with tempfile.TemporaryDirectory() as raw,patch.object(client,'validate_source',return_value=expected[1:]), \
                  patch.object(client,'fetch_json',side_effect=[{'id':client.REPOSITORY_ID,'full_name':client.REPOSITORY},response]), \
-                 patch.object(client.subprocess,'run') as run,patch.object(client,'run_git',return_value='a'*40), \
+                 patch.object(client.subprocess,'run') as run,patch.object(client,'run_git',side_effect=[client.REPOSITORY_URL,'a'*40]), \
                  patch.object(client,'invoke',return_value={'providerIdentity':identity(expected[1:])}):
                 state=Path(raw);source=state/'provider-source';(source/'scripts').mkdir(parents=True)
                 (source/'scripts/provider_lifecycle.py').touch()
@@ -54,6 +114,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(selected,'release:'+expected)
                 if selector!='release':
                     self.assertTrue(client.fetch_json.call_args.args[0].endswith('/releases/tags/'+expected))
+                self.assertIn('http.followRedirects=false',run.call_args_list[0].args[0])
                 self.assertEqual(run.call_args_list[-1].args[0][-1],'refs/tags/'+expected)
         self.assertGreater(client.release_precedence('v1.0.0'),client.release_precedence('v1.0.0-rc.10'))
         self.assertEqual(client.release_precedence('v1.0.0+build'),client.release_precedence('v1.0.0'))
@@ -268,7 +329,7 @@ class Tests(unittest.TestCase):
                  patch.object(client,'DEFAULT_RELEASE_COMMIT',client.INTEGRATION_BASE), \
                  patch.object(client,'fetch_json',side_effect=[authority,[release] if selector=='release' else release]), \
                  patch.object(client.subprocess,'run'), \
-                 patch.object(client,'run_git',side_effect=[client.INTEGRATION_BASE,client.REPOSITORY_URL]):
+                 patch.object(client,'run_git',side_effect=[client.REPOSITORY_URL,client.INTEGRATION_BASE,client.REPOSITORY_URL,client.REPOSITORY_URL]):
                 with self.assertRaisesRegex(client.ContractError,'historical'):
                     client.bootstrap(ROOT,selector,'explicit-source')
                 invoke.assert_not_called()
@@ -281,7 +342,7 @@ class Tests(unittest.TestCase):
         def git(path,command,*args):
             if args==('--show-toplevel',):return str(path)
             if command=='cat-file':return header if args[-1].endswith('.h') else json.dumps(contract)
-            return {'rev-parse':commit,'remote':client.REPOSITORY_URL,'ls-files':'H file',
+            return {'rev-parse':commit,'config':client.REPOSITORY_URL,'remote':client.REPOSITORY_URL,'ls-files':'H file',
                     'status':'','merge-base':''}[command]
         with patch.object(client,'run_git',side_effect=git):
             self.assertEqual(client.validate_source(provider,commit),client.header_product(header))
