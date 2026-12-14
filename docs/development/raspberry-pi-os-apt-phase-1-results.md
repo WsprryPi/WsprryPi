@@ -102,6 +102,19 @@ Two evidence reviews passed, including guest completion markers and reboot count
 4. Require the owner to prove provider absence and transmission disabled before clean installation with the replacement pin. Verify preserved data and keep transmission off. Eligible application-only takeovers retain their existing migration path.
 4. The read-only wspr5 check found script-owned `1.1.2-1`, completed inhibited and neutral records, and no APT handoff. All eight retained files matched facade `40d541eb831b4d0d8fd308f43c7d4b3c9f8bb82a78fd6a63ae030dad13a8f701`. The installed client matched WsprryPi `d70bba95` and its provider entrypoint matched the imported v1.1.2 source. A dispatch test with mocked provider responses and blocked bootstrap selected local removal for the retained status contract and stopped when that field was absent. This is recovery evidence only. No station removal, installation, service change, GPIO, or RF test occurred.
 
+### Provider-only removal qualification
+
+On 2026-12-14, four offline ARM64 QEMU guests ran the [published removal procedures](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.0) against populated WsprryPi stations. Each guest verified provider absence, restarted WsprryPi without the provider, installed the published `2.0.0-1` package through the provider lifecycle API, and restarted WsprryPi again.
+
+| Original owner | 1.1.2-1 | 1.1.5-1 |
+| --- | --- | --- |
+| WsprryPi script, matching RC.2.2 removal helper | PASS, 8 checkpoints | PASS, 8 checkpoints |
+| Standalone APT, installed preflight and removal preview | PASS, 6 checkpoints | PASS, 7 checkpoints |
+
+All 29 checkpoints matched each guest's baseline executable, service units, application records, migrated settings backup, device credentials, authority, and History records. SQLite integrity checks passed. GPIO4 remained selected and transmission stayed disabled. Only `rp1-gpclk-dkms` was removed. Direct removal preflight refused both managed installations. The standalone 1.1.5 preflight also refused a conflicting controller record and left it intact.
+
+The guests ran real systemd, APT, dpkg, and DKMS with a simulated transmitter and neutral runtime. Provider verification selected the built `6.18.50+rpt-rpi-2712` kernel under the Debian guest kernel. DKMS reported the new provider installed for both 2712 and v8 targets. The 1.1.5 tests also checked both modules' versions with `modinfo` on both targets before removal and after installation. These tests exclude active-route teardown, loaded modules, physical hardware, and RF.
+
 ### Remaining retirement dependencies
 
 - The prior inventory covered advertised branches, local worktrees, and selected Pico and Insights refs. The support-intake and Feld research branches retained historical references. Check the disposition of any still-used branches before retirement.
