@@ -1,3 +1,6 @@
+#include "native_calendar_time.hpp"
+#include <cerrno>
+#include <sys/stat.h>
 /**
  * @file scheduling.cpp
  * @brief Orchestration layer for planning and committing transmissions.
@@ -40,7 +43,12 @@
 
 // Primary header for this source file
 #include "scheduling.hpp"
+#include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_hardware.hpp"
+#include "application_recovery/restore_hold.hpp"
 #include "scheduling_internal.hpp"
+#include "recurrence_admission.hpp"
+#include "native_recurrence.hpp"
 #include "chipset_offsets.hpp"
 #include "rp1_route_bridge.hpp"
 #include "rp1_pps_calibration.hpp"
@@ -56,15 +64,15 @@
 #include "gpio_band_policy.hpp"
 #include "gpio_output.hpp"
 #include "logging.hpp"
-#include "ppm_manager.hpp"
+#include "local_frequency_provider.hpp"
 #include "system_clock_frequency_estimate.hpp"
 #include "execution_plan_compiler.hpp"
 #include "standard_feld.hpp"
 #include "standard_feld_asset.hpp"
 #include "wspr_reference_adapter.hpp"
 #include "transmitter_runtime_bridge.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_pi_control.hpp"
+#include "output_runtime_bridge.hpp"
+#include "pi_output_control.hpp"
 #include "version.hpp"
 #include "non_wspr_request_builder.hpp"
 
@@ -140,7 +148,7 @@ namespace
             return {};
         const std::time_t raw = std::chrono::system_clock::to_time_t(value);
         std::tm utc{};
-        gmtime_r(&raw, &utc);
+        wsprrypi::native_calendar::utc(&raw, &utc);
         std::ostringstream out;
         out << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ");
         return out.str();
@@ -170,9 +178,9 @@ namespace
     GpioFrequencyCorrection select_and_publish_gpio_correction(
         const ArgParserConfig &cfg)
     {
-        const auto provider = ppmManager.getProviderSnapshot();
+        const auto provider = wsprrypi::local_frequency_provider_snapshot();
         std::lock_guard<std::mutex> lock(frequency_estimate_mutex);
-        // Every future request, including inbound WTP preparation, must check
+        // Each new request must check
         // the cached report's current age. Committed requests remain frozen.
         const bool direct_pps = cfg.gpio_use_direct_pps_calibration &&
             cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK;
@@ -276,7 +284,7 @@ namespace
 
     void refresh_frequency_estimate()
     {
-        const PPMProviderSnapshot provider = ppmManager.getProviderSnapshot();
+        const PPMProviderSnapshot provider = wsprrypi::local_frequency_provider_snapshot();
         std::lock_guard<std::mutex> lock(frequency_estimate_mutex);
         current_chrony_frequency_estimate = qualify_provider_snapshot(provider);
     }
@@ -312,12 +320,6 @@ GpioFrequencyCorrection select_and_publish_gpio_correction_for_config(
     return select_and_publish_gpio_correction(cfg);
 }
 
-BandGPIOPrepareStatus prepare_band_gpio_for_frequency_or_log(
-    double source_frequency_hz,
-    const WsprFrequencyEntry &entry,
-    const ArgParserConfig &cfg,
-    int frequency_entry_index,
-    BandGPIOResolution *resolution_out);
 bool sync_configured_selector_gpio_idle_state(
     const ArgParserConfig &cfg,
     bool keep_initialized,
@@ -330,14 +332,24 @@ void commit_band_gpio_snapshot_to_request(
     BandGPIOPrepareStatus prepare_status) noexcept;
 static void commit_execution_request(
     const wsprrypi::TransmissionRequest &controller_request,
-    const TransmissionRequest &legacy_request);
+    const TransmissionRequest &legacy_request,std::function<bool()> launch_guard = {},TransmitterRuntimeCallback callback = {});
 void clear_committed_execution_request() noexcept;
 static bool refresh_committed_band_gpio_selection() noexcept;
-void assert_transmit_gpio_outputs(const char *context) noexcept;
-void deassert_transmit_gpio_outputs(
+wsprrypi::history::Selector assert_transmit_gpio_outputs(const char *context) noexcept;
+bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *context) noexcept;
+static bool rp1_apt_takeover_inhibited() noexcept
+{
+#ifdef __linux__
+    struct stat info {};
+    if (::lstat("/var/lib/wsprrypi/rp1-apt-takeover.json", &info) == 0 || errno != ENOENT)
+        return true;
+#endif
+    return false;
+}
+
 bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept;
 bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept;
 bool runtime_transmit_preparation_enabled(
@@ -659,8 +671,12 @@ static bool append_idle_selector_gpio_reservation(
 bool stop_active_transmission_selectors(
     const ArgParserConfig *runtime_cfg,
     bool keep_initialized,
-    std::string *error_message) noexcept
+    std::string *error_message,
+    bool *deasserted,
+    bool retain_on_release_failure) noexcept
 {
+    if (deasserted)
+        *deasserted = true;
     const BandGPIOConfig *active_config_ptr = bandGPIOSelector.currentConfig();
     if (active_config_ptr == nullptr)
     {
@@ -670,11 +686,16 @@ bool stop_active_transmission_selectors(
         return true;
     }
 
+    transmitter_history_output_replaced();
     const BandGPIOConfig active_config = *active_config_ptr;
     if (!bandGPIOSelector.setBandState(false))
     {
+        if (deasserted)
+            *deasserted = false;
         llog.logS(WARN,
                   "Band GPIO deassert request did not complete during selector teardown.");
+        if (retain_on_release_failure)
+            return false;
     }
 
     std::unique_ptr<GPIOOutput> active_gpio =
@@ -776,6 +797,7 @@ static std::vector<BandGPIOConfig> collect_selector_gpio_shutdown_targets(
 void shutdown_all_configured_selector_gpios(
     const ArgParserConfig &cfg) noexcept
 {
+    if (!wsprrypi::pi_selector::uses_native()) return;
     std::vector<BandGPIOConfig> targets =
         collect_selector_gpio_shutdown_targets(cfg);
     last_selector_shutdown_cleanup_targets = targets;
@@ -1074,7 +1096,7 @@ static bool amp_gpio_configured(const ArgParserConfig &cfg) noexcept
 
 static bool should_control_amp_gpio() noexcept
 {
-    return amp_gpio_configured(config);
+    return !wsprrypi::pi_selector::uses_i2c() && amp_gpio_configured(config);
 }
 
 static void mark_tx_led_active_state(bool active) noexcept
@@ -1086,11 +1108,11 @@ static void mark_tx_led_active_state(bool active) noexcept
     tx_led_state_cv.notify_all();
 }
 
-void set_tx_led_state(bool state, const char *context) noexcept
+bool set_tx_led_state(bool state, const char *context) noexcept
 {
     if (!should_control_tx_led())
     {
-        return;
+        return true;
     }
 
     if (state)
@@ -1117,17 +1139,18 @@ void set_tx_led_state(bool state, const char *context) noexcept
                   " request did not complete during ",
                   context,
                   ".");
-        return;
+        return false;
     }
 
     mark_tx_led_active_state(state);
+    return true;
 }
 
-static void set_amp_gpio_state(bool state, const char *context) noexcept
+static bool set_amp_gpio_state(bool state, const char *context) noexcept
 {
     if (!should_control_amp_gpio())
     {
-        return;
+        return true;
     }
 
     if (!ampControl.toggleGPIO(state))
@@ -1138,42 +1161,64 @@ static void set_amp_gpio_state(bool state, const char *context) noexcept
                   " request did not complete during ",
                   context,
                   ".");
+        return false;
     }
+    return true;
 }
 
-void assert_transmit_gpio_outputs(const char *context) noexcept
+wsprrypi::history::Selector assert_transmit_gpio_outputs(const char *context) noexcept
 {
     std::lock_guard<std::mutex> lk(transmit_gpio_lifecycle_mtx);
 
-    if (!refresh_committed_band_gpio_selection())
+    if (!wsprrypi::pi_selector::uses_native()) {
+        set_amp_gpio_state(true, context);
+        set_tx_led_state(true, context);
+        return {};
+    }
+    const bool prepared = refresh_committed_band_gpio_selection();
+    if (!prepared)
     {
         llog.logS(DEBUG,
                   "Band GPIO refresh from committed request did not complete.");
     }
 
-    if (current_transmission_request.hasSelectorGPIO() &&
-        !bandGPIOSelector.setBandState(true))
+    wsprrypi::history::Selector selector;
+    if (!current_transmission_request.hasSelectorGPIO())
+        selector.state = wsprrypi::history::Selector::None;
+    else if (!bandGPIOSelector.setBandState(true))
     {
         llog.logS(DEBUG,
                   "Band GPIO assert request was issued but did not complete.");
     }
 
+    else if (prepared && selector_gpio_control_enabled && selector_gpio_drive_enabled && bandGPIOSelector.isBandStateActive())
+    {
+        if (const auto *pin = bandGPIOSelector.currentConfig())
+            selector = {wsprrypi::history::Selector::Selected, pin->gpio, pin->active_high};
+    }
     set_amp_gpio_state(true, context);
     set_tx_led_state(true, context);
+    return selector;
 }
 
-void deassert_transmit_gpio_outputs(
+bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *context) noexcept
 {
     std::lock_guard<std::mutex> lk(transmit_gpio_lifecycle_mtx);
 
-    set_amp_gpio_state(false, context);
-    set_tx_led_state(false, context);
-    stop_active_transmission_selectors(
+    transmitter_history_output_replaced();
+    const bool amp = set_amp_gpio_state(false, context);
+    const bool led = set_tx_led_state(false, context);
+    if (!wsprrypi::pi_selector::uses_native()) return amp && led;
+    bool selector_deasserted = false;
+    const bool selector_released = stop_active_transmission_selectors(
         selector_config,
-        keep_selector_gpio_initialized);
+        keep_selector_gpio_initialized,
+        nullptr,
+        &selector_deasserted);
+    return amp && led && selector_deasserted && selector_released;
 }
 
 static bool reconcile_transmit_gpio_after_transmitter_stop(const char *context) noexcept
@@ -1370,7 +1415,9 @@ static void freeze_gpio_correction_provenance(
  * @param request Fully built execution request for one transmitter run.
  */
 void commit_execution_request(
-    const TransmissionRequest &request)
+    const TransmissionRequest &request, std::optional<std::chrono::system_clock::time_point> start,
+    std::function<bool()> launch_guard, TransmitterRuntimeCallback callback,
+    wsprrypi::history::OwnerFrame frame)
 {
     if (!request.isTone() && !request.isSkipWindow())
     {
@@ -1383,8 +1430,10 @@ void commit_execution_request(
         payload.prepared = request.payload;
         payload.base_frequency_hz = request.actual_rf_frequency_hz;
         controller_request.payload = payload;
+        if(start)controller_request.slot.start_time=*start;
         if (!suppress_scheduler_execution_for_test)
-            transmitter_configure_execution(controller_request, candidate);
+            transmitter_configure_execution(controller_request, candidate, std::move(launch_guard),
+                std::move(callback), frame, &candidate_provenance);
         current_transmission_request = std::move(candidate);
         committed_gpio_correction_provenance = std::move(candidate_provenance);
         current_controller_request_for_test_storage = std::move(controller_request);
@@ -1401,8 +1450,7 @@ void commit_execution_request(
 
     if (current_transmission_request.isTone() &&
         (config.transmit_backend == TransmitBackendKind::SI5351 ||
-         config.transmit_backend == TransmitBackendKind::RP1_GPCLK ||
-         config.transmit_backend == TransmitBackendKind::WTP))
+         config.transmit_backend == TransmitBackendKind::RP1_GPCLK))
     {
         wsprrypi::TransmissionRequest controller_request =
             build_controller_request_from_legacy(
@@ -1443,7 +1491,7 @@ void commit_execution_request(
             return;
         }
 
-        transmitter_configure_execution(current_transmission_request);
+        transmitter_configure_execution(current_transmission_request, to_controller_backend(config.transmit_backend));
         return;
     }
 
@@ -1454,7 +1502,8 @@ void commit_execution_request(
 
     committed_execution_route_for_test_storage =
         CommittedExecutionRouteForTest::LEGACY;
-    transmitter_configure_execution(current_transmission_request);
+    transmitter_configure_execution(current_transmission_request,
+        to_controller_backend(config.transmit_backend));
 }
 
 static wsprrypi::TransmissionMode to_controller_mode(ModeType mode) noexcept
@@ -1476,7 +1525,7 @@ static wsprrypi::HardwareProfile to_controller_profile(
 {
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::HardwareProfile::SI5351;
-    if (backend == TransmitBackendKind::SIMULATED || backend == TransmitBackendKind::WTP)
+    if (backend == TransmitBackendKind::SIMULATED)
         return wsprrypi::HardwareProfile::UNSPECIFIED;
     if (backend == TransmitBackendKind::RP1_GPCLK)
         return wsprrypi::HardwareProfile::RP1_GPCLK;
@@ -1488,7 +1537,7 @@ static wsprrypi::HardwareProfile to_controller_profile(
 
 static void commit_execution_request(
     const wsprrypi::TransmissionRequest &controller_request,
-    const TransmissionRequest &legacy_request)
+    const TransmissionRequest &legacy_request,std::function<bool()> launch_guard,TransmitterRuntimeCallback callback)
 {
     current_transmission_request = legacy_request;
     current_transmission_request.hardware_profile =
@@ -1530,7 +1579,8 @@ static void commit_execution_request(
         return;
     }
 
-    transmitter_configure_execution(controller_request, current_transmission_request);
+    transmitter_configure_execution(controller_request, current_transmission_request, std::move(launch_guard),
+        std::move(callback), {}, &committed_gpio_correction_provenance);
 }
 
 /**
@@ -1693,7 +1743,7 @@ std::chrono::system_clock::time_point next_non_wspr_schedule_time_for_test(
 {
     std::time_t now_time_t = std::chrono::system_clock::to_time_t(now);
     std::tm local_tm{};
-    localtime_r(&now_time_t, &local_tm);
+    wsprrypi::native_calendar::local(&now_time_t, &local_tm);
     local_tm.tm_min = cfg.schedule_start_minute;
     local_tm.tm_sec = cfg.schedule_start_second;
     std::time_t candidate_time_t = std::mktime(&local_tm);
@@ -1722,7 +1772,7 @@ static std::string format_local_schedule_time(
 {
     std::time_t time_t_value = std::chrono::system_clock::to_time_t(tp);
     std::tm local_tm{};
-    localtime_r(&time_t_value, &local_tm);
+    wsprrypi::native_calendar::local(&time_t_value, &local_tm);
     std::ostringstream oss;
     oss << std::put_time(&local_tm, "%Y-%m-%d %H:%M:%S");
     return oss.str();
@@ -1733,7 +1783,7 @@ static std::string format_utc_schedule_time(
 {
     std::time_t time_t_value = std::chrono::system_clock::to_time_t(tp);
     std::tm utc_tm{};
-    gmtime_r(&time_t_value, &utc_tm);
+    wsprrypi::native_calendar::utc(&time_t_value, &utc_tm);
 
     std::ostringstream oss;
     oss << std::put_time(&utc_tm, "%Y-%m-%dT%H:%M:%S") << " UTC";
@@ -1754,6 +1804,19 @@ bool active_wspr_plan_has_more_frames_after_current() noexcept
 {
     return active_wspr_plan_in_progress &&
            (active_wspr_frame_index + 1U) < active_wspr_plan.frameCount();
+}
+
+bool legacy_recurrence_transition_idle() noexcept
+{
+    // Called with the parent lifecycle lock. An accepted paired plan remains
+    // owned between frames even when the instantaneous output is inactive.
+    return !active_wspr_plan_in_progress && !web_test_tone.load();
+}
+bool legacy_recurrence_has_accepted_work() noexcept
+{
+    return !web_test_tone.load() && (active_wspr_plan_in_progress ||
+        ((config.mode==ModeType::QRSS||config.mode==ModeType::FSKCW||config.mode==ModeType::DFCW)&&
+         non_wspr_schedule_generation.load(std::memory_order_acquire)>0));
 }
 
 bool is_managed_persistent_mode() noexcept
@@ -1779,7 +1842,7 @@ void log_transmit_disabled_skip(const ArgParserConfig &cfg)
     {
         log_startup_quiesce_inhibited_skip();
     }
-    else if (rp1_route_transaction_inhibited.load(std::memory_order_acquire))
+    else if (rp1_route_transaction_inhibited_state())
     {
         llog.logS(
             ERROR,
@@ -1811,10 +1874,21 @@ static wsprrypi::StartupQuiesceResult invoke_startup_quiesce()
 
 bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
 {
-    const wsprrypi::StartupQuiesceResult result = invoke_startup_quiesce();
-    if (cfg.transmit_backend == TransmitBackendKind::WTP) return result.ok;
+    wsprrypi::StartupQuiesceResult result;
+    wsprrypi::pi_selector::domain().rf_quiesced.store(false);
+    try {
+        wsprrypi::pi_selector::require_local_admission();
+        if (wsprrypi::pi_selector::uses_i2c() && !wsprrypi::pi_selector::hardware_error().empty())
+            throw std::runtime_error(wsprrypi::pi_selector::hardware_error());
+        result = invoke_startup_quiesce();
+        wsprrypi::pi_selector::domain().rf_quiesced.store(result.ok);
+#if !WSPRRYPI_CONTROLLER_ONLY
+        if (result.ok) wsprrypi::pi_selector::initialize_outputs();
+#endif
+    } catch (const std::exception &error) { result = {false,error.what()}; }
     if (!result.ok)
     {
+        if (wsprrypi::pi_selector::uses_i2c()) wsprrypi::pi_selector::hardware_fault(result.error);
         std::lock_guard<std::mutex> lock(startup_quiesce_error_mtx);
         startup_quiesce_error = result.error.empty()
             ? "The selected transmission backend did not report a reason."
@@ -1829,6 +1903,7 @@ bool run_startup_quiesce_gate(const ArgParserConfig &cfg)
 
 bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept
 {
+    if(wsprrypi::pi_selector::domain().activation_held.load() || wsprrypi::pi_selector::domain().restart.load() || wsprrypi::local_restore_output_held())return false;
     if (!cfg.use_ini)
     {
         if (cfg.mode == ModeType::TONE &&
@@ -1854,37 +1929,39 @@ bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept
 bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept
 {
     return runtime_transmit_requested(cfg) &&
-           (cfg.transmit_backend == TransmitBackendKind::WTP ||
-            !cfg.use_ini || wtp_pi_local_effective()) &&
-           (cfg.transmit_backend != TransmitBackendKind::WTP || wtp_runtime_ready()) &&
+           (!cfg.use_ini || pi_local_effective()) &&
            !managed_reload_tx_inhibited &&
            !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
-           !rp1_route_transaction_inhibited.load(std::memory_order_acquire);
+           !rp1_route_transaction_inhibited_state();
+}
+
+// Idle RP1 acknowledgement keeps the output gate closed until a finite
+// request is authorized. The scheduler can prepare that request, but cannot
+// use preparation as execution authority. A durable package hold always wins.
+bool schedule_preparation_allowed(const ArgParserConfig &cfg) noexcept
+{
+    if (managed_reload_tx_inhibited || startup_quiesce_inhibited.load(std::memory_order_acquire) ||
+        rp1_apt_takeover_inhibited())
+        return false;
+    if (!rp1_route_transaction_inhibited.load(std::memory_order_acquire))
+        return true;
+    return cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
+           (cfg.mode == ModeType::WSPR ||
+            ((cfg.mode == ModeType::QRSS || cfg.mode == ModeType::FSKCW || cfg.mode == ModeType::DFCW) &&
+             !cfg.rp1_development_confirmation_json.empty()));
 }
 
 bool runtime_transmit_preparation_enabled(
     const ArgParserConfig &cfg) noexcept
 {
-    if (runtime_transmit_enabled(cfg))
-        return true;
-
-    // Bind explicit launch confirmation to a finite request before testing the
-    // resolved RP1 route gate. Managed scheduling has the same ordering as
-    // direct scheduling, while local ownership and all other inhibits still
-    // apply. The ordinary transmit gate is checked again before commitment.
     return runtime_transmit_requested(cfg) &&
-           (!cfg.use_ini || wtp_pi_local_effective()) &&
-           (cfg.mode == ModeType::WSPR || cfg.mode == ModeType::QRSS ||
-            cfg.mode == ModeType::FSKCW || cfg.mode == ModeType::DFCW) &&
-           cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
-           !cfg.rp1_development_confirmation_json.empty() &&
-           !managed_reload_tx_inhibited &&
-           !startup_quiesce_inhibited.load(std::memory_order_acquire) &&
-           rp1_route_transaction_inhibited.load(std::memory_order_acquire);
+           (!cfg.use_ini || pi_local_effective()) &&
+           schedule_preparation_allowed(cfg);
 }
 
 static std::string direct_tone_inhibition_reason(const ArgParserConfig &cfg)
 {
+    if (wsprrypi::pi_selector::domain().restart.load()) return "Restart the application to activate saved band selection.";
     if (cfg.use_ini)
         return "Direct CLI tone request is unavailable in managed INI mode.";
     if (managed_reload_tx_inhibited)
@@ -1895,7 +1972,7 @@ static std::string direct_tone_inhibition_reason(const ArgParserConfig &cfg)
         return "Direct CLI tone request is inhibited because startup hardware could not be quiesced: " +
             startup_quiesce_error;
     }
-    if (rp1_route_transaction_inhibited.load(std::memory_order_acquire))
+    if (rp1_route_transaction_inhibited_state())
         return "Direct CLI tone request is inhibited because the RP1 route transaction is unresolved.";
     return {};
 }
@@ -1918,8 +1995,6 @@ bool websocket_server_start_enabled(const ArgParserConfig &cfg) noexcept
 static wsprrypi::BackendKind to_controller_backend(
     TransmitBackendKind backend) noexcept
 {
-    if (backend == TransmitBackendKind::WTP)
-        return wsprrypi::BackendKind::WTP;
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::BackendKind::SI5351;
     if (backend == TransmitBackendKind::SIMULATED)
@@ -1932,8 +2007,6 @@ static wsprrypi::BackendKind to_controller_backend(
 static wsprrypi::ClockSource to_controller_clock_source(
     const ArgParserConfig &cfg) noexcept
 {
-    if (cfg.transmit_backend == TransmitBackendKind::WTP)
-        return wsprrypi::ClockSource::UNSPECIFIED;
     if (cfg.transmit_backend != TransmitBackendKind::SI5351)
     {
         return wsprrypi::ClockSource::GPIO_CLK;
@@ -1970,7 +2043,6 @@ void set_managed_reload_tx_inhibited(
 
 bool transmitter_reload_should_defer() noexcept
 {
-    if (wtp_runtime_selected()) return wtp_runtime_defers_reload();
     const WsprTransmitState state = transmitter_state();
 
     if (state == WsprTransmitState::TRANSMITTING ||
@@ -2128,7 +2200,7 @@ bool scheduler_managed_transmission_enabled_for_test_tone() noexcept
     return runtime_transmit_enabled(config);
 }
 
-void finalize_transmission_stop_cleanup(
+bool finalize_transmission_stop_cleanup(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *led_reason,
@@ -2142,7 +2214,7 @@ void finalize_transmission_stop_cleanup(
             "Finalizing scheduler cleanup after transmitter stop.");
     }
 
-    deassert_transmit_gpio_outputs(
+    const bool cleaned = deassert_transmit_gpio_outputs(
         selector_config,
         keep_selector_gpio_initialized,
         led_reason);
@@ -2152,6 +2224,7 @@ void finalize_transmission_stop_cleanup(
         shutdown_after_wspr_plan.store(false, std::memory_order_release);
         reset_active_wspr_plan_state();
     }
+    return cleaned;
 }
 
 WsprFrequencyEntry next_frequency_entry_from(
@@ -2273,7 +2346,8 @@ BandGPIOPrepareStatus prepare_band_gpio_for_frequency_or_log(
     const WsprFrequencyEntry &entry,
     const ArgParserConfig &cfg,
     int frequency_entry_index,
-    BandGPIOResolution *resolution_out)
+    BandGPIOResolution *resolution_out,
+    UnmatchedBandSelectorPolicy unmatched_band_policy)
 {
     band_gpio_prepare_call_counter_for_test.fetch_add(1U, std::memory_order_relaxed);
 
@@ -2298,6 +2372,14 @@ BandGPIOPrepareStatus prepare_band_gpio_for_frequency_or_log(
         return BandGPIOPrepareStatus::Failed;
     }
 
+    if (!wsprrypi::pi_selector::uses_native()) {
+        if (entry.selector_gpio != kSelectorGpioUnset) {
+            llog.logS(ERROR,"Remove the explicit native GPIO suffix or select the native band route.");
+            return BandGPIOPrepareStatus::Failed;
+        }
+        return BandGPIOPrepareStatus::Inactive;
+    }
+    transmitter_history_output_replaced();
     const auto band = lookup.lookup_ham_band(source_frequency_hz);
     if (!band.has_value())
     {
@@ -2318,10 +2400,23 @@ BandGPIOPrepareStatus prepare_band_gpio_for_frequency_or_log(
                 " without inferring an amateur band.");
             return apply_band_gpio_resolution(explicit_resolution);
         }
+        if (unmatched_band_policy == UnmatchedBandSelectorPolicy::AllowInactive)
+        {
+            if (!stop_active_transmission_selectors())
+            {
+                active_band_gpio_prepare_status.store(
+                    BandGPIOPrepareStatus::Failed,
+                    std::memory_order_release);
+                return BandGPIOPrepareStatus::Failed;
+            }
+            if (resolution_out != nullptr)
+                resolution_out->band_known = false;
+            return BandGPIOPrepareStatus::Inactive;
+        }
         llog.logS(
             WARN,
             "Unable to map source frequency ",
-            lookup.freq_display_string(source_frequency_hz),
+            lookup.freq_display_string(static_cast<std::int64_t>(source_frequency_hz)),
             " to a ham band for band-selector GPIO preparation.");
         active_band_gpio_prepare_status.store(
             BandGPIOPrepareStatus::Failed,
@@ -2411,7 +2506,7 @@ BandGPIOPrepareStatus prepare_band_gpio_for_frequency_or_log(
         "Unified scheduler selector derived band ",
         ham_band_to_string(*band),
         " from source frequency ",
-        lookup.freq_display_string(source_frequency_hz),
+        lookup.freq_display_string(static_cast<std::int64_t>(source_frequency_hz)),
         "; selected GPIO ",
         resolution.config.gpio,
         " (",
@@ -2574,7 +2669,8 @@ bool start_direct_tone_execution(
             entry,
             cfg,
             -1,
-            &selector_resolution);
+            &selector_resolution,
+            UnmatchedBandSelectorPolicy::AllowInactive);
     if (selector_status == BandGPIOPrepareStatus::Failed)
     {
         (void)stop_active_transmission_selectors();
@@ -2635,7 +2731,7 @@ static bool prepare_and_commit_non_wspr_request(
     const ArgParserConfig &cfg,
     const wsprrypi::TransmissionRequest &controller_request,
     TransmissionRequest legacy_request,
-    const WsprFrequencyEntry &frequency_entry)
+    const WsprFrequencyEntry &frequency_entry,const std::shared_ptr<wsprrypi::NativeOccurrence> &native_plan)
 {
     BandGPIOResolution selector_resolution;
     const BandGPIOPrepareStatus selector_status =
@@ -2654,12 +2750,16 @@ static bool prepare_and_commit_non_wspr_request(
         legacy_request,
         selector_resolution,
         selector_status);
+    if(native_plan){
+        return wsprrypi::accept_native_occurrence(native_plan,[&]{commit_execution_request(controller_request,legacy_request,
+            [native_plan]{return wsprrypi::native_launch_current(native_plan);},wsprrypi::native_execution_callback(native_plan));});
+    }
     commit_execution_request(controller_request, legacy_request);
     return true;
 }
 
 bool start_non_wspr_transmission_now(const ArgParserConfig &cfg,
-    std::optional<std::chrono::system_clock::time_point> scheduled_start)
+    std::optional<std::chrono::system_clock::time_point> scheduled_start,std::shared_ptr<wsprrypi::NativeOccurrence> native_plan)
 {
     const double committed_ppm = cfg.ppm;
     std::string policy_error;
@@ -2718,7 +2818,7 @@ bool start_non_wspr_transmission_now(const ArgParserConfig &cfg,
                 cfg,
                 controller_request,
                 std::move(legacy_request),
-                selector_entry))
+                selector_entry,native_plan))
         {
             llog.logE(ERROR, "QRSS mode could not prepare band GPIO selector.");
             return false;
@@ -2791,7 +2891,7 @@ bool start_non_wspr_transmission_now(const ArgParserConfig &cfg,
                 cfg,
                 controller_request,
                 std::move(legacy_request),
-                selector_entry))
+                selector_entry,native_plan))
         {
             llog.logE(ERROR, "FSKCW mode could not prepare band GPIO selector.");
             return false;
@@ -2872,7 +2972,7 @@ bool start_non_wspr_transmission_now(const ArgParserConfig &cfg,
                 cfg,
                 controller_request,
                 std::move(legacy_request),
-                selector_entry))
+                selector_entry,native_plan))
         {
             llog.logE(ERROR, "DFCW mode could not prepare band GPIO selector.");
             return false;
@@ -2920,6 +3020,7 @@ bool start_non_wspr_transmission_now_for_test(const ArgParserConfig &cfg)
 bool launch_scheduled_non_wspr_if_current(std::uint64_t generation)
 {
     std::lock_guard transaction(test_tone_lifecycle_mutex());
+    if (!wsprrypi::legacy_recurrence_admitted()) return false;
     if (exiting_wspr.load(std::memory_order_acquire) || web_test_tone.load() ||
         generation != non_wspr_schedule_generation.load(std::memory_order_acquire))
         return false;
@@ -3037,6 +3138,9 @@ bool commit_standard_feld_request_for_test(
 
 void schedule_next_non_wspr_launch(const ArgParserConfig &cfg)
 {
+    const bool native=wsprrypi::legacy_recurrence_admission()==wsprrypi::LegacyRecurrenceAdmission::Native;
+    if (!native&&!wsprrypi::legacy_recurrence_admitted()) return;
+    if(native&&wsprrypi::native_occurrence_active())return;
     if (cfg.mode != ModeType::QRSS &&
         cfg.mode != ModeType::FSKCW &&
         cfg.mode != ModeType::DFCW)
@@ -3055,14 +3159,21 @@ void schedule_next_non_wspr_launch(const ArgParserConfig &cfg)
     }
 
     auto next_launch = next_non_wspr_schedule_time(cfg);
-    if (cfg.transmit_backend == TransmitBackendKind::WTP) {
-        if (cfg.schedule_repeat_minutes <= 0) throw std::runtime_error("Pico repeat interval must be positive");
-        const auto earliest = std::chrono::system_clock::now() + wtp_runtime_preparation_lead();
-        while (next_launch < earliest)
-            next_launch += std::chrono::minutes(cfg.schedule_repeat_minutes);
-        non_wspr_schedule_generation.fetch_add(1, std::memory_order_acq_rel);
-        if (!start_non_wspr_transmission_now(cfg, next_launch))
-            request_wspr_shutdown("Pico scheduled request preparation failed");
+    if(native){
+        try{
+            const auto start=std::chrono::duration_cast<std::chrono::nanoseconds>(next_launch.time_since_epoch()).count();if(start<=0)return;
+            const std::array<std::uint64_t,1> starts{static_cast<std::uint64_t>(start)};
+            const auto plan=wsprrypi::prepare_native_occurrence(cfg,starts);
+            if(plan->evaluation.outcome!=wsprrypi::SolarOutcome::Allowed)return;
+            const auto &tones=plan->evaluation.intent->nominal_tones_nhz;
+            ArgParserConfig selected=cfg;selected.qrss.frequency_hz=selected.fskcw.space_frequency_hz=selected.dfcw.dot_frequency_hz=static_cast<double>(tones.front())/1e9;
+            if(tones.size()==2){selected.fskcw.mark_frequency_hz=selected.dfcw.dash_frequency_hz=static_cast<double>(tones.back())/1e9;}
+            if(!wsprrypi::reserve_native_occurrence(plan,nlohmann::json{{"revision",plan->snapshot.revision},{"tones_nhz",tones}},tones))return;
+            try{
+                if(!start_non_wspr_transmission_now(selected,next_launch,plan))wsprrypi::refuse_native_occurrence(plan);
+            }catch(...){wsprrypi::refuse_native_occurrence(plan);throw;}
+            if(!plan->accepted)wsprrypi::refuse_native_occurrence(plan);
+        }catch(const std::exception &error){llog.logS(WARN,"Native recurrence waiting: ",error.what());}
         return;
     }
     const std::uint64_t generation =
@@ -3188,6 +3299,18 @@ void commit_band_gpio_snapshot_to_request(
  * @param request_out Receives the committed request snapshot for one slot.
  * @return `true` if the request was built successfully.
  */
+std::size_t prepared_wspr_occurrence_frame_count(const ArgParserConfig &cfg)
+{
+    const auto preference=wspr_planner_preference_to_plan_preference(cfg.wspr.planner_preference);
+    const bool upgrade=is_auto_paired_upgrade_eligible(cfg);
+    PreparedWsprTransmission plan;
+    try{plan=build_prepared_wspr_transmission(cfg.wspr.callsign,cfg.wspr.grid_square,cfg.wspr.power_dbm,preference);}
+    catch(...){if(!upgrade)throw;plan=build_prepared_wspr_transmission(cfg.wspr.callsign,cfg.wspr.grid_square,cfg.wspr.power_dbm,wspr::TransmissionPlanPreference::RequirePaired);}
+    if(cfg.wspr.planner_preference==WsprPlannerPreference::Auto&&upgrade&&plan.frameCount()<=1)
+        plan=build_prepared_wspr_transmission(cfg.wspr.callsign,cfg.wspr.grid_square,cfg.wspr.power_dbm,wspr::TransmissionPlanPreference::RequirePaired);
+    return plan.frameCount();
+}
+
 bool configure_current_wspr_transmission(
     const ArgParserConfig &cfg,
     double committed_ppm,
@@ -3330,8 +3453,8 @@ bool configure_current_wspr_transmission(
         }
 
         llog.logS(DEBUG, "Resolved WSPR dial frequency ",
-                  lookup.freq_display_string(dial_frequency_hz),
-                  " to nominal RF center ", lookup.freq_display_string(placement->rf_center_hz),
+                  lookup.freq_display_string(static_cast<std::int64_t>(dial_frequency_hz)),
+                  " to nominal RF center ", lookup.freq_display_string(static_cast<std::int64_t>(placement->rf_center_hz)),
                   " with random placement ", placement->applied_offset_hz, " Hz.");
         llog.logS(DEBUG, "Selected WSPR plan.");
 
@@ -3361,7 +3484,10 @@ bool configure_current_wspr_transmission(
             placement->applied_offset_hz);
 
         std::string development_error;
-        if (!apply_direct_rp1_development_confirmation(
+        if (cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
+            cfg.rp1_development_confirmation_json.empty())
+            prepare_rp1_wspr_frame(cfg, request_out);
+        else if (!apply_direct_rp1_development_confirmation(
                 cfg, request_out, &development_error))
         {
             throw std::runtime_error(development_error);
@@ -3407,6 +3533,7 @@ bool request_wspr_shutdown(std::string_view reason)
 {
     const bool already_requested =
         exiting_wspr.exchange(true, std::memory_order_seq_cst);
+    wsprrypi::pi_selector::cancel_output();
 
     if (!reason.empty())
     {
@@ -3622,6 +3749,21 @@ WsprRuntimeStatusSnapshot current_tx_runtime_status_snapshot()
         snapshot.next_transmission_at =
             format_local_schedule_time(next_non_wspr_schedule_time(config));
     }
+    const auto native_observation=wsprrypi::native_recurrence_observation();
+    if(!native_observation.empty()){
+        snapshot.next_transmission_at.clear();
+        if(!native_observation["next_start_utc_ns"].is_null()){
+            const auto when=std::stoull(native_observation["next_start_utc_ns"].get<std::string>());
+            if(when<=static_cast<std::uint64_t>(INT64_MAX))snapshot.next_transmission_at=format_local_schedule_time(
+                std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::nanoseconds(when))));
+        }
+        if(const auto occurrence=wsprrypi::active_native_occurrence();occurrence&&config.mode!=ModeType::WSPR&&!occurrence->realized_tones.empty()){
+            snapshot.frequency_hz=static_cast<double>(occurrence->realized_tones.front())/1e9;
+            snapshot.offset_hz=occurrence->realized_tones.size()==2?static_cast<double>(occurrence->realized_tones.back()-occurrence->realized_tones.front())/1e9:0;
+        }else if(!wsprrypi::native_occurrence_active()&&native_observation["waiting_reason"]!="none"){
+            snapshot.frequency_hz=0;snapshot.offset_hz=0;snapshot.frequency_is_skip=false;
+        }
+    }
 
     if (config.mode != ModeType::WSPR ||
         current_transmission_request.mode != TransmissionMode::WSPR ||
@@ -3724,7 +3866,7 @@ void set_rp1_route_transaction_inhibited(bool inhibited) noexcept
 
 bool rp1_route_transaction_inhibited_state() noexcept
 {
-    return rp1_route_transaction_inhibited.load(std::memory_order_acquire);
+    return rp1_apt_takeover_inhibited() || rp1_route_transaction_inhibited.load(std::memory_order_acquire);
 }
 
 wsprrypi::Rp1GpclkApplicationIdleState rp1_gpclk_application_idle_state() noexcept

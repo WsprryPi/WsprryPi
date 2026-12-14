@@ -36,12 +36,14 @@
 #include <functional>
 #include <exception>
 #include <memory>
+#include <utility>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <variant>
 #include <vector>
+#include "scheduled_launch.hpp"
 
 // POSIX and system headers
 #include <sys/time.h> // for struct timeval
@@ -143,6 +145,23 @@ public:
 class WsprTransmitter : public IControllerBridge
 {
 public:
+    // Application-owned admission for one staged job. Each instance binds one
+    // immutable settings snapshot, deadline, and cancellation generation.
+    class OutputJob {
+    public:
+        virtual ~OutputJob() = default;
+        virtual void stage(const std::vector<double> &rf_frequencies) = 0;
+        virtual void prepare(std::optional<std::chrono::system_clock::time_point> start) = 0;
+        virtual bool admit() = 0;
+        virtual bool cleanupPending() const = 0;
+        virtual void cancel() noexcept = 0;
+        virtual bool finish(bool normal, bool output_inactive) = 0;
+    };
+    using OutputReservation = std::function<std::shared_ptr<OutputJob>(std::chrono::system_clock::time_point)>;
+    void setOutputReservation(OutputReservation reserve);
+    bool outputReservationReplaceable() const;
+    void changeOutputReservation(const std::function<OutputReservation()> &prepare);
+
     struct RuntimeExecutionStatus
     {
         wsprrypi::TransmissionMode mode{wsprrypi::TransmissionMode::WSPR};
@@ -171,6 +190,19 @@ public:
         bool operator==(const Si5351RuntimeConfig &) const = default;
     };
 
+    // A test-owned clock for the final scheduled wait and admission samples.
+    // Only an explicitly configured simulator can use it.
+    class SimulatedLaunchClock
+    {
+    public:
+        using Clock = wsprrypi::ScheduledLaunch::Clock;
+        virtual ~SimulatedLaunchClock() = default;
+        virtual bool wait_for_slot(Clock::time_point start,
+                                   const std::function<bool()> &interrupted) = 0;
+        virtual Clock::time_point now() const noexcept = 0;
+        virtual void admission_complete() noexcept = 0;
+    };
+
     struct SimulatedRuntimeConfig
     {
         bool virtual_time = true;
@@ -180,6 +212,9 @@ public:
         long cancel_event = -1;
         bool fail_cleanup = false;
         bool fail_startup_quiesce = false;
+        std::shared_ptr<SimulatedLaunchClock> launch_clock;
+        // Typed simulator fixture. It may hold configure() while Stop is observed.
+        std::shared_ptr<std::function<void()>> configure_hook{};
 
         bool operator==(const SimulatedRuntimeConfig &) const = default;
     };
@@ -308,6 +343,9 @@ public:
      */
     void setTransmissionCallbacks(TransmissionCallback cb = {});
 
+    /// UTC launch target captured with the currently dispatched start event, or zero.
+    static std::int64_t callbackScheduledStartNs() noexcept;
+
     /**
      * @brief Format a frequency in MHz using the transmitter's display rules.
      *
@@ -330,7 +368,8 @@ public:
      */
     void configureExecution(const TransmissionRequest &request);
     void configureExecution(const wsprrypi::TransmissionRequest& request,
-                            const TransmissionRequest& legacy_request);
+                            const TransmissionRequest& legacy_request,
+                            std::function<bool()> launch_guard = {});
 
     void selectBackend(wsprrypi::BackendKind backend_kind);
     void selectBackend(
@@ -588,6 +627,9 @@ private:
         LogLevel level;
         std::string msg;
         double value;
+        TransmissionCallback callback;
+        std::int64_t scheduled_start_ns;
+        std::uint64_t output_epoch;
     };
 
     void startFaultMonitoring();
@@ -816,6 +858,52 @@ private:
      *   internal timing scheduler and transmit thread.
      */
     TransmissionRequest current_request_{};
+    // Multiple lifecycle operations can overlap (notably cancellation with
+    // preparation). Replacement alone requires exclusive, idle ownership.
+    mutable std::mutex reservation_mutex_;
+    std::condition_variable reservation_changed_;
+    unsigned reservation_users_{};
+    bool replacing_reservation_{};
+    class ReservationUse {
+    public:
+        explicit ReservationUse(WsprTransmitter &owner, bool refuse_replacement = false) : owner_(owner) {
+            std::unique_lock lock(owner_.reservation_mutex_);
+            if (refuse_replacement && owner_.replacing_reservation_)
+                throw std::runtime_error("output_busy");
+            owner_.reservation_changed_.wait(lock,[&] { return !owner_.replacing_reservation_; });
+            ++owner_.reservation_users_;
+        }
+        ~ReservationUse() {
+            std::lock_guard lock(owner_.reservation_mutex_);
+            --owner_.reservation_users_;
+        }
+        ReservationUse(const ReservationUse &) = delete;
+    private:
+        WsprTransmitter &owner_;
+    };
+    bool reservationIdleLocked() const;
+    OutputReservation reserve_output_;
+    std::optional<wsprrypi::TransmissionRequest> repeat_request_;
+    void prepareCanonicalOutput(const wsprrypi::TransmissionRequest &request);
+    std::shared_ptr<OutputJob> output_job_;
+    std::atomic<bool> output_cleanup_failed_{false};
+    std::atomic<std::uint64_t> output_epoch_{};
+    void requireOutputReplaceable() const;
+    mutable std::mutex output_job_mutex_;
+    std::recursive_mutex output_configuration_mutex_;
+    std::shared_ptr<OutputJob> outputJob() const {
+        std::lock_guard lock(output_job_mutex_);
+        return output_job_;
+    }
+    std::shared_ptr<OutputJob> replaceOutputJob(std::shared_ptr<OutputJob> job) {
+        std::lock_guard lock(output_job_mutex_);
+        if (job) ++output_epoch_;
+        return std::exchange(output_job_,std::move(job));
+    }
+    bool finishOutputJob(bool normal, bool inactive);
+    wsprrypi::ExecutionResult executePreparedOutput();
+    wsprrypi::ScheduledLaunch scheduled_launch_{};
+    void refuseScheduledLaunch();
     wsprrypi::ExecutionPlan current_execution_plan_{};
     wsprrypi::TransmissionMode current_execution_mode_{
         wsprrypi::TransmissionMode::WSPR};
@@ -844,7 +932,8 @@ private:
     void fire_transmit_cb(TransmissionCallbackEvent event,
                           LogLevel level,
                           const std::string &msg,
-                          double value);
+                          double value,
+                          std::int64_t scheduled_start_ns = 0);
     void callback_worker_loop();
     void stop_callback_worker();
 

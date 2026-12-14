@@ -30,6 +30,7 @@
 #define VERSION_H
 
 #include <string>
+#include <string_view>
 
 /**
  * @brief Retrieves the project name.
@@ -140,8 +141,12 @@ extern std::string get_debug_state();
  * ```
  */
 extern std::string get_pi_model();
+int raspberry_pi_generation_from_identity(
+    const std::string &model, std::string_view processor);
 int get_raspberry_pi_generation();
-void set_hardware_platform_detection_enabled(bool enabled) noexcept;
+int pi_saved_settings_generation();
+bool pi_settings_use_rp1_gpio() noexcept;
+void set_hardware_platform_detection_enabled(bool enabled, bool retain_settings_identity = false) noexcept;
 bool platform_supports_gpio_clock_transmission(
     std::string *error_message = nullptr);
 bool operator_exposes_rp1_gpio() noexcept;
@@ -174,6 +179,7 @@ std::string get_os_version_name();
  * @example Example output: "MyProject version 1.2.3 (main)."
  */
 extern std::string get_version_string();
+const char *controller_build_identity() noexcept;
 
 /**
  * @brief Constructs a formatted plain version string for the project.

@@ -12,6 +12,8 @@
 
 namespace web_server_routes
 {
+// Read-only presentation metadata for the local recovery editor.
+const char *recovery_onboard_output();
 RouteResponse build_config_response();
 RouteResponse build_si5351_addresses_response(const std::string &i2c_bus,
     const std::string &adapter_identity = {}, const std::string &address = {});

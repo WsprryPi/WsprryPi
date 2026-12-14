@@ -79,6 +79,34 @@
     padding: 1.2rem 1.2rem 1.25rem;
 }
 
+#backupRestore {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+}
+
+#backupRestore > * {
+    min-width: 0;
+    max-width: 100%;
+}
+
+#backupRestore .btn-outline-secondary {
+    --bs-btn-disabled-color: var(--bs-body-color);
+    --bs-btn-disabled-border-color: var(--bs-border-color);
+}
+
+[data-bs-theme="dark"] #backupRestore .btn-outline-primary {
+    --bs-btn-color: #a5b9ff;
+    --bs-btn-border-color: #a5b9ff;
+    --bs-btn-hover-bg: #a5b9ff;
+    --bs-btn-hover-border-color: #a5b9ff;
+    --bs-btn-hover-color: #212529;
+    --bs-btn-active-bg: #a5b9ff;
+    --bs-btn-active-border-color: #a5b9ff;
+    --bs-btn-active-color: #212529;
+    --bs-btn-disabled-color: #a5b9ff;
+    --bs-btn-disabled-border-color: #a5b9ff;
+}
+
 .maintenance-pane--primary {
     background-color: color-mix(in srgb, var(--bs-body-bg) 90%, var(--bs-warning-bg-subtle) 10%);
 }
@@ -465,4 +493,19 @@
     .maintenance-action--end {
         justify-content: stretch;
     }
+}
+
+/* Pairing extends the existing Maintenance pane and native form controls. */
+.pairing-code-panel { padding-block: 1rem; border-block: 1px solid var(--bs-border-color); }
+.pairing-code { font-size: clamp(1.75rem, 5vw, 2.5rem); font-weight: 600; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; color: var(--bs-emphasis-color); }
+.pairing-device { flex: 1 1 16rem; width: auto; min-width: 0; }
+.pairing-input { max-width: 16rem; text-transform: uppercase; }
+#controllerAccess [hidden] { display: none !important; }
+
+#pairingState { overflow-wrap: anywhere; }
+
+/* Retained migration actions remain readable when their authority is held. */
+#recurrenceMigration .btn-outline-secondary {
+    --bs-btn-disabled-color: var(--bs-body-color);
+    --bs-btn-disabled-border-color: var(--bs-border-color);
 }

@@ -3,10 +3,11 @@
  * @brief Deserializes the JSON configuration model into runtime configuration.
  */
 
-#include "wtp_settings_json.hpp"
-#include "wtp_server_settings_json.hpp"
 #include "config_handler_deserialization.hpp"
+#include "WSPR-Transmitter/src/usb_adapter_identity.hpp"
+#ifndef _WIN32
 #include "WSPR-Transmitter/src/linux_i2c_identity.hpp"
+#endif
 #include "config_handler.hpp"
 #include "config_handler_serialization.hpp"
 #include "band_lookup.hpp"
@@ -101,7 +102,6 @@ TransmitBackendKind parse_transmit_backend_kind(
     {
         return TransmitBackendKind::GPIO;
     }
-    if (lowered == "wtp") return TransmitBackendKind::WTP;
     if (lowered == "si5351")
     {
         return TransmitBackendKind::SI5351;
@@ -115,7 +115,7 @@ TransmitBackendKind parse_transmit_backend_kind(
             "Operation.Transmit Backend 'simulated' is transient and cannot be persisted.");
 
     throw std::runtime_error(
-        "Invalid Operation.Transmit Backend. Expected 'gpio', 'rp1-gpclk', 'si5351', or 'wtp'; simulated is CLI-only.");
+        "Invalid Operation.Transmit Backend. Expected 'gpio', 'rp1-gpclk', or 'si5351'. Simulation is CLI-only.");
 }
 
 EnableOnBootBehavior parse_enable_on_boot_behavior(
@@ -158,6 +158,30 @@ int parse_strict_integer_config_value(
         throw std::runtime_error(context + " must be an integer.");
     }
     return config_handler_serialization::config_serialization_integer(source, context);
+}
+
+int parse_drive_setting(const nlohmann::json &value,
+                        const std::string &setting, int minimum, int maximum)
+{
+    // Check the full JSON value before narrowing to the stored integer.
+    if (value.is_number_integer() &&
+        !(value.is_number_unsigned() &&
+          value.get<std::uint64_t>() > static_cast<std::uint64_t>(maximum)))
+    {
+        const auto level = value.get<std::int64_t>();
+        if (level >= minimum && level <= maximum) return static_cast<int>(level);
+    }
+    throw std::runtime_error(setting + " must be a whole number from " +
+                             std::to_string(minimum) + " through " +
+                             std::to_string(maximum) + ".");
+}
+
+int parse_rp1_drive_setting(const nlohmann::json &value)
+{
+    const int drive = parse_drive_setting(value, "GPIO.RP1 Drive mA", 2, 12);
+    if (!is_supported_rp1_gpio_drive_ma(drive))
+        throw std::runtime_error("GPIO.RP1 Drive mA must be 2, 4, 8, or 12.");
+    return drive;
 }
 
 double parse_manual_ppm_value(
@@ -532,8 +556,32 @@ std::string parse_cw_message_value(const nlohmann::json &value)
 
 } // namespace
 
+void validate_drive_settings_patch(const nlohmann::json &patch)
+{
+    // Validate before merge-patch can delete null fields or platform policy
+    // can discard a GPIO section the current host does not expose.
+    if (patch.contains("GPIO"))
+    {
+        const auto &gpio = patch.at("GPIO");
+        if (!gpio.is_object()) throw std::runtime_error("GPIO must be an object.");
+        if (gpio.contains("Power Level"))
+            parse_drive_setting(gpio.at("Power Level"), "GPIO.Power Level", 0, 7);
+        if (gpio.contains("RP1 Drive mA"))
+            parse_rp1_drive_setting(gpio.at("RP1 Drive mA"));
+    }
+    if (patch.contains("Si5351"))
+    {
+        const auto &si5351 = patch.at("Si5351");
+        if (!si5351.is_object()) throw std::runtime_error("Si5351 must be an object.");
+        if (si5351.contains("Power Level"))
+            parse_drive_setting(si5351.at("Power Level"), "Si5351.Power Level", 1, 4);
+    }
+}
+
 void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserConfig &target)
 {
+    config_handler_serialization::validate_configuration_sections(source);
+
     default_band_gpio_config(target.band_gpio);
     target.enable_web = true;
 
@@ -554,10 +602,6 @@ void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserC
         parse_enable_on_boot_behavior(source.at("Operation"));
     target.transmit_backend =
         parse_transmit_backend_kind(source.at("Operation"));
-    target.wtp = parse_wtp_settings(source.value("WTP", nlohmann::json::object()),
-                                    target.transmit_backend == TransmitBackendKind::WTP);
-    target.wtp_server = parse_wtp_server_settings(
-        source.value("WTP Server", nlohmann::json::object()));
     const nlohmann::json gpio =
         source.contains("GPIO") ? source.at("GPIO") : nlohmann::json::object();
     target.gpio_tx_pin =
@@ -570,17 +614,12 @@ void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserC
     }
     target.gpio_power_level =
         gpio.contains("Power Level")
-            ? gpio.at("Power Level").get<int>()
+            ? parse_drive_setting(gpio.at("Power Level"), "GPIO.Power Level", 0, 7)
             : 7;
     target.rp1_gpio_drive_ma =
         gpio.contains("RP1 Drive mA")
-            ? gpio.at("RP1 Drive mA").get<int>()
+            ? parse_rp1_drive_setting(gpio.at("RP1 Drive mA"))
             : kDefaultRp1GpioDriveMa;
-    if (!is_supported_rp1_gpio_drive_ma(target.rp1_gpio_drive_ma))
-    {
-        throw std::runtime_error(
-            "GPIO.RP1 Drive mA must be 2, 4, 8, or 12.");
-    }
     target.gpio_use_system_clock_frequency_estimate =
         gpio.contains("Use System Clock Frequency Estimate")
             ? gpio.at("Use System Clock Frequency Estimate").get<bool>()
@@ -598,7 +637,7 @@ void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserC
         source.contains("Si5351") ? source.at("Si5351") : nlohmann::json::object();
     target.si5351_adapter_identity = si5351.contains("Adapter Identity")
         ? si5351.at("Adapter Identity").get<std::string>() : std::string{};
-    if (!linux_i2c_identity::valid(target.si5351_adapter_identity))
+    if (!usb_adapter_identity::valid(target.si5351_adapter_identity))
         throw std::runtime_error("Invalid stable Si5351 adapter identity.");
     target.si5351_i2c_bus =
         si5351.contains("I2C Bus")
@@ -628,7 +667,7 @@ void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserC
             : kDefaultSi5351TxOutput;
     target.si5351_power_level =
         si5351.contains("Power Level")
-            ? si5351.at("Power Level").get<int>()
+            ? parse_drive_setting(si5351.at("Power Level"), "Si5351.Power Level", 1, 4)
             : 1;
     target.si5351_ppm = parse_manual_ppm_value(
         source.at("Calibration").at("PPM"),
@@ -815,8 +854,6 @@ void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserC
         source.at("Operation").contains("Use Amp")
             ? source.at("Operation").value("Use Amp", false)
             : target.amp_pin >= 0;
-    if (target.transmit_backend == TransmitBackendKind::WTP && target.use_amp)
-        throw std::runtime_error("Pico WTP requires amplifier GPIO control disabled.");
     if (target.amp_pin < 0)
     {
         target.use_amp = false;

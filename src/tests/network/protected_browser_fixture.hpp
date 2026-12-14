@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "backend_http_guard.hpp"
-#include "wtp_integration/browser_http.hpp"
-inline wsprrypi::PicoHttpResponse protected_browser_fixture(wsprrypi::WtpBrowserApi &api,
+#include "device_management/browser_http.hpp"
+inline wsprrypi::PicoHttpResponse protected_browser_fixture(wsprrypi::DeviceBrowserApi &api,
     const nlohmann::json &command) {
   httplib::Request request;
   request.method=command.at("method"); request.path=command.at("path"); request.target=command.value("target",request.path);
@@ -26,7 +26,7 @@ inline wsprrypi::PicoHttpResponse protected_browser_fixture(wsprrypi::WtpBrowser
   if (evaluate_backend_http_request(request.method,request.path,command.value("peer","192.0.2.10"),
       request.get_header_value("Host"),origin,snapshot) != BackendHttpGuardDecision::allowed)
     return {403,R"({"error":{"code":"protected_route_refused"}})",{}};
-  const auto parsed=wsprrypi::wtp_browser_http_request(request);
+  const auto parsed=wsprrypi::browser_http_request(request);
   if (!parsed) return {400,R"({"error":{"code":"invalid_request"}})",{}};
   return api.handle(*parsed);
 }

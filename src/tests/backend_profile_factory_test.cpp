@@ -20,8 +20,6 @@ bool compiled(wsprrypi::BackendKind backend)
         return WSPRRYPI_BACKEND_RP1_GPCLK;
     case wsprrypi::BackendKind::SI5351:
         return WSPRRYPI_BACKEND_SI5351;
-    case wsprrypi::BackendKind::WTP:
-        return false;
     case wsprrypi::BackendKind::SIMULATED:
         return WSPRRYPI_BACKEND_SIMULATED;
     }
@@ -57,7 +55,6 @@ int main()
         wsprrypi::BackendKind::RP1_GPCLK,
         wsprrypi::BackendKind::SI5351,
         wsprrypi::BackendKind::SIMULATED,
-        wsprrypi::BackendKind::WTP,
     };
 
     for (const auto backend : backends)

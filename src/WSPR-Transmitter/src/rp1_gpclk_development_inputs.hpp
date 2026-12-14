@@ -9,6 +9,7 @@ namespace wsprrypi
 struct Rp1GpclkDevelopmentInputs
 {
     bool enabled{false};
+    bool ordinary_wspr{false};
     int persisted_gpio{0};
     int active_gpio{0};
     int module_gpio{0};

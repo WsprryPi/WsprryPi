@@ -6,6 +6,7 @@
 #include "web_server_routes.hpp"
 
 #include "config_handler.hpp"
+#include "controller_runtime.hpp"
 #include "httplib.hpp"
 #include "json.hpp"
 #include "version.hpp"
@@ -127,10 +128,11 @@ void register_version(
         [set_cors_headers](
             const httplib::Request &, httplib::Response &response) {
             set_cors_headers(response);
+            response.set_header("Cache-Control", "no-store");
             const std::string version =
                 get_raw_version_string()
                 + " on a "
-                + get_pi_model()
+                + (controller_only_mode() ? "controller host" : get_pi_model())
                 + ", "
                 + get_os_version_name()
                 + (sizeof(void *) == 8 ? " 64-bit" : " 32-bit")
@@ -150,6 +152,9 @@ void register_version(
             j["wspr_build_dirty"] = get_exe_build_dirty();
             j["wspr_build_dirty_state"] = build_dirty_metadata(
                 get_exe_build_dirty());
+            j["host_status"] = controller_only_mode()
+                ? controller_only_status()
+                : nlohmann::json{{"role", "transmitter"}};
             j["compiled_backends"] = get_compiled_backends();
             j["ancillary_gpio"] = has_ancillary_gpio();
             response.set_content(j.dump(4), "application/json");

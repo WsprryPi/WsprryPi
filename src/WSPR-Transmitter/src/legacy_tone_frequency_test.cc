@@ -29,7 +29,7 @@ void test_shared_mode_frequencies()
     const wsprrypi::MorseTiming timing{1ms, 3ms, 1ms, 3ms, 7ms};
     for (const auto backend : {wsprrypi::BackendKind::RPI_CLOCK_GPIO,
              wsprrypi::BackendKind::RP1_GPCLK, wsprrypi::BackendKind::SI5351,
-             wsprrypi::BackendKind::SIMULATED, wsprrypi::BackendKind::WTP})
+             wsprrypi::BackendKind::SIMULATED})
     for (const auto mode : {wsprrypi::TransmissionMode::TONE,
              wsprrypi::TransmissionMode::QRSS, wsprrypi::TransmissionMode::FSKCW,
              wsprrypi::TransmissionMode::DFCW})

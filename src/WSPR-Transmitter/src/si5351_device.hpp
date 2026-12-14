@@ -26,6 +26,7 @@
 #ifndef SI5351_DEVICE_HPP
 #define SI5351_DEVICE_HPP
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -251,8 +252,11 @@ public:
      *
      * @return Human-readable error text
      */
-    const std::string& getLastError() const noexcept;
-    std::string transportDiagnostic() const { return adapter_->diagnostic(); }
+    std::string getLastError() const;
+    std::string transportDiagnostic() const {
+        std::lock_guard lock(device_mutex_);
+        return adapter_->diagnostic();
+    }
 
 private:
     /**
@@ -270,9 +274,14 @@ private:
      */
     void setLastError(const std::string& message);
 
+    bool transaction(const std::function<bool()> &operation);
+    bool readRegisterLocked(std::uint8_t address, std::uint8_t &value);
+    bool writeRegisterLocked(std::uint8_t address, std::uint8_t value);
+    void clearRegisterCacheLocked();
+    mutable std::mutex device_mutex_;
     Config config_;
     std::shared_ptr<Si5351Transport> adapter_;
-    bool open_ = false;
+    std::atomic<bool> open_{false};
     std::string last_error_;
     std::vector<bool> cache_valid_;
     std::vector<std::uint8_t> cache_values_;

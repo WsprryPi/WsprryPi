@@ -5,15 +5,20 @@
 #include <cerrno>
 #include <cctype>
 #include <filesystem>
+#ifdef _WIN32
+#include "native_windows_file.hpp"
+#else
 #include <fcntl.h>
-#include <fstream>
-#include <iterator>
-#include <string_view>
-#include <utility>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
+#include <fstream>
+#include <iterator>
+#include <string_view>
+#include <stdexcept>
+#include <utility>
 
 namespace {
 std::string trim(std::string_view value) {
@@ -70,10 +75,15 @@ std::string mode_value(PrivilegedNetworkMode mode) {
 }
 
 std::optional<std::string> read_text_file(const std::string &path) {
+#ifdef _WIN32
+    try{const auto bytes=wsprrypi::windows_file::read_protected(path,false,1048576);return std::string(bytes.begin(),bytes.end());}
+    catch(const std::exception &){return std::nullopt;}
+#else
     std::ifstream input(path, std::ios::binary);
     if (!input.is_open()) return std::nullopt;
     return std::string(std::istreambuf_iterator<char>(input),
                        std::istreambuf_iterator<char>());
+#endif
 }
 
 std::optional<std::string> read_privileged_network_ini_value(
@@ -82,6 +92,12 @@ std::optional<std::string> read_privileged_network_ini_value(
     if (scan.security_sections > 1 || scan.setting_lines > 1)
         return std::nullopt;
     return scan.value;
+}
+
+PrivilegedNetworkModeParseResult parse_privileged_network_ini_mode(const std::string &contents) {
+    const auto scan=scan_ini(contents);
+    return parse_privileged_network_mode(scan.security_sections>1||scan.setting_lines>1?
+        std::optional<std::string>("<ambiguous>"):scan.value);
 }
 
 std::optional<std::string> render_privileged_network_ini(
@@ -140,6 +156,10 @@ std::optional<std::string> render_privileged_network_ini(
 
 bool write_text_file_atomically(const std::string &path,
                                 const std::string &contents) {
+#ifdef _WIN32
+    (void)path;(void)contents;
+    return false;
+#else
     const std::filesystem::path destination(path);
     const auto parent = destination.parent_path();
     if (parent.empty()) return false;
@@ -184,9 +204,14 @@ bool write_text_file_atomically(const std::string &path,
         (void)::close(directory);
     }
     return ok;
+#endif
 }
 
 bool run_privileged_network_command(const std::vector<std::string> &arguments) {
+#ifdef _WIN32
+    (void)arguments;
+    return false;
+#else
     if (arguments.empty() || arguments.front().empty()) return false;
     std::vector<char *> argv;
     argv.reserve(arguments.size() + 1);
@@ -204,20 +229,41 @@ bool run_privileged_network_command(const std::vector<std::string> &arguments) {
         if (errno != EINTR) return false;
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
 }
 
 PrivilegedNetworkAdmin::PrivilegedNetworkAdmin(
-    PrivilegedNetworkAdminPaths paths, PrivilegedNetworkCommandRunner runner)
-    : paths_(std::move(paths)), runner_(std::move(runner)) {}
+    PrivilegedNetworkAdminPaths paths, PrivilegedNetworkCommandRunner runner,PrivilegedNetworkIniIO ini_io,
+    PrivilegedNetworkSettingsIO settings_io)
+    : paths_(std::move(paths)), runner_(std::move(runner)),ini_io_(std::move(ini_io)),settings_io_(std::move(settings_io)) {
+    if(bool(ini_io_.read)!=bool(ini_io_.write))throw std::invalid_argument("Install both INI read and write owners");
+    if(bool(settings_io_.read)!=bool(settings_io_.write)|| (settings_io_.read&&ini_io_.read))
+        throw std::invalid_argument("Install one complete network settings owner");
+}
+
+std::optional<std::string> PrivilegedNetworkAdmin::read_application_ini() const {
+    return ini_io_.read?ini_io_.read(paths_.ini_file):read_text_file(paths_.ini_file);
+}
+bool PrivilegedNetworkAdmin::write_application_ini(const std::string &contents){
+    try{
+        const auto current=read_application_ini();if(!current)return false;
+        if(ini_io_.write)return ini_io_.write(paths_.ini_file,*current,contents);
+        return write_text_file_atomically(paths_.ini_file,contents);
+    }catch(...){return false;}
+}
 
 PrivilegedNetworkTransactionSnapshot PrivilegedNetworkAdmin::snapshot() const {
     const auto runtime = privileged_network_runtime_state();
-    const auto ini = read_text_file(paths_.ini_file);
+    if(settings_io_.read) {
+        const auto saved=settings_io_.read();
+        const auto policy=read_text_file(paths_.apache_policy_file);
+        const auto mode=saved?saved->mode:PrivilegedNetworkMode::enforced;
+        return {mode,runtime.active,saved.has_value(),runtime.active_known,
+            mode_value(mode),policy.value_or(""),saved?saved->revision:std::string{},saved.has_value(),false};
+    }
+    const auto ini = read_application_ini();
     const auto policy = read_text_file(paths_.apache_policy_file);
-    const auto scan = ini ? scan_ini(*ini) : IniScan{};
-    const bool ambiguous = scan.security_sections > 1 || scan.setting_lines > 1;
-    auto parsed = parse_privileged_network_mode(ambiguous ?
-        std::optional<std::string>("<ambiguous>") : scan.value);
+    const auto parsed=ini?parse_privileged_network_ini_mode(*ini):parse_privileged_network_mode(std::nullopt);
     return {parsed.mode, runtime.active, ini.has_value(), runtime.active_known,
             mode_value(parsed.mode), policy.value_or(""), ini.value_or(""),
             parsed.valid, parsed.missing};
@@ -230,6 +276,10 @@ PrivilegedNetworkTransactionSnapshot PrivilegedNetworkAdmin::status() {
 
 bool PrivilegedNetworkAdmin::validate_apache_candidate(
     const std::string &policy) const {
+#ifdef _WIN32
+    (void)policy;
+    return false;
+#else
     const std::string candidate = paths_.apache_policy_file + ".candidate." +
         std::to_string(static_cast<long long>(::getpid()));
     if (!write_text_file_atomically(candidate, policy)) return false;
@@ -237,6 +287,7 @@ bool PrivilegedNetworkAdmin::validate_apache_candidate(
                                 "Include \"" + candidate + "\""});
     (void)::unlink(candidate.c_str());
     return valid;
+#endif
 }
 
 PrivilegedNetworkTransactionResult PrivilegedNetworkAdmin::apply(
@@ -244,9 +295,24 @@ PrivilegedNetworkTransactionResult PrivilegedNetworkAdmin::apply(
     std::lock_guard<std::mutex> lock(mutex_);
     const auto previous = snapshot();
     std::string expected_policy;
+    auto expected_revision=previous.application_configuration;
+    const auto write_setting=[&](PrivilegedNetworkMode mode) {
+        try {
+            const auto before=settings_io_.read();
+            if(!before||before->revision!=expected_revision)return false;
+            const auto committed=settings_io_.write(expected_revision,mode);
+            if(!committed)return false;
+            expected_revision=*committed;
+            const auto after=settings_io_.read();
+            if(!after||after->mode!=mode||after->revision!=expected_revision||
+                (mode!=before->mode&&after->revision==before->revision))return false;
+            return true;
+        }catch(...){return false;}
+    };
     const auto operations = PrivilegedNetworkTransactionOperations{
         [&](const PrivilegedNetworkTransactionCandidate &candidate) {
             if (!previous.configured_known) return false;
+            if(settings_io_.read)return !expected_revision.empty();
             const auto rendered = render_privileged_network_ini(
                 previous.application_configuration, candidate.persisted_setting);
             return rendered.has_value() &&
@@ -258,16 +324,26 @@ PrivilegedNetworkTransactionResult PrivilegedNetworkAdmin::apply(
             return validate_apache_candidate(policy);
         },
         [&](const PrivilegedNetworkTransactionCandidate &candidate) {
+            if(settings_io_.read)
+                return write_setting(candidate.requested)&&
+                    write_text_file_atomically(paths_.apache_policy_file,candidate.apache_policy);
             const auto rendered = render_privileged_network_ini(
                 previous.application_configuration, candidate.persisted_setting);
             return rendered.has_value() &&
-                write_text_file_atomically(paths_.ini_file, *rendered) &&
+                write_application_ini(*rendered) &&
                 write_text_file_atomically(paths_.apache_policy_file,
                                            candidate.apache_policy);
         },
         [&] { return runner_({paths_.system_control, "reload", "apache2"}); },
         [&](PrivilegedNetworkMode mode) {
-            const auto ini = read_text_file(paths_.ini_file);
+            if(settings_io_.read) {
+                const auto saved=settings_io_.read();
+                const auto policy=read_text_file(paths_.apache_policy_file);
+                if(!saved||saved->mode!=mode||saved->revision!=expected_revision||!policy||*policy!=expected_policy)return false;
+                set_privileged_network_runtime_mode(mode);
+                return true;
+            }
+            const auto ini = read_application_ini();
             const auto policy = read_text_file(paths_.apache_policy_file);
             const auto parsed = ini
                 ? parse_privileged_network_mode(
@@ -281,9 +357,11 @@ PrivilegedNetworkTransactionResult PrivilegedNetworkAdmin::apply(
             return true;
         },
         [&](const PrivilegedNetworkTransactionSnapshot &state) {
+            if(settings_io_.read)
+                return state.configured_known&&write_setting(state.configured)&&
+                    write_text_file_atomically(paths_.apache_policy_file,state.apache_policy);
             return state.configured_known &&
-                write_text_file_atomically(paths_.ini_file,
-                                           state.application_configuration) &&
+                write_application_ini(state.application_configuration) &&
                 write_text_file_atomically(paths_.apache_policy_file,
                                            state.apache_policy);
         }};

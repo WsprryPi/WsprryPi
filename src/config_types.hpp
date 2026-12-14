@@ -34,10 +34,10 @@
 #ifndef CONFIG_TYPES_HPP
 #define CONFIG_TYPES_HPP
 
-#include "wtp_settings.hpp"
-#include "wtp_server_settings.hpp"
+#include "device_connection.hpp"
 #include "band_gpio.hpp"
 #include "band_lookup.hpp"
+#include "rp1_gpio_drive_options.hpp"
 #include "wspr_ref_plan.hpp"
 #include "websocket_listener_config.hpp"
 
@@ -49,7 +49,6 @@
 
 inline constexpr int kTransmitGpioUnset = -1;
 inline constexpr int kDefaultTransmitGpio = 4;
-inline constexpr int kDefaultRp1GpioDriveMa = 2;
 inline constexpr std::array<int, 2> kSupportedTransmitGpio = {4, 20};
 inline constexpr int kSelectorGpioUnset = -1;
 inline constexpr double WSPR_AUDIO_OFFSET_HZ = 1500.0;
@@ -79,11 +78,6 @@ inline constexpr bool is_supported_transmit_gpio(int gpio) noexcept
 inline constexpr bool is_valid_selector_gpio(int gpio) noexcept
 {
     return gpio >= 0 && gpio <= 27;
-}
-
-inline constexpr bool is_supported_rp1_gpio_drive_ma(int drive_ma) noexcept
-{
-    return drive_ma == 2 || drive_ma == 4 || drive_ma == 8 || drive_ma == 12;
 }
 
 struct WsprFrequencyEntry
@@ -125,8 +119,7 @@ enum class TransmitBackendKind
     GPIO = 0,
     RP1_GPCLK,
     SI5351,
-    SIMULATED,
-    WTP
+    SIMULATED
 };
 
 inline constexpr bool transmit_backend_uses_gpio_output(
@@ -156,8 +149,6 @@ inline constexpr const char *transmit_backend_kind_to_string(
         return "si5351";
     case TransmitBackendKind::SIMULATED:
         return "simulated";
-    case TransmitBackendKind::WTP:
-        return "wtp";
     }
 
     return "gpio";
@@ -266,7 +257,7 @@ wspr_planner_preference_to_plan_preference(
  * Holds all command-line and runtime configuration data not managed directly
  * by the INI file system. Initialized globally and used throughout the application.
  *
- * @see ArgParserConfig, ini, iniMonitor
+ * @see ArgParserConfig
  */
 struct ArgParserConfig
 {
@@ -290,9 +281,6 @@ struct ArgParserConfig
     int power_level; ///< Active backend RF power level.
     TransmitBackendKind transmit_backend; ///< RF hardware backend.
     bool simulated_backend_override = false; ///< Explicit process-only CLI selection.
-    WtpSettings wtp;
-    WtpServerSettings wtp_server; ///< Independent inbound WTP listener settings.
-    std::optional<std::uint16_t> wtp_server_port_override; ///< Transient CLI port.
     int gpio_tx_pin; ///< GPIO backend transmit pin.
     int gpio_power_level; ///< GPIO backend power level (0-7).
     int rp1_gpio_drive_ma; ///< RP1 GPIO pad drive selection in mA.
@@ -364,6 +352,8 @@ struct ArgParserConfig
     std::vector<double> wspr_dial_freq_set; ///< Parsed WSPR dial frequencies.
     std::vector<WsprFrequencyEntry>
         wspr_frequency_entries; ///< Parsed entries with optional GPIO/polarity metadata.
+    std::string band_selector_profile; ///< Canonical saved profile; empty for legacy input.
+    bool native_selector_enabled = true; ///< Retain the native table when routed elsewhere.
     bool frequency_estimate_good;                       ///< A more qualitative measurement of NTP vs simply running
     std::array<BandGPIOConfig, HAM_BAND_COUNT> band_gpio; ///< Per-band GPIO assignment.
 
@@ -476,9 +466,6 @@ struct ArgParserConfig
         power_level = other.power_level;
         transmit_backend = other.transmit_backend;
         simulated_backend_override = other.simulated_backend_override;
-        wtp = other.wtp;
-        wtp_server = other.wtp_server;
-        wtp_server_port_override = other.wtp_server_port_override;
         gpio_tx_pin = other.gpio_tx_pin;
         gpio_power_level = other.gpio_power_level;
         rp1_gpio_drive_ma = other.rp1_gpio_drive_ma;
@@ -544,6 +531,8 @@ struct ArgParserConfig
         ini_filename = other.ini_filename;
         wspr_dial_freq_set = other.wspr_dial_freq_set;
         wspr_frequency_entries = other.wspr_frequency_entries;
+        band_selector_profile = other.band_selector_profile;
+        native_selector_enabled = other.native_selector_enabled;
         frequency_estimate_good = other.frequency_estimate_good;
         band_gpio = other.band_gpio;
         return *this;

@@ -48,6 +48,11 @@ def invoke(manifest,payload,arguments):
     exec(compile(payload['usb_installer.py'],module.__file__,'exec'),module.__dict__)
     if module.INSTALLER_VERSION != manifest['installer_version']:
         raise ValueError('Shared installer version differs from its receipt')
+    if '--require-control-sha256' in arguments and not callable(getattr(module,'admit_control_schema',None)):
+        return 2,{'schema':'wsprrypico-usb-result/1','installer_version':manifest['installer_version'],
+                  'installer_contract':1,'installer_source':manifest['source'],'ok':False,
+                  'recovery_required':False,
+                  'error':'The retained Pico installer cannot check settings compatibility. Update the shared installer and check the image again.'}
     if arguments[0] == 'erase' and not callable(getattr(module,'erase_transaction',None)):
         return 2,{'schema':'wsprrypico-usb-result/1','installer_version':manifest['installer_version'],
                   'installer_contract':1,'installer_source':manifest['source'],'ok':False,'operation':'erase',
@@ -68,6 +73,11 @@ def run(arguments,distribution,store,cache=CACHE,state=STATE):
     parser.add_argument('operation',choices=('plan','upgrade','recover','discover','erase'))
     parser.add_argument('--output',type=Path)
     parser.add_argument('--bundle',type=Path)
+    parser.add_argument('--branch', default='devel')
+    parser.add_argument('--version')
+    parser.add_argument('--stable', action='store_true')
+    parser.add_argument('--local-build', type=Path)
+    parser.add_argument('--local-bundle', type=Path)
     parser.add_argument('--transaction',type=Path)
     parser.add_argument('--state-dir',type=Path,default=state)
     args,_ = parser.parse_known_args(arguments)
@@ -87,6 +97,9 @@ def run(arguments,distribution,store,cache=CACHE,state=STATE):
             if args.operation == 'plan':
                 if args.output is None or args.output.parent != cache:
                     raise ValueError('Image checks require a protected firmware cache destination')
+                if (store.development_version and args.branch == 'devel' and
+                        not any((args.version, args.stable, args.bundle, args.local_build, args.local_bundle))):
+                    arguments = [*arguments, '--version', store.development_version]
                 selected = store.refresh()
                 identity,update = selected['identity'],selected['update']
                 store.bind(args.output.name,identity)

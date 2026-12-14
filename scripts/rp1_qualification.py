@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -190,24 +191,37 @@ def install_runtime(lock):
     write_atomic(receipt, json.dumps(pending, sort_keys=True).encode())
 
 
-def remove_runtime():
+def remove_runtime(check_only=False):
     require(os.geteuid() == OWNER_UID, 'root required for application helper removal')
     receipt = RUNTIME / 'rp1-qualification-files.json'
-    if not receipt.exists():
-        require(not any((RUNTIME / name).exists() or (RUNTIME / name).is_symlink()
-                        for name in (*HELPER_FILES, BUNDLE_NAME)), 'unattributed helper files remain')
-        return
-    previous = strict_json(read(receipt, trusted=True))
-    require(isinstance(previous, dict) and set(previous) in (HELPER_FILES, INSTALLED_FILES),
-            'invalid helper receipt')
+    if not receipt.exists() and not receipt.is_symlink():
+        for name in (*HELPER_FILES, BUNDLE_NAME):
+            path = RUNTIME / name
+            require(not path.exists() and not path.is_symlink(), 'unattributed helper files remain: ' + str(path))
+        return []
+    try:
+        previous = strict_json(read(receipt, trusted=True))
+    except (ValueError, OSError) as error:
+        raise ValueError(f'{receipt}: {error}') from error
+    require(isinstance(previous, dict) and set(previous) in (HELPER_FILES, INSTALLED_FILES)
+            and all(isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) for value in previous.values()),
+            'invalid helper receipt: ' + str(receipt))
     bundle = RUNTIME / BUNDLE_NAME
     if bundle.exists() or bundle.is_symlink():
         require(set(previous) == INSTALLED_FILES and bundle.is_dir() and not bundle.is_symlink() and
-                {p.name for p in bundle.iterdir()} <= ASSETS, 'foreign evidence directory retained')
+                {p.name for p in bundle.iterdir()} <= ASSETS, 'foreign evidence directory retained: ' + str(bundle))
+    present = []
     for name, digest in previous.items():
         path = RUNTIME / name
         if path.exists() or path.is_symlink():
-            require(sha(read(path, trusted=True)) == digest, 'modified helper file retained: ' + name)
+            try:
+                actual = sha(read(path, trusted=True))
+            except (OSError, ValueError) as error:
+                raise ValueError(f'{path}: {error}') from error
+            require(actual == digest, 'modified helper file retained: ' + str(path))
+            present.append(path)
+    if check_only:
+        return [*present, receipt]
     for name in previous:
         (RUNTIME / name).unlink(missing_ok=True)
     if bundle.exists():

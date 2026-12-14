@@ -32,11 +32,11 @@
 #include "config_handler.hpp"
 #include "lcblog.hpp"
 #include "version.hpp"
-#include "wtp_endpoint/identity.hpp"
+#include "local_output/identity.hpp"
 #include <atomic>
 #include <chrono>
-#include <unistd.h>
 #if defined(__linux__) && LIB_JOURNALD
+#include <unistd.h>
 #include <systemd/sd-journal.h>
 #include <sys/timex.h>
 #endif
@@ -47,8 +47,8 @@ namespace
     {
 #if defined(__linux__) && LIB_JOURNALD
         try {
-            static const auto device = wsprrypi::wtp_pi_device_id();
-            static const auto boot = wsprrypi::WtpPiBootIdentity{}.new_boot_id();
+            static const auto device = wsprrypi::pi_device_id();
+            static const auto boot = wsprrypi::PiBootIdentity{}.new_boot_id();
             static std::atomic<std::uint64_t> sequence{0};
             auto previous = sequence.load();
             do { if (previous == UINT64_MAX) return true; }

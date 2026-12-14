@@ -3,8 +3,6 @@
  * @brief Serializes accepted runtime configuration into its JSON model.
  */
 
-#include "wtp_settings_json.hpp"
-#include "wtp_server_settings_json.hpp"
 #include "config_handler.hpp"
 #include "config_handler_serialization.hpp"
 #include "arg_parser.hpp"
@@ -13,7 +11,9 @@
 #if defined(__APPLE__) && defined(WSPRRYPI_SI5351_TRANSPORT)
 #include "WSPR-Transmitter/src/mcp2221a_macos.hpp"
 #endif
+#ifndef _WIN32
 #include "WSPR-Transmitter/src/linux_i2c_identity.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -39,8 +39,6 @@ void serialize_runtime_config_to_json(
     target["Operation"]["Mode"] = config_serialization_mode_name(
         source.mode == ModeType::TONE ? ModeType::WSPR : source.mode);
     target["Operation"]["Transmit"] = source.transmit;
-    target["WTP"] = wtp_settings_json(source.wtp);
-    target["WTP Server"] = wtp_server_settings_json(source.wtp_server);
     if (source.transmit_backend != TransmitBackendKind::SIMULATED)
         target["Operation"]["Transmit Backend"] =
             transmit_backend_kind_to_string(source.transmit_backend);
@@ -154,6 +152,27 @@ void serialize_runtime_config_to_json(
     }
 }
 
+nlohmann::json saved_configuration_from_internal_json(const nlohmann::json &source)
+{
+    nlohmann::json public_json;
+    public_json["Operation"] = source.at("Operation");
+    public_json["GPIO"] = source.at("GPIO");
+    public_json["Calibration"] = source.at("Calibration");
+    public_json["Si5351"] = source.at("Si5351");
+    public_json["WSPR"] = {
+        {"Call Sign", source.at("WSPR").at("Call Sign")},
+        {"Grid Square", source.at("WSPR").at("Grid Square")},
+        {"TX Power", source.at("WSPR").at("TX Power")},
+        {"Frequency", source.at("WSPR").at("Frequency")},
+        {"Frequency Profile", source.at("WSPR").at("Frequency Profile")},
+        {"Band Preferences", source.at("WSPR").at("Band Preferences")},
+        {"Planner Preference", source.at("WSPR").at("Planner Preference")},
+        {"Use Random Offset", source.at("WSPR").at("Use Random Offset")}};
+    public_json["CW"] = source.at("CW");
+    public_json["Band GPIO"] = source.at("Band GPIO");
+    return public_json;
+}
+
 nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
 {
     std::string gpio_support_error;
@@ -213,32 +232,25 @@ nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
         }
     }
 
-    nlohmann::json public_json;
-    public_json["WTP"] = source.value("WTP", wtp_settings_json(WtpSettings{}));
-    public_json["WTP Server"] =
-        source.value("WTP Server", wtp_server_settings_json(WtpServerSettings{}));
-    public_json["Operation"] = source.at("Operation");
-    public_json["GPIO"] = source.at("GPIO");
-    public_json["Calibration"] = source.at("Calibration");
-    public_json["Si5351"] = source.at("Si5351");
-    public_json["WSPR"] = {
-        {"Call Sign", source.at("WSPR").at("Call Sign")},
-        {"Grid Square", source.at("WSPR").at("Grid Square")},
-        {"TX Power", source.at("WSPR").at("TX Power")},
-        {"Frequency", source.at("WSPR").at("Frequency")},
-        {"Frequency Profile", source.at("WSPR").at("Frequency Profile")},
-        {"Band Preferences", source.at("WSPR").at("Band Preferences")},
-        {"Planner Preference", source.at("WSPR").at("Planner Preference")},
-        {"Use Random Offset", source.at("WSPR").at("Use Random Offset")}};
-    public_json["CW"] = source.at("CW");
-    public_json["Band GPIO"] = source.at("Band GPIO");
+    nlohmann::json public_json = saved_configuration_from_internal_json(source);
+#ifdef _WIN32
+    const i2c_bus_inventory::Inventory i2c_inventory{{},"Local I2C adapters are unavailable on this host"};
+#else
     const auto i2c_inventory = i2c_bus_inventory::discover();
+#endif
     auto i2c_buses = nlohmann::json::array();
+#ifdef _WIN32
+    const std::string adapter_error;
+#else
     const auto adapter_inventory = linux_i2c_identity::discover();
+    const auto adapter_error=adapter_inventory.error;
+#endif
     for (const auto &bus : i2c_inventory.buses) {
         std::string identity;
+#ifndef _WIN32
         for (const auto& adapter : adapter_inventory.adapters)
             if (adapter.bus == bus.number) identity = adapter.identity;
+#endif
         i2c_buses.push_back({{"Number", bus.number}, {"Name", bus.name}, {"Identity", identity}});
     }
     auto native_adapters = nlohmann::json::array();
@@ -268,7 +280,7 @@ nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
         {"Si5351 Adapters", native_adapters},
         {"Si5351 Adapter Discovery Error", native_error},
         {"I2C Buses", i2c_buses},
-        {"I2C Bus Discovery Error", i2c_inventory.error.empty() ? adapter_inventory.error : i2c_inventory.error},
+        {"I2C Bus Discovery Error", i2c_inventory.error.empty() ? adapter_error : i2c_inventory.error},
         {"Si5351 Address Bus", si5351_address_inventory.i2c_bus},
         {"Si5351 Inventory Checked", si5351_address_inventory.checked},
         {"Si5351 Addresses", si5351_addresses},
@@ -290,28 +302,24 @@ nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
     return public_json;
 }
 
+void validate_configuration_sections(const nlohmann::json &value)
+{
+    for (const auto &[name, section] : value.items())
+    {
+        if (name != "Meta" && name != "Security" && name != "Operation" &&
+            name != "GPIO" && name != "Calibration" && name != "Si5351" &&
+            name != "WSPR" && name != "CW" && name != "Band GPIO" &&
+            name != "Experimental" && name != "Platform" && name != "Band Selector")
+            throw std::runtime_error("Unsupported configuration section.");
+    }
+}
+
 void apply_public_config_to_internal_json(
     const nlohmann::json &public_json,
     nlohmann::json &internal_json)
 {
-    if (public_json.contains("WTP")) {
-        if (!public_json.at("WTP").is_object())
-            throw std::runtime_error("WTP settings must be an object.");
-        for (const auto &item : public_json.at("WTP").items()) {
-            if (!wtp_settings_json(WtpSettings{}).contains(item.key()))
-                throw std::runtime_error("Unknown WTP setting: " + item.key());
-            internal_json["WTP"][item.key()] = item.value();
-        }
-    }
-    if (public_json.contains("WTP Server")) {
-        if (!public_json.at("WTP Server").is_object())
-            throw std::runtime_error("WTP Server settings must be an object.");
-        for (const auto &item : public_json.at("WTP Server").items()) {
-            if (!wtp_server_settings_json(WtpServerSettings{}).contains(item.key()))
-                throw std::runtime_error("Unknown WTP Server setting: " + item.key());
-            internal_json["WTP Server"][item.key()] = item.value();
-        }
-    }
+    config_handler_serialization::validate_configuration_sections(public_json);
+
     if (public_json.contains("Meta"))
     {
         const auto &meta = public_json.at("Meta");
@@ -339,8 +347,7 @@ void apply_public_config_to_internal_json(
                     return static_cast<char>(std::tolower(c));
                 });
             internal_json["Operation"]["Transmit Backend"] =
-                get_raspberry_pi_generation() == 5 &&
-                        operator_exposes_rp1_gpio() &&
+                pi_settings_use_rp1_gpio() &&
                         normalized_backend == "gpio"
                     ? "rp1-gpclk"
                     : backend;
@@ -383,7 +390,7 @@ void apply_public_config_to_internal_json(
                 "use GPIO.Use System Clock Frequency Estimate.");
         }
         const bool rp1_gpio_hidden_from_operator =
-            get_raspberry_pi_generation() == 5 && !operator_exposes_rp1_gpio();
+            pi_saved_settings_generation() == 5 && !pi_settings_use_rp1_gpio();
         if (!rp1_gpio_hidden_from_operator)
             internal_json["GPIO"] = public_json.at("GPIO");
     }

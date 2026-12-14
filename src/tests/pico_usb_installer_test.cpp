@@ -50,7 +50,7 @@ int main() {
     CHECK(pico_usb_any_update_blocked(root/"not-a-directory"));
     CHECK(!pico_usb_http_mutation("GET","/api/control/v1/status"));
     CHECK(!pico_usb_http_mutation("POST","/api/control/v1/member/firmware"));
-    for(const auto* path:{"/config","/config/repair","/api/control/v1/jobs","/api/control/v1/host/devices/use","/api/control/v1/member/config"})
+    for(const auto* path:{"/config","/config/repair","/api/control/v1/unregistered","/api/control/v1/host/devices/use","/api/control/v1/member/config"})
       CHECK(pico_usb_http_mutation("POST",path));
     CHECK(pico_usb_http_mutation("PUT","/api/control/v1/member/firmware"));
     CHECK(pico_usb_http_mutation("POST","/api/v1/member/firmware"));

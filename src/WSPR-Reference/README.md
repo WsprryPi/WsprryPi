@@ -2,9 +2,7 @@
 
 A correctness-first WSPR reference encoder/decoder with explicit ambiguity handling.
 
-This component is ordinary tracked content in the WsprryPi repository. Debian
-build, regression, install/export, and consumer coverage runs in the parent
-repository's non-hardware workflow.
+This component is ordinary tracked content in the WsprryPi repository. Debian build, regression, install/export, and consumer coverage runs in the parent repository's non-hardware workflow.
 
 ## Quick Start
 
@@ -19,8 +17,7 @@ cmake --build build
 
 ## Overview
 
-This project is a clean, testable WSPR reference implementation focused on
-correctness, transparency, and reproducibility.
+This project is a clean, testable WSPR reference implementation focused on correctness, transparency, and reproducibility.
 
 It supports:
 
@@ -198,8 +195,7 @@ cmake --build build
 cmake --install build --prefix ./build/install
 ```
 
-This installs the library, all public-facing headers under `include/wspr/`, and
-the exported CMake package files under `lib/cmake/wspr_ref/`.
+This installs the library, all public-facing headers under `include/wspr/`, and the exported CMake package files under `lib/cmake/wspr_ref/`.
 
 ## Using (CMake)
 
@@ -242,13 +238,8 @@ int main()
 
 ## License
 
-WsprryPi-authored code in this component is covered by the repository-root
-`LICENSE.md` (MIT). The bundled `include/nlohmann/json.hpp` retains its embedded
-third-party copyright and SPDX notices; the corresponding MIT, CC0-1.0, and
-Apache-2.0 texts are in `docs/licenses/nlohmann-json/`.
+WsprryPi-authored code in this component is covered by the repository-root `LICENSE.md` (MIT). The bundled `include/nlohmann/json.hpp` retains its embedded third-party copyright and SPDX notices; the corresponding MIT, CC0-1.0, and Apache-2.0 texts are in `docs/licenses/nlohmann-json/`.
 
 ## Extraction guidance
 
-To extract WSPR-Reference, copy `src/WSPR-Reference`, initialize a new
-repository, add an appropriate license for the WSPR-Reference code, and retain
-the bundled-header notices plus the license texts identified above.
+To extract WSPR-Reference, copy `src/WSPR-Reference`, initialize a new repository, add an appropriate license for the WSPR-Reference code, and retain the bundled-header notices plus the license texts identified above.

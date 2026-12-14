@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,8 @@ constexpr std::size_t WSPR_SYMBOL_COUNT = 162U;
 struct PreparedWsprFrame
 {
     std::array<std::uint8_t, WSPR_SYMBOL_COUNT> symbols{};
+    std::optional<std::uint64_t> payload50;
+    std::string alternate_call;
 };
 
 struct PreparedWsprTransmission

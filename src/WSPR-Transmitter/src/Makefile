@@ -34,6 +34,8 @@ BIN_DIR		 	= build/bin
 # Find your project’s own .c/.cpp (this will pick up ./main.cpp or ./main.c):
 LOCAL_C_SOURCES   := $(shell find . -type f -name '*.c')
 LOCAL_CPP_SOURCES := $(shell find . -type f -name '*.cpp')
+LOCAL_CPP_SOURCES := $(filter-out ./bcm2835_qualification_plan.cpp \
+    ./bcm2835_qualification_hardware.cpp,$(LOCAL_CPP_SOURCES))
 SI5351_TEST_SOURCE := ./si5351_backend_harness.cpp
 STANDARD_FELD_TEST_SOURCE := ../tests/standard_feld_compiler_test.cpp
 SI5351_PLANNER_TEST_SOURCE := ./si5351_planner_test.cpp
@@ -424,6 +426,12 @@ debug: build/bin/$(TEST_OUT)
 	$(Q)echo "Debug build completed successfully."
 
 test: legacy-tone-frequency-test simulated-backend-test simulated-backend-realtime-test transmission-controller-contract-test si5351-planner-test si5351-transition-test startup-quiesce-test
+
+.PHONY: scheduled-launch-test
+scheduled-launch-test:
+	$(Q)mkdir -p build/bin
+	$(Q)$(CXX) -std=c++20 -Wall -Wextra -Werror -UNDEBUG scheduled_launch_test.cc -o build/bin/scheduled_launch_test
+	$(Q)./build/bin/scheduled_launch_test
 	$(Q)echo "Hardware-free component tests completed successfully."
 
 si5351-test: build/bin/si5351_backend_harness

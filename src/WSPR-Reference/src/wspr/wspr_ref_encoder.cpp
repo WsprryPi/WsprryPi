@@ -1,4 +1,7 @@
 #include "wspr_ref_encoder.hpp"
+#include "wspr_ref_call_shape.hpp"
+
+#include <stdexcept>
 
 #include <cctype>
 #include <cstddef>
@@ -273,9 +276,16 @@ namespace wspr
 {
     void WsprRefEncoder::wspr_encode(const char *call, const char *loc, int8_t dbm, uint8_t *symbols)
     {
+        encode_with_payload(call, loc, dbm, symbols);
+    }
+
+    uint64_t WsprRefEncoder::encode_with_payload(const char *call, const char *loc, int8_t dbm, uint8_t *symbols)
+    {
         char call_[13] = {};
         char loc_[7] = {};
         uint8_t dbm_ = static_cast<uint8_t>(dbm);
+        if (!call || !loc || !symbols || !internal::packable_call(call) || std::strlen(loc) > 6)
+            throw std::invalid_argument("WSPR encoder input exceeds the supported message shape");
         std::strcpy(call_, call);
         std::strcpy(loc_, loc);
 
@@ -288,6 +298,12 @@ namespace wspr
         convolve(c, s, 11, WSPR_BIT_COUNT);
         wspr_interleave(s);
         wspr_merge_sync_vector(s, symbols);
+
+        // The convolution input begins with six complete bytes and two high bits.
+        uint64_t payload = 0;
+        for (unsigned i = 0; i < 6; ++i)
+            payload = (payload << 8) | c[i];
+        return (payload << 2) | (c[6] >> 6);
     }
 
     uint8_t WsprRefEncoder::wspr_code(char c) const
@@ -350,8 +366,7 @@ namespace wspr
         std::strncpy(locator_, loc, 6);
         locator_[6] = '\0';
 
-        if (dbm > 60)
-            dbm = 60;
+        dbm = std::clamp<int8_t>(dbm, -30, 60);
 
         constexpr uint8_t valid_dbm_size = 28;
         const int8_t valid_dbm[valid_dbm_size] = {
@@ -487,25 +502,16 @@ namespace wspr
             }
             else
             {
-                char prefix[4];
+                char prefix[3] = {' ', ' ', ' '};
                 char base_call[7];
-                std::memset(prefix, 0, 4);
                 std::memset(base_call, 0, 7);
-                ::strncpy(prefix, callsign_, static_cast<std::size_t>(slash_pos));
+                std::copy_n(callsign_, slash_pos, prefix + 3 - slash_pos);
                 std::snprintf(
                     base_call,
                     sizeof(base_call),
                     "%.*s",
                     static_cast<int>(sizeof(base_call) - 1),
                     callsign_ + slash_pos + 1);
-
-                if (prefix[2] == ' ' || prefix[2] == 0)
-                {
-                    prefix[3] = 0;
-                    prefix[2] = prefix[1];
-                    prefix[1] = prefix[0];
-                    prefix[0] = ' ';
-                }
 
                 for (uint8_t j = 0; j < 6; ++j)
                 {
@@ -663,7 +669,7 @@ namespace wspr
         int8_t dbm,
         uint8_t *payload_bits) const
     {
-        if (call == nullptr || loc == nullptr || payload_bits == nullptr)
+        if (!call || !loc || !payload_bits || !internal::packable_call(call) || std::strlen(loc) > 6)
             return false;
 
         char call_[13] = {};

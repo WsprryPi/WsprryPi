@@ -254,13 +254,17 @@ async function launchBrowser({ executable = browserBinary(), args = [], profile,
         ]);
         profiles.get(profile).child = browser;
         await processFixture.waitForSpawn(browser);
+        let endpointWithoutPage = false;
         const page = await bounded("browser usable target ready", timeoutMs, async () => {
             return waitFor(async () => {
                 if (browser.exitCode !== null || browser.signalCode !== null) throw diagnostic("browser early exit", processFixture.childDiagnostic(browser));
                 const portFile = path.join(profile, "DevToolsActivePort");
-                if (!fs.existsSync(portFile)) { stages.getStore().trace.lastObserved = processFixture.childDiagnostic(browser); return false; }
+                if (!fs.existsSync(portFile)) {
+                    if (!endpointWithoutPage) stages.getStore().trace.lastObserved = processFixture.childDiagnostic(browser);
+                    return false;
+                }
                 const [port, browserPath] = fs.readFileSync(portFile, "utf8").split("\n");
-                stages.getStore().trace.lastObserved = "DevTools discovery file observed";
+                if (!endpointWithoutPage) stages.getStore().trace.lastObserved = "DevTools discovery file observed";
                 if (!/^\d+$/.test(port) || +port < 1 || +port > 65535 || !/^\/devtools\/browser\/[a-f0-9-]{36}$/.test(browserPath || "")) return false;
                 const origin = `http://127.0.0.1:${port}`;
                 const version = await getJson(`${origin}/json/version`, { child: browser });
@@ -268,7 +272,11 @@ async function launchBrowser({ executable = browserBinary(), args = [], profile,
                 const pages = await getJson(`${origin}/json/list`, { child: browser });
                 if (!Array.isArray(pages)) throw diagnostic("browser target discovery", "expected page list");
                 const target = pages.find(item => item.type === "page" && typeof item.webSocketDebuggerUrl === "string");
-                if (!target) { stages.getStore().trace.lastObserved = "endpoint ready without a usable page"; return false; }
+                if (!target) {
+                    endpointWithoutPage = true;
+                    stages.getStore().trace.lastObserved = "endpoint ready without a usable page";
+                    return false;
+                }
                 const endpoint = new URL(target.webSocketDebuggerUrl);
                 if (endpoint.hostname !== "127.0.0.1" || endpoint.port !== port || !endpoint.pathname.startsWith("/devtools/page/")) throw diagnostic("browser target identity", "target is not owned loopback endpoint");
                 console.log(`Browser executable=${browser.spawnfile}; version=${version.Browser}; target=${target.id}`);
@@ -292,6 +300,19 @@ async function closeServer(server) {
     await bounded("HTTP fixture cleanup", 5000, () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
 }
 
+function failureDetails(errors) {
+    const seen = new Set(), details = [];
+    const visit = (error, depth = 0) => {
+        if (seen.has(error) || depth > 4 || details.length >= 16) return;
+        seen.add(error);
+        details.push(`${error?.code ? error.code + ": " : ""}${error?.stack || error?.message || String(error)}`.slice(0, 2048));
+        if (Array.isArray(error?.errors)) for (const nested of error.errors) visit(nested, depth + 1);
+        if (error?.cause) visit(error.cause, depth + 1);
+    };
+    for (const error of errors) visit(error);
+    return details.join("\nCaused by:\n").slice(0, 8192);
+}
+
 async function finishFixture({ failure, client, browser, php, profile, cleanups = [] } = {}) {
     const owned = profile && profiles.get(profile);
     browser ||= owned?.child;
@@ -306,11 +327,34 @@ async function finishFixture({ failure, client, browser, php, profile, cleanups 
         if (await attempt(() => fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }))) profiles.delete(profile);
     }
     if (errors.length) {
-        const error = new AggregateError(errors, "Browser workflow or cleanup failed", { cause: failure || errors[0] });
+        const summary = errors.map(error => `${error?.code ? error.code + ": " : ""}${error?.message || String(error)}`).join("; ").slice(0, 1024);
+        const error = new AggregateError(errors, "Browser workflow or cleanup failed: " + summary, { cause: failure || errors[0] });
+        error.stack += "\nFixture failure details:\n" + failureDetails(errors);
         // Preserve ownership on failure without dumping sockets or request payloads to logs.
         Object.defineProperty(error, "resources", { value: { browser, client, profile } });
         throw error;
     }
 }
 
-module.exports = { CdpClient, launchBrowser, finishFixture, browserBinary, createBrowserProfile, waitForPhp, closeServer, bounded, waitFor, getJson, getStatus, freePort, ...processFixture };
+// Reload acknowledgement does not establish replacement-document readiness.
+// Never let the old DOM satisfy a post-reload readiness predicate.
+async function reloadDocument(client) {
+    return bounded('Reload replacement document', 15000, async () => {
+        const previous = (await client.send('Page.getFrameTree')).frameTree.frame;
+        if (typeof previous.id !== 'string' || !previous.id || typeof previous.loaderId !== 'string' || !previous.loaderId) throw diagnostic('Reload', 'missing main-document identity');
+        await client.send('Page.setLifecycleEventsEnabled', { enabled: true });
+        let loaded = false;
+        const observe = event => {
+            if (event.method === 'Page.lifecycleEvent' && event.params?.name === 'DOMContentLoaded' &&
+                event.params.frameId === previous.id && typeof event.params.loaderId === 'string' &&
+                event.params.loaderId.length > 0 && event.params.loaderId !== previous.loaderId) loaded = true;
+        };
+        client.on('event', observe);
+        try {
+            await client.send('Page.reload');
+            await waitFor(() => loaded, 'Reloaded document DOM ready', 15000);
+        } finally { client.off('event', observe); }
+    });
+}
+
+module.exports = { CdpClient, launchBrowser, finishFixture, browserBinary, createBrowserProfile, waitForPhp, closeServer, bounded, waitFor, getJson, getStatus, freePort, reloadDocument, ...processFixture };

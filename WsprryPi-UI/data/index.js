@@ -11,7 +11,24 @@ let configAutosaveInFlight = false;
 let configAutosavePendingAfterFlight = false;
 let configAutosaveDirty = false;
 let configAutosaveNetworkPaused = false;
+let configRevisionConflict = false;
+const MAX_MANAGEMENT_RETRIES = 3;
+let managementBusyRetries = 0;
+let localFormEdited = false;
+
+function localConfigRefreshWouldLoseEdit() {
+    return configRevisionConflict || configAutosaveInFlight || configAutosavePendingAfterFlight ||
+        (localFormEdited && (configAutosaveDirty || !!lastFailedConfigPayload ||
+            !!document.querySelector("#wsprform :invalid") || currentConfigPayloadSnapshot() !== lastSavedConfigPayload));
+}
+
+function rememberLoadedRoutePin(pin) {
+    if (rp1RouteUi && [4, 20].includes(Number(pin))) {
+        rp1RouteUi.lastPersistableRoute = "GPIO" + Number(pin);
+    }
+}
 let lastSavedConfigPayload = "";
+let savedPiSi5351Endpoint = null;
 let persistedStationIdentity = null;
 let currentWsprBandPreferences = {};
 let currentWsprBandPreferenceCatalog = null;
@@ -193,7 +210,9 @@ function updateBandPreferenceCatalog(catalog) {
     if (status) status.textContent = catalog
         ? `RF center / Test Tone includes the ${formatBandPreferenceFrequency(catalog.audioOffsetHz)} placement above USB dial. Scheduled WSPR may add random placement.`
         : "Effective frequencies are unavailable while the controller catalog is unavailable.";
-    renderBandPreferenceRows();
+    if (window.ConfigurationRecovery?.initializing) {
+        window.NativeStationSetup.refreshPresets();
+    } else renderBandPreferenceRows();
 }
 
 function handleBandPreferenceInput(event) {
@@ -310,7 +329,8 @@ function currentConfigPayloadSnapshot(options = {}) {
 }
 
 function hasUnsavedLocalConfigChanges() {
-    if (systemPaused) {
+    if (window.ConfigurationRecovery?.installationPending) return window.ConfigurationRecovery.unsaved;
+    if (systemPaused || window.ControllerMode?.active) {
         return false;
     }
 
@@ -323,7 +343,7 @@ function hasUnsavedLocalConfigChanges() {
         return false;
     }
 
-    return snapshot !== lastSavedConfigPayload;
+    return !!lastSavedConfigPayload && snapshot !== lastSavedConfigPayload;
 }
 
 function bindConfigNavigationGuard() {
@@ -331,6 +351,12 @@ function bindConfigNavigationGuard() {
         return;
     }
     configNavigationGuardBound = true;
+    // Invalid input can stop before the delegated autosave handler runs.
+    document.getElementById("wsprform")?.addEventListener("input", event => {
+        if (event.isTrusted && event.target.matches("input, select, textarea") &&
+            !event.target.closest("[data-manual-save], #tx_pin, #transmit, #transmit_backend") &&
+            window.SetupTargets?.localSelected !== false) localFormEdited = true;
+    }, true);
 
     window.addEventListener("beforeunload", (event) => {
         if (!hasUnsavedLocalConfigChanges()) {
@@ -350,8 +376,9 @@ function removePersistedConfigDraft() {
 }
 
 function persistLocalConfigDraftIfPossible() {
+    if (window.ConfigurationRecovery?.active) return;
     if (
-        systemPaused ||
+        systemPaused || window.ControllerMode?.active ||
         typeof validatePage !== "function" ||
         !validatePage({ allowInvalidStationIdentity: true })
     ) {
@@ -382,6 +409,7 @@ function persistLocalConfigDraftIfPossible() {
 }
 
 function restorePersistedConfigDraft() {
+    if (window.ConfigurationRecovery?.active) return;
     if (suppressNextConfigDraftRestore) {
         suppressNextConfigDraftRestore = false;
         removePersistedConfigDraft();
@@ -410,6 +438,12 @@ function restorePersistedConfigDraft() {
     const payload = draft && typeof draft.payload === "object" ? draft.payload : null;
     if (!payload) {
         removePersistedConfigDraft();
+        return false;
+    }
+
+    const backend = payload.Operation?.["Transmit Backend"];
+    if (backend !== undefined && !["gpio", "rp1-gpclk", "si5351"].includes(String(backend).toLowerCase())) {
+        showBackendStatus("The saved browser draft selects an unsupported transmitter backend. The draft remains saved and has not been applied.", "warning", "config-draft");
         return false;
     }
 
@@ -443,7 +477,6 @@ function restorePersistedConfigDraft() {
         ? { ...wspr["Band Preferences"] }
         : {};
     renderBandPreferenceRows();
-    window.WtpUi?.populate(payload.WTP);
     setTransmitBackendSelection(operation["Transmit Backend"], true);
     if (typeof updateBackendPlatformSupportUi === "function") {
         updateBackendPlatformSupportUi();
@@ -505,8 +538,8 @@ function restorePersistedConfigDraft() {
     populateGpioManualPpm(Number(gpio["Manual PPM"] ?? 0));
     $("#ppm").val(Number(calibration.PPM)).trigger("change");
 
-    $("#gpio-power-range").val(Number(gpio["Power Level"])).trigger("input");
-    populateRp1GpioDrive(gpio["RP1 Drive mA"] ?? 2);
+    populateDriveLevel("gpio-power-range", gpio["Power Level"], renderGpioPowerLabel);
+    populateRp1GpioDrive(Object.hasOwn(gpio, "RP1 Drive mA") ? gpio["RP1 Drive mA"] : 2);
     populateI2cBuses(si5351["I2C Bus"], si5351["Adapter Identity"] || "");
     refreshSi5351Addresses(
         selectedI2cBusValue(),
@@ -517,7 +550,7 @@ function restorePersistedConfigDraft() {
     $("#si5351_crystal_load_capacitance")
         .val(String(si5351["Crystal Load Capacitance"] || 10))
         .trigger("change");
-    $("#si5351-power-range").val(Number(si5351["Power Level"])).trigger("input");
+    populateDriveLevel("si5351-power-range", si5351["Power Level"], renderSi5351PowerLabel);
 
     validatePage();
     configAutosaveDirty = true;
@@ -564,6 +597,9 @@ function bindIndexActions() {
     $('input[name="cw_speed"]').on("change", handleCwSpeedChange);
     $('input[name="cw_spacing"]').on("change", handleCwSpacingChange);
     $(".cw-repair-close").on("click", handleCwRepairClose);
+    $(".cw-repair-open").on("click", function () {
+        revealCwTimingRepair(this.dataset.group);
+    });
 
     // Bind the GPIO system-clock frequency-estimate switch.
     $("#use_system_clock_frequency_estimate").on("change", clickUseSystemClockFrequencyEstimate);
@@ -615,7 +651,10 @@ function bindIndexActions() {
         .on('click.pin', '[aria-labelledby="ledDropdownButton"] .dropdown-item, [aria-labelledby="shutdownDropdownButton"] .dropdown-item, [aria-labelledby="ampDropdownButton"] .dropdown-item', selectPin);
 
     // Bind the transmit power slider
-    $("#gpio-power-range").on("input", updateGpioPowerLabel);
+    $("#gpio-power-range").on("input", function () {
+        delete this.dataset.invalidDriveLevel;
+        renderGpioPowerLabel();
+    });
     $("#rp1_gpio_drive_ma").on("change", function () {
         if (supportedRp1GpioDrive(this.value)) {
             this.removeAttribute("data-invalid-source-value");
@@ -624,10 +663,11 @@ function bindIndexActions() {
         validateRp1GpioDrive();
         scheduleAutosave();
     });
-    $("#si5351-power-range").on("input", updateSi5351PowerLabel);
+    $("#si5351-power-range").on("input", function () {
+        delete this.dataset.invalidDriveLevel;
+        renderSi5351PowerLabel();
+    });
     $("#si5351_reference_source").on("change", syncSi5351ReferenceControls);
-    $("#configSaveStatusDetail").on("click", navigateToFirstInvalidConfigControl);
-    $("#configSaveStatusDetail").on("keydown", handleConfigSaveStatusDetailKeydown);
 
     // Bind clicks on buttons/switches for resetting tooltips
     $(document).on(
@@ -749,7 +789,7 @@ function bindIndexActions() {
         "input change",
         '.form-control:not([type="range"], .form-check-input)',
         function () {
-            if (this.closest("#wtp-management, [data-independent-wtp]")) return;
+            if (this.closest("[data-manual-save]")) return;
             validatePage();
             scheduleAutosave();
         }
@@ -758,8 +798,11 @@ function bindIndexActions() {
     $("#wsprform").on(
         "change input",
         'input:not(#transmit, [name="mode_toggle"], [name="qrss_type"]), select:not(#tx_pin), textarea',
-        function () {
-            if (!this.closest("#wtp-management, [data-independent-wtp]")) scheduleAutosave();
+        function (event) {
+            // The neutral RP1 handoff owns change. Its preceding input must
+            // never schedule a second, unconditional settings mutation.
+            if (this.id === "transmit_backend" && event.type === "input") return;
+            if (!this.closest("[data-manual-save]")) scheduleAutosave();
         }
     );
 
@@ -810,6 +853,7 @@ function failStopRequest(message) {
 }
 
 function requestTransmitEnabledChange(enabled, previousEnabled, options = {}) {
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return null;
     const $transmit = $("#transmit");
     const updateCheckboxOnSuccess = options.updateCheckboxOnSuccess === true;
     const syncAutosaveBaselineOnSuccess =
@@ -851,10 +895,10 @@ function requestTransmitEnabledChange(enabled, previousEnabled, options = {}) {
 
     $transmit.prop("disabled", true);
 
-    const interactiveEnable = enabled && !(selectedTransmitBackend() === "wtp") && window.LocalWtp;
-    return (interactiveEnable ? window.LocalWtp.enable() : ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
+    const interactiveEnable = enabled && window.LocalOutput;
+    return (interactiveEnable ? window.LocalOutput.enable() : ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
-        headers: window.WtpUi?.hostRevision ? { "If-Match": window.WtpUi.hostRevision } : {},
+        headers: window.DeviceCatalogUi?.hostRevision ? { "If-Match": window.DeviceCatalogUi.hostRevision } : {},
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
         data: JSON.stringify({
@@ -864,7 +908,7 @@ function requestTransmitEnabledChange(enabled, previousEnabled, options = {}) {
         }),
     }))
         .done(function (data, textStatus, xhr) {
-            window.WtpUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             lastSaveTimestamp = Date.now();
             if (onSuccess) {
                 onSuccess();
@@ -930,6 +974,8 @@ function requestTransmitEnabledChange(enabled, previousEnabled, options = {}) {
 }
 
 function patchTransmitControl() {
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return;
+    if (window.ControllerMode?.active) return;
     if (isUpdatingTransmitFromBackend) return;
 
     const enabled = $("#transmit").is(":checked");
@@ -952,6 +998,8 @@ function patchTransmitControl() {
 }
 
 function stopTransmission(options = {}) {
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return false;
+    if (window.ControllerMode?.active) return false;
     const $stop = $("#stop_transmit");
     if ($stop.prop("disabled")) {
         return false;
@@ -1133,13 +1181,6 @@ function invalidCwTimingGroups(state = readCwTimingStateFromDom()) {
     };
 }
 
-function inactiveInvalidCwTimingGroup() {
-    const active = CwTimingState.activeGroup(selectedConfigMode());
-    const invalid = invalidCwTimingGroups();
-    const inactive = active === "dfcw" ? "conventional" : "dfcw";
-    return invalid[inactive] ? inactive : null;
-}
-
 function formatCwGapDuration(value) {
     if (!Number.isFinite(value)) return "Invalid duration";
     return `${Number(value.toFixed(6))} seconds`;
@@ -1171,6 +1212,13 @@ function syncCwTimingControls(options = {}) {
         const repairHeader = section ? section.querySelector(".cw-repair-header") : null;
         if (section) section.hidden = !isActive && !isRepair;
         if (repairHeader) repairHeader.hidden = !isRepair;
+        const repairAction = document.getElementById(`cw-repair-${group}`);
+        if (repairAction) {
+            repairAction.hidden = isActive || (!invalid[group] && !isRepair);
+            repairAction.setAttribute("aria-expanded", String(isRepair));
+            const label = group === "dfcw" ? "DFCW" : "QRSS/FSKCW";
+            repairAction.textContent = `Review ${invalid[group] ? "invalid " : ""}preserved ${label} spacing`;
+        }
         cwTimingFieldIds(group).forEach((id) => {
             const editable = isRepair || (isActive && spacing === "Advanced");
             $(`#${id}`).prop("disabled", !editable);
@@ -1221,8 +1269,6 @@ function handleCwSpacingChange(event) {
 function revealCwTimingRepair(group) {
     cwRepairRevealed[group] = true;
     syncCwTimingControls();
-    const action = document.querySelector("#configSaveStatusDetail button[aria-controls]");
-    if (action) action.setAttribute("aria-expanded", "true");
     const firstInvalid = cwTimingFieldIds(group)
         .map((id) => document.getElementById(id))
         .find((field) => field && CwTimingState.positiveFinite(field.value) === null);
@@ -1235,11 +1281,7 @@ function handleCwRepairClose(event) {
     if (invalid[group]) return;
     cwRepairRevealed[group] = false;
     syncCwTimingControls();
-    const action = document.querySelector("#configSaveStatusDetail button");
-    if (action) {
-        action.setAttribute("aria-expanded", "false");
-        action.focus();
-    }
+    document.querySelector('input[name="cw_spacing"]:checked')?.focus();
 }
 
 function synchronizeCwTimingAfterPopulation() {
@@ -1337,15 +1379,11 @@ function updateCwMessageLengthEstimate() {
         ? `Estimated Message Length: ${formatCwMessageLengthEstimate(estimate.seconds)}`
         : `Estimated Message Length: ${estimate.reason}`;
 
-    if (typeof WtpUi !== "undefined" && WtpUi.selected()) {
+    if (typeof DeviceCatalogUi !== "undefined" && DeviceCatalogUi.selected()) {
         const count = String($("#qrss_message").val() || "").length;
         const plan = picoCwMessagePlan(String($("#qrss_message").val() || ""),mode,currentCwMessageTiming(mode));
-        display.textContent = plan.ok ? `Calculated Message Length: ${formatPicoDuration(plan.duration)} · ${count} / 32 characters · ${plan.events} / ${WtpUi.maximumJobEvents || 512} events · finite-job limit ${formatPicoDuration(picoDurationLimitNs())}` : `Calculated Message Length: ${plan.reason}`;
+        display.textContent = plan.ok ? `Calculated Message Length: ${formatPicoDuration(plan.duration)} · ${count} / 32 characters · ${plan.events} / ${DeviceCatalogUi.maximumJobEvents || 512} events · finite-job limit ${formatPicoDuration(picoDurationLimitNs())}` : `Calculated Message Length: ${plan.reason}`;
     }
-    const messageHint = document.getElementById("qrss-message-hint");
-    if (messageHint) messageHint.textContent = typeof WtpUi !== "undefined" && WtpUi.selected()
-        ? "Pico: up to 32 characters including spaces. Duration and event limits also apply; the message is never split or truncated."
-        : "Enter the exact CW message to send. This field cannot be empty.";
     updateCwDurationPolicyLatch();
 
     return estimate;
@@ -1381,7 +1419,7 @@ function picoCwMessagePlan(message, mode, timing) {
     } catch(error) {return {ok:false,reason:error.message};}
 }
 function picoDurationLimitNs() {
-    return BigInt(WtpUi.maximumJobDurationNs || Math.round((WtpUi.maximumJobDurationSeconds || 3600)*1e9));
+    return BigInt(DeviceCatalogUi.maximumJobDurationNs || Math.round((DeviceCatalogUi.maximumJobDurationSeconds || 3600)*1e9));
 }
 function formatPicoDuration(ns) {
     const fraction=(ns%1000000000n).toString().padStart(9,"0").replace(/0+$/,"");
@@ -1391,12 +1429,12 @@ function formatPicoDuration(ns) {
 }
 
 function picoCwMessageConstraint() {
-    if (typeof WtpUi === "undefined" || !WtpUi.selected() ||
+    if (typeof DeviceCatalogUi === "undefined" || !DeviceCatalogUi.selected() ||
         !["QRSS", "FSKCW", "DFCW"].includes(selectedConfigMode())) return null;
     const message = String($("#qrss_message").val() || "");
     if ([...message].some(character => character.charCodeAt(0) > 127)) return "Use the supported Morse alphabet; non-ASCII characters are not supported by the Pico.";
     const limit = picoDurationLimitNs();
-    const eventLimit = WtpUi.maximumJobEvents || 512;
+    const eventLimit = DeviceCatalogUi.maximumJobEvents || 512;
     if (message.length > 32) return `Pico messages allow 32 characters including spaces; this message has ${message.length}. Shorten the message.`;
     const plan = picoCwMessagePlan(message,selectedConfigMode(),currentCwMessageTiming(selectedConfigMode()));
     if (!plan.ok) return plan.reason;
@@ -1458,21 +1496,28 @@ function updateCwDurationPolicyLatch(options = {}) {
     const shouldLatch = constraint.applicable && constraint.overLimit;
     const wasLatched = cwDurationPolicyLatched;
     cwDurationPolicyLatched = shouldLatch;
+    const messageHint = document.getElementById("qrss-message-hint");
+    if (messageHint) {
+        const help = typeof DeviceCatalogUi !== "undefined" && DeviceCatalogUi.selected()
+            ? "Pico: up to 32 characters including spaces. Duration and event limits also apply; the message is never split or truncated."
+            : "Enter the exact CW message to send. This field cannot be empty.";
+        const text = shouldLatch ? `${help} ${cwDurationPolicyDetail(constraint)}` : help;
+        if (messageHint.textContent !== text) messageHint.textContent = text;
+    }
 
     if (cwDurationPolicyLatched) {
         if (configAutosaveTimer) {
             clearTimeout(configAutosaveTimer);
             configAutosaveTimer = null;
         }
-        setConfigSaveStatus(
+        setConfigValidationStatus(
             "error",
-            "Save failed",
-            cwDurationPolicyDetail(constraint)
+            "Save failed"
         );
     } else if (wasLatched) {
         lastFailedConfigPayload = "";
         lastFailedConfigMessage = "";
-        setConfigSaveStatus("saving", "Saving...", "");
+        setConfigValidationStatus("saving", "Saving...");
     }
 
     if (options.markDirty && cwDurationPolicyLatched) {
@@ -1611,6 +1656,7 @@ function shouldSuppressDisabledModeSwitchReloadFailure(message) {
 }
 
 function persistDisabledModeChange(targetMode, previousMode = currentConfigModeSelection) {
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return null;
     const normalizedTargetMode = ["WSPR", "QRSS", "FSKCW", "DFCW"].includes(targetMode)
         ? targetMode
         : previousMode;
@@ -1630,7 +1676,7 @@ function persistDisabledModeChange(targetMode, previousMode = currentConfigModeS
 
     return ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
-        headers: window.WtpUi?.hostRevision ? { "If-Match": window.WtpUi.hostRevision } : {},
+        headers: window.DeviceCatalogUi?.hostRevision ? { "If-Match": window.DeviceCatalogUi.hostRevision } : {},
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
         data: JSON.stringify({
@@ -1641,7 +1687,7 @@ function persistDisabledModeChange(targetMode, previousMode = currentConfigModeS
         }),
     })
         .done(function (data, textStatus, xhr) {
-            window.WtpUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             lastSaveTimestamp = Date.now();
             pendingPersistedMode = "";
             configAutosaveNeedsRuntimeRefresh = true;
@@ -1843,6 +1889,7 @@ function completeGuardedActiveModeChange() {
 }
 
 function startGuardedActiveModeChange() {
+    if (window.ConfigurationRecovery?.installationPending) return;
     if (!pendingModeChange || pendingModeChange.awaitingGuardedStop === true) {
         return;
     }
@@ -1989,12 +2036,10 @@ function updateRuntimeControlStatusFromForm(mode) {
 }
 
 function selectedTransmitBackend() {
-    if (window.WtpUi?.selected()) return "wtp";
     return $("#transmit_backend").is(":checked") ? "si5351" : "gpio";
 }
 
 function setTransmitBackendSelection(backend, triggerChange = false, refreshInventory = true) {
-    window.WtpUi?.select(String(backend).toLowerCase() === "wtp");
     const $backend = $("#transmit_backend");
     $backend.prop("checked", transmitBackendForUi(backend) === "si5351");
     if (triggerChange) {
@@ -2018,7 +2063,7 @@ function transmitBackendForUi(backend) {
 
 function isRp1GpioPlatform() {
     const platform = window.WSPRRYPI_PLATFORM || {};
-    return Number(platform.raspberryPiGeneration) === 5;
+    return platform.raspberryPiGeneration === 5;
 }
 
 function rp1GpioOperatorVisible() {
@@ -2036,7 +2081,9 @@ function gpioBackendOperatorActive() {
 }
 
 function supportedRp1GpioDrive(value) {
-    return [2, 4, 8, 12].includes(Number(value));
+    return typeof value === "string"
+        ? ["2", "4", "8", "12"].includes(value)
+        : [2, 4, 8, 12].includes(value);
 }
 
 function populateRp1GpioDrive(value) {
@@ -2045,9 +2092,8 @@ function populateRp1GpioDrive(value) {
         return;
     }
 
-    const parsed = Number(value);
-    if (supportedRp1GpioDrive(parsed)) {
-        field.value = String(parsed);
+    if (Number.isInteger(value) && supportedRp1GpioDrive(value)) {
+        field.value = String(value);
         field.removeAttribute("data-invalid-source-value");
     } else {
         field.value = "";
@@ -2106,6 +2152,7 @@ function syncTransmitAvailabilityUi() {
     if (!transmitField) {
         return;
     }
+    if (window.ControllerMode?.active) {transmitField.disabled = true;return;}
 
     const unavailableMessage = currentTransmitUnavailableMessage();
     const formattedMessage = unavailableMessage
@@ -2197,7 +2244,7 @@ function si5351UnavailableMessage() {
 }
 
 function selectedBackendUnavailableMessage() {
-    if (window.WtpUi?.selected()) return window.WtpUi.unavailable();
+    if (window.DeviceCatalogUi?.selected()) return window.DeviceCatalogUi.unavailable();
     const platform = window.WSPRRYPI_PLATFORM || {};
     const backend = selectedTransmitBackend();
 
@@ -2249,7 +2296,6 @@ function si5351UiSupported() {
 }
 
 function resolveSupportedTransmitBackend(preferredBackend = null) {
-    if (preferredBackend === "wtp") return "wtp";
     const platform = window.WSPRRYPI_PLATFORM || {};
     const preferred = preferredBackend === "si5351" ? "si5351" : "gpio";
     const gpioSupported = platform.gpioClockTransmissionSupported !== false;
@@ -2276,7 +2322,7 @@ function resolveSupportedTransmitBackend(preferredBackend = null) {
 }
 
 function hasAnySupportedTransmitBackend() {
-    if (window.WtpUi?.selected()) return true;
+    if (window.DeviceCatalogUi?.selected()) return true;
     const platform = window.WSPRRYPI_PLATFORM || {};
     return (
         platform.gpioClockTransmissionSupported !== false ||
@@ -2429,9 +2475,8 @@ function updateBackendPlatformSupportUi() {
             ? backendInlineHintMessage()
             : noBackendAvailableMessage());
 
-    $backend.prop("disabled", currentBackend === "wtp" || !anyBackendSupported);
+    $backend.prop("disabled", !anyBackendSupported);
     $selectorHint.text(
-        currentBackend === "wtp" ? "Pico is selected on Fleet. Turn off Use Pico there to choose GPIO or Si5351." :
         rp1RouteSelectable && !gpioSupported
             ? rp1RouteSelectorHint()
             : isRp1GpioPlatform() && !rp1GpioOperatorVisible()
@@ -2557,7 +2602,7 @@ function clickTransmitPin() {
     refreshGpioConflictOptions();
     validatePage();
     if (rp1RouteUi && rp1RouteUi.visible()) {
-        rp1RouteUi.select(`GPIO${getTxPin()}`);
+        rp1RouteUi.select(rp1RouteUi.selectedRoute());
         return;
     }
     scheduleAutosave();
@@ -2569,10 +2614,10 @@ const RP1_ROUTE_STATES = Object.freeze({
     runtime_ready: ["Route selected", "The selected route is active and Wsprry Pi is online in idle mode. This does not start or authorize transmission."],
     runtime_neutral_running: ["Route removed", "The RP1 clock route is removed and Wsprry Pi is back online. Transmission remains disabled."],
     runtime_neutral_stopped: ["Route removed; service stopped", "The RP1 clock route is removed. Wsprry Pi remains stopped because it was stopped before removal or is administrator-masked."],
-    runtime_switch_queued: ["Route switch queued", "Wsprry Pi may disconnect briefly while the status dialog checks the selected route. Transmission remains disabled."],
+    runtime_switch_queued: ["Route switch queued", "Checking the selected route. Wsprry Pi may disconnect briefly. Transmission stays off."],
     runtime_remove_queued: ["Removing route", "Wsprry Pi may disconnect while the route is removed and neutral state is verified. If it was running, it will return automatically. Transmission remains disabled."],
     runtime_recovery_queued: ["Recovery queued", "Wsprry Pi may disconnect and remain stopped while recovery establishes a neutral inhibited state. Transmission remains disabled."],
-    runtime_restoring: ["Restoring application", "Wsprry Pi is reconnecting on the selected route. The status dialog will check again automatically."],
+    runtime_restoring: ["Restoring application", "Wsprry Pi is reconnecting on the selected route. Checking again automatically."],
     runtime_restoration_failed: ["Application restoration failed", "Run runtime_route_client.py restore --execute to retry application restoration without switching the overlay."],
     runtime_neutral_restoration_failed: ["Route removed; service unavailable", "The RP1 clock route is neutral, but Wsprry Pi could not be restored. Correct the reported service error, then retry with the installed runtime route client."],
     runtime_preflight_ready: ["Route plan ready", "No route change has started. Transmission remains disabled until you confirm the switch."],
@@ -2603,12 +2648,10 @@ class Rp1RouteUiController {
     visible() { return isRp1GpioPlatform() && rp1GpioOperatorVisible(); }
     routeValue(value) { return value === "GPIO4" || value === "GPIO20" || value === "None" ? value : "Unavailable"; }
     selectedRoute() { const pin=getTxPin(); return pin===4 || pin===20 ? `GPIO${pin}` : "None"; }
-    async requestWithTimeout(options,timeoutMs=8000) {
-        if(typeof AbortController==="undefined")return this.request(this.endpoint,options);
-        const abortController=new AbortController();
-        const timeout=window.setTimeout(()=>abortController.abort(),timeoutMs);
-        try{return await this.request(this.endpoint,{...options,signal:abortController.signal});}
-        finally{window.clearTimeout(timeout);}
+    async requestWithTimeout(options,timeoutMs=8000,endpoint=this.endpoint) {
+        // Keep the timeout in force while the response body is being read.
+        if (typeof AbortSignal === "undefined" || !AbortSignal.timeout) return this.request(endpoint,options);
+        return this.request(endpoint,{...options,signal:AbortSignal.timeout(timeoutMs)});
     }
     setState(state, message="") {
         this.state=state;
@@ -2630,7 +2673,7 @@ class Rp1RouteUiController {
         const draft=this.selectedRoute();
         const changed=draft!=="Unavailable" && draft!==this.active;
         const recovery=["staged","mismatch","rollback_required","runtime_recovery"].includes(state);
-        $("#rp1-route-apply").prop("disabled",this.inFlight || this.completionUnknown || ["runtime_switch_queued","runtime_remove_queued","runtime_recovery_queued","runtime_restoring","runtime_restoration_failed"].includes(state) || recovery || state==="runtime_unknown" || !changed);
+        $("#rp1-route-apply").prop("disabled",this.inFlight || this.progressActive || this.completionUnknown || ["runtime_switch_queued","runtime_remove_queued","runtime_recovery_queued","runtime_restoring","runtime_restoration_failed"].includes(state) || recovery || state==="runtime_unknown" || !changed);
         $("#rp1-route-cancel").prop("disabled",this.inFlight || draft===this.persisted);
         $("#rp1-route-rollback").prop("hidden",!recovery).prop("disabled",this.inFlight);
         $("#rp1-route-apply").text(draft==="None" ? "Remove route" : (this.runtimeProfile ? "Switch route" : (this.developmentCompatible ? "Apply route and reboot" : "Check route")));
@@ -2693,7 +2736,7 @@ class Rp1RouteUiController {
         this.confirmedState=displayed;
         this.setState(displayed,
             typeof data.message==="string" ? data.message : "");
-        if(this.progressActive) this.handleProgressData(data,displayed);
+        if(this.progressActive) this.handleProgressData(data,reported);
     }
     select(route) {
         const requested=this.routeValue(route); this.requested=requested; $("#rp1-route-requested").text(requested);
@@ -2702,14 +2745,18 @@ class Rp1RouteUiController {
             : (requested===this.active ? "active" : "reboot_required"));
     }
     async query() {
+        if (this.inFlight || this.progressActive) return;
         this.inFlight=true; this.setState("checking");
         try { const response=await this.requestWithTimeout({headers:{Accept:"application/json"}});
-            if(!response.ok) throw new Error(); this.inFlight=false; this.render(await response.json());
+            if(!response.ok) throw new Error();
+            const data = await response.json();
+            this.inFlight=false;
+            this.render(data);
         } catch(_){this.inFlight=false;this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");}
     }
     async operate(operation) {
         if(this.runtimeProfile && operation==="rollback") {
-            if(!window.confirm("Recover to no route? Wsprry Pi will stop and remain inhibited. The status dialog will check the result without repeating recovery."))return;
+            if(!window.confirm("Recover to no route? Wsprry Pi will stop and remain inhibited. Setup will check the result."))return;
             operation="recover";this.beginProgress("recover","None");
         }
         const requested=["remove","recover"].includes(operation)
@@ -2721,41 +2768,48 @@ class Rp1RouteUiController {
                 body:JSON.stringify({operation, route:requested, generation:this.generation})});
             const data=await response.json(); this.inFlight=false;
             if(!response.ok && !data.state) throw new Error(); this.render(data);
-            if(this.progressActive && ["runtime_switch_queued","runtime_remove_queued","runtime_recovery_queued","runtime_restoring","runtime_unknown"].includes(this.state)) this.scheduleProgressPoll();
+            if(this.progressActive) this.scheduleProgressPoll();
         } catch(_){this.inFlight=false;this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");if(this.progressActive)this.scheduleProgressPoll();}
     }
     async applyAndReboot() {
-        if(this.inFlight || this.progressActive)return;
+        if(this.inFlight || this.progressActive || this.completionUnknown)return;
         const requested=this.selectedRoute();
         if(this.runtimeProfile && requested==="None") {
-            const confirmed=window.confirm("Remove the active RP1 clock route? Transmission will remain disabled. If Wsprry Pi is running, it will disconnect briefly and return after the neutral route is verified. A service that was already stopped or administrator-masked will remain stopped.");
-            if(!confirmed){this.cancel();return;}
             this.beginProgress("remove","None");
             await this.operate("remove");
             return;
         }
         this.inFlight=true; this.setState("checking");
+        const reviewingRuntime = this.runtimeProfile;
+        let reviewed = false;
         try {
             const preflightResponse=await this.requestWithTimeout({method:"POST",
                 headers:{"Content-Type":"application/json",Accept:"application/json"},
                 body:JSON.stringify({operation:"preflight",route:requested,generation:this.generation})});
             const preflight=await preflightResponse.json();
+            if (reviewingRuntime && preflight.profile !== "runtime") throw new Error();
             if(!preflightResponse.ok || preflight.ok!==true){
                 this.inFlight=false;
-                if(["runtime_preflight_failed","runtime_unknown"].includes(preflight.state) &&
-                    preflight.changeStarted===false &&
-                    preflight.recoveryRequired!==true) {
+                const rejectedBeforeSwitch = ["not_idle", "provider_unavailable", "route_plan_failed", "invalid_route"].includes(preflight.result);
+                if (reviewingRuntime && preflight.recoveryRequired !== true && preflight.changeStarted !== true &&
+                    (rejectedBeforeSwitch || (["runtime_preflight_failed","runtime_unknown"].includes(preflight.state) &&
+                        preflight.changeStarted === false))) {
                     this.setState("runtime_preflight_failed",
                         typeof preflight.message==="string" ? preflight.message : "");
+                    window.alert(preflight.message || "The route could not be assigned. Choose a route and try again.");
                 } else {
                     this.render(preflight);
                 }
                 return;
             }
+            if (reviewingRuntime && (preflight.state !== "runtime_preflight_ready" ||
+                preflight.preflightValidated !== true || preflight.changeStarted !== false ||
+                preflight.requested !== requested || this.selectedRoute() !== requested ||
+                !Number.isSafeInteger(preflight.generation) || preflight.generation < 1)) throw new Error();
+            reviewed = true;
             this.generation=preflight.generation;
-            const confirmed=window.confirm(this.runtimeProfile
-                ? `Switch to ${requested} and keep WsprryPi idle? A running Wsprry Pi will restart in idle mode. The status dialog will remain open and check the route while the browser reconnects. Transmission will not resume. No reboot is requested.`
-                :
+            if(this.runtimeProfile) { this.beginProgress("switch",requested); await this.operate("switch"); return; }
+            const confirmed=window.confirm(
                 `Apply ${requested} and reboot? The package executor will stop only wsprrypi.service and soapyremote-server.service before changing its owned boot block.`
             );
             if(!confirmed){
@@ -2765,13 +2819,19 @@ class Rp1RouteUiController {
                     "Route switch canceled. No changes were made. Transmission remains disabled.");
                 return;
             }
-            if(this.runtimeProfile) { this.beginProgress("switch",requested); await this.operate("switch"); return; }
             this.setState("applying");
             const applyResponse=await this.requestWithTimeout({method:"POST",
                 headers:{"Content-Type":"application/json",Accept:"application/json"},
                 body:JSON.stringify({operation:"apply-and-reboot",route:requested,generation:this.generation})});
             const applied=await applyResponse.json(); this.inFlight=false; this.render(applied);
-        } catch(_){this.inFlight=false;this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");}
+        } catch (_) {
+            this.inFlight = false;
+            if (reviewingRuntime && !reviewed) {
+                const message = "Could not check " + requested + ". No switch was requested. Choose a route and try again.";
+                this.setState("runtime_preflight_failed", message);
+                window.alert(message);
+            } else this.setState(this.runtimeProfile ? "runtime_unknown" : "unavailable");
+        }
     }
     cancel() {
         const restored=this.active!=="Unavailable" ? this.active : this.persisted;
@@ -2779,17 +2839,30 @@ class Rp1RouteUiController {
         else if(restored!=="Unavailable") setTxPin(Number(restored.slice(4)));
         this.select(restored);
     }
-    modalElement() { return document.getElementById("rp1-route-progress-modal"); }
+    progressElement() { return document.getElementById("rp1-route-progress"); }
     beginProgress(operation,route) {
-        this.stopProgressPoll(); this.progressActive=true; this.progressOperation=operation;this.progressRoute=route;this.pollAttempt=0;
-        const modal=this.modalElement(); if(!modal)return;
-        modal.querySelector(".modal-body")?.setAttribute("aria-busy","true");
+        this.stopProgressPoll(); this.progressActive=true; this.statusPolled=false; this.progressOperation=operation;this.progressRoute=route;this.pollAttempt=0;
+        const panel = this.progressElement();
+        if (panel) document.body.appendChild(panel);
+        const started = Date.now();
+        const tick = () => {
+            const seconds = Math.floor((Date.now() - started) / 1000);
+            $("#rp1-route-elapsed").text(`Checking backend restart · ${seconds} s elapsed`);
+        };
+        tick();
+        window.clearInterval(this.elapsedTimer);
+        this.elapsedTimer = window.setInterval(tick, 1000);
+        this.updateProgressVisibility();
+        this.progressElement()?.setAttribute("aria-busy","true");
         $("#rp1-route-progress-title").text(operation==="remove" ? "Removing transmit route" : operation==="recover" ? "Recovering route controller" : `Switching transmit route to ${route}`);
-        $("#rp1-route-progress-close").prop("disabled",true);
+
         $("#rp1-route-progress-retry-button").prop("hidden",true);
         this.renderProgress("checking","Confirming the route operation…");
         if(typeof syncConnectionAlert==="function")syncConnectionAlert();
-        if(typeof bootstrap!=="undefined" && bootstrap.Modal) bootstrap.Modal.getOrCreateInstance(modal,{backdrop:"static",keyboard:false}).show();
+    }
+    updateProgressVisibility() {
+        const panel=this.progressElement();
+        if (panel) panel.hidden = !this.progressActive;
     }
     renderProgress(state,message) {
         if(!this.progressActive)return;
@@ -2802,26 +2875,38 @@ class Rp1RouteUiController {
     }
     handleProgressData(data,state) {
         const switchComplete=this.progressOperation==="switch" && state==="runtime_ready" && this.active===this.progressRoute;
-        const removalComplete=this.progressOperation==="remove" && ["runtime_neutral_running","runtime_neutral_stopped"].includes(state);
+        const removalComplete=["remove","recover"].includes(this.progressOperation) && ["runtime_neutral_running","runtime_neutral_stopped"].includes(state);
         const failed=data.ok===false && !["runtime_unknown","runtime_restoring"].includes(state);
-        if(switchComplete || removalComplete || failed) this.finishProgress();
-    }
-    finishProgress() {
-        this.stopProgressPoll();
-        const modal=this.modalElement();modal?.querySelector(".modal-body")?.setAttribute("aria-busy","false");
-        $("#rp1-route-progress-retry").text("Status check complete");
-        $("#rp1-route-progress-retry-button").prop("hidden",true);
-        $("#rp1-route-progress-close").prop("disabled",false);
+        if((data.ok === true && (switchComplete || removalComplete)) || failed) {
+            this.completionUnknown=false;
+            this.closeProgress();
+            this.syncActions(state);
+            if (failed) window.alert(data.message || "The route operation failed. Choose a route and try again.");
+            if (window.SetupTargets?.localSelected === false || window.ConfigurationRecovery?.unsaved ||
+                configAutosaveDirty || configAutosaveInFlight || configAutosavePendingAfterFlight) return;
+            if (window.localConfigRefreshWouldLoseEdit?.()) return;
+            // Confirmed pin changes can differ from the previous form baseline.
+            // Refresh the form and its ETag together without a leave-page prompt.
+            if (!failed && window.hasUnsavedLocalConfigChanges?.()) {
+                window.populateConfig?.();
+                return;
+            }
+            if (!failed && this.statusPolled && window.location) {
+                // A new backend owns the settings and host verification epoch.
+                // Rebuild the entire page, retaining the current Setup tab.
+                window.location.reload();
+            } else if (window.SetupTargets?.localSelected) window.populateConfig?.();
+        }
     }
     stopProgressPoll() { if(this.pollTimer!==null){window.clearTimeout(this.pollTimer);this.pollTimer=null;} }
     scheduleProgressPoll() {
         if(!this.progressActive || this.pollTimer!==null)return;
         if(this.pollAttempt>=this.maxAutomaticPolls){
-            this.modalElement()?.querySelector(".modal-body")?.setAttribute("aria-busy","false");
+            this.progressElement()?.setAttribute("aria-busy","false");
             $("#rp1-route-progress-retry").text("Automatic checks paused");
             this.renderProgress("runtime_unknown","Automatic status checks paused. Retry status, or run runtime_route_client.py query from the operator client. Do not repeat the route action.");
             $("#rp1-route-progress-retry-button").prop("hidden",false);
-            $("#rp1-route-progress-close").prop("disabled",false);
+
             return;
         }
         const delays=[1000,2000,3000,5000,8000,10000];
@@ -2831,25 +2916,39 @@ class Rp1RouteUiController {
     }
     async pollStatus() {
         if(!this.progressActive)return;
+        this.statusPolled = true;
         $("#rp1-route-progress-retry").text("Checking current status…");
         try {
             const response=await this.requestWithTimeout({headers:{Accept:"application/json"}});
-            if(!response.ok)throw new Error();
-            this.render(await response.json());
+            if (!this.progressActive) return;
+            if (response.ok) this.render(await response.json());
+            else {
+                const held=await this.requestWithTimeout({headers:{Accept:"application/json"}},8000,this.endpoint+"/handback");
+                if (!held.ok) throw new Error();
+                const progress=(await held.json()).progress;
+                if (!this.progressActive) return;
+                if (!progress || (progress.ok !== true && !["runtime_restoration_failed","runtime_neutral_restoration_failed"].includes(progress.state))) throw new Error();
+                this.active=this.routeValue(progress.active);
+                this.renderProgress(progress.state,progress.message);
+                this.handleProgressData(progress,progress.state);
+            }
         } catch(_) {
             this.completionUnknown=true;this.state="runtime_unknown";
             this.renderProgress("runtime_unknown",RP1_ROUTE_STATES.runtime_unknown[1]);
         }
-        if(this.progressActive && this.modalElement()?.querySelector(".modal-body")?.getAttribute("aria-busy")==="true") this.scheduleProgressPoll();
+        if(this.progressActive && this.progressElement()?.getAttribute("aria-busy")==="true") this.scheduleProgressPoll();
     }
     retryProgress() {
-        if(!this.progressActive)return;
-        this.pollAttempt=0;this.modalElement()?.querySelector(".modal-body")?.setAttribute("aria-busy","true");
-        $("#rp1-route-progress-retry-button").prop("hidden",true);$("#rp1-route-progress-close").prop("disabled",true);
-        this.pollStatus();
+        if(!this.progressActive || this.progressElement()?.getAttribute("aria-busy") === "true")return;
+        this.pollAttempt=0;this.progressElement()?.setAttribute("aria-busy","true");
+        $("#rp1-route-progress-retry-button").prop("hidden",true);
+        return this.pollStatus();
     }
     closeProgress() {
+        window.clearInterval(this.elapsedTimer);
         this.stopProgressPoll();this.progressActive=false;this.progressOperation="";this.progressRoute="";
+        this.progressElement()?.setAttribute("aria-busy","false");
+        this.updateProgressVisibility();
         if(typeof syncConnectionAlert==="function")syncConnectionAlert();
     }
 }
@@ -2864,64 +2963,89 @@ function initializeRp1RouteUi() {
     if(action)action.hidden=!visible;if(badge)badge.hidden=!visible;
     if(noneOption){noneOption.hidden=true;noneOption.disabled=true;}
     if(!visible) return;
+    const ui=getRp1RouteUi();
+    if (!ui.progressActive) ui.query();
+}
+
+function getRp1RouteUi() {
     if(!rp1RouteUi) {
         rp1RouteUi=new Rp1RouteUiController(window.WSPRRYPI_PATHS?.rp1RoutePath || "/api/rp1-gpclk-route");
         $("#rp1-route-apply").on("click",()=>rp1RouteUi.applyAndReboot());
         $("#rp1-route-cancel").on("click",()=>rp1RouteUi.cancel());
         $("#rp1-route-rollback").on("click",()=>rp1RouteUi.operate("rollback"));
         $("#rp1-route-progress-retry-button").on("click",()=>rp1RouteUi.retryProgress());
-        document.getElementById("rp1-route-progress-modal")?.addEventListener("hidden.bs.modal",()=>rp1RouteUi.closeProgress());
+        document.addEventListener("shown.bs.tab",()=>rp1RouteUi.updateProgressVisibility());
     }
-    rp1RouteUi.query();
+    return rp1RouteUi;
 }
 
+window.startRp1RouteSwitchProgress=route=>{
+    const ui=getRp1RouteUi();
+    ui.beginProgress("switch",route);
+    ui.renderProgress("runtime_switch_queued","");
+    return ui;
+};
+window.isNeutralRp1Output = () => rp1RouteUi?.runtimeProfile && rp1RouteUi.active === "None" &&
+    !rp1RouteUi.progressActive && !rp1RouteUi.inFlight && !rp1RouteUi.completionUnknown;
 window.isRp1RouteStatusModalActive=()=>!!(rp1RouteUi && rp1RouteUi.progressActive);
 
-// GPIO transmit power slider update
-function updateGpioPowerLabel() {
-    var val = this.value;
-    var rangeValues = {
-        0: ["2mA", "3.0dBm"],
-        1: ["4mA", "6.0dBm"],
-        2: ["6mA", "7.8dBm"],
-        3: ["8mA", "9.0dBm"],
-        4: ["10mA", "10.0dBm"],
-        5: ["12mA", "10.8dBm"],
-        6: ["14mA", "11.5dBm"],
-        7: ["16mA", "12.0dBm"],
-    };
-    var label = rangeValues[val] || [String(val)];
-    var labelElement = document.getElementById("gpio-power-range-value");
-
-    if (!labelElement) {
-        return;
-    }
-
-    labelElement.replaceChildren();
-    label.forEach((part, index) => {
-        if (index > 0) {
-            labelElement.appendChild(document.createElement("br"));
-        }
-        labelElement.appendChild(document.createTextNode(part));
-    });
+function parseDriveLevel(value, field) {
+    return Number.isInteger(value) && value >= Number(field.min) && value <= Number(field.max)
+        ? value : null;
 }
 
-function updateSi5351PowerLabel() {
-    var val = this.value;
-    var rangeValues = {
-        1: "2mA",
-        2: "4mA",
-        3: "6mA",
-        4: "8mA",
-    };
-    var label = rangeValues[val] || val;
-    var labelElement = document.getElementById("si5351-power-range-value");
+function readDriveLevel(field) {
+    return !field || field.dataset.invalidDriveLevel
+        ? null : parseDriveLevel(field.valueAsNumber, field);
+}
 
-    if (!labelElement) {
-        return;
+function populateDriveLevel(id, savedLevel, render) {
+    const field = document.getElementById(id);
+    if (!field) return;
+    const level = parseDriveLevel(savedLevel, field);
+    // A native range input would silently clamp malformed settings on assignment.
+    if (level === null) {
+        field.dataset.invalidDriveLevel = "true";
+    } else {
+        delete field.dataset.invalidDriveLevel;
+        field.value = String(level);
     }
+    render();
+}
 
-    labelElement.textContent = label;
+function displayDriveLevel(field, value, detail = "") {
+    const label = document.getElementById(field.id + "-value");
+    const accessible = detail ? value + ", " + detail : value;
+    if (field.getAttribute("aria-valuetext") === accessible) return;
+    field.setAttribute("aria-valuetext", accessible);
+    label.textContent = value;
+    if (detail) label.append(document.createElement("br"), detail);
+}
+
+function renderGpioPowerLabel() {
+    const field = document.getElementById("gpio-power-range");
+    if (!field) return;
+    const code = readDriveLevel(field);
+    const platform = window.WSPRRYPI_PLATFORM;
+    const generation = platform?.legacyDriveIdentityCurrent === false
+        ? null : platform?.raspberryPiGeneration;
+    if (code === null) {
+        displayDriveLevel(field, "Invalid level");
+    } else if (generation === 4) {
+        displayDriveLevel(field, `${code + 1} mA`);
+    } else if ([1, 2, 3].includes(generation)) {
+        const estimates = ["3.0", "6.0", "7.8", "9.0", "10.0", "10.8", "11.5", "12.0"];
+        displayDriveLevel(field, `${2 * (code + 1)} mA`, `${estimates[code]} dBm`);
+    } else {
+        displayDriveLevel(field, `Level ${code}`, "Nominal drive unavailable");
+    }
+}
+
+function renderSi5351PowerLabel() {
+    const field = document.getElementById("si5351-power-range");
+    if (!field) return;
+    const level = readDriveLevel(field);
+    displayDriveLevel(field, level === null ? "Invalid level" : `${2 * level} mA`);
 }
 
 function syncSi5351ReferenceControls() {
@@ -3364,7 +3488,7 @@ function validateGpioConflictFields() {
 
     getBandGpioRows().each(function () {
         const $row = $(this);
-        if (!$row.find(".band-gpio-enabled").is(":checked")) {
+        if (window.LocalBandSelector?.nativeTableActive === false || !$row.find(".band-gpio-enabled").is(":checked")) {
             return;
         }
         const pin = parseInt($row.find(".band-gpio-input").val(), 10);
@@ -3677,163 +3801,6 @@ function openSetupDetailsDialog(detail) {
     });
 }
 
-function describeControlLabel(control) {
-    if (!control) {
-        return "the highlighted field";
-    }
-
-    const controlId = typeof control.id === "string" ? control.id.trim() : "";
-    if (controlId) {
-        const selectorId =
-            typeof CSS !== "undefined" && typeof CSS.escape === "function"
-                ? CSS.escape(controlId)
-                : controlId;
-        const label = document.querySelector(`label[for="${selectorId}"]`);
-        if (label) {
-            const text = label.textContent.replace(/\s+/g, " ").trim().replace(/:\s*$/, "");
-            if (text) {
-                return text;
-            }
-        }
-    }
-
-    const ariaLabel = String(control.getAttribute("aria-label") || "").trim();
-    if (ariaLabel) {
-        return ariaLabel.replace(/:\s*$/, "");
-    }
-
-    return "the highlighted field";
-}
-
-function describeControlSection(control) {
-    if (!control || typeof control.closest !== "function") {
-        return "";
-    }
-
-    const fieldset = control.closest("fieldset");
-    if (!fieldset) {
-        return "";
-    }
-
-    const legend = fieldset.querySelector("legend");
-    if (!legend) {
-        return "";
-    }
-
-    return legend.textContent.replace(/\s+/g, " ").trim();
-}
-
-function describeControlTab(control) {
-    if (!control || typeof control.closest !== "function") {
-        return "";
-    }
-
-    const tabPane = control.closest('[role="tabpanel"]');
-    if (!tabPane) {
-        return "";
-    }
-
-    const labelledBy = String(tabPane.getAttribute("aria-labelledby") || "").trim();
-    if (!labelledBy) {
-        return "";
-    }
-
-    const tabButton = document.getElementById(labelledBy);
-    if (!tabButton) {
-        return "";
-    }
-
-    return tabButton.textContent.replace(/\s+/g, " ").trim();
-}
-
-function firstInvalidConfigControl() {
-    const candidates = document.querySelectorAll(
-        '#wsprform input, #wsprform select, #wsprform textarea, #wsprform button.pin-dropdown-btn'
-    );
-
-    let firstHiddenInvalid = null;
-
-    for (const control of candidates) {
-        if (control.disabled) {
-            continue;
-        }
-
-        const ariaInvalid = control.getAttribute("aria-invalid") === "true";
-        const nativeInvalid =
-            typeof control.checkValidity === "function" && !control.checkValidity();
-
-        if (ariaInvalid || nativeInvalid) {
-            const isVisible =
-                control.offsetParent !== null || control.getClientRects().length > 0;
-            if (isVisible) {
-                return control;
-            }
-
-            if (!firstHiddenInvalid) {
-                firstHiddenInvalid = control;
-            }
-        }
-    }
-
-    return firstHiddenInvalid;
-}
-
-function invalidAutosaveDetailMessage() {
-    const invalidControl = firstInvalidConfigControl();
-    if (!invalidControl) {
-        return "Fix the highlighted fields before autosave can continue.";
-    }
-
-    const label = describeControlLabel(invalidControl);
-    const section = describeControlSection(invalidControl);
-    const tab = describeControlTab(invalidControl);
-    const validationMessage =
-        String(
-            invalidControl.dataset.validationMessage ||
-            (typeof invalidControl.validationMessage === "string"
-                ? invalidControl.validationMessage
-                : "")
-        ).trim();
-    let location = label;
-    if (section) {
-        location += ` in ${section}`;
-    }
-    if (tab) {
-        location += ` on ${tab}`;
-    }
-
-    if (validationMessage) {
-        return `Fix ${location}: ${validationMessage}`;
-    }
-
-    return `Fix ${location} before autosave can continue.`;
-}
-
-function revealControlTab(control) {
-    if (!control || typeof control.closest !== "function") {
-        return null;
-    }
-
-    const tabPane = control.closest('[role="tabpanel"]');
-    if (!tabPane) {
-        return null;
-    }
-
-    const tabList = document.getElementById("configTabs");
-    const paneSelector = tabPane.id ? `#${tabPane.id}` : "";
-    if (!tabList || !paneSelector || typeof bootstrap === "undefined" || !bootstrap.Tab) {
-        return null;
-    }
-
-    const trigger = findTabTriggerBySelector(tabList, paneSelector);
-    if (!trigger) {
-        return null;
-    }
-
-    bootstrap.Tab.getOrCreateInstance(trigger).show();
-    return trigger;
-}
-
 function focusInvalidConfigControl(control) {
     if (!control) {
         return;
@@ -3847,41 +3814,6 @@ function focusInvalidConfigControl(control) {
             control.scrollIntoView({ block: "center", behavior: "smooth" });
         }
     });
-}
-
-function navigateToFirstInvalidConfigControl() {
-    const invalidControl = firstInvalidConfigControl();
-    if (!invalidControl) {
-        return;
-    }
-
-    const targetPane = invalidControl.closest('[role="tabpanel"]');
-    const paneNeedsReveal =
-        !!targetPane &&
-        (!targetPane.classList.contains("active") || !targetPane.classList.contains("show"));
-    const trigger = revealControlTab(invalidControl);
-
-    if (paneNeedsReveal && trigger) {
-        $(trigger).one("shown.bs.tab", () => {
-            focusInvalidConfigControl(invalidControl);
-        });
-        return;
-    }
-
-    focusInvalidConfigControl(invalidControl);
-}
-
-function handleConfigSaveStatusDetailKeydown(event) {
-    if (!event) {
-        return;
-    }
-
-    if (event.key !== "Enter" && event.key !== " ") {
-        return;
-    }
-
-    event.preventDefault();
-    navigateToFirstInvalidConfigControl();
 }
 
 function validatePage(options = {}) {
@@ -4225,12 +4157,33 @@ function normalizeIntegerInputValue(selector, fallback) {
     return Number.isInteger(parsed) ? parsed : fallback;
 }
 
+// Discovery admits a new endpoint. An unrelated edit may retain the exact
+// endpoint already confirmed by the Pi settings owner while transmission is off.
+function rememberPiSi5351Endpoint(settings) {
+    const generation = window.WSPRRYPI_PLATFORM?.raspberryPiGeneration;
+    savedPiSi5351Endpoint = generation >= 1 && generation <= 5 &&
+        settings.Operation?.["Transmit Backend"] === "si5351" ? settings.Si5351 : null;
+}
+
+function retainingPiSi5351Endpoint() {
+    const saved = savedPiSi5351Endpoint;
+    if (!saved || selectedTransmitBackend() !== "si5351" ||
+        (document.getElementById("transmit")?.checked ?? currentRuntimeConfigStatus.transmitEnabled)) return false;
+    const bus = document.getElementById("si5351_i2c_bus");
+    const address = document.getElementById("si5351_i2c_address")?.value;
+    return Number.isInteger(saved["I2C Bus"]) && saved["I2C Bus"] >= 0 &&
+        bus?.value === (saved["Adapter Identity"] || String(saved["I2C Bus"])) &&
+        (selectedAdapterIdentity() ? bus.numericBus : selectedI2cBusValue()) === saved["I2C Bus"] &&
+        /^0x6[0-9A-F]$/.test(address) && address === formatSi5351Address(saved["I2C Address"]);
+}
+
 function validateSi5351I2cAddress() {
     const fld = document.getElementById("si5351_i2c_address");
     if (!fld) return true;
 
     const address = formatSi5351Address(fld.value);
-    if (si5351AddressInventoryState.loading) {
+    const retain = retainingPiSi5351Endpoint();
+    if (si5351AddressInventoryState.loading && !retain) {
         fld.setCustomValidity("Wait for the selected address check to finish.");
         clearFieldValidationState(fld);
         return false;
@@ -4245,12 +4198,10 @@ function validateSi5351I2cAddress() {
         window.WSPRRYPI_PLATFORM.si5351Detected = valid;
         window.WSPRRYPI_PLATFORM.si5351DetectionError = si5351AddressInventoryState.error;
     }
-    fld.setCustomValidity(valid
-        ? ""
-        : "Select a detected Si5351 address on the selected adapter.");
-
-    setFieldValidationState(fld, valid);
-    return valid;
+    const validSetting = valid || retain;
+    fld.setCustomValidity(validSetting ? "" : "Select a detected Si5351 address on the selected adapter.");
+    setFieldValidationState(fld, validSetting);
+    return validSetting;
 }
 
 function nativeSi5351Transport() {
@@ -4395,7 +4346,7 @@ function populateI2cBuses(savedBus, savedIdentity = selectedAdapterIdentity()) {
 }
 
 function validateTransmitterHardwareFields() {
-    const wtpValid = window.WtpUi?.validate() ?? true;
+    const deviceCatalogValid = window.DeviceCatalogUi?.validate() ?? true;
     const backend = selectedTransmitBackend();
     const gpioOperatorActive = gpioBackendOperatorActive();
     let invalidCount = 0;
@@ -4409,7 +4360,11 @@ function validateTransmitterHardwareFields() {
             ? "GPIO17 is already assigned to Pi I/O. Free that assignment before enabling direct PPS."
             : "";
         ppsField.setCustomValidity(message);
-        setFieldValidationState(ppsField, !conflict);
+        if (conflict) {
+            setFieldValidationState(ppsField, false);
+        } else {
+            clearFieldValidationState(ppsField);
+        }
         if (ppsError) {
             ppsError.textContent = message;
             ppsError.hidden = !conflict;
@@ -4427,11 +4382,8 @@ function validateTransmitterHardwareFields() {
         setFieldValidationState(manualPpmField, true);
     }
 
-    const gpioPower = normalizeIntegerInputValue("#gpio-power-range", 7);
-    const rp1GpioDrive = normalizeIntegerInputValue("#rp1_gpio_drive_ma", 2);
     const si5351Bus = selectedI2cBusValue();
     const si5351Reference = normalizeIntegerInputValue("#si5351_reference_frequency", 27000000);
-    const si5351Power = normalizeIntegerInputValue("#si5351-power-range", 1);
     const si5351ReferenceSource = String($("#si5351_reference_source").val() || "external_tcxo");
     const si5351CrystalLoad = normalizeIntegerInputValue("#si5351_crystal_load_capacitance", 10);
 
@@ -4454,24 +4406,17 @@ function validateTransmitterHardwareFields() {
     }
 
     const gpioPowerField = document.getElementById("gpio-power-range");
-    const legacyGpioActive = backend === "gpio" && !isRp1GpioPlatform();
-    const gpioPowerValid = gpioPower >= 0 && gpioPower <= 7;
-    setFieldValidationState(
-        gpioPowerField,
-        !legacyGpioActive || gpioPowerValid
-    );
-    if (legacyGpioActive && !gpioPowerValid) {
+    const gpioPowerValid = readDriveLevel(gpioPowerField) !== null;
+    setFieldValidationState(gpioPowerField, gpioPowerValid);
+    if (!gpioPowerValid) {
         invalidCount++;
-    } else if (!legacyGpioActive && gpioPowerField) {
-        gpioPowerField.setCustomValidity("");
-        clearFieldValidationState(gpioPowerField);
     }
 
     if (!validateRp1GpioDrive()) {
         invalidCount++;
     }
 
-    const busValid = availableI2cBuses().some(bus => bus.Number === si5351Bus);
+    const busValid = availableI2cBuses().some(bus => bus.Number === si5351Bus) || retainingPiSi5351Endpoint();
     const si5351BusField = $("#si5351_i2c_bus").get(0);
     si5351BusField.setCustomValidity(busValid ? "" : "Select an available I2C bus.");
     setFieldValidationState(si5351BusField, !(backend === "si5351") || busValid);
@@ -4494,16 +4439,10 @@ function validateTransmitterHardwareFields() {
     }
 
     const si5351PowerField = document.getElementById("si5351-power-range");
-    const si5351PowerValid = si5351Power >= 1 && si5351Power <= 4;
-    setFieldValidationState(
-        si5351PowerField,
-        !(backend === "si5351") || si5351PowerValid
-    );
-    if (backend === "si5351" && !si5351PowerValid) {
+    const si5351PowerValid = readDriveLevel(si5351PowerField) !== null;
+    setFieldValidationState(si5351PowerField, si5351PowerValid);
+    if (!si5351PowerValid) {
         invalidCount++;
-    } else if (backend !== "si5351" && si5351PowerField) {
-        si5351PowerField.setCustomValidity("");
-        clearFieldValidationState(si5351PowerField);
     }
 
     const sourceValid = ["external_tcxo", "crystal"].includes(si5351ReferenceSource);
@@ -4533,7 +4472,7 @@ function validateTransmitterHardwareFields() {
         }
     }
 
-    return invalidCount === 0 && wtpValid;
+    return invalidCount === 0 && deviceCatalogValid;
 }
 
 function setLEDPin(gpioNumber) {
@@ -4618,13 +4557,14 @@ function buildConfigPayload(options = {}) {
     let led_pin = parseInt(getLEDPin()) || 18;
     let use_shutdown = parseBool($("#use_shutdown").is(":checked"));
     let shutdown_pin = parseInt(getShutdownPin()) || 19;
-    const use_amp = parseBool(getUseAmp());
+    const savedAmp = window.LocalBandSelector?.savedPtt;
+    const use_amp = savedAmp?.enabled ?? parseBool(getUseAmp());
     const amp_pin_value = getAmpPin();
-    const amp_pin = Number.isInteger(amp_pin_value) ? amp_pin_value : -1;
-    const amp_pin_active_high = parseBool($("#amp_active_high").is(":checked"));
+    const amp_pin = savedAmp?.pin ?? (Number.isInteger(amp_pin_value) ? amp_pin_value : -1);
+    const amp_pin_active_high = savedAmp?.active_high ?? parseBool($("#amp_active_high").is(":checked"));
     let band_gpio = collectBandGpioConfig();
     let transmit_backend = transmitBackendForPersistence();
-    if (!["gpio", "rp1-gpclk", "si5351", "wtp"].includes(transmit_backend)) {
+    if (!["gpio", "rp1-gpclk", "si5351"].includes(transmit_backend)) {
         transmit_backend = isRp1GpioPlatform() && rp1GpioOperatorVisible()
             ? "rp1-gpclk"
             : "gpio";
@@ -4689,23 +4629,23 @@ function buildConfigPayload(options = {}) {
     if (!Number.isFinite(ppm_val)) ppm_val = 0.0;
 
     let gpio_tx_pin = parseInt(getTxPin(), 10);
-    if (gpio_tx_pin !== 4 && gpio_tx_pin !== 20) {
+    // A route preview (including a refused switch) is never a settings edit.
+    if ((rp1RouteUi && isRp1GpioPlatform()) || (gpio_tx_pin !== 4 && gpio_tx_pin !== 20)) {
         const persistedRp1Pin=rp1RouteUi && (rp1RouteUi.lastPersistableRoute==="GPIO4" || rp1RouteUi.lastPersistableRoute==="GPIO20")
             ? Number(rp1RouteUi.lastPersistableRoute.slice(4)) : 4;
         gpio_tx_pin = persistedRp1Pin;
     }
 
-    const raw = $("#gpio-power-range").val();
-    let transmit_power = parseInt(raw, 10);
-    if (!(transmit_power >= 0 && transmit_power <= 7)) {
-        transmit_power = 7;
-    }
-    let rp1_gpio_drive_ma = parseInt($("#rp1_gpio_drive_ma").val(), 10);
-    if (!supportedRp1GpioDrive(rp1_gpio_drive_ma)) {
-        const invalidSource = $("#rp1_gpio_drive_ma").attr("data-invalid-source-value");
-        rp1_gpio_drive_ma = invalidSource === undefined
-            ? 2
-            : parseInt(invalidSource, 10);
+    const transmit_power = readDriveLevel(document.getElementById("gpio-power-range"));
+    const rp1Field = document.getElementById("rp1_gpio_drive_ma");
+    let rp1_gpio_drive_ma = null;
+    if (supportedRp1GpioDrive(rp1Field?.value)) {
+        rp1_gpio_drive_ma = Number(rp1Field.value);
+    } else if (rp1Field?.hasAttribute("data-invalid-source-value")) {
+        const invalid = Number(rp1Field.getAttribute("data-invalid-source-value"));
+        if (Number.isInteger(invalid) && !supportedRp1GpioDrive(invalid)) {
+            rp1_gpio_drive_ma = invalid;
+        }
     }
 
     const si5351_i2c_bus = selectedI2cBusValue();
@@ -4719,10 +4659,7 @@ function buildConfigPayload(options = {}) {
         si5351_reference_frequency = 27000000;
     }
 
-    let si5351_power_level = parseInt($("#si5351-power-range").val(), 10);
-    if (!(si5351_power_level >= 1 && si5351_power_level <= 4)) {
-        si5351_power_level = 1;
-    }
+    const si5351_power_level = readDriveLevel(document.getElementById("si5351-power-range"));
     let si5351_reference_source = String($("#si5351_reference_source").val() || "external_tcxo");
     if (!["external_tcxo", "crystal"].includes(si5351_reference_source)) {
         si5351_reference_source = "external_tcxo";
@@ -4800,7 +4737,6 @@ function buildConfigPayload(options = {}) {
         Operation,
         GPIO,
         Si5351,
-        ...(window.WtpUi ? { WTP: window.WtpUi.read() } : {}),
         Calibration,
         WSPR,
         CW,
@@ -4861,15 +4797,6 @@ function setConfigSaveStatus(state, message = "", detail = "", options = {}) {
             detailNode.appendChild(actionButton);
         } else {
             detailNode.textContent = detail;
-            const isActionable = state === "invalid" && !!detail && !!firstInvalidConfigControl();
-            detailNode.tabIndex = isActionable ? 0 : -1;
-            if (isActionable) {
-                detailNode.setAttribute("role", "button");
-                detailNode.setAttribute(
-                    "aria-label",
-                    `${detail} Activate to jump to the invalid field.`
-                );
-            }
         }
     }
 
@@ -4904,19 +4831,21 @@ function stationIdentityIsInvalid() {
 }
 
 function setInvalidIdentitySaveStatus(message) {
-    setConfigSaveStatus(
-        "warning",
-        message,
-        "The station identity remains local and is not valid for transmission. Fix Call Sign and Grid locator before transmitting.",
-        {
-            detailActionLabel: "Review station identity",
-            onDetailAction: navigateToFirstInvalidConfigControl,
-        }
-    );
+    setConfigValidationStatus("warning", message);
+}
+
+function setConfigValidationStatus(state, message) {
+    const status = document.getElementById("configSaveStatus");
+    const detail = document.getElementById("configSaveStatusDetail");
+    // Local validation must not dismiss a request failure that still needs recovery.
+    if (detail && !detail.hidden && ["error", "load-error"].includes(status?.dataset.state)) {
+        return;
+    }
+    setConfigSaveStatus(state, message);
 }
 
 function suspendConfigAutosave(suspended) {
-    configAutosaveSuspended = !!suspended;
+    configAutosaveSuspended = !!suspended || window.ConfigurationRecovery?.active === true;
     if (configAutosaveSuspended && configAutosaveTimer) {
         clearTimeout(configAutosaveTimer);
         configAutosaveTimer = null;
@@ -4924,6 +4853,9 @@ function suspendConfigAutosave(suspended) {
 }
 
 function syncConfigAutosaveBaseline() {
+    localFormEdited = false;
+    managementBusyRetries = 0;
+    configRevisionConflict = false;
     if (
         typeof validatePage !== "function" ||
         !validatePage({ allowInvalidStationIdentity: true })
@@ -5004,7 +4936,19 @@ function resumeConfigAutosaveAfterControllerRecovery() {
     return true;
 }
 
+function hasConfigRevisionConflict() {
+    return configRevisionConflict;
+}
+
+function showConfigRevisionConflict() {
+    setConfigSaveStatus("error", "Changes not saved",
+        "Settings changed elsewhere. Copy your edits, reload the page, then reapply them.");
+}
+
 function scheduleAutosave() {
+    if (window.ConfigurationRecovery?.active) return;
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return;
+    if (window.ControllerMode?.active) return;
     if (configAutosaveSuspended) {
         return;
     }
@@ -5016,6 +4960,11 @@ function scheduleAutosave() {
 
     configAutosaveDirty = true;
     persistLocalConfigDraftIfPossible();
+    if (configRevisionConflict) {
+        showConfigRevisionConflict();
+        return;
+    }
+    if (managementBusyRetries > MAX_MANAGEMENT_RETRIES) return;
     showConfigAutosavePendingStatus();
     if (configAutosaveNetworkPaused) {
         return;
@@ -5026,11 +4975,32 @@ function scheduleAutosave() {
 
     configAutosaveTimer = window.setTimeout(() => {
         configAutosaveTimer = null;
+        if (window.ControllerMode?.transmitterInterrupted) {
+            // Only a pending operator edit is eligible to resume. A refusal or
+            // host change consumes the listener without submitting the draft.
+            window.addEventListener("wsprry-host-status", () => {
+                if (window.SetupTargets?.localWritable && configAutosaveDirty) scheduleAutosave();
+            }, {once: true});
+            return;
+        }
         flushAutosave();
     }, CONFIG_AUTOSAVE_DELAY_MS);
 }
 
+function retryLocalConfigSave() {
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return;
+    managementBusyRetries = 0;
+    configAutosaveNetworkPaused = false;
+    clearTimeout(configAutosaveTimer);
+    configAutosaveTimer = null;
+    flushAutosave();
+}
+
 function flushAutosave() {
+    if (managementBusyRetries > MAX_MANAGEMENT_RETRIES || configRevisionConflict) return;
+    if (window.ConfigurationRecovery?.active) return;
+    if (window.SetupTargets && !window.SetupTargets.localWritable) return;
+    if (window.ControllerMode?.active) return;
     if (configAutosaveSuspended) {
         return;
     }
@@ -5051,28 +5021,7 @@ function flushAutosave() {
     }
 
     if (!validatePage({ allowInvalidStationIdentity: true })) {
-        const inactiveGroup = inactiveInvalidCwTimingGroup();
-        if (inactiveGroup) {
-            const label = inactiveGroup === "dfcw" ? "DFCW spacing" : "QRSS/FSKCW spacing";
-            setConfigSaveStatus(
-                "invalid",
-                "Invalid - not saved",
-                `${label} contains an invalid preserved value.`,
-                {
-                    detailActionLabel: `Review ${label}`,
-                    detailActionControls: inactiveGroup === "dfcw"
-                        ? "cw_dfcw_gap_section"
-                        : "cw_conventional_gap_section",
-                    onDetailAction: () => revealCwTimingRepair(inactiveGroup),
-                }
-            );
-            return;
-        }
-        setConfigSaveStatus(
-            "invalid",
-            "Invalid - not saved",
-            invalidAutosaveDetailMessage()
-        );
+        setConfigValidationStatus("invalid", "Invalid - not saved");
         return;
     }
 
@@ -5082,11 +5031,14 @@ function flushAutosave() {
     }));
 
     if (payloadJson === lastSavedConfigPayload) {
+        localFormEdited = invalidStationIdentity;
         configAutosaveDirty = false;
         lastFailedConfigPayload = "";
         lastFailedConfigMessage = "";
         if (invalidStationIdentity) {
-            setInvalidIdentitySaveStatus("Identity change not saved");
+            // The persisted payload is already confirmed; any earlier rejected
+            // unrelated draft has been reverted. Only the identity draft remains.
+            setConfigSaveStatus("warning", "Identity change not saved");
         } else {
             setConfigSaveStatus("saved", "Saved", "");
         }
@@ -5112,16 +5064,18 @@ function flushAutosave() {
 
     ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {
         type: "PATCH",
-        headers: window.WtpUi?.hostRevision ? { "If-Match": window.WtpUi.hostRevision } : {},
+        headers: window.DeviceCatalogUi?.hostRevision ? { "If-Match": window.DeviceCatalogUi.hostRevision } : {},
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
         data: payloadJson,
     })
         .done(function (data, textStatus, xhr) {
-            window.WtpUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
             configAutosaveNetworkPaused = false;
+            managementBusyRetries = 0;
             lastSaveTimestamp = Date.now();
             lastSavedConfigPayload = payloadJson;
+            rememberPiSi5351Endpoint(JSON.parse(payloadJson));
             lastFailedConfigPayload = "";
             lastFailedConfigMessage = "";
             pendingPersistedMode = "";
@@ -5137,6 +5091,7 @@ function flushAutosave() {
                 if (invalidStationIdentity) {
                     setInvalidIdentitySaveStatus("Other changes saved");
                 } else {
+                    localFormEdited = false;
                     persistedStationIdentity = {
                         callsign: trimIdentityValue($("#callsign").val()),
                         gridsquare: trimIdentityValue($("#gridsquare").val()),
@@ -5156,6 +5111,30 @@ function flushAutosave() {
             let message = "Save failed";
             let parsedError = null;
 
+            if (xhr?.status === 412) {
+                // The server rejected the baseline, including edits queued during this request.
+                configRevisionConflict = true;
+                configAutosaveDirty = true;
+                configAutosavePendingAfterFlight = false;
+                clearTimeout(configAutosaveTimer);
+                configAutosaveTimer = null;
+                showConfigRevisionConflict();
+                window.SetupTargets?.render?.();
+                return;
+            }
+
+            if (xhr?.status === 400 || xhr?.status === 409) {
+                try { parsedError = xhr.responseJSON || JSON.parse(xhr.responseText); } catch {}
+                if (parsedError?.message === "management_busy" || parsedError?.error === "management_busy") {
+                    configAutosaveDirty = true;
+                    if (++managementBusyRetries > MAX_MANAGEMENT_RETRIES) {
+                        setConfigSaveStatus("warning", "Changes not saved", "The station is busy. Your edits are still here.", {
+                            detailActionLabel: "Retry save", onDetailAction: retryLocalConfigSave,
+                        });
+                    }
+                    return;
+                }
+            }
             if (isTransientNetworkFailure(xhr, textStatus)) {
                 const networkMessage = transientConfigSaveMessage(textStatus);
                 debugConsole("warn", "Autosave paused by transient network failure.");
@@ -5215,7 +5194,7 @@ function flushAutosave() {
             configAutosaveInFlight = false;
 
             if (
-                !configAutosaveNetworkPaused &&
+                !configRevisionConflict && !configAutosaveNetworkPaused && managementBusyRetries <= MAX_MANAGEMENT_RETRIES &&
                 (configAutosavePendingAfterFlight || configAutosaveDirty)
             ) {
                 configAutosavePendingAfterFlight = false;
@@ -5635,43 +5614,6 @@ function setHardwareControlsDisabled(disabled) {
         }
     });
     syncBandGpioColumnHeaderStates();
-}
-
-function setOfflineDefaults() {
-    setTransmitFromBackend(false);
-    setTransmitBackendSelection(resolveSupportedTransmitBackend("gpio"));
-    setTxPin(4);
-    $("#gpio-power-range").val(7);
-    updateGpioPowerLabel.call(document.getElementById("gpio-power-range"));
-    populateRp1GpioDrive(2);
-    $("#use_system_clock_frequency_estimate").prop("checked", true);
-    $("#use_direct_pps_calibration").prop("checked", false);
-    $("#gpio_frequency_residual_ppm").val(0);
-    $("#gpio_manual_ppm").val(0);
-    populateI2cBuses(1);
-    setSi5351AddressValue(0x60);
-    $("#si5351_reference_frequency").val(27000000);
-    $("#si5351_reference_source").val("external_tcxo").trigger("change");
-    $("#si5351_crystal_load_capacitance").val("10");
-    $("#si5351-power-range").val(1);
-    updateSi5351PowerLabel.call(document.getElementById("si5351-power-range"));
-    clickTransmitBackend();
-    $("#use_led").prop("checked", false);
-    $("#use_shutdown").prop("checked", false);
-    setUseAmp(false);
-    setAmpPin(-1);
-    $("#amp_active_high").prop("checked", false);
-    populateBandGpioForm({});
-
-    $("#ledDropdownButton")
-        .text("GPIO18")
-        .attr("title", "GPIO18 (Pin 12 - TAPR LED)");
-
-    $("#shutdownDropdownButton")
-        .text("GPIO19")
-        .attr("title", "GPIO19 (Pin 35 - TAPR Shutdown)");
-
-    setHardwareControlsDisabled(true);
 }
 
 function clearOfflineDefaults() {

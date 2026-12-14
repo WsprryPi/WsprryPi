@@ -1,0 +1,1885 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wsprrypi:history-observation:1",
+  "title": "WsprryPi History observation producer major 1",
+  "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
+  "$defs": {
+    "u64": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,19})$(?![\\s\\S])",
+      "minLength": 1,
+      "maxLength": 20,
+      "x-maximumDecimal": "18446744073709551615"
+    },
+    "positiveU64": {"allOf": [{"$ref": "#/$defs/u64"}, {"not": {"const": "0"}}]},
+    "id": {"type": "string", "pattern": "^[0-9a-f]{32}$(?![\\s\\S])", "minLength": 32, "maxLength": 32},
+    "epoch": {"type": "string", "pattern": "^[0-9a-f]{16}$(?![\\s\\S])", "minLength": 16, "maxLength": 16},
+    "position": {
+      "type": "string",
+      "pattern": "^01\\.[0-9a-f]{8}\\.[0-9a-f]{32}\\.[0-9a-f]{16}\\.[0-9a-f]{16}$(?![\\s\\S])",
+      "minLength": 78,
+      "maxLength": 78
+    },
+    "issuedPosition": {"allOf": [{"$ref": "#/$defs/position"}, {"pattern": "^01\\.00000002\\."}]},
+    "stream": {
+      "type": "object",
+      "required": ["incarnation", "executor_id", "stream_epoch", "policy"],
+      "additionalProperties": false,
+      "properties": {
+        "incarnation": {"$ref": "#/$defs/id"},
+        "executor_id": {"$ref": "#/$defs/id"},
+        "stream_epoch": {"$ref": "#/$defs/epoch"},
+        "policy": {"const": 2}
+      }
+    },
+    "window": {
+      "type": "object",
+      "required": ["oldest_start", "head"],
+      "additionalProperties": false,
+      "properties": {"oldest_start": {"$ref": "#/$defs/issuedPosition"}, "head": {"$ref": "#/$defs/issuedPosition"}}
+    },
+    "coverage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "loss_epoch"],
+          "additionalProperties": false,
+          "properties": {"state": {"const": "continuous"}, "loss_epoch": {"const": "0"}}
+        },
+        {
+          "type": "object",
+          "required": ["state", "loss_epoch", "range"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"const": "known_loss"},
+            "loss_epoch": {"$ref": "#/$defs/positiveU64"},
+            "range": {"enum": ["sequenced", "unknown"]}
+          }
+        }
+      ]
+    },
+    "time": {
+      "type": "object",
+      "required": ["realtime", "monotonic"],
+      "additionalProperties": false,
+      "properties": {
+        "realtime": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {
+                  "type": "object",
+                  "required": ["ns", "resolution_ns"],
+                  "additionalProperties": false,
+                  "properties": {"ns": {"$ref": "#/$defs/u64"}, "resolution_ns": {"$ref": "#/$defs/positiveU64"}}
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["clock_unavailable", "not_observed"]}}
+            }
+          ]
+        },
+        "monotonic": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {
+                  "type": "object",
+                  "required": ["ns", "resolution_ns"],
+                  "additionalProperties": false,
+                  "properties": {"ns": {"$ref": "#/$defs/u64"}, "resolution_ns": {"$ref": "#/$defs/positiveU64"}}
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["clock_unavailable", "not_observed"]}}
+            }
+          ]
+        }
+      }
+    },
+    "key": {
+      "type": "object",
+      "required": ["run", "frame"],
+      "additionalProperties": false,
+      "properties": {"run": {"$ref": "#/$defs/positiveU64"}, "frame": {"type": "integer", "minimum": 1, "maximum": 2}}
+    },
+    "profile": {"enum": ["bcm2835", "bcm2836_bcm2837", "bcm2711", "rp1_gpclk", "si5351"]},
+    "wspr": {
+      "type": "object",
+      "required": [
+        "plan",
+        "frame_count",
+        "callsign",
+        "locator",
+        "frame_callsign",
+        "frame_locator",
+        "advertised_dbm",
+        "nominal_dial_nhz",
+        "placement_offset_nhz",
+        "payload50",
+        "alternate_call",
+        "call_hash"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plan": {"enum": ["type1_single", "type2_single", "type3_single", "type2_type3_paired"]},
+        "frame_count": {"type": "integer", "minimum": 1, "maximum": 2},
+        "callsign": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Z0-9/]{1,15}$(?![\\s\\S])",
+                      "minLength": 1,
+                      "maxLength": 15
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^<[A-Z0-9/]{1,15}>$(?![\\s\\S])",
+                      "minLength": 3,
+                      "maxLength": 17
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "out_of_range"]}}
+            }
+          ]
+        },
+        "locator": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{2}[0-9]{2}(?:[A-Z]{2})?$(?![\\s\\S])",
+                  "minLength": 4,
+                  "maxLength": 6
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "out_of_range"]}}
+            }
+          ]
+        },
+        "frame_callsign": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Z0-9/]{1,15}$(?![\\s\\S])",
+                      "minLength": 1,
+                      "maxLength": 15
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^<[A-Z0-9/]{1,15}>$(?![\\s\\S])",
+                      "minLength": 3,
+                      "maxLength": 17
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "out_of_range"]}}
+            }
+          ]
+        },
+        "frame_locator": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{2}[0-9]{2}(?:[A-Z]{2})?$(?![\\s\\S])",
+                  "minLength": 4,
+                  "maxLength": 6
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "unavailable"},
+                "reason": {"enum": ["not_captured", "not_encoded", "out_of_range"]}
+              }
+            }
+          ]
+        },
+        "advertised_dbm": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {"enum": [0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60]}
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "out_of_range"]}}
+            }
+          ]
+        },
+        "nominal_dial_nhz": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "known"}, "value": {"$ref": "#/$defs/positiveU64"}}
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "out_of_range"]}}
+            }
+          ]
+        },
+        "placement_offset_nhz": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {"type": "integer", "minimum": -80000000000, "maximum": 80000000000}
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "out_of_range"]}}
+            }
+          ]
+        },
+        "payload50": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {"type": "string", "pattern": "^[0-3][0-9a-f]{12}$(?![\\s\\S])"}
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured"]}}
+            }
+          ]
+        },
+        "alternate_call": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {"type": "string", "pattern": "^[A-Z0-9/]{1,15}$(?![\\s\\S])", "minLength": 1, "maxLength": 15}
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "unavailable"},
+                "reason": {"enum": ["not_captured", "not_applicable", "out_of_range"]}
+              }
+            }
+          ]
+        },
+        "call_hash": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "known"}, "value": {"type": "integer", "minimum": 0, "maximum": 32767}}
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "not_applicable"]}}
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"plan": {"const": "type2_type3_paired"}}},
+          "then": {"properties": {"frame_count": {"const": 2}}}
+        },
+        {
+          "if": {"properties": {"plan": {"enum": ["type1_single", "type2_single", "type3_single"]}}},
+          "then": {"properties": {"frame_count": {"const": 1}}}
+        }
+      ]
+    },
+    "correction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"const": "known"},
+            "value": {
+              "type": "object",
+              "required": ["input_ppm", "committed_gpio"],
+              "additionalProperties": false,
+              "properties": {
+                "input_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+                "committed_gpio": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["state", "value"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "state": {"const": "known"},
+                        "value": {
+                          "type": "object",
+                          "required": [
+                            "intrinsic_ppm",
+                            "additional_ppm",
+                            "effective_ppm",
+                            "selected_component_ppm",
+                            "residual_ppm",
+                            "mode",
+                            "parent",
+                            "nominal_parent_hz",
+                            "reference_observed_utc_s"
+                          ],
+                          "additionalProperties": false,
+                          "allOf": [
+                            {"if": {"properties": {"mode": {"const": "fixed_manual"}}}, "then": {"properties": {"source": {"const": "manual"}}}},
+                            {"if": {"properties": {"mode": {"const": "uncalibrated"}}}, "then": {"properties": {"source": {"const": "uncalibrated"}}}},
+                            {"if": {"properties": {"mode": {"enum": ["qualified_estimate_plus_residual", "stale_estimate_plus_residual"]}}}, "then": {"properties": {"source": {"enum": ["host_clock", "direct_rp1_pps", "unknown"]}}}}
+                          ],
+                          "properties": {
+                            "source": {"enum": ["unknown", "manual", "host_clock", "direct_rp1_pps", "uncalibrated"]},
+                            "intrinsic_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+                            "additional_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+                            "effective_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+                            "selected_component_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+                            "residual_ppm": {"type": "number", "minimum": -1000000, "maximum": 1000000},
+                            "mode": {
+                              "enum": [
+                                "qualified_estimate_plus_residual",
+                                "stale_estimate_plus_residual",
+                                "fixed_manual",
+                                "uncalibrated"
+                              ]
+                            },
+                            "parent": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["state", "value"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "state": {"const": "known"},
+                                    "value": {"enum": ["plld", "oscillator", "pll_sys"]}
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "required": ["state", "reason"],
+                                  "additionalProperties": false,
+                                  "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured"]}}
+                                }
+                              ]
+                            },
+                            "nominal_parent_hz": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["state", "value"],
+                                  "additionalProperties": false,
+                                  "properties": {"state": {"const": "known"}, "value": {"$ref": "#/$defs/positiveU64"}}
+                                },
+                                {
+                                  "type": "object",
+                                  "required": ["state", "reason"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "state": {"const": "unavailable"},
+                                    "reason": {"enum": ["not_captured", "out_of_range"]}
+                                  }
+                                }
+                              ]
+                            },
+                            "reference_observed_utc_s": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["state", "value"],
+                                  "additionalProperties": false,
+                                  "properties": {"state": {"const": "known"}, "value": {"$ref": "#/$defs/u64"}}
+                                },
+                                {
+                                  "type": "object",
+                                  "required": ["state", "reason"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "state": {"const": "unavailable"},
+                                    "reason": {"enum": ["not_captured", "out_of_range"]}
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": ["state", "reason"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "state": {"const": "unavailable"},
+                        "reason": {"enum": ["not_captured", "not_applicable", "out_of_range"]}
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["state", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"const": "unavailable"},
+            "reason": {"enum": ["not_captured", "not_applicable", "out_of_range"]}
+          }
+        }
+      ]
+    },
+    "context": {
+      "type": "object",
+      "required": [
+        "source",
+        "executor_id",
+        "key",
+        "lifecycle",
+        "mode",
+        "backend",
+        "trust",
+        "profile",
+        "accepted_observed",
+        "planned_start_utc_ns",
+        "frequency",
+        "wspr",
+        "correction"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {"const": "native_pi"},
+        "executor_id": {"$ref": "#/$defs/id"},
+        "key": {"$ref": "#/$defs/key"},
+        "lifecycle": {"enum": ["finite_frame", "skip_window"]},
+        "mode": {"enum": ["wspr", "qrss", "fskcw", "dfcw"]},
+        "backend": {"enum": ["rpi_gpio", "rp1_gpclk", "si5351", "simulated"]},
+        "trust": {"enum": ["local_execution_owner", "software_fixture"]},
+        "profile": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "known"}, "value": {"$ref": "#/$defs/profile"}}
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "not_applicable"]}}
+            }
+          ]
+        },
+        "accepted_observed": {"$ref": "#/$defs/time"},
+        "planned_start_utc_ns": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "known"}, "value": {"$ref": "#/$defs/u64"}}
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "unavailable"},
+                "reason": {"enum": ["not_captured", "not_applicable", "out_of_range"]}
+              }
+            }
+          ]
+        },
+        "frequency": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "known"},
+                "value": {
+                  "type": "object",
+                  "required": ["meaning", "nhz"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "meaning": {"enum": ["wspr_nominal_center", "qrss_carrier", "fskcw_mark", "dfcw_dot"]},
+                    "nhz": {"$ref": "#/$defs/positiveU64"}
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {
+                "state": {"const": "unavailable"},
+                "reason": {"enum": ["not_captured", "not_applicable", "out_of_range"]}
+              }
+            }
+          ]
+        },
+        "wspr": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "value"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "known"}, "value": {"$ref": "#/$defs/wspr"}}
+            },
+            {
+              "type": "object",
+              "required": ["state", "reason"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured", "not_applicable"]}}
+            }
+          ]
+        },
+        "correction": {"$ref": "#/$defs/correction"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"backend": {"const": "simulated"}}},
+          "then": {
+            "properties": {
+              "trust": {"const": "software_fixture"},
+              "profile": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              },
+              "correction": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"backend": {"enum": ["rpi_gpio", "rp1_gpclk", "si5351"]}}},
+          "then": {"properties": {"trust": {"const": "local_execution_owner"}}}
+        },
+        {
+          "if": {"properties": {"backend": {"const": "rpi_gpio"}}},
+          "then": {
+            "properties": {
+              "profile": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "known"},
+                      "value": {"enum": ["bcm2835", "bcm2836_bcm2837", "bcm2711"]}
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured"]}}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"backend": {"const": "rp1_gpclk"}}},
+          "then": {
+            "properties": {
+              "profile": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {"state": {"const": "known"}, "value": {"const": "rp1_gpclk"}}
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured"]}}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"backend": {"const": "si5351"}}},
+          "then": {
+            "properties": {
+              "profile": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {"state": {"const": "known"}, "value": {"const": "si5351"}}
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured"]}}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"lifecycle": {"const": "skip_window"}}},
+          "then": {
+            "properties": {
+              "mode": {"const": "wspr"},
+              "key": {"properties": {"frame": {"const": 1}}},
+              "frequency": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              },
+              "wspr": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              },
+              "correction": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"mode": {"const": "qrss"}}},
+          "then": {
+            "properties": {
+              "frequency": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "known"},
+                      "value": {
+                        "type": "object",
+                        "required": ["meaning", "nhz"],
+                        "additionalProperties": false,
+                        "properties": {"meaning": {"const": "qrss_carrier"}, "nhz": {"$ref": "#/$defs/positiveU64"}}
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "unavailable"},
+                      "reason": {"enum": ["not_captured", "out_of_range"]}
+                    }
+                  }
+                ]
+              },
+              "wspr": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              },
+              "key": {"properties": {"frame": {"const": 1}}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"mode": {"const": "fskcw"}}},
+          "then": {
+            "properties": {
+              "frequency": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "known"},
+                      "value": {
+                        "type": "object",
+                        "required": ["meaning", "nhz"],
+                        "additionalProperties": false,
+                        "properties": {"meaning": {"const": "fskcw_mark"}, "nhz": {"$ref": "#/$defs/positiveU64"}}
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "unavailable"},
+                      "reason": {"enum": ["not_captured", "out_of_range"]}
+                    }
+                  }
+                ]
+              },
+              "wspr": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              },
+              "key": {"properties": {"frame": {"const": 1}}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"mode": {"const": "dfcw"}}},
+          "then": {
+            "properties": {
+              "frequency": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "known"},
+                      "value": {
+                        "type": "object",
+                        "required": ["meaning", "nhz"],
+                        "additionalProperties": false,
+                        "properties": {"meaning": {"const": "dfcw_dot"}, "nhz": {"$ref": "#/$defs/positiveU64"}}
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "unavailable"},
+                      "reason": {"enum": ["not_captured", "out_of_range"]}
+                    }
+                  }
+                ]
+              },
+              "wspr": {
+                "type": "object",
+                "required": ["state", "reason"],
+                "additionalProperties": false,
+                "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_applicable"]}}
+              },
+              "key": {"properties": {"frame": {"const": 1}}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"mode": {"const": "wspr"}, "lifecycle": {"const": "finite_frame"}}},
+          "then": {
+            "properties": {
+              "frequency": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "known"},
+                      "value": {
+                        "type": "object",
+                        "required": ["meaning", "nhz"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "meaning": {"const": "wspr_nominal_center"},
+                          "nhz": {"$ref": "#/$defs/positiveU64"}
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "state": {"const": "unavailable"},
+                      "reason": {"enum": ["not_captured", "out_of_range"]}
+                    }
+                  }
+                ]
+              },
+              "wspr": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["state", "value"],
+                    "additionalProperties": false,
+                    "properties": {"state": {"const": "known"}, "value": {"$ref": "#/$defs/wspr"}}
+                  },
+                  {
+                    "type": "object",
+                    "required": ["state", "reason"],
+                    "additionalProperties": false,
+                    "properties": {"state": {"const": "unavailable"}, "reason": {"enum": ["not_captured"]}}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "wspr": {
+                "properties": {"state": {"const": "known"}, "value": {"properties": {"plan": {"const": "type1_single"}}}}
+              },
+              "key": {"properties": {"frame": {"const": 1}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "wspr": {
+                "properties": {
+                  "value": {
+                    "properties": {
+                      "call_hash": {"const": {"state": "unavailable", "reason": "not_applicable"}},
+                      "alternate_call": {"const": {"state": "unavailable", "reason": "not_applicable"}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "wspr": {
+                "properties": {"state": {"const": "known"}, "value": {"properties": {"plan": {"const": "type2_single"}}}}
+              },
+              "key": {"properties": {"frame": {"const": 1}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "wspr": {
+                "properties": {
+                  "value": {"properties": {"call_hash": {"const": {"state": "unavailable", "reason": "not_applicable"}}}}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "wspr": {
+                "properties": {"state": {"const": "known"}, "value": {"properties": {"plan": {"const": "type3_single"}}}}
+              },
+              "key": {"properties": {"frame": {"const": 1}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "wspr": {
+                "properties": {
+                  "value": {
+                    "properties": {
+                      "alternate_call": {"const": {"state": "unavailable", "reason": "not_applicable"}},
+                      "call_hash": {"not": {"const": {"state": "unavailable", "reason": "not_applicable"}}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "wspr": {
+                "properties": {"state": {"const": "known"}, "value": {"properties": {"plan": {"const": "type2_type3_paired"}}}}
+              },
+              "key": {"properties": {"frame": {"const": 1}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "wspr": {
+                "properties": {
+                  "value": {"properties": {"call_hash": {"const": {"state": "unavailable", "reason": "not_applicable"}}}}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "wspr": {
+                "properties": {"state": {"const": "known"}, "value": {"properties": {"plan": {"const": "type2_type3_paired"}}}}
+              },
+              "key": {"properties": {"frame": {"const": 2}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "wspr": {
+                "properties": {
+                  "value": {
+                    "properties": {
+                      "alternate_call": {"const": {"state": "unavailable", "reason": "not_applicable"}},
+                      "call_hash": {"not": {"const": {"state": "unavailable", "reason": "not_applicable"}}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "terminal": {
+      "type": "object",
+      "required": ["context", "outcome", "source_outcome", "reason", "cleanup", "start_observed", "terminal_observed",
+        "selector"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "context": {"$ref": "#/$defs/context"},
+        "outcome": {"enum": ["complete", "skipped", "cancelled", "failed", "not_executed", "unknown", "conflict"]},
+        "source_outcome": {"enum": ["complete", "skipped", "cancelled", "failed", "unavailable"]},
+        "reason": {
+          "enum": [
+            "confirmed",
+            "skip_window",
+            "stopped",
+            "execution_failed",
+            "backend_cleanup_failed",
+            "scheduler_cleanup_failed",
+            "launch_refused",
+            "stopped_before_start",
+            "attribution_unavailable",
+            "cleanup_unavailable",
+            "execution_or_cleanup_failed",
+            "contradictory_terminal"
+          ]
+        },
+        "cleanup": {"enum": ["confirmed", "failed", "unavailable", "not_required"]},
+        "start_observed": {"$ref": "#/$defs/time"},
+        "terminal_observed": {"$ref": "#/$defs/time"},
+        "selector": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state"],
+              "properties": {"state": {"enum": ["none", "unknown"]}}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state", "gpio", "high"],
+              "properties": {
+                "state": {"const": "selected"},
+                "gpio": {"type": "integer", "minimum": 0, "maximum": 27},
+                "high": {"type": "boolean"}
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"outcome": {"const": "complete"}}},
+          "then": {"properties": {"reason": {"enum": ["confirmed"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "skipped"}}},
+          "then": {"properties": {"reason": {"enum": ["skip_window"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "cancelled"}}},
+          "then": {"properties": {"reason": {"enum": ["stopped"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "failed"}}},
+          "then": {
+            "properties": {"reason": {"enum": ["execution_failed", "backend_cleanup_failed", "scheduler_cleanup_failed"]}}
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "not_executed"}}},
+          "then": {"properties": {"reason": {"enum": ["launch_refused", "stopped_before_start"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "unknown"}}},
+          "then": {
+            "properties": {
+              "reason": {"enum": ["attribution_unavailable", "cleanup_unavailable", "execution_or_cleanup_failed"]}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "conflict"}}},
+          "then": {"properties": {"reason": {"enum": ["contradictory_terminal"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "complete"}}},
+          "then": {
+            "properties": {
+              "source_outcome": {"const": "complete"},
+              "cleanup": {"const": "confirmed"},
+              "context": {"properties": {"lifecycle": {"const": "finite_frame"}}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "skipped"}}},
+          "then": {
+            "properties": {
+              "source_outcome": {"const": "skipped"},
+              "cleanup": {"enum": ["confirmed", "unavailable", "not_required"]},
+              "context": {"properties": {"lifecycle": {"const": "skip_window"}}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "cancelled"}}},
+          "then": {
+            "properties": {
+              "source_outcome": {"enum": ["cancelled", "failed"]},
+              "cleanup": {"enum": ["confirmed", "unavailable"]}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "not_executed"}}},
+          "then": {"properties": {"source_outcome": {"enum": ["cancelled", "failed", "unavailable"]}}}
+        },
+        {
+          "if": {"properties": {"outcome": {"const": "conflict"}}},
+          "then": {"properties": {"source_outcome": {"enum": ["complete", "skipped", "cancelled", "failed"]}}}
+        },
+        {
+          "if": {"properties": {"reason": {"enum": ["execution_failed", "execution_or_cleanup_failed"]}}},
+          "then": {"properties": {"source_outcome": {"const": "failed"}}}
+        },
+        {
+          "if": {"properties": {"reason": {"enum": ["backend_cleanup_failed", "scheduler_cleanup_failed"]}}},
+          "then": {"properties": {"cleanup": {"const": "failed"}}}
+        },
+        {
+          "if": {"properties": {"reason": {"const": "cleanup_unavailable"}}},
+          "then": {"properties": {"cleanup": {"const": "unavailable"}}}
+        }
+      ]
+    },
+    "loss": {
+      "type": "object",
+      "required": ["reason"],
+      "additionalProperties": false,
+      "properties": {"reason": {"enum": ["observation_oversized", "observation_invalid", "attribution_lost"]}}
+    },
+    "phase": {
+      "type": "object",
+      "required": ["phase", "context"],
+      "additionalProperties": false,
+      "properties": {"phase": {"enum": ["admitted", "started"]}, "context": {"$ref": "#/$defs/context"}},
+      "allOf": [
+        {
+          "if": {"properties": {"phase": {"const": "started"}}},
+          "then": {"properties": {"context": {"properties": {"lifecycle": {"const": "finite_frame"}}}}}
+        }
+      ]
+    },
+    "record": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["seq", "process_boot", "kind", "phase", "context"],
+          "additionalProperties": false,
+          "properties": {
+            "process_boot": {"$ref": "#/$defs/id"},
+            "seq": {"$ref": "#/$defs/positiveU64"},
+            "kind": {"const": "context"},
+            "phase": {"enum": ["admitted", "started"]},
+            "context": {"$ref": "#/$defs/context"}
+          },
+          "allOf": [
+            {
+              "if": {"properties": {"phase": {"const": "started"}}},
+              "then": {"properties": {"context": {"properties": {"lifecycle": {"const": "finite_frame"}}}}}
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "required": ["seq", "process_boot", "kind", "terminal"],
+          "additionalProperties": false,
+          "properties": {
+            "process_boot": {"$ref": "#/$defs/id"},
+            "seq": {"$ref": "#/$defs/positiveU64"},
+            "kind": {"const": "terminal"},
+            "terminal": {"$ref": "#/$defs/terminal"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["seq", "process_boot", "kind", "loss"],
+          "additionalProperties": false,
+          "properties": {
+            "process_boot": {"$ref": "#/$defs/id"},
+            "seq": {"$ref": "#/$defs/positiveU64"},
+            "kind": {"const": "loss"},
+            "loss": {"$ref": "#/$defs/loss"}
+          }
+        }
+      ]
+    },
+    "request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["contract", "major", "op"],
+          "additionalProperties": false,
+          "properties": {
+            "contract": {"const": "wsprrypi.history-observation"},
+            "major": {"const": 1},
+            "op": {"const": "describe"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["contract", "major", "op"],
+          "additionalProperties": false,
+          "properties": {
+            "contract": {"const": "wsprrypi.history-observation"},
+            "major": {"const": 1},
+            "op": {"const": "snapshot"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["contract", "major", "op", "position"],
+          "additionalProperties": false,
+          "properties": {
+            "contract": {"const": "wsprrypi.history-observation"},
+            "major": {"const": 1},
+            "op": {"const": "read"},
+            "position": {"$ref": "#/$defs/position"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["contract", "major", "op", "position"],
+          "additionalProperties": false,
+          "properties": {
+            "contract": {"const": "wsprrypi.history-observation"},
+            "major": {"const": 1},
+            "op": {"const": "read_pico"},
+            "position": {"$ref": "#/$defs/remotePosition"}
+          }
+        }
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "request_wire_bytes",
+        "record_json_bytes",
+        "response_wire_bytes",
+        "page_items",
+        "position_bytes",
+        "json_depth",
+        "request_deadline_ms",
+        "outstanding_requests",
+        "retention_seconds",
+        "history_store_bytes",
+        "snapshot_contexts",
+        "handoff_entries"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "request_wire_bytes": {"const": 8192},
+        "record_json_bytes": {"const": 16384},
+        "response_wire_bytes": {"const": 131072},
+        "page_items": {"const": 32},
+        "position_bytes": {"const": 4096},
+        "json_depth": {"const": 16},
+        "request_deadline_ms": {"const": 5000},
+        "outstanding_requests": {"const": 1},
+        "retention_seconds": {"const": 604800},
+        "history_store_bytes": {"const": 268435456},
+        "snapshot_contexts": {"const": 1},
+        "handoff_entries": {"const": 64}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": false,
+      "prefixItems": [
+        {
+          "type": "object",
+          "required": ["source", "state", "eligibility"],
+          "additionalProperties": false,
+          "properties": {
+            "source": {"const": "native_pi"},
+            "state": {"const": "available"},
+            "eligibility": {"const": "owner_confirmed_finite_frame"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["source", "state", "eligibility"],
+          "additionalProperties": false,
+          "properties": {
+            "source": {"const": "managed_pi"},
+            "state": {"const": "unavailable"},
+            "eligibility": {"const": "no_bound_remote_terminal"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["source", "state", "eligibility"],
+          "additionalProperties": false,
+          "properties": {
+            "source": {"const": "usb_pico"},
+            "state": {"const": "unavailable"},
+            "eligibility": {"const": "journal_only"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["source", "state", "eligibility"],
+          "additionalProperties": false,
+          "properties": {
+            "source": {"const": "network_pico"},
+            "state": {"enum": ["available", "unavailable"]},
+            "eligibility": {"const": "device_confirmed_finite_completion"}
+          }
+        }
+      ]
+    },
+    "descriptor": {
+      "type": "object",
+      "required": [
+        "contract",
+        "major",
+        "stream",
+        "kind",
+        "executor_id",
+        "framing",
+        "limits",
+        "sources",
+        "units",
+        "window",
+        "coverage",
+        "pico"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {"const": "wsprrypi.history-observation"},
+        "major": {"const": 1},
+        "stream": {"$ref": "#/$defs/stream"},
+        "kind": {"const": "descriptor"},
+        "executor_id": {"$ref": "#/$defs/id"},
+        "framing": {"const": "u32be_utf8_json_half_close"},
+        "limits": {"$ref": "#/$defs/limits"},
+        "sources": {"$ref": "#/$defs/sources"},
+        "units": {
+          "type": "object",
+          "required": ["time", "frequency", "correction", "advertised_power"],
+          "additionalProperties": false,
+          "properties": {
+            "time": {"const": "ns"},
+            "frequency": {"const": "nHz"},
+            "correction": {"const": "ppm"},
+            "advertised_power": {"const": "dBm"}
+          }
+        },
+        "window": {"$ref": "#/$defs/window"},
+        "coverage": {"$ref": "#/$defs/coverage"},
+        "pico": {"$ref": "#/$defs/picoAvailability"}
+      }
+    },
+    "snapshot": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["contract", "major", "stream", "process_boot", "kind", "state", "window", "coverage", "sources", "active",
+            "pico"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "contract": {"const": "wsprrypi.history-observation"},
+            "major": {"const": 1},
+            "process_boot": {"$ref": "#/$defs/id"},
+            "stream": {"$ref": "#/$defs/stream"},
+            "kind": {"const": "snapshot"},
+            "state": {"const": "ready"},
+            "window": {"$ref": "#/$defs/window"},
+            "coverage": {"$ref": "#/$defs/coverage"},
+            "sources": {"$ref": "#/$defs/sources"},
+            "active": {"type": "array", "items": {"$ref": "#/$defs/phase"}, "maxItems": 1},
+            "pico": {"$ref": "#/$defs/picoAvailability"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["contract", "major", "stream", "process_boot", "kind", "state", "window", "coverage", "sources", "reason",
+            "pico"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "contract": {"const": "wsprrypi.history-observation"},
+            "major": {"const": 1},
+            "process_boot": {"$ref": "#/$defs/id"},
+            "stream": {"$ref": "#/$defs/stream"},
+            "kind": {"const": "snapshot"},
+            "state": {"const": "retry"},
+            "window": {"$ref": "#/$defs/window"},
+            "coverage": {"$ref": "#/$defs/coverage"},
+            "sources": {"$ref": "#/$defs/sources"},
+            "reason": {"enum": ["publication_pending", "baseline_uncertain"]},
+            "pico": {"$ref": "#/$defs/picoAvailability"}
+          }
+        }
+      ]
+    },
+    "page": {
+      "type": "object",
+      "required": ["contract", "major", "stream", "kind", "window", "coverage", "next", "more", "records"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {"const": "wsprrypi.history-observation"},
+        "major": {"const": 1},
+        "stream": {"$ref": "#/$defs/stream"},
+        "kind": {"const": "page"},
+        "window": {"$ref": "#/$defs/window"},
+        "coverage": {"$ref": "#/$defs/coverage"},
+        "next": {"$ref": "#/$defs/issuedPosition"},
+        "more": {"type": "boolean"},
+        "records": {"type": "array", "items": {"$ref": "#/$defs/record"}, "maxItems": 32}
+      }
+    },
+    "resync": {
+      "type": "object",
+      "required": ["contract", "major", "stream", "kind", "window", "coverage", "reason", "after"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {"const": "wsprrypi.history-observation"},
+        "major": {"const": 1},
+        "stream": {"$ref": "#/$defs/stream"},
+        "kind": {"const": "resync"},
+        "window": {"$ref": "#/$defs/window"},
+        "coverage": {"$ref": "#/$defs/coverage"},
+        "after": {"$ref": "#/$defs/position"},
+        "reason": {
+          "enum": ["boot_changed", "policy_changed", "stream_changed", "position_expired", "position_future"]
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["contract", "major", "kind", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {"const": "wsprrypi.history-observation"},
+        "major": {"const": 1},
+        "kind": {"const": "error"},
+        "reason": {
+          "enum": [
+            "malformed_frame",
+            "invalid_json",
+            "invalid_request",
+            "unsupported_version",
+            "unsupported_operation",
+            "invalid_position",
+            "sequence_exhausted",
+            "source_unavailable"
+          ]
+        }
+      }
+    },
+    "response": {
+      "oneOf": [
+        {"$ref": "#/$defs/descriptor"},
+        {"$ref": "#/$defs/snapshot"},
+        {"$ref": "#/$defs/page"},
+        {"$ref": "#/$defs/resync"},
+        {"$ref": "#/$defs/error"},
+        {"$ref": "#/$defs/picoPage"}
+      ]
+    },
+    "remotePosition": {
+      "type": "string",
+      "minLength": 37,
+      "maxLength": 55,
+      "pattern": "^01\\.[0-9a-f]{32}\\.(?:0|[1-9][0-9]{0,18})$(?![\\s\\S])"
+    },
+    "picoWindow": {
+      "type": "object",
+      "required": ["pi", "origin", "floor_ordinal", "head", "head_ordinal"],
+      "properties": {
+        "pi": {"$ref": "#/$defs/id"},
+        "origin": {"$ref": "#/$defs/remotePosition"},
+        "floor_ordinal": {"$ref": "#/$defs/u64"},
+        "head": {"$ref": "#/$defs/remotePosition"},
+        "head_ordinal": {"$ref": "#/$defs/u64"}
+      }
+    },
+    "picoAvailability": {
+      "oneOf": [
+        {
+          "type": "object",
+          "allOf": [{"$ref": "#/$defs/picoWindow"}],
+          "required": ["state", "incarnation", "coverage"],
+          "unevaluatedProperties": false,
+          "properties": {
+            "state": {"const": "available"},
+            "incarnation": {"$ref": "#/$defs/id"},
+            "coverage": {"const": "unknown"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {"state": {"const": "unavailable"}}
+        }
+      ]
+    },
+    "remoteRecord": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "position",
+            "pi",
+            "pico",
+            "assignment",
+            "epoch",
+            "sequence",
+            "boot",
+            "boot_generation",
+            "kind",
+            "completion"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "position": {"$ref": "#/$defs/remotePosition"},
+            "pi": {"$ref": "#/$defs/id"},
+            "pico": {"$ref": "#/$defs/id"},
+            "assignment": {"$ref": "#/$defs/id"},
+            "epoch": {"$ref": "#/$defs/positiveU64"},
+            "sequence": {"$ref": "#/$defs/u64"},
+            "boot": {"$ref": "#/$defs/id"},
+            "boot_generation": {"$ref": "#/$defs/epoch"},
+            "kind": {"const": "completion"},
+            "completion": {
+              "type": "object",
+              "required": [
+                "job",
+                "occurrence",
+                "mode",
+                "planned_start_utc_ns",
+                "start_monotonic_ns",
+                "end_monotonic_ns",
+                "duration_ns",
+                "frame",
+                "cleanup"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "job": {"$ref": "#/$defs/id"},
+                "occurrence": {"$ref": "#/$defs/positiveU64"},
+                "mode": {"enum": ["wspr", "qrss", "fskcw", "dfcw"]},
+                "planned_start_utc_ns": {"$ref": "#/$defs/positiveU64"},
+                "start_monotonic_ns": {"oneOf": [{"$ref": "#/$defs/positiveU64"}, {"type": "null"}]},
+                "end_monotonic_ns": {"$ref": "#/$defs/positiveU64"},
+                "duration_ns": {"$ref": "#/$defs/positiveU64"},
+                "frame": {"oneOf": [{"$ref": "#/$defs/picoFrame"}, {"type": "null"}]},
+                "cleanup": {"const": "device_confirmed_inactive"}
+              },
+              "if": {"properties": {"mode": {"const": "wspr"}}},
+              "then": {"properties": {"frame": {"$ref": "#/$defs/picoFrame"}, "duration_ns": {"const": "110592000000"}}},
+              "else": {"properties": {"frame": {"type": "null"}}}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["position", "pi", "pico", "assignment", "epoch", "sequence", "boot", "boot_generation", "kind", "gap"],
+          "additionalProperties": false,
+          "properties": {
+            "position": {"$ref": "#/$defs/remotePosition"},
+            "pi": {"$ref": "#/$defs/id"},
+            "pico": {"$ref": "#/$defs/id"},
+            "assignment": {"$ref": "#/$defs/id"},
+            "epoch": {"$ref": "#/$defs/positiveU64"},
+            "sequence": {"$ref": "#/$defs/u64"},
+            "boot": {"$ref": "#/$defs/id"},
+            "boot_generation": {"$ref": "#/$defs/epoch"},
+            "kind": {"const": "gap"},
+            "gap": {
+              "type": "object",
+              "required": ["reason", "missing_at_receipt"],
+              "additionalProperties": false,
+              "properties": {
+                "reason": {
+                  "enum": ["overflow", "capture_loss", "evidence_unavailable", "multiple_losses", "sequence_exhausted"]
+                },
+                "missing_at_receipt": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "maxItems": 32,
+                      "items": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "prefixItems": [{"$ref": "#/$defs/positiveU64"}, {"$ref": "#/$defs/positiveU64"}],
+                        "items": false
+                      }
+                    },
+                    {"type": "null"}
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["position", "pi", "pico", "assignment", "epoch", "sequence", "boot", "kind", "coverage"],
+          "additionalProperties": false,
+          "properties": {
+            "position": {"$ref": "#/$defs/remotePosition"},
+            "pi": {"$ref": "#/$defs/id"},
+            "pico": {"$ref": "#/$defs/id"},
+            "assignment": {"$ref": "#/$defs/id"},
+            "epoch": {"$ref": "#/$defs/positiveU64"},
+            "sequence": {"$ref": "#/$defs/u64"},
+            "boot": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+            "kind": {
+              "enum": [
+                "epoch_closed",
+                "boot",
+                "boot_closed",
+                "retired",
+                "gap_conflict",
+                "completion_conflict",
+                "coverage_hold",
+                "incomplete_frame"
+              ]
+            },
+            "coverage": {"const": "unknown"}
+          }
+        }
+      ]
+    },
+    "picoPage": {
+      "type": "object",
+      "required": ["contract", "major", "kind", "pico"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {"const": "wsprrypi.history-observation"},
+        "major": {"const": 1},
+        "kind": {"const": "pico_page"},
+        "pico": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state"],
+              "additionalProperties": false,
+              "properties": {"state": {"const": "unavailable"}}
+            },
+            {
+              "type": "object",
+              "allOf": [{"$ref": "#/$defs/picoWindow"}],
+              "required": ["state", "reason", "after"],
+              "unevaluatedProperties": false,
+              "properties": {
+                "state": {"const": "resync"},
+                "after": {"$ref": "#/$defs/remotePosition"},
+                "reason": {"enum": ["stream_changed", "invalid_position", "position_future"]}
+              }
+            },
+            {
+              "type": "object",
+              "allOf": [{"$ref": "#/$defs/picoWindow"}],
+              "required": ["state", "after", "after_ordinal"],
+              "unevaluatedProperties": false,
+              "properties": {
+                "state": {"const": "expired"},
+                "after": {"$ref": "#/$defs/remotePosition"},
+                "after_ordinal": {"$ref": "#/$defs/u64"}
+              }
+            },
+            {
+              "type": "object",
+              "allOf": [{"$ref": "#/$defs/picoWindow"}],
+              "required": ["state", "after", "after_ordinal", "next", "next_ordinal", "records"],
+              "unevaluatedProperties": false,
+              "properties": {
+                "state": {"const": "ready"},
+                "after": {"$ref": "#/$defs/remotePosition"},
+                "after_ordinal": {"$ref": "#/$defs/u64"},
+                "next": {"$ref": "#/$defs/remotePosition"},
+                "next_ordinal": {"$ref": "#/$defs/u64"},
+                "records": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/remoteRecord"}}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "picoFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "count",
+        "first_planned_utc_ns",
+        "period_ns",
+        "type",
+        "station_call",
+        "station_grid",
+        "advertised_dbm",
+        "payload50",
+        "encoded_call",
+        "encoded_grid",
+        "alternate_call",
+        "call_hash",
+        "hash_input",
+        "dial_hz",
+        "placement_nhz",
+        "nominal_center_nhz",
+        "selector"
+      ],
+      "properties": {
+        "index": {"type": "integer", "minimum": 1, "maximum": 2},
+        "count": {"type": "integer", "minimum": 1, "maximum": 2},
+        "first_planned_utc_ns": {"$ref": "#/$defs/positiveU64"},
+        "period_ns": {"const": "120000000000"},
+        "type": {"type": "integer", "minimum": 1, "maximum": 3},
+        "station_call": {"type": "string", "pattern": "^(?:[A-Z0-9]{3,10}|[A-Z0-9]+/[A-Z0-9]+|<[A-Z0-9]{3,10}>|<[A-Z0-9]+/[A-Z0-9]+>)$(?![\\s\\S])", "maxLength": 12},
+        "station_grid": {"type": "string", "pattern": "^[A-R]{2}[0-9]{2}([A-X]{2})?$(?![\\s\\S])"},
+        "advertised_dbm": {"enum": [0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60]},
+        "payload50": {"type": "string", "pattern": "^[0-3][0-9a-f]{12}$(?![\\s\\S])"},
+        "encoded_call": {
+          "oneOf": [{"type": "string", "pattern": "^(?:[A-Z0-9]{3,10}|[A-Z0-9]+/[A-Z0-9]+|<[A-Z0-9]{3,10}>|<[A-Z0-9]+/[A-Z0-9]+>)$(?![\\s\\S])", "maxLength": 12}, {"type": "null"}]
+        },
+        "encoded_grid": {"oneOf": [{"type": "string", "pattern": "^[A-R]{2}[0-9]{2}([A-X]{2})?$(?![\\s\\S])"}, {"type": "null"}]},
+        "alternate_call": {
+          "oneOf": [{"type": "string", "pattern": "^(?:[A-Z0-9]{3,10}|[A-Z0-9]+/[A-Z0-9]+|<[A-Z0-9]{3,10}>|<[A-Z0-9]+/[A-Z0-9]+>)$(?![\\s\\S])", "maxLength": 12}, {"type": "null"}]
+        },
+        "call_hash": {"oneOf": [{"type": "integer", "minimum": 0, "maximum": 32767}, {"type": "null"}]},
+        "hash_input": {
+          "oneOf": [{"type": "string", "pattern": "^(?:[A-Z0-9]{3,10}|[A-Z0-9]+/[A-Z0-9]+|<[A-Z0-9]{3,10}>|<[A-Z0-9]+/[A-Z0-9]+>)$(?![\\s\\S])", "maxLength": 12}, {"type": "null"}]
+        },
+        "dial_hz": {"type": "integer", "minimum": 6503, "maximum": 159998496},
+        "placement_nhz": {"oneOf": [{"type": "string", "pattern": "^(?:0|-?[1-9][0-9]{0,18})$(?![\\s\\S])"}, {"type": "null"}]},
+        "rf_correction": {"oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["backend", "source", "effective_ppb", "manual_ppb"], "properties": {"backend": {"type": "null"}, "source": {"type": "null"}, "effective_ppb": {"type": "null"}, "manual_ppb": {"type": "null"}}},
+          {"type": "object", "additionalProperties": false, "required": ["backend", "source", "effective_ppb", "manual_ppb"], "properties": {"backend": {"enum": ["direct", "si5351"]}, "source": {"type": "null"}, "effective_ppb": {"type": "integer", "minimum": -100000, "maximum": 100000}, "manual_ppb": {"type": "null"}}},
+          {"type": "object", "additionalProperties": false, "required": ["backend", "source", "effective_ppb", "manual_ppb"], "properties": {"backend": {"enum": ["direct", "si5351"]}, "source": {"enum": ["manual", "pps"]}, "effective_ppb": {"type": "integer", "minimum": -100000, "maximum": 100000}, "manual_ppb": {"type": "integer", "minimum": -100000, "maximum": 100000}}}
+        ]},
+        "nominal_center_nhz": {"$ref": "#/$defs/positiveU64"},
+        "selector": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state"],
+              "properties": {"state": {"enum": ["none", "unknown"]}}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state", "filter_id"],
+              "properties": {"state": {"const": "selected"}, "filter_id": {"type": "integer", "minimum": 1, "maximum": 5}}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state", "i2c_pattern"],
+              "properties": {"state": {"const": "selected"}, "i2c_pattern": {"type": "integer", "minimum": 0, "maximum": 255}}
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": {"const": 1},
+            "index": {"const": 1},
+            "count": {"const": 1},
+            "encoded_call": {"type": "string", "pattern": "^(?:[A-Z0-9]{3,10}|[A-Z0-9]+/[A-Z0-9]+|<[A-Z0-9]{3,10}>|<[A-Z0-9]+/[A-Z0-9]+>)$(?![\\s\\S])", "maxLength": 12},
+            "encoded_grid": {"type": "string", "minLength": 4, "maxLength": 4},
+            "hash_input": {"type": "null"},
+            "call_hash": {"type": "null"},
+            "alternate_call": {"type": "null"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": 2},
+            "index": {"const": 1},
+            "count": {"const": 1},
+            "encoded_call": {"type": "string", "pattern": "^(?:[A-Z0-9]{3,10}|[A-Z0-9]+/[A-Z0-9]+|<[A-Z0-9]{3,10}>|<[A-Z0-9]+/[A-Z0-9]+>)$(?![\\s\\S])", "maxLength": 12},
+            "encoded_grid": {"type": "null"},
+            "hash_input": {"type": "null"},
+            "call_hash": {"type": "null"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": 2},
+            "index": {"const": 1},
+            "count": {"const": 2},
+            "encoded_call": {"type": "string", "pattern": "^(?:[A-Z0-9]{3,10}|[A-Z0-9]+/[A-Z0-9]+|<[A-Z0-9]{3,10}>|<[A-Z0-9]+/[A-Z0-9]+>)$(?![\\s\\S])", "maxLength": 12},
+            "encoded_grid": {"type": "null"},
+            "hash_input": {"type": "null"},
+            "call_hash": {"type": "null"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": 3},
+            "index": {"const": 1},
+            "count": {"const": 1},
+            "encoded_call": {"type": "null"},
+            "encoded_grid": {"type": "string", "minLength": 6, "maxLength": 6},
+            "hash_input": {"type": "string"},
+            "call_hash": {"type": "integer"},
+            "alternate_call": {"type": "null"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": 3},
+            "index": {"const": 2},
+            "count": {"const": 2},
+            "encoded_call": {"type": "null"},
+            "encoded_grid": {"type": "string", "minLength": 6, "maxLength": 6},
+            "hash_input": {"type": "string"},
+            "call_hash": {"type": "integer"},
+            "alternate_call": {"type": "null"}
+          }
+        }
+      ]
+    }
+  }
+}

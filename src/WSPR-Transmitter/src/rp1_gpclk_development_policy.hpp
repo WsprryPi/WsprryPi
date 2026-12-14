@@ -34,6 +34,7 @@ enum class Rp1GpclkDevelopmentDenial
 struct Rp1GpclkDevelopmentPolicyInputs
 {
     bool development_testing_enabled{false};
+    bool ordinary_wspr{false};
     bool rp1_backend_selected{false};
     std::uint32_t requested_route{0};
     std::uint32_t persisted_route{0};
@@ -75,6 +76,9 @@ struct Rp1GpclkDevelopmentDecision
 
 Rp1GpclkDevelopmentDecision decideRp1GpclkDevelopmentUse(
     const Rp1GpclkDevelopmentPolicyInputs& inputs) noexcept;
+void bindRp1WsprFrame(std::uint32_t route, std::uint64_t generation);
+bool consumeRp1WsprFrame(std::uint32_t route, std::uint64_t generation);
+void invalidateRp1WsprFrame();
 void armRp1GpclkDevelopmentOperation(
     Rp1GpclkDevelopmentPolicyInputs inputs);
 std::optional<Rp1GpclkDevelopmentPolicyInputs>

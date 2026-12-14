@@ -47,9 +47,9 @@ public:
         identity.route=route;
         identity.compatibility_state=RP1_GPCLK_COMPAT_EXPERIMENTAL;
         identity.capabilities=capabilities; identity.module_id="rp1-gpclk-dkms";
-        identity.build_id="0.0.1";
+        identity.build_id="2.0.0";
         identity.compatibility_id=route==RP1_GPCLK_ROUTE_GPIO20
-            ? "v0.0.1-rp1-gpio20" : "v0.0.1-rp1-gpio4";
+            ? "v2.0.0-rp1-gpio20" : "v2.0.0-rp1-gpio4";
         return true;
     }
     bool acquire(std::uint32_t route, std::uint64_t capabilities,
@@ -137,9 +137,9 @@ wsprrypi::BackendExecutionInputs developmentInputs(int drive=2, int gpio=4)
         RP1_GPCLK_CAP_ROUTE_IDENTITY | RP1_GPCLK_CAP_COMPAT_IDENTITY |
         RP1_GPCLK_CAP_CLEANUP_FAULT_LATCH | RP1_GPCLK_CAP_OUTPUT_INHIBIT |
         RP1_GPCLK_CAP_PASSIVE_SNAPSHOT | RP1_GPCLK_CAP_BOUNDED_DMA_CHUNKS;
-    identity.module_id="rp1-gpclk-dkms"; identity.build_id="0.0.1";
+    identity.module_id="rp1-gpclk-dkms"; identity.build_id="2.0.0";
     identity.compatibility_id=gpio==20
-        ? "v0.0.1-rp1-gpio20" : "v0.0.1-rp1-gpio4";
+        ? "v2.0.0-rp1-gpio20" : "v2.0.0-rp1-gpio4";
     return inputs;
 }
 
@@ -615,6 +615,40 @@ void test_older_backend_cannot_replace_new_terminal_evidence()
 
 int main()
 {
+    for (const int gpio : {4, 20}) {
+        Owner owner;
+        auto provider = std::make_unique<Provider>();
+        auto* observed = provider.get();
+        WsprRp1GpclkBackend backend(owner, std::move(provider));
+        auto inputs = developmentInputs(2, gpio);
+        auto& d = inputs.rp1_development;
+        d.enabled = false;
+        d.ordinary_wspr = true;
+        d.physical_connection_confirmed = d.attenuation_and_load_confirmed = false;
+        d.non_radiating_topology_confirmed = d.bounded_operation_confirmed = false;
+        d.experimental_status_acknowledged = false;
+        const auto route = gpio == 4 ? RP1_GPCLK_ROUTE_GPIO4 : RP1_GPCLK_ROUTE_GPIO20;
+        const auto plan = framePlan();
+        for (const auto& other : {qrssPlan(), tonePlan(true),
+                twoTonePlan(wsprrypi::TransmissionMode::FSKCW, false),
+                twoTonePlan(wsprrypi::TransmissionMode::DFCW, true)}) {
+            wsprrypi::bindRp1WsprFrame(route, d.route_transaction_generation);
+            expect(backend.configure(other, inputs).ok && !backend.execute(other).ok &&
+                !observed->acquired, "ordinary WSPR authorization cannot admit another mode");
+        }
+        wsprrypi::bindRp1WsprFrame(route, d.route_transaction_generation);
+        expect(backend.configure(plan, inputs).ok, "ordinary WSPR must configure");
+        wsprrypi::invalidateRp1WsprFrame();
+        expect(!backend.execute(plan).ok && !observed->acquired,
+            "route invalidation before execution must refuse acquisition");
+        wsprrypi::bindRp1WsprFrame(route, d.route_transaction_generation);
+        expect(backend.configure(plan, inputs).ok && backend.execute(plan).ok &&
+            observed->submitted && observed->released && observed->endpointClosed(),
+            "ordinary WSPR must complete and release the selected route");
+        observed->submitted = false;
+        expect(backend.configure(plan, inputs).ok && !backend.execute(plan).ok &&
+            !observed->submitted, "reconfiguring a copied frame cannot restore its authorization");
+    }
     test_direct_band_range();
     test_physical_endpoint_dither_profiles();
     test_physical_program_validation();
@@ -641,7 +675,7 @@ int main()
         finite.events.push_back(tail);
         finite.summary.total_duration += tail.duration;
         expect(scheduled.configure(finite, developmentInputs()).ok,
-            "WTP terminal RF-off is accepted without a short provider event");
+            "Terminal RF-off is accepted without a short provider event");
         const auto realized = scheduled.realizedEventFrequencies();
         expect(realized.size() == finite.events.size() && realized.back() == 0 &&
             std::fabs(realized.front() - finite.events.front().frequency_hz) <= 0.01,
@@ -709,7 +743,7 @@ int main()
     const auto operation_record=wsprrypi::rp1GpclkOperationRecordSnapshot();
     expect(operation_record.schema_version==2, "operation record schema must expose failure detail");
     expect(operation_record.operation_id=="test-operation", "operation record must preserve operation identity");
-    expect(operation_record.module_version=="0.0.1", "operation record must preserve module version");
+    expect(operation_record.module_version=="2.0.0", "operation record must preserve module version");
     expect(operation_record.route==RP1_GPCLK_ROUTE_GPIO4, "operation record must preserve route");
     expect(operation_record.generation==1, "operation record must preserve generation");
     expect(operation_record.state=="complete", "operation record must preserve terminal completion");

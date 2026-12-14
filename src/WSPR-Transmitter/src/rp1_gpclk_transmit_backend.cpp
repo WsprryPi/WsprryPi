@@ -172,6 +172,8 @@ wsprrypi::BackendCompileResult WsprRp1GpclkBackend::configure(
     wsprrypi::Rp1GpclkDevelopmentPolicyInputs policy;
     const auto& source = inputs.rp1_development;
     policy.development_testing_enabled = source.enabled;
+    policy.ordinary_wspr = source.ordinary_wspr && !source.enabled &&
+        plan.mode == wsprrypi::TransmissionMode::WSPR;
     policy.rp1_backend_selected = true;
     policy.requested_route = route;
     policy.persisted_route = map_route(source.persisted_gpio);
@@ -269,19 +271,22 @@ wsprrypi::ExecutionResult WsprRp1GpclkBackend::execute(
             result.faulted = !cleaned;
             return result;
         };
+        auto current_policy = configured_->development_policy;
+        if (current_policy.ordinary_wspr &&
+            !wsprrypi::consumeRp1WsprFrame(configured_->route,
+                current_policy.route_transaction_generation))
+            return refused("Ordinary WSPR frame reconciliation expired or was already consumed.");
         if (!provider_->query(configured_->route, configured_->required_capabilities,
                 true, identity, error))
-        {
             return refused(error);
-        }
-        auto consumed = wsprrypi::consumeRp1GpclkDevelopmentOperation(
-            configured_->development_policy.operation_id,
-            configured_->route, identity);
-        if (!consumed)
+        if (!current_policy.ordinary_wspr)
         {
-            return refused("stale-operator-confirmation: Development authorization was not armed for this exact operation and route.");
+            auto consumed = wsprrypi::consumeRp1GpclkDevelopmentOperation(
+                current_policy.operation_id, configured_->route, identity);
+            if (!current_policy.development_testing_enabled || !consumed)
+                return refused("stale-operator-confirmation: Development authorization was not armed for this exact operation and route.");
+            current_policy = std::move(*consumed);
         }
-        auto current_policy = std::move(*consumed);
         current_policy.identity = std::move(identity);
         current_policy.module_route = current_policy.identity.route;
         const auto decision = wsprrypi::decideRp1GpclkDevelopmentUse(current_policy);
@@ -578,6 +583,9 @@ wsprrypi::CleanupResult WsprRp1GpclkBackend::cleanup() noexcept
     record.lease = provider_->leaseId();
     if (!ok) record.state = "cleanup-fault";
     update_record(record, record_owner_);
+    if (configured_ && configured_->development_policy.ordinary_wspr)
+        wsprrypi::consumeRp1WsprFrame(configured_->route,
+            configured_->development_policy.route_transaction_generation);
     configured_.reset();
     wsprrypi::invalidateRp1GpclkDevelopmentOperation();
     return {ok, error};

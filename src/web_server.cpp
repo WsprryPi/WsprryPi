@@ -27,10 +27,19 @@
  */
 
 #include "web_server.hpp"
+#include "privileged_network_managed_ini.hpp"
+#include "controller_runtime.hpp"
+#include "pi_managed_host_runtime.hpp"
+#include "local_output/runtime.hpp"
 
 #include "web_server_routes.hpp"
+#include "device_management/pi_pair_guarded_http.hpp"
+#include "device_management/pi_pair_runtime.hpp"
+#include "device_management/pi_pair_machine_backend.hpp"
 
 #include "config_handler.hpp"
+#include "application_storage/application_state.hpp"
+#include "application_control/backend_services.hpp"
 #include "httplib.hpp"
 #include "logging.hpp"
 #include "privileged_network_admin.hpp"
@@ -38,6 +47,7 @@
 #include "support_bundle_http.hpp"
 #include "support_bundle_intake_production.hpp"
 #include "support_bundle_runtime.hpp"
+#include "backend_capabilities.hpp"
 
 /**
  * @brief Global instance of the WebServer class.
@@ -70,6 +80,9 @@ bool WebServer::isListening()
 {
     std::lock_guard<std::mutex> lock(mtx);
     return svr && svr->is_running();
+}
+std::optional<int> WebServer::listening_port(){
+    std::lock_guard lock(mtx);return svr&&svr->is_running()?std::optional<int>(port_):std::nullopt;
 }
 
 /**
@@ -108,6 +121,12 @@ void WebServer::setCORSHeaders(httplib::Response &res)
  * @param port The TCP port to bind the server to.
  * @throws std::invalid_argument If the port is outside the allowed range.
  */
+void WebServer::bind_loopback_for_test() {
+    std::lock_guard lock(mtx);
+    if(running)throw std::logic_error("Cannot replace a running listener binding");
+    loopback_fixture_=true;
+}
+
 void WebServer::start(int port)
 {
     // Validate port range for non-root processes.
@@ -126,16 +145,29 @@ void WebServer::start(int port)
         port_ = port;
         if (!svr)
         {
-            svr = std::make_unique<httplib::Server>();
+            svr = std::make_unique<wsprrypi::PiPairGuardedHttpServer>(wsprrypi::pi_pair_admission());
         }
+        if (controller_only_mode()) {
+            // Match the shared browser adapter's complete-request body bound.
+            svr->set_payload_max_length(32768);
+            svr->set_read_timeout(5, 0);
+            svr->set_write_timeout(5, 0);
+        }
+        if(wsprrypi::pi_managed_host_selected()){
+            svr->set_read_timeout(5,0);svr->set_write_timeout(5,0);
+        }
+#if !WSPRRYPI_CONTROLLER_ONLY
         if (!supportBundleJobManager_)
         {
-            supportBundleJobManager_ = SupportBundleRuntime::create_production();
+            supportBundleJobManager_ = wsprrypi::backend_support_jobs();
         }
+#endif
         if (!privilegedNetworkAdmin_)
         {
             privilegedNetworkAdmin_ = std::make_unique<PrivilegedNetworkAdmin>(
-                PrivilegedNetworkAdminPaths{config.ini_filename});
+                PrivilegedNetworkAdminPaths{config.ini_filename},run_privileged_network_command,
+                wsprrypi::application_database_selected()?PrivilegedNetworkIniIO{}:managed_network_ini_io(),
+                wsprrypi::application_database_selected()?managed_network_settings_io():PrivilegedNetworkSettingsIO{});
         }
         if (!rp1GpclkRouteService_)
         {
@@ -149,11 +181,13 @@ void WebServer::start(int port)
 
     if (!supportBundleRoutesRegistered_)
     {
+#if !WSPRRYPI_CONTROLLER_ONLY
         register_support_bundle_http_routes(
             *svr,
             *supportBundleJobManager_,
             [this] { return network_snapshot_provider_(); },
             resolve_support_bundle_intake_production);
+#endif
         supportBundleRoutesRegistered_ = true;
     }
 
@@ -165,7 +199,9 @@ void WebServer::start(int port)
             setCORSHeaders(response);
         };
     web_server_routes::register_config(*svr, set_cors_headers);
-    web_server_routes::register_control(*svr, set_cors_headers);
+    // Exact pairing routes must precede the broad Control/1 dispatcher.
+    web_server_routes::register_pairing(*svr,wsprrypi::backend_pairing_service,network_snapshot_provider_);
+    web_server_routes::register_control(*svr, set_cors_headers,wsprrypi::backend_pairing_service,network_snapshot_provider_);
     web_server_routes::register_privileged_admin(
         *svr, *privilegedNetworkAdmin_, *rp1GpclkRouteService_);
     web_server_routes::register_version(*svr, set_cors_headers);
@@ -176,8 +212,7 @@ void WebServer::start(int port)
         cvStarted.notify_one();  // Notify after all routes are ready.
     }
 
-    // Accept connections from any network interface.
-    svr->listen("0.0.0.0", port_);
+    svr->listen(loopback_fixture_?"127.0.0.1":"0.0.0.0", port_);
 
     // Reset running flag once the server stops.
     {
@@ -225,13 +260,8 @@ void WebServer::stop()
         serverThread.join();
     }
 
-    if (supportBundleJobManager_)
-    {
-        supportBundleJobManager_->shutdown();
-    }
-
-    // A restart must not retain handlers that captured a shut-down manager.
-    // Destroy the server (and its routes) before releasing the manager.
+    // Release route references only. Process-owned pairing and support jobs
+    // survive browser-listener restart and are stopped by backend shutdown.
     svr.reset();
     supportBundleJobManager_.reset();
     supportBundleRoutesRegistered_ = false;
@@ -246,6 +276,9 @@ void WebServer::stop()
  */
 bool WebServer::setThreadPriority(int schedPolicy, int priority)
 {
+#ifdef _WIN32
+    (void)schedPolicy;(void)priority;return false;
+#else
     bool success = true;
     sched_param sch_params;
     sch_params.sched_priority = priority;
@@ -266,4 +299,5 @@ bool WebServer::setThreadPriority(int schedPolicy, int priority)
         success = false;
     }
     return success;
+#endif
 }

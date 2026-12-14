@@ -29,7 +29,47 @@
 
 // Primary header for this source file
 #include "main.hpp"
+#ifdef _WIN32
+#include "native_windows_arguments.hpp"
+#include "application_recovery/windows_service_entry.hpp"
+#endif
 #include "si5351_inventory_process.hpp"
+#include "controller_runtime.hpp"
+#include "controller_instance_lock.hpp"
+#include "application_storage/controller_identity.hpp"
+#include "controller_profile_entry.hpp"
+#include "pi_managed_host_runtime.hpp"
+#include "application_storage/state_entry.hpp"
+#include "application_storage/application_state.hpp"
+#include "application_storage/state_migration.hpp"
+#include "application_storage/route_maintenance.hpp"
+#include "application_control/local_entry.hpp"
+#include "application_control/diagnostic_export.hpp"
+#include "application_control/advanced_runtime.hpp"
+#include "application_control/runtime_options.hpp"
+#include "application_control/backend_services.hpp"
+#include "application_control/browser_sessions.hpp"
+#include "application_control/http_sessions.hpp"
+#include "application_control/http_domain.hpp"
+#include "application_control/web_presence.hpp"
+#include "application_control/web_service.hpp"
+#include "application_recovery/helper_image.hpp"
+#include "application_recovery/backend_entry.hpp"
+#include "application_recovery/maintenance_cli.hpp"
+#include "application_recovery/maintenance_service.hpp"
+#include "web_server.hpp"
+#include "web_socket.hpp"
+#include "local_output/identity.hpp"
+#include "web_server_routes.hpp"
+#include "backend_capabilities.hpp"
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+#include "history_observation_transport.hpp"
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+#include "history_udp/server.hpp"
+#include "history_udp/receipts.hpp"
+#endif
+#include "transmitter_runtime_bridge.hpp"
+#endif
 
 // Project headers
 #include "arg_parser.hpp"
@@ -43,7 +83,6 @@
 #include "logging.hpp"
 #include "machine_power_control.hpp"
 #include "singleton.hpp"
-#include "wspr_transmit.hpp"
 
 // Standard headers
 #include <atomic>
@@ -55,9 +94,11 @@
 #include <thread>
 
 // System headers
+#ifndef _WIN32
 #include <fcntl.h>  // fcntl()
 #include <poll.h>
 #include <unistd.h> // pipe(), read(), write()
+#endif
 
 /**
  * @brief TCP port used for singleton instance checking.
@@ -71,13 +112,11 @@
  */
 constexpr int SINGLETON_PORT = 1234;
 
-// Global unique instance of SignalHandler.
-SignalHandler signalHandler;
-
 namespace
 {
-std::atomic<int> g_async_shutdown_signal{0};
 std::atomic<int> g_shutdown_exit_signal{0};
+#ifndef _WIN32
+std::atomic<int> g_async_shutdown_signal{0};
 int g_async_shutdown_pipe[2] = {-1, -1};
 
 void notify_async_shutdown_signal(int signum) noexcept
@@ -169,6 +208,7 @@ void drain_async_shutdown_pipe() noexcept
     }
 }
 
+#endif
 std::string shutdown_reason_for_signal(int signum)
 {
     if (signum == 0)
@@ -196,13 +236,25 @@ void callback_signal_handler(int signum, bool is_critical)
 {
     if (!is_critical)
     {
+#ifdef _WIN32
+        // The native SignalHandler invokes this on its dedicated worker, not
+        // an asynchronous CRT signal handler. No POSIX self-pipe is needed.
+        if(signum){int expected=0;(void)g_shutdown_exit_signal.compare_exchange_strong(expected,signum);}
+        request_wspr_shutdown(shutdown_reason_for_signal(signum));
+#else
         notify_async_shutdown_signal(signum);
+#endif
     }
     else
     {
         std::string_view signal_name = SignalHandler::signalToString(signum);
         std::cerr << "[FATAL] Critical signal received: " << signal_name << ". Performing immediate shutdown." << std::endl;
+#ifdef _WIN32
+        ::TerminateProcess(::GetCurrentProcess(),static_cast<UINT>(signum));
+        std::abort();
+#else
         std::quick_exit(signum);
+#endif
     }
 }
 
@@ -223,13 +275,46 @@ void callback_signal_handler(int signum, bool is_critical)
  *       The log level is set to INFO by default, but can be changed
  *       via a macro or configuration option.
  */
-int main(int argc, char *argv[])
+static int application_main(int argc, char *argv[])
 {
+    if(const auto result=controller_profile_entry(argc,argv))return *result;
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    if (const auto result = wsprrypi::history_udp::command(argc, argv)) return *result;
+#endif
+    if(const auto result=wsprrypi::recovery_helper_image_main(argc,argv))return *result;
+    if(const auto result=wsprrypi::maintenance_service_main(argc,argv))return *result;
+    if(const auto result=wsprrypi::web_service_main(argc,argv))return *result;
+    if(const auto result=wsprrypi::local_command_main(argc,argv))return *result;
+    if(const auto result=wsprrypi::diagnostic_export_main(argc,argv))return *result;
+    if(const auto result=wsprrypi::recovery_backend_entry(argc,argv))return *result;
+    if(const auto result=wsprrypi::maintenance_cli_main(argc,argv))return *result;
+    if(const auto result=wsprrypi::state_command_main(argc,argv,SINGLETON_PORT))return *result;
+    wsprrypi::BackendStateArguments state_arguments;
+    try{state_arguments=wsprrypi::backend_state_arguments(argc,argv);}
+    catch(const std::exception &error){std::cerr<<error.what()<<'\n';return EXIT_FAILURE;}
+    bool history_observation = false;
+    argc=static_cast<int>(state_arguments.arguments.size())-1;argv=state_arguments.arguments.data();
+    if(state_arguments.runtime_directory&&!state_arguments.directory){
+        std::cerr<<"A backend runtime directory requires --state-directory.\n";return EXIT_FAILURE;
+    }
+    for(int index=1;index<argc;++index){
+        const std::string_view option=argv[index];
+        if(option=="-i"||option=="--ini-file"||option.starts_with("--ini-file=")||
+            (option.starts_with("-i")&&!option.starts_with("--"))){
+            std::cerr<<"INI input is available only through --migrate-state --ini-source; use --state-directory for saved settings.\n";
+            return EXIT_FAILURE;
+        }
+    }
+    const bool controller_only = controller_only_requested(argc, argv);
+    // Role parsing must precede even diagnostic helpers: mixed invocations
+    // cannot use an early hardware-inventory exit to evade role validation.
     // Export only the bundled diagnostic worker; no singleton or transmitter initialization.
-    if (const auto worker_exit = udp_worker_image_main(argc,argv)) return *worker_exit;
-    // Inventory workers never acquire the application singleton or initialize output.
-    if (const auto inventory_exit = si5351_inventory_process::helper_main(argc, argv))
-        return *inventory_exit;
+    if (!controller_only) {
+        if (const auto worker_exit = udp_worker_image_main(argc,argv)) return *worker_exit;
+        // Inventory workers never acquire the application singleton or initialize output.
+        if (const auto inventory_exit = si5351_inventory_process::helper_main(argc, argv))
+            return *inventory_exit;
+    }
     // Maintain retval for main()
     int retval = EXIT_SUCCESS;
 
@@ -242,6 +327,7 @@ int main(int argc, char *argv[])
     }
 #endif
 
+#ifndef _WIN32
     if (!install_async_shutdown_handlers())
     {
         std::perror("sigaction/pipe");
@@ -290,11 +376,22 @@ int main(int argc, char *argv[])
             }
         });
 
+#endif
+
     // Register signal handlers for safe shutdown and terminal management.
     block_signals();
+    // Startup refusals can call std::exit(). Construct the owner after the
+    // signal map so its destructor joins even a late-starting worker first.
+    static SignalHandler signalHandler;
     signalHandler.setCallback(callback_signal_handler);
     signalHandler.start();
-    signalHandler.setPriority(SCHED_RR, 40);
+#ifdef _WIN32
+    if(!signalHandler.running()){
+        std::cerr<<"Native shutdown handling could not start.\n";return EXIT_FAILURE;
+    }
+#else
+    if (!controller_only) signalHandler.setPriority(SCHED_RR, 40);
+#endif
 
     bool simulated_backend = false;
     for (int i = 1; i < argc; ++i)
@@ -308,54 +405,138 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (simulated_backend)
-        set_hardware_platform_detection_enabled(false);
+    if (simulated_backend || controller_only)
+        set_hardware_platform_detection_enabled(false, simulated_backend && !controller_only && state_arguments.directory.has_value());
 
     // Sets up logger based on DEBUG flag: INFO or DEBUG
     initialize_logger();
 
     // Parse command line first allowing calls for -h or -v
-    handle_early_cli_options(argc, argv);
+    if (!controller_only) handle_early_cli_options(argc, argv);
+    else {
+        for (int i = 1; i < argc; ++i)
+            if (std::string_view(argv[i]) == "--help" || std::string_view(argv[i]) == "-h")
+                print_usage("Controller-only mode has no local transmitter; use --state-directory <directory> for controller state.", EXIT_SUCCESS);
+    }
 
     // Preserve the pre-parse privilege boundary for every executable capable
-    // of physical GPIO. Only an explicit simulation bypasses this legacy gate.
-    if (getuid() != 0 && !simulated_backend &&
+    // of physical GPIO. Explicit simulation and the no-output controller role
+    // bypass this legacy gate; neither can be selected after a startup failure.
+#ifndef _WIN32
+    if (getuid() != 0 && !simulated_backend && !controller_only &&
         build_has_physical_gpio_capability())
     {
         print_usage("This program must be run as root or with sudo.", EXIT_FAILURE);
     }
 
+#endif
     // Enforce Singleton
     SingletonProcess singleton(SINGLETON_PORT);
-    if (!singleton())
-    {
+    std::unique_ptr<InstallationLock> controller_instance;
+    if (controller_only) {
+        try {controller_instance=wsprrypi::acquire_controller_installation_lock();wsprrypi::configure_native_controller_identity();}
+        catch(const std::exception &error){llog.logE(FATAL,error.what());std::exit(EXIT_FAILURE);}
+    } else if (!singleton()) {
         llog.logE(FATAL, "Another instance is running on port: ", SINGLETON_PORT);
         std::exit(EXIT_FAILURE);
     }
 
+    // Keep the managed owner alive until the scheduling loop has stopped all
+    // workers. Recover durable input before the component first opens the INI.
+    std::unique_ptr<wsprrypi::ApplicationStateSelection> selected_state;
+    std::shared_ptr<wsprrypi::PiManagedHost> managed_host;
+    struct BackendControlLifetime {
+        ~BackendControlLifetime(){web_server_routes::shutdown_backend_control_owners();}
+    } backend_control_lifetime;
+    std::unique_ptr<wsprrypi::LocalControlServer> control_server;
+    std::unique_ptr<wsprrypi::LocalControlServer> event_server;
+    std::unique_ptr<wsprrypi::LocalControlServer> browser_server;
+    std::unique_ptr<wsprrypi::LocalControlServer> http_server;
+    std::unique_ptr<wsprrypi::LocalControlServer> web_presence_server;
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    std::unique_ptr<wsprrypi::history_udp::Server> history_ingress;
+    std::unique_ptr<wsprrypi::history::Store> history_store;
+    std::unique_ptr<wsprrypi::history::ObservationServer> history_server;
+#endif
+    wsprrypi::BackendRequestDrain request_drain([&]{
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+        if (history_ingress)
+            history_ingress->stop();
+        if (history_server)
+            history_server->stop();
+#endif
+        if(web_presence_server)web_presence_server->stop();
+        if(http_server)http_server->stop();
+        wsprrypi::stop_backend_http_domain();
+        if(browser_server)browser_server->stop();
+        if(event_server)event_server->stop();
+        if(control_server)control_server->stop();
+    });
     // Now do the full arguments check
     try
     {
-        if (!parse_command_line(argc, argv))
+        if(state_arguments.directory){
+            auto database=wsprrypi::open_application_state(*state_arguments.directory,wsprrypi::pi_device_id(),
+                controller_only?wsprrypi::StateRole::Controller:wsprrypi::StateRole::Pi);
+            selected_state=std::make_unique<wsprrypi::ApplicationStateSelection>(database);
+            if(wsprrypi::pi_managed_ini_argument(argc,argv))throw std::invalid_argument("Use --ini-source only with the explicit one-time migration command");
+        }
+        if(controller_only&&!selected_state)
+            throw std::invalid_argument("Controller startup requires --state-directory");
+        if (controller_only)
         {
-            print_usage("Failure parsing command line.", EXIT_FAILURE);
+            configure_controller_only(argc, argv, &history_observation);
+        }
+        else
+        {
+            if(wsprrypi::application_database_selected())
+                managed_host=wsprrypi::prepare_pi_managed_host(wsprrypi::application_database());
+            if(!parse_command_line(argc, argv, &history_observation))
+                print_usage("Failure parsing command line.", EXIT_FAILURE);
+            if(managed_host)managed_host->parsed();
+        }
+        if(selected_state){
+            const auto database=wsprrypi::application_database();
+            const auto boot=controller_only?prepare_controller_process_boot():wsprrypi::pi_managed_host_process_boot();
+            wsprrypi::prepare_backend_web_bootstrap(database,boot);
+            const auto handler=[database,boot](wsprrypi::LocalPeer peer,const wsprrypi::LocalRequest &request){
+                return wsprrypi::backend_local_request(database,peer,request,boot);
+            };
+            auto options=wsprrypi::backend_control_options(state_arguments.runtime_directory);
+            control_server=std::make_unique<wsprrypi::LocalControlServer>(options,boot,handler);
+            options.channel=wsprrypi::LocalChannel::Events;
+            event_server=std::make_unique<wsprrypi::LocalControlServer>(options,boot,handler);
+            options.channel=wsprrypi::LocalChannel::Browser;
+            browser_server=std::make_unique<wsprrypi::LocalControlServer>(options,boot,handler,
+                [](wsprrypi::LocalPeer,const std::string &connection){wsprrypi::backend_browser_disconnected(connection);});
+            options.channel=wsprrypi::LocalChannel::Http;
+            http_server=std::make_unique<wsprrypi::LocalControlServer>(options,boot,handler,
+                [](wsprrypi::LocalPeer,const std::string &connection){wsprrypi::backend_http_disconnected(connection);});
+            options.channel=wsprrypi::LocalChannel::WebService;
+            web_presence_server=std::make_unique<wsprrypi::LocalControlServer>(options,boot,handler,
+                [](wsprrypi::LocalPeer,const std::string &connection){wsprrypi::backend_web_disconnected(connection);});
         }
     }
     catch (const std::exception &e)
     {
         // Handle any exceptions thrown during command-line parsing.
         std::string error_message = "Exception caught processing arguments: " + std::string(e.what());
+        if (controller_only) {
+            std::cerr << "Controller startup refused: " << e.what() << '\n';
+            std::exit(EXIT_FAILURE);
+        }
         print_usage(error_message, EXIT_FAILURE);
     }
 
     // GPIO-capable executables retain the legacy privilege boundary. A
     // GPIO-free Si5351 executable relies on the selected I2C device's ordinary
     // kernel permissions, and simulation requires no hardware privilege.
-    if (getuid() != 0 && transmit_backend_requires_root(config.transmit_backend))
+#ifndef _WIN32
+    if (getuid() != 0 && !controller_only && transmit_backend_requires_root(config.transmit_backend))
     {
         print_usage("This program must be run as root or with sudo.", EXIT_FAILURE);
     }
-
+#endif
     initialize_logger(
         config.use_journald,
         config.date_time_log,
@@ -381,11 +562,10 @@ int main(int argc, char *argv[])
                   config.date_time_log ? "enabled" : "disabled");
     }
 
-    llog.logS(
-        INFO,
-        "Platform: ",
-        get_pi_model(),
-        ".");
+    if (controller_only)
+        llog.logS(INFO, "Role: controller-only; no local transmitter output.");
+    else
+        llog.logS(INFO, "Platform: ", get_pi_model(), ".");
 
     llog.logS(
         INFO,
@@ -394,7 +574,11 @@ int main(int argc, char *argv[])
         (sizeof(void *) == 8 ? " 64-bit" : " 32-bit"),
         ".");
 
+#ifdef _WIN32
+    llog.logS(DEBUG, "Process PID:", ::GetCurrentProcessId());
+#else
     llog.logS(DEBUG, "Process PID:", getpid());
+#endif
 
     // Re-assert the handled signal mask on the main runtime thread before
     // entering the long-lived scheduling loop.
@@ -403,6 +587,54 @@ int main(int argc, char *argv[])
     // Startup WSPR loop
     try
     {
+        if(control_server){
+            wsprrypi::start_backend_services(config.web_port,webServer.loopback_fixture());
+            socketServer.start_command_runtime(config.socket_loopback_only);
+            control_server->start();
+            event_server->start();
+            browser_server->start();
+            http_server->start();
+            web_presence_server->start();
+        }
+        if (history_observation)
+        {
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+            if (controller_only)
+                llog.logS(WARN, "History observation unavailable (unsupported_role).");
+            else
+            {
+                try
+                {
+                    const auto executor = wsprrypi::pi_device_id();
+                    history_ingress = std::make_unique<wsprrypi::history_udp::Server>(executor);
+                    const bool initialized = history_ingress->when_initialized([&, executor](auto receipts) {
+                        auto store = std::make_unique<wsprrypi::history::Store>(executor,receipts);
+                        auto server = std::make_unique<wsprrypi::history::ObservationServer>(
+                            *store, wsprrypi::history::ObservationPaths{},
+                            [receipts](std::optional<std::string_view> cursor) {
+                                return receipts->observation(cursor);
+                            });
+                        history_store = std::move(store);
+                        history_server = std::move(server);
+                        transmitter_set_history_store(history_store.get());
+                    });
+                    if (!initialized)
+                        llog.logS(WARN,"History observation awaiting store initialization.");
+                }
+                catch (const std::exception &error)
+                {
+                    llog.logS(WARN, "History observation unavailable (", error.what(), ").");
+                }
+                catch (...)
+                {
+                    llog.logS(WARN, "History observation unavailable (initialization_failed).");
+                }
+            }
+#else
+            llog.logS(WARN, "History observation unavailable (",
+                      controller_only ? "unsupported_role" : "unsupported_platform", ").");
+#endif
+        }
         if (!wspr_loop())
         {
             retval = EXIT_FAILURE;
@@ -419,15 +651,36 @@ int main(int argc, char *argv[])
         retval = EXIT_FAILURE;
     }
 
+#if defined(__linux__) && !WSPRRYPI_CONTROLLER_ONLY
+    if (history_ingress)
+        history_ingress->stop();
+    if (history_server)
+    {
+        history_server->stop();
+        // The local scheduler has stopped and joined its callback worker.
+        transmitter_set_history_store(nullptr);
+    }
+#endif
+    if(web_presence_server)web_presence_server->stop();
+    if(http_server)http_server->stop();
+    wsprrypi::stop_backend_http_domain();
+    if(browser_server)browser_server->stop();
+    socketServer.stop_command_runtime();
+    if(event_server)event_server->stop();
+    if(control_server)control_server->stop();
+    wsprrypi::stop_backend_services();
+    web_server_routes::retire_control_management();
     // Stop the SignalHandler.
     signalHandler.stop();
 
+#ifndef _WIN32
     notify_async_shutdown_signal(SIGUSR1);
     if (async_shutdown_monitor.joinable())
     {
         async_shutdown_monitor.join();
     }
     close_async_shutdown_pipe();
+#endif
 
     if (reboot_flag.load(std::memory_order_acquire))
     {
@@ -449,4 +702,24 @@ int main(int argc, char *argv[])
     }
 
     return retval;
+}
+
+int main(int argc,char *argv[]){
+#ifdef _WIN32
+    std::vector<std::string> native_arguments;std::vector<char *> native_argv;
+    try{
+        native_arguments=wsprrypi::native_windows_arguments();native_argv.reserve(native_arguments.size()+1);
+        for(auto &argument:native_arguments)native_argv.push_back(argument.data());
+        native_argv.push_back(nullptr);
+        argc=static_cast<int>(native_arguments.size());argv=native_argv.data();
+    }catch(...){std::cerr<<"Native command line could not be read.\n";return EXIT_FAILURE;}
+#endif
+#ifdef _WIN32
+    if(const auto result=wsprrypi::windows_frontend_service_entry(argc,argv))return *result;
+    if(const auto result=wsprrypi::windows_controller_service_entry(argc,argv,[](const std::vector<std::string> &arguments){
+        auto values=arguments;std::vector<char *> pointers;for(auto &value:values)pointers.push_back(value.data());pointers.push_back(nullptr);
+        return application_main(static_cast<int>(values.size()),pointers.data());
+    },[]{request_wspr_shutdown("Windows service requested shutdown");}))return *result;
+#endif
+    return application_main(argc,argv);
 }

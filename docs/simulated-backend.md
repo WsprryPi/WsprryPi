@@ -1,10 +1,6 @@
 # Hardware-free simulated backend
 
-The simulated backend provides an explicitly selected, non-RF path for Debian
-development and CI. It runs the normal request planning, execution-plan
-scheduling, cancellation, status, failure, and cleanup lifecycle through
-`ITransmissionBackend`, but it does not initialize GPIO, MMIO, mailbox, DMA,
-I2C, or transmitter device nodes.
+The simulated backend provides an explicitly selected, non-RF path for Debian development and CI. It runs the normal request planning, execution-plan scheduling, cancellation, status, failure, and cleanup lifecycle through `ITransmissionBackend`, but it does not initialize GPIO, MMIO, mailbox, DMA, I2C, or transmitter device nodes.
 
 ## Build and run
 
@@ -31,10 +27,7 @@ Simulation is CLI-only and transient. It is never selected as a fallback and is 
 
 The simulator writes `/tmp/wsprrypi-simulated-trace.json`. The stable JSON document identifies the schema version, backend, plan, ordered events, logical nanosecond timestamps, frequencies, RF state, completion, cancellation, injected failures, and cleanup. Virtual time is the default integration mode, so identical requests produce byte-identical traces without waiting for RF-duration wall-clock time.
 
-The reusable `WSPR-Transmitter` component tests exercise normal completion,
-cancellation before and during execution, configure and execute failure, cleanup
-failure propagation, repeated execution, deterministic time, startup quiescence,
-identity, capabilities, and mode rejection:
+The reusable `WSPR-Transmitter` component tests exercise normal completion, cancellation before and during execution, configure and execute failure, cleanup failure propagation, repeated execution, deterministic time, startup quiescence, identity, capabilities, and mode rejection:
 
 ```sh
 cd WSPR-Transmitter/src
@@ -61,7 +54,7 @@ The available controls depend on how the simulator is constructed:
 
 `--backend simulated` is intentionally the only simulator control exposed by the production application CLI. Simulation timing, trace-path overrides, and lifecycle fault injection are transient typed C++ test/developer APIs. They are not parsed from CLI arguments, INI configuration, environment variables, or the UI, and they never apply to physical backends. Additional shell-facing controls require a separately reviewed developer-harness use case.
 
-The CLI selection is transient, is never persisted, and is never selected automatically after hardware initialization fails. In managed mode it remains selected across INI reloads and HTTP configuration writes until the process exits. The managed WTP endpoint uses real-time simulation through its typed C++ construction so remotely armed jobs follow wall-clock scheduling; direct local simulated jobs retain the existing virtual-time behavior. The application calls the public three-argument `WsprTransmitter::selectBackend()` overload internally with default simulator settings.
+The CLI selection is transient, is never persisted, and is never selected automatically after hardware initialization fails. In managed mode it remains selected across INI reloads and HTTP configuration writes until the process exits. Native software fixtures use transient typed simulator APIs when testing clock and lifecycle behavior. The application calls the public three-argument `WsprTransmitter::selectBackend()` overload internally with default simulator settings.
 
 `WsprTransmitter` owns a small private construction switch rather than a dynamic plugin system. Tests that need the application lifecycle can inject typed settings through the public overload:
 
@@ -136,6 +129,8 @@ Both configuration types default `virtual_time` to `true`.
 - `stopRequested()` and the backend's `stop()` state are checked before every event in both modes. Virtual-time cancellation is therefore observed between events. Real-time contexts can additionally interrupt an in-progress wait.
 - The application bridge implements interruptible waits with the transmitter stop condition. A direct test double decides how waiting and cancellation behave.
 
+The actual-main recurrence fixture waits for the durable reservation and the simulated worker's launch barrier before supplying a clock sample. The application owner releases the worker after finishing its poll and releasing its locks, then waits for admission to finish. The fixture has that worker acquire the configuration lock through the launch check so background services cannot race the staged sample. The transmitter still evaluates authority and the 50 ms limit with its ordinary scheduled-launch guard. A separate test verifies the production guard refuses when another thread holds the configuration lock. This typed C++ fixture controls the final boundary for bound simulated work and has no application option or persisted setting.
+
 The checked-in CI and simulator contract tests cover virtual-time execution, injected cancellation, context stop observation, bounded successful real-time waiting, interruptible real-time cancellation, and repeated real-time execution. The real-time test uses deliberately broad elapsed-time bounds and a process timeout; it proves that waits occur and remain interruptible, but it does not measure scheduler precision or jitter. Real-time mode is available to C++ tests through the typed configuration, but it is not CLI-selectable and is not hardware, RF, scheduler, or timing qualification.
 
 ## Fault-injection reference
@@ -156,7 +151,7 @@ A negative index disables index-based execution and cancellation injection. Star
 
 Configure failure occurs after the initial `configure` record. `TransmissionController::prepare()` then attempts cleanup; if cleanup also fails, both error messages are preserved. Execution failure and cancellation likewise remain observable if the subsequent cleanup fails, and cleanup failure forces the combined lifecycle result to remain failed rather than reporting false completion or cancellation success.
 
-External cancellation is distinct from `cancel_event`: `stopRequested()`, `stop()`, or an interrupted real-time wait records `cancelled` without the `injected` detail. The focused simulator test covers `fail_event`, `cancel_event`, context stop observation, and `fail_cleanup`. `src/tests/cleanup_lifecycle_test.cpp` covers application-level configure-plus-cleanup failure, execution cleanup failure, cancellation cleanup failure, backend replacement, repeated cleanup, and destructor-safe reporting.
+External cancellation returns `ok=true` and `stopped=true` so an orderly shutdown reports cancellation. Injected `cancel_event` retains its unsuccessful result, and cleanup failure still fails the operation. A context stop request, `stop()`, or an interrupted real-time wait records `cancelled` without the `injected` detail. The focused simulator test covers `fail_event`, `cancel_event`, context stop observation, and `fail_cleanup`. `src/tests/cleanup_lifecycle_test.cpp` covers application-level configure-plus-cleanup failure, execution cleanup failure, cancellation cleanup failure, backend replacement, repeated cleanup, and destructor-safe reporting.
 
 Tests inject startup-quiescence failure through either typed configuration surface before selecting or constructing the backend:
 
@@ -208,12 +203,7 @@ This check validates application and backend software contracts. It does not qua
 
 ## Portable semantics validation
 
-`make semantics-test` has one deliberately stable meaning: the full Linux
-semantics suite. It compiles the physical and simulated backend integrations,
-requires the `gpiod.hpp` C++ development header, and fails before compilation
-with a portable-target recommendation when those prerequisites are absent.
-The full suite can still be hardware-free at runtime; CI sets
-`WSPRRYPI_DISABLE_HARDWARE_ACCESS=1` and audits device access separately.
+`make semantics-test` has one deliberately stable meaning: the full Linux semantics suite. It compiles the physical and simulated backend integrations, requires the `gpiod.hpp` C++ development header, and fails before compilation with a portable-target recommendation when those prerequisites are absent. The full suite can still be hardware-free at runtime; CI sets `WSPRRYPI_DISABLE_HARDWARE_ACCESS=1` and audits device access separately.
 
 On macOS and other development hosts without the Linux GPIO toolchain, run:
 
@@ -222,31 +212,24 @@ cd src
 make semantics-test-portable SUDO=
 ```
 
-The portable target pins `BACKENDS=simulated ANCILLARY_GPIO=0`; caller-provided
-backend values cannot broaden it. It builds the simulated application and runs
-the capability, band lookup, clock-model, correction, network-recovery,
-UI/source, GPIO band-policy, JavaScript, and UI-publication checks that are
-valid under that profile. It does not run the backend-specific runtime
-semantics executable or cleanup-lifecycle executable, whose current assertions
-require physical backend capabilities. Therefore a portable pass is not a full
-semantics pass and is not physical-backend, hardware, timing, installation,
-service, or RF qualification.
+The portable target pins `BACKENDS=simulated ANCILLARY_GPIO=0`; caller-provided backend values cannot broaden it. It builds the simulated application and runs the capability, band lookup, clock-model, correction, network-recovery, UI/source, GPIO band-policy, JavaScript, and UI-publication checks that are valid under that profile. It does not run the backend-specific runtime semantics executable or cleanup-lifecycle executable, whose current assertions require physical backend capabilities. Therefore a portable pass is not a full semantics pass and is not physical-backend, hardware, timing, installation, service, or RF qualification.
 
-## Debian CI
+## Non-hardware CI
 
-The `Debian non-hardware validation` workflow runs in a Debian Trixie container.
-It checks out the parent repository with its ordinary component trees, builds the
-parent debug executable, runs the semantics and cleanup lifecycle suite,
-exercises the RP1 test-double regression, runs the
-simulator/controller/startup/Si5351 contract tests, compares deterministic QRSS
-and complete WSPR virtual-time traces, and audits file access with `strace`.
+The paired network, standalone Pi network, and paired USB jobs can start after scope admission. The six GCC release checks and three native component checks wait for `ci-build-regressions` to finish, giving the production carrier jobs an earlier opportunity to start. A failed build-regression job still fails the workflow. Eligible deferred jobs retain their own validation after that failure.
 
-For consistent behavior with GNU and uutils `timeout`, the bounded WSPR helper
-uses foreground mode while keeping `timeout` as the direct supervisor of
-WsprryPi.
+The Debian Trixie jobs run in parallel. `linux-native-contracts` keeps native execution, management, retirement, frequency, and Test Tone contracts on the same backend build. `linux-simulated-management` runs the actual-main catalog and unsupported-backend checks in a separate simulated-only build with ancillary GPIO disabled. `non-hardware-validation` covers parent semantics, both native recurrence checks, lifecycle, RP1 runtime contracts, and the virtual-time QRSS and WSPR traces. These jobs have 40-minute limits. `debian-installer-support` exercises the offline installer and support bundles using the pinned RP1 provider, with a 30-minute limit. Each traced job audits its own file opens and checks available traces even after a test fails. The three `debian-browser-validation` jobs cover UI regressions, actual-main recovery, and the isolated controller profile. Each has a 35-minute limit.
+
+For consistent behavior with GNU and uutils `timeout`, the bounded WSPR helper uses foreground mode while keeping `timeout` as the direct supervisor of WsprryPi.
+
+The QRSS check also traces `sync()` to verify that ordinary process shutdown does not wait for a system-wide filesystem flush. Persistent storage owners perform their own durability checks. Linux reboot and power-off requests still flush filesystems before invoking the kernel.
 
 The workflow sets `WSPRRYPI_DISABLE_HARDWARE_ACCESS=1`, passes an empty `SUDO` make variable, and rejects access to transmitter GPIO, MMIO, mailbox, DMA, I2C, or RP1 device paths. It does not run installation, service, test-tone, live qualification, or hardware targets.
 
 Run the same checks locally from the repository root with the commands in `.github/workflows/debian-non-hardware.yml`. The workflow establishes software-contract evidence only; it is not physical-hardware or RF qualification.
+
+On Ubuntu, `linux-pi-network-contracts` runs the Pi-only network regressions, including native TLS and TCP, retained Fleet records, logging, and production browser load. Its runtime regression target builds the TLS probe, TLS contract fixture, and TCP fixture it uses. The job verifies that the Pi sources match the workflow commit after testing. The paired interop job prebuilds its HTTP and configuration fixtures and TLS probe in parallel, then runs the serial HTTPS and control recipes in the same checkout. The paired network interoperability, standalone Pico browser, and USB jobs each hash tracked Pi/Pico sources before their recipe and compare fresh manifests after their tests pass. Browser tests that consume production network readbacks run with the interop job that generates them. The USB job builds its own software endpoint and client fixtures using the same immutable Pico revision.
+
+The macOS 27 jobs run portable semantics, native management and transports, the isolated controller audit, and controller recovery in separate checkouts. The Si5351 release build and audit run in parallel with the Si5351 debug contracts. The runtime-only controller dispatch selects the controller state checks in place of portable semantics and runs the complete recovery matrix. When reproducing several macOS jobs on one host, run the isolated controller identity and recovery process fixtures serially because they share a loopback port range. Use a fresh build directory for local Si5351 release audits to avoid reusing a previously executed output file.
 
 Focused physical-backend tests remain separate and must continue to pass. Simulator results demonstrate application and backend-contract behavior only; they do not qualify GPIO timing, I2C hardware, RF output, installation, services, or any physical transmitter.

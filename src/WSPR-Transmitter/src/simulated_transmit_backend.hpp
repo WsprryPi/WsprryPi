@@ -1,10 +1,12 @@
 #pragma once
 #include "transmission_backend.hpp"
 #include <atomic>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 namespace wsprrypi {
-struct SimulatedBackendConfig { bool virtual_time{true}; std::string trace_path; bool fail_configure{false}; long fail_event{-1}; long cancel_event{-1}; bool fail_cleanup{false}; bool fail_startup_quiesce{false}; };
+struct SimulatedBackendConfig { bool virtual_time{true}; std::string trace_path; bool fail_configure{false}; long fail_event{-1}; long cancel_event{-1}; bool fail_cleanup{false}; bool fail_startup_quiesce{false}; std::shared_ptr<std::function<void()>> configure_hook{}; };
 class SimulatedTransmitBackend final : public ITransmissionBackend {
 public:
  SimulatedTransmitBackend(IExecutionContext&,SimulatedBackendConfig={}); BackendInfo info()const override; BackendCapabilities capabilities()const override;

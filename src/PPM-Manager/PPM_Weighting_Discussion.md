@@ -1,6 +1,6 @@
 # PPM Source Weighting and Behavior Overview
 
-This document describes how **PPMManager** supplies provider observations. The application, rather than this library, qualifies observations and selects a visible correction fallback.
+**PPMManager** supplies provider observations. The application qualifies those observations and selects the correction fallback shown to the operator.
 
 ## Purpose
 

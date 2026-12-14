@@ -6,7 +6,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 ?>
 
             <div class="card-header pb-0">
-                <?php require __DIR__ . '/local-wtp-control.php'; ?>
+                <div id="setup-local-output" data-transmitter-only><?php require __DIR__ . '/local-output-control.php'; ?></div>
                 <div class="config-header-bar mb-2">
                     <div class="config-header-context">
                         <div class="config-header-copy">
@@ -22,17 +22,26 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     aria-live="polite"
                                     aria-atomic="true"></span>
                             </div>
-                            <div id="configSaveStatusHint" class="form-text mt-2">
+                            <div id="configSaveStatusHint" class="form-text mt-2" hidden>
                                 Changes save automatically. If a field is invalid, Setup keeps the edit locally and shows what still needs attention.
                             </div>
                         </div>
                     </div>
 
-                    <div class="config-header-actions">
+                    <div class="config-header-actions" aria-label="Controller time and power">
+                        <p class="form-text mb-0" data-transmitter-only>Controller time and power</p>
                         <?php require_once __DIR__ . '/../clock_and_reboot.php'; ?>
                     </div>
                 </div>
 
+                <div id="initialSettings" class="mb-3" hidden>
+                    <p class="mb-2">Valid station changes save automatically. Transmission stays off.</p>
+                    <button id="initialRetry" type="button" class="btn btn-outline-secondary" hidden>Check saved result</button>
+                    <button id="initialReturn" type="button" class="btn btn-outline-secondary" hidden>Reload and discard draft</button>
+                    <p id="initialFeedback" class="form-text mb-0" role="status"></p>
+                    <p id="initialValidation" class="form-text mb-0" role="status"></p>
+                </div>
+                <div class="setup-tabs-row">
                 <ul class="nav nav-tabs card-header-tabs" id="configTabs" role="tablist" aria-label="Setup sections" data-persist-tab-state="true" data-persist-tab-state-scope="reload" data-persist-tab-query-param="setup_tab">
                     <li class="nav-item" role="presentation">
                         <button
@@ -47,6 +56,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             Signal Setup
                         </button>
                     </li>
+                    <li class="nav-item" role="presentation"><button class="nav-link" id="scheduling-tab" data-bs-toggle="tab" data-bs-target="#setup-scheduling" type="button" role="tab" aria-controls="setup-scheduling" aria-selected="false">Scheduling</button></li>
                     <li class="nav-item" role="presentation">
                         <button
                             class="nav-link"
@@ -70,7 +80,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             role="tab"
                             aria-controls="pi-hardware-pane"
                             aria-selected="false">
-                            Pi I/O
+                            Device I/O
                         </button>
                     </li>
                     <li class="nav-item" id="fleet-tab-item" role="presentation">
@@ -86,12 +96,30 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             Fleet
                         </button>
                     </li>
+                    <li class="nav-item" role="presentation" hidden>
+                        <button class="nav-link" id="insights-tab" disabled data-bs-toggle="tab" data-bs-target="#insights-pane" type="button" role="tab" aria-controls="insights-pane" aria-selected="false">Insights</button>
+                    </li>
                 </ul>
+                    <div class="setup-device-control">
+                        <label class="form-label" for="setup-device">Device</label>
+                        <select class="form-select" id="setup-device" aria-describedby="setup-device-detail setup-device-state" disabled>
+                            <option value="local">This Pi · local settings</option>
+                        </select>
+                    </div>
+                </div>
+                <p id="setup-device-detail" class="form-text text-break mt-3 mb-1">Reading available devices…</p>
+                <p id="setup-device-state" class="form-text mb-2" role="status" aria-live="polite"></p>
+                <button id="setup-device-reconnect" class="btn btn-outline-primary mb-3" type="button" hidden>Reconnect selected device</button>
+                <div id="setup-local-draft" class="mb-3" hidden>
+                    <p class="form-text">Your local Pi draft was retained. Selecting this Pi does not save it.</p>
+                    <button id="setup-local-resume" class="btn btn-outline-primary" type="button">Save retained local draft</button>
+                </div>
             </div>
 
             <div class="card-body">
+                <?php require __DIR__ . '/configuration-recovery.php'; ?>
 
-                <form id="wsprform" class="needs-validation config-setup-form" novalidate>
+                <form id="wsprform" hidden inert class="needs-validation config-setup-form" novalidate>
                     <div class="tab-content config-tabs-content" id="configTabsContent">
                         <div id="configSaveStatusDetail" class="form-text" aria-live="polite" aria-atomic="true" hidden></div>
                         <div
@@ -359,6 +387,10 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div id="cw_dot_duration_control"></div>
+                                        <div class="d-flex flex-wrap gap-2">
+                                            <button id="cw-repair-conventional" type="button" class="btn btn-link btn-sm p-0 cw-repair-open" data-group="conventional" aria-controls="cw_conventional_gap_section" aria-expanded="false" hidden>Review invalid preserved QRSS/FSKCW spacing</button>
+                                            <button id="cw-repair-dfcw" type="button" class="btn btn-link btn-sm p-0 cw-repair-open" data-group="dfcw" aria-controls="cw_dfcw_gap_section" aria-expanded="false" hidden>Review invalid preserved DFCW spacing</button>
+                                        </div>
                                         <div id="cw_conventional_gap_section" class="cw-gap-section" aria-labelledby="cw-conventional-gap-title">
                                             <div class="cw-repair-header" hidden>
                                                 <div>
@@ -811,27 +843,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </section>
                                     </div>
 
-                                    <div class="modal fade" id="rp1-route-progress-modal" tabindex="-1" aria-labelledby="rp1-route-progress-title" aria-describedby="rp1-route-progress-message" aria-hidden="true">
-                                        <div class="modal-dialog modal-dialog-centered">
-                                            <div class="modal-content">
-                                                <div class="modal-header">
-                                                    <h3 class="modal-title h5" id="rp1-route-progress-title">Updating transmit route</h3>
-                                                </div>
-                                                <div class="modal-body" aria-busy="true">
-                                                    <div class="rp1-route-progress-heading">
-                                                        <span id="rp1-route-progress-state" class="rp1-route-state" data-state="checking">Checking</span>
-                                                        <span id="rp1-route-progress-retry" class="rp1-route-progress-retry">Preparing route change…</span>
-                                                    </div>
-                                                    <p id="rp1-route-progress-message" class="mb-0" role="status" aria-live="polite" aria-atomic="true">Checking the current route…</p>
-                                                </div>
-                                                <div class="modal-footer">
-                                                    <button type="button" id="rp1-route-progress-retry-button" class="btn btn-outline-secondary" hidden>Retry status</button>
-                                                    <button type="button" id="rp1-route-progress-close" class="btn btn-primary" data-bs-dismiss="modal" disabled>Close</button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
                                     <div class="col-12 col-lg-4" id="legacy-gpio-power-group">
                                         <label for="gpio-power-range" class="form-label">Legacy GPIO power level</label>
                                         <div class="config-range-control">
@@ -843,9 +854,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                                 max="7"
                                                 step="1"
                                                 value="7" />
-                                            <label for="gpio-power-range" class="form-label small mb-0 config-range-control__value">
-                                                <span id="gpio-power-range-value" class="small" aria-live="polite" aria-atomic="true"></span>
-                                            </label>
+                                            <span id="gpio-power-range-value" class="small config-range-control__value"></span>
                                         </div>
                                         <div class="form-text mt-2">
                                             Used by Raspberry Pi 1 through 4. This value is preserved but is not used by RP1.
@@ -897,7 +906,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                                 <input class="form-check-input" type="checkbox" role="switch" id="use_system_clock_frequency_estimate" aria-describedby="system-clock-estimate-hint" />
                                             </div>
                                             <div id="system-clock-estimate-hint" class="form-text mt-2">
-                                                Apply the frequency-error estimate from a supported system time service. WsprryPi currently supports chrony; time-service setup remains outside WsprryPi.
+                                                Apply the frequency-error estimate from the system time service.
                                             </div>
                                         </div>
                                     </div>
@@ -980,9 +989,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                                 max="4"
                                                 step="1"
                                                 value="1" />
-                                            <label for="si5351-power-range" class="form-label small mb-0 config-range-control__value">
-                                                <span id="si5351-power-range-value" class="small" aria-live="polite" aria-atomic="true"></span>
-                                            </label>
+                                            <span id="si5351-power-range-value" class="small config-range-control__value"></span>
                                         </div>
                                     </div>
                                 </div>
@@ -1170,7 +1177,8 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 </div>
                             </fieldset>
 
-                            <fieldset class="config-panel">
+                            <?php include __DIR__ . "/local-band-selector.php"; ?>
+                            <fieldset class="config-panel" id="native-band-table">
                                 <legend>Band GPIO</legend>
                                 <p class="config-panel__summary">
                                     Assign optional GPIO outputs by band, including whether each output is enabled and whether it drives active-high.
@@ -1258,6 +1266,14 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 </div>
                             </fieldset>
                         </div>
+                    </div>
+                </form>
+                <?php require __DIR__ . '/scheduling.php'; ?>
+                <?php require __DIR__ . '/pi-target-settings.php'; ?>
+                <div id="setup-pico-workspace" data-manual-save hidden>
+                    <?php require __DIR__ . '/pico-target-settings.php'; ?>
+                </div>
+                <div class="tab-content config-tabs-content" id="setup-fleet-content">
                         <div
                             class="tab-pane fade"
                             id="fleet-pane"
@@ -1266,13 +1282,14 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             tabindex="0">
                             <div class="config-pane-intro">
                                 <span class="config-pane-intro__label">Fleet</span>
-                                <p class="mb-0">Manage saved Pi and Pico outputs and assign their schedules.</p>
+                                <p class="mb-0">Manage saved devices and review earlier schedule assignments.</p>
                             </div>
-                            <?php require __DIR__ . '/wtp-controls.php'; ?>
+                            <?php require __DIR__ . '/fleet-catalog.php'; ?>
                         </div>
-                    </div>
-
-                </form>
+                        <div class="tab-pane fade" id="insights-pane" role="tabpanel" aria-labelledby="insights-tab" tabindex="0">
+                            <?php require __DIR__ . '/insights.php'; ?>
+                        </div>
+                </div>
 
                 <div
                     class="modal fade"
@@ -1313,3 +1330,14 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                     </div>
                 </div>
             </div>
+
+<section class="card shadow p-3" role="status" id="rp1-route-progress" aria-labelledby="rp1-route-progress-title" aria-describedby="rp1-route-progress-message" hidden>
+    <h3 class="h5" id="rp1-route-progress-title">Updating transmit route</h3>
+    <div id="rp1-route-elapsed" class="form-text mb-2" aria-live="off"></div>
+    <div class="rp1-route-progress-heading">
+        <span id="rp1-route-progress-state" class="rp1-route-state"></span>
+        <span id="rp1-route-progress-retry" class="rp1-route-progress-retry"></span>
+    </div>
+    <p id="rp1-route-progress-message" class="form-text" role="status"></p>
+    <button type="button" id="rp1-route-progress-retry-button" class="btn btn-outline-secondary" hidden>Retry status</button>
+</section>

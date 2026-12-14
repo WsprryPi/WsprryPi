@@ -42,6 +42,11 @@ int main()
     uint8_t encoder_payload[wspr::WSPR_PAYLOAD_BIT_COUNT] = {};
     uint8_t decoder_payload[wspr::WSPR_PAYLOAD_BIT_COUNT] = {};
 
+    if (encoder.debug_get_payload_bits("<AA0NT", "EM18IG", 20, encoder_payload) ||
+        encoder.encode_with_payload("AA0NT", "EM18", -31, symbols) !=
+        encoder.encode_with_payload("AA0NT", "EM18", -30, symbols))
+        return 1;
+
     encoder.wspr_encode(
         callsign.c_str(),
         locator.c_str(),

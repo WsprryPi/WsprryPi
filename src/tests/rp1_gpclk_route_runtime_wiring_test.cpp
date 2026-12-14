@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -49,6 +50,10 @@ int main() {
     assert(http.find("server.Post(") != std::string::npos);
     assert(http.find("\"/api/rp1-gpclk-route\"") != std::string::npos);
     const auto idle_startup = scheduling.find("reconcile_rp1_idle_startup(");
+    const auto upgrade_check = scheduling.find("upgrade_route_failed = upgrading && !reconciliation.ok", idle_startup);
+    const auto endpoint_gate = scheduling.find("!upgrade_route_failed && !startup_quiesce_inhibited_state()", upgrade_check);
+    const auto endpoint_open = scheduling.find("wsprrypi::start_pi_output_runtime(", idle_startup);
+    assert(upgrade_check < endpoint_gate && endpoint_gate < endpoint_open && endpoint_open != std::string::npos);
     const auto bounded_request = scheduling.find("if (tone_request.rp1_development.enabled)");
     const auto development_reconciliation =
         scheduling.find("apply_test_tone_rp1_development_confirmation_bridge(", bounded_request);
@@ -63,6 +68,8 @@ int main() {
     assert(listener_start != std::string::npos);
     assert(idle_startup < listener_start);
     const auto restoration_ack = scheduling.find("acknowledge_rp1_restoration(");
+    const auto endpoint_required = scheduling.find("config.use_ini && !endpoint_ready", endpoint_open);
+    assert(endpoint_open < endpoint_required && endpoint_required < restoration_ack);
     const auto listener_ready = scheduling.find("!webServer.isListening()");
     assert(restoration_ack != std::string::npos && listener_ready > listener_start && listener_ready < restoration_ack);
     assert(http.find("return svr && svr->is_running();") != std::string::npos);
@@ -96,17 +103,22 @@ int main() {
         "return true;", wspr_confirmation);
     const auto scheduler_set_config = scheduling.find(
         "bool set_config(bool force)");
+    const auto native_wspr_branch = scheduling.find(
+        "std::shared_ptr<wsprrypi::NativeOccurrence> native_plan;", scheduler_set_config);
+    const auto native_wspr_preparation_gate = scheduling.find(
+        "if(!runtime_transmit_preparation_enabled(working_config))return true;", native_wspr_branch);
+    const auto native_wspr_configuration = scheduling.find(
+        "if(!configure_current_wspr_transmission(", native_wspr_preparation_gate);
+    const auto native_wspr_reservation = scheduling.find(
+        "if(!wsprrypi::reserve_native_occurrence(native_plan", native_wspr_configuration);
     const auto wspr_preparation_gate = scheduling.find(
         "if (!runtime_transmit_preparation_enabled(working_config))",
-        scheduler_set_config);
+        native_wspr_reservation);
     const auto scheduler_wspr_configuration = scheduling.find(
-        "if (!configure_current_wspr_transmission(", wspr_preparation_gate);
+        "if (!native_request_prepared&&!configure_current_wspr_transmission(", wspr_preparation_gate);
     const auto wspr_post_confirmation_gate = scheduling.find(
         "if (!runtime_transmit_enabled(working_config))",
         scheduler_wspr_configuration);
-    const auto scheduler_wspr_commit = scheduling.find(
-        "commit_execution_request(next_transmission_request)",
-        wspr_post_confirmation_gate);
     assert(arg_parser.find("rp1-development-confirmation-json") != std::string::npos);
     assert(direct_confirmation != std::string::npos);
     assert(tone_request_builder != std::string::npos);
@@ -130,13 +142,52 @@ int main() {
     assert(wspr_request < wspr_confirmation);
     assert(wspr_confirmation < wspr_request_return);
     assert(scheduler_set_config != std::string::npos);
+    assert(native_wspr_branch != std::string::npos);
+    assert(native_wspr_preparation_gate != std::string::npos);
+    assert(native_wspr_configuration != std::string::npos);
+    assert(native_wspr_reservation != std::string::npos);
+    assert(native_wspr_branch < native_wspr_preparation_gate);
+    assert(native_wspr_preparation_gate < native_wspr_configuration);
+    assert(native_wspr_configuration < native_wspr_reservation);
+    assert(native_wspr_reservation < wspr_preparation_gate);
     assert(wspr_preparation_gate != std::string::npos);
     assert(scheduler_wspr_configuration != std::string::npos);
     assert(wspr_post_confirmation_gate != std::string::npos);
-    assert(scheduler_wspr_commit != std::string::npos);
     assert(wspr_preparation_gate < scheduler_wspr_configuration);
     assert(scheduler_wspr_configuration < wspr_post_confirmation_gate);
-    assert(wspr_post_confirmation_gate < scheduler_wspr_commit);
+
+    // The commits must sit between route confirmation and plan publication.
+    // Ignore formatting and the trailing observation argument in that section.
+    const auto admitted_wspr_path = scheduling.find(
+        "BandGPIOResolution selector_resolution;", wspr_post_confirmation_gate);
+    const auto scheduler_plan_publication = scheduling.find(
+        "current_dial_frequency = next_current_dial_frequency;", wspr_post_confirmation_gate);
+    assert(admitted_wspr_path != std::string::npos);
+    assert(scheduler_plan_publication != std::string::npos);
+    assert(admitted_wspr_path < scheduler_plan_publication);
+    auto commit_source = scheduling.substr(
+        admitted_wspr_path, scheduler_plan_publication - admitted_wspr_path);
+    std::erase_if(commit_source, [](unsigned char ch) { return std::isspace(ch); });
+
+    const auto scheduler_wspr_commit = commit_source.find(
+        "commit_execution_request(next_transmission_request,{},{},{},");
+    const auto native_wspr_commit = commit_source.find(
+        "commit_execution_request(next_transmission_request,native_start,");
+    const auto native_wspr_launch_guard = commit_source.find(
+        "[native_plan]{returnwsprrypi::native_launch_current(native_plan);},", native_wspr_commit);
+    const auto native_wspr_callback = commit_source.find(
+        "wsprrypi::native_execution_callback(native_plan)", native_wspr_commit);
+    const auto native_wspr_acceptance = commit_source.find(
+        "wsprrypi::accept_native_occurrence(native_plan,commit)", native_wspr_callback);
+    assert(scheduler_wspr_commit != std::string::npos);
+    assert(native_wspr_commit != std::string::npos);
+    assert(native_wspr_launch_guard != std::string::npos);
+    assert(native_wspr_callback != std::string::npos);
+    assert(native_wspr_acceptance != std::string::npos);
+    assert(native_wspr_commit < native_wspr_launch_guard);
+    assert(native_wspr_launch_guard < native_wspr_callback);
+    assert(native_wspr_callback < native_wspr_acceptance);
+    assert(native_wspr_acceptance < scheduler_wspr_commit);
     assert(scheduling.find("physical_connection_confirmed") != std::string::npos);
     assert(scheduling.find("confirmation_operation_id") != std::string::npos);
     assert(scheduling.find("? cfg.rp1_gpio_drive_ma") != std::string::npos);

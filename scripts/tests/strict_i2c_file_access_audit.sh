@@ -46,36 +46,23 @@ if grep -F "must be run as root" "$output_file" >/dev/null; then
     exit 1
 fi
 
-# Exercise the actual isolated worker against only the verified nonexistent
-# path. No adapter can be opened and no I2C ioctl can occur. Its result is JSON,
-# not an application startup failure. The ordinary CI hardware guard stays set
-# for every other invocation; only this negative-path worker bypasses it.
+# The isolated worker must also reject missing adapter metadata before opening
+# any device, even without the independent test hardware guard.
 strace -f -e trace=open,openat,ioctl,read,write -o "$worker_trace_file" \
     env -u WSPRRYPI_DISABLE_HARDWARE_ACCESS \
     "$binary" --internal-si5351-inventory "$audit_bus" 27000000 96 \
     >"$worker_output_file" 2>&1
 cat "$worker_trace_file" >>"$trace_file"
-python3 - "$worker_output_file" "$audit_bus" "$expected_i2c_path" <<'PY'
+python3 - "$worker_output_file" "$audit_bus" <<'PY'
 import json, pathlib, sys
 reply = json.loads(pathlib.Path(sys.argv[1]).read_text())
 assert reply['bus'] == int(sys.argv[2])
 assert reply['addresses'] == []
-assert f"Open failed for {sys.argv[3]}" in reply['error'], reply
+assert "no matching adapter" in reply['error'], reply
 PY
 
-if ! grep -E \
-    "open(at)?\\(.*\"${expected_i2c_path}\", O_RDWR\\|O_CLOEXEC(\\) = -1 ENOENT| <unfinished \\.\\.\\.>)" \
-    "$trace_file" >/dev/null
-then
-    echo "trace did not contain the expected I2C open attempt: $expected_i2c_path" >&2
-    cat "$trace_file" >&2
-    exit 1
-fi
-
-observed_i2c_paths=$(grep -Eo '/dev/i2c-[0-9]+' "$trace_file" | sort -u)
-if [ "$observed_i2c_paths" != "$expected_i2c_path" ]; then
-    echo "trace contained an unexpected I2C path" >&2
-    printf '%s\n' "$observed_i2c_paths" >&2
+if grep -E '/dev/i2c-[0-9]+' "$worker_trace_file" >/dev/null; then
+    echo "isolated inventory worker accessed an I2C device without resolved metadata" >&2
     exit 1
 fi
 
@@ -96,4 +83,4 @@ if grep -E 'ioctl\([^,]+, (I2C_|0x070)' "$trace_file" >/dev/null; then
     exit 1
 fi
 
-echo "strict I2C file-access audit passed: $expected_i2c_path only"
+echo "strict I2C file-access audit passed: no I2C device access"

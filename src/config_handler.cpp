@@ -26,14 +26,27 @@
  * SOFTWARE.
  */
 
-#include "wtp_settings_json.hpp"
-#include "wtp_server_settings_json.hpp"
-#include "wtp_pi_control.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "pi_output_control.hpp"
+#include "local_output/runtime.hpp"
+#include "output_runtime_bridge.hpp"
 #include "config_handler.hpp"
+#include "pi_band_selector_domain.hpp"
+#include "application_recovery/restore_hold.hpp"
+#include "pi_band_selector_allocation.hpp"
+#include "device_management/browser_api.hpp"
+#include "application_storage/application_state.hpp"
+#include "application_storage/ini_migration.hpp"
+#include "application_control/advanced_settings.hpp"
+#include "application_control/local_transport.hpp"
+#include "pi_managed_host_runtime.hpp"
+#include "privileged_network_admin.hpp"
+#include "device_management/pi_management_journal.hpp"
 #include "i2c_bus_inventory.hpp"
+#ifdef _WIN32
+#include "native_windows_file.hpp"
+#else
 #include "WSPR-Transmitter/src/linux_i2c_identity.hpp"
+#endif
 #if defined(__APPLE__) && defined(WSPRRYPI_SI5351_TRANSPORT)
 #include "WSPR-Transmitter/src/mcp2221a_macos.hpp"
 #include <mach-o/dyld.h>
@@ -57,6 +70,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -67,14 +82,68 @@
 #include <openssl/sha.h>
 #include <optional>
 #include <shared_mutex>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
+#ifndef _WIN32
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 ArgParserConfig config;
 nlohmann::json jConfig;
+
+namespace {
+ConfigPersistenceCoordinator config_persistence_owner;
+ConfigPersistenceCoordinator config_interactive_enable_owner;
+ConfigSnapshotValidator config_snapshot_validator;
+ConfigStockCoordinator config_stock_coordinator;
+ConfigIniDraftObserver config_ini_draft_observer;
+ConfigIniInputGuard config_ini_input_guard;
+ConfigPrivateCoordinator config_private_coordinator;
+ConfigAdvancedCoordinator config_advanced_coordinator;
+ConfigPrivateCoordinator config_selector_coordinator;
+thread_local bool explicit_config_persistence = false;
+struct ExplicitConfigPersistence {
+    bool previous{explicit_config_persistence};
+    ExplicitConfigPersistence(){explicit_config_persistence=true;}
+    ~ExplicitConfigPersistence(){explicit_config_persistence=previous;}
+};
+}
+void set_config_persistence_owner(ConfigPersistenceCoordinator owner,ConfigSnapshotValidator validator,
+    ConfigStockCoordinator stock,ConfigIniDraftObserver draft,ConfigIniInputGuard input,ConfigPrivateCoordinator private_owner,ConfigAdvancedCoordinator advanced_owner,ConfigPrivateCoordinator selector_owner,
+    ConfigPersistenceCoordinator interactive_enable_owner) {
+    std::lock_guard lock(config_update_mutex());
+    if(bool(owner)!=bool(validator)||bool(owner)!=bool(stock)||((draft||input||private_owner||advanced_owner||selector_owner||interactive_enable_owner)&&!owner))throw std::invalid_argument("Configuration persistence, snapshot and stock owners must be installed together");
+    config_persistence_owner=std::move(owner);
+    config_snapshot_validator=std::move(validator);
+    config_stock_coordinator=std::move(stock);
+    config_ini_draft_observer=std::move(draft);
+    config_ini_input_guard=std::move(input);
+    config_private_coordinator=std::move(private_owner);
+    config_advanced_coordinator=std::move(advanced_owner);
+    config_selector_coordinator=std::move(selector_owner);
+    config_interactive_enable_owner=std::move(interactive_enable_owner);
+}
+void validate_config_ini_input(const std::string &filename){
+    std::lock_guard lock(config_update_mutex());
+    if(wsprrypi::application_database_selected()&&filename!=wsprrypi::application_configuration_namespace())
+        throw std::invalid_argument("Configuration namespace does not match selected application state");
+    if(config_ini_input_guard)config_ini_input_guard(filename);
+}
+bool read_owned_ini_snapshot(const std::string &path,std::optional<std::string> &bytes){
+    std::lock_guard lock(config_update_mutex());
+    if(wsprrypi::application_database_selected())
+        throw std::logic_error("File configuration reads are unavailable for database state");
+    if(!config_persistence_owner||!config.use_ini||path!=config.ini_filename)return false;
+    try{validate_config_ini_input(path);bytes=wsprrypi::PiManagementJournal::read_ini_input(path).bytes;}
+    catch(...){bytes.reset();}
+    return true;
+}
 
 bool transmit_backend_is_compiled(TransmitBackendKind backend) noexcept
 {
@@ -88,8 +157,6 @@ bool transmit_backend_is_compiled(TransmitBackendKind backend) noexcept
         return WSPRRYPI_BACKEND_SI5351;
     case TransmitBackendKind::SIMULATED:
         return WSPRRYPI_BACKEND_SIMULATED;
-    case TransmitBackendKind::WTP:
-        return true;
     }
     return false;
 }
@@ -99,7 +166,6 @@ bool transmit_backend_requires_root(TransmitBackendKind backend) noexcept
     switch (backend)
     {
     case TransmitBackendKind::SIMULATED:
-    case TransmitBackendKind::WTP:
         return false;
     case TransmitBackendKind::SI5351:
         return build_has_physical_gpio_capability();
@@ -140,7 +206,9 @@ namespace
     std::optional<mcp2221a::Endpoint> si5351_native_binding;
     int si5351_native_address = -1;
 #endif
+#ifndef _WIN32
     std::optional<linux_i2c_identity::Adapter> si5351_inventory_binding;
+#endif
     std::optional<std::vector<std::string>> si5351_inventory_command_override;
     std::function<void()> si5351_inventory_after_spawn_for_test;
     std::string interactive_enable_file_stamp;
@@ -150,6 +218,24 @@ namespace
     // or process restart removes this exception and uses immediate cancellation.
     std::string config_file_stamp(const std::string &path)
     {
+        if(wsprrypi::application_database_selected()) {
+            validate_config_ini_input(path);
+            const auto saved=wsprrypi::database_configuration_input();
+            return path+":"+saved.record_revision;
+        }
+#ifdef _WIN32
+        namespace wf=wsprrypi::windows_file;
+        try{
+            const auto name=wf::path_from_utf8(path);wf::ParentChain parents(name,wf::current_sid());
+            wf::Handle handle(::CreateFileW(wf::api_path(name).c_str(),READ_CONTROL|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
+                nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+            wf::require(handle.get()!=INVALID_HANDLE_VALUE);const auto info=wf::inspect(handle.get(),false);
+            wf::verify_security(handle.get(),wf::current_sid(),false,false);
+            std::string identity;for(const auto byte:info.file_id.FileId.Identifier){identity+="0123456789abcdef"[byte>>4];identity+="0123456789abcdef"[byte&15];}
+            return path+":"+std::to_string(info.file_id.VolumeSerialNumber)+":"+identity+":"+
+                std::to_string(info.standard.EndOfFile.QuadPart)+":"+std::to_string(info.basic.LastWriteTime.QuadPart)+":"+std::to_string(info.basic.ChangeTime.QuadPart);
+        }catch(const std::exception &){return {};}
+#else
         struct stat info{};
         if (stat(path.c_str(), &info) != 0) return {};
 #if defined(__APPLE__)
@@ -163,6 +249,7 @@ namespace
             std::to_string(info.st_ino) + ":" + std::to_string(info.st_size) + ":" +
             std::to_string(modified.tv_sec) + ":" + std::to_string(modified.tv_nsec) + ":" +
             std::to_string(changed.tv_sec) + ":" + std::to_string(changed.tv_nsec);
+#endif
     }
 
     void require_persistable_gpio_manual_ppm(double ppm)
@@ -599,9 +686,6 @@ void init_default_config()
     config.transmit = false;
     config.transmit_backend = TransmitBackendKind::GPIO;
     config.simulated_backend_override = false;
-    config.wtp = WtpSettings{};
-    config.wtp_server = WtpServerSettings{};
-    config.wtp_server_port_override.reset();
     config.enable_on_boot = EnableOnBootBehavior::Never;
 
     // WSPR
@@ -616,6 +700,8 @@ void init_default_config()
     config.use_offset = true;
     config.use_led = false;
     config.led_pin = 18;
+    config.native_selector_enabled = true;
+    config.band_selector_profile.clear();
     config.use_amp = false;
     config.amp_pin = -1;
     config.amp_pin_active_high = false;
@@ -693,13 +779,6 @@ TestTonePlanningConfigSnapshot current_test_tone_planning_config_snapshot()
 
 void resolve_backend_specific_config(ArgParserConfig &config) noexcept
 {
-    if (config.transmit_backend == TransmitBackendKind::WTP) {
-        config.tx_pin = 0;
-        config.power_level = 0;
-        config.ppm = 0;
-        config.use_system_clock_frequency_estimate = false;
-        return;
-    }
     config.tx_pin = config.gpio_tx_pin;
     if (config.transmit_backend == TransmitBackendKind::SI5351)
     {
@@ -839,6 +918,11 @@ Si5351AddressInventory discover_si5351_addresses(
         si5351_native_address = selected_address;
     }
     return native_result;
+#elif defined(_WIN32)
+    Si5351AddressInventory unavailable;
+    unavailable.i2c_bus=i2c_bus;
+    unavailable.error="Local Si5351 transmission is unavailable on this host";
+    return unavailable;
 #else
     Si5351AddressInventory result;
     if (!adapter_identity.empty() && (selected_address < 0x60 || selected_address > 0x6F)) {
@@ -941,6 +1025,11 @@ Si5351AddressInventory cached_si5351_addresses(int i2c_bus, int reference_hz, co
     }
     native_result.error = "This adapter and address have not been checked. Check the selected address before saving.";
     return native_result;
+#elif defined(_WIN32)
+    Si5351AddressInventory unavailable;
+    unavailable.i2c_bus=i2c_bus;
+    unavailable.error="Local Si5351 transmission is unavailable on this host";
+    return unavailable;
 #else
     std::optional<linux_i2c_identity::Adapter> current_binding;
     if (!adapter_identity.empty()) {
@@ -1259,8 +1348,6 @@ namespace
             {"Socket Port", 31416},
             {"Use Shutdown", false},
             {"Shutdown Button", 19}};
-        target["WTP"] = wtp_settings_json(WtpSettings{});
-        target["WTP Server"] = wtp_server_settings_json(WtpServerSettings{});
         target["Experimental"] = {
             {"Allow Unqualified Frequency", false},
             {"Allow Non-Amateur Frequency", false}};
@@ -1343,9 +1430,6 @@ namespace
         target.power_level = source.power_level;
         target.transmit_backend = source.transmit_backend;
         target.simulated_backend_override = source.simulated_backend_override;
-        target.wtp = source.wtp;
-        target.wtp_server = source.wtp_server;
-        target.wtp_server_port_override = source.wtp_server_port_override;
         target.gpio_tx_pin = source.gpio_tx_pin;
         target.gpio_power_level = source.gpio_power_level;
         target.rp1_gpio_drive_ma = source.rp1_gpio_drive_ma;
@@ -1412,6 +1496,8 @@ namespace
         target.wspr_frequency_entries = source.wspr_frequency_entries;
         target.frequency_estimate_good = source.frequency_estimate_good;
         target.band_gpio = source.band_gpio;
+        target.native_selector_enabled = source.native_selector_enabled;
+        target.band_selector_profile = source.band_selector_profile;
     }
 
     bool migrate_legacy_gpio_keys(
@@ -1493,7 +1579,7 @@ namespace
     void ini_to_json_impl(
         const std::string &filename,
         const std::map<std::string, std::unordered_map<std::string, std::string>> &ini_data,
-        nlohmann::json &target)
+        nlohmann::json &target,bool normalize_legacy=true)
     {
         nlohmann::json patch;
 
@@ -1527,8 +1613,6 @@ namespace
                 section != "Si5351" &&
                 section != "WSPR" &&
                 section != "CW" &&
-                section != "WTP" &&
-                section != "WTP Server" &&
                 section != "Experimental")
             {
                 continue;
@@ -1563,16 +1647,14 @@ namespace
                     continue;
                 }
 
-                if ((section == "WTP" && wtp_settings_json(WtpSettings{}).value(key, nlohmann::json()).is_string()) ||
-                    (section == "WTP Server" && key == "Interface") ||
-                    (section == "Si5351" && key == "Adapter Identity"))
+                if (section == "Si5351" && key == "Adapter Identity")
                 {
                     patch[section][key] = trimmed;
                 }
                 else
                 {
                     nlohmann::json value = parse_ini_value(trimmed);
-                    if (section == "GPIO" && key == "Manual PPM" &&
+                    if (normalize_legacy && section == "GPIO" && key == "Manual PPM" &&
                         value.is_number() &&
                         std::fpclassify(value.get<double>()) == FP_SUBNORMAL)
                     {
@@ -1600,16 +1682,102 @@ namespace
         target.merge_patch(patch);
     }
 
+    void validate_selector_input(const std::optional<nlohmann::json> &profile,
+                                 const nlohmann::json &input, ArgParserConfig &candidate)
+    {
+        candidate.native_selector_enabled = !profile || profile->at("route") == "native";
+        candidate.band_selector_profile = profile ? profile->dump() : "";
+        if (profile)
+            wsprrypi::pi_selector::check_allocation(*profile,wsprrypi::pi_selector::saved_ptt(input),candidate);
+    }
+
+    void validate_saved_onboard_backend(TransmitBackendKind backend)
+    {
+        if (!transmit_backend_uses_gpio_output(backend)) return;
+        const int generation = pi_saved_settings_generation();
+        if ((generation == 5 && !pi_settings_use_rp1_gpio()) ||
+            (generation >= 1 && generation <= 4 && backend == TransmitBackendKind::RP1_GPCLK))
+            throw std::invalid_argument("The selected onboard output is unavailable for this Raspberry Pi and build.");
+    }
+
+    bool build_candidate_from_database(
+        const std::string &filename,
+        const wsprrypi::PersistentConfiguration &saved,
+        nlohmann::json &candidate_json,
+        ArgParserConfig &candidate_config,
+        std::string *error_message,
+        nlohmann::json *error_details,
+        bool observe_saved_draft)
+    {
+        try {
+            validate_config_ini_input(filename);
+            if(saved.role!=wsprrypi::StateRole::Pi)
+                throw std::invalid_argument("Controller settings cannot configure a local transmitter");
+            init_config_json_impl(candidate_json);
+            for(const auto &[section,value]:saved.configuration.items())
+                candidate_json[section]=value;
+            candidate_json["Meta"]["Use INI"]=true; // Internal persisted-source marker; no file projection.
+            candidate_json["Meta"]["INI Filename"]=filename;
+            candidate_json["Meta"]["debug_logging"]=saved.private_settings.debug_logging;
+            candidate_json["Meta"]["Loop TX"]=saved.private_settings.startup_loop_tx;
+            candidate_json["Meta"]["TX Iterations"]=saved.private_settings.startup_tx_iterations;
+            candidate_json["Experimental"]["Allow Unqualified Frequency"]=saved.private_settings.allow_unqualified_frequency;
+            candidate_json["Experimental"]["Allow Non-Amateur Frequency"]=saved.private_settings.allow_non_amateur_frequency;
+            if (observe_saved_draft) canonicalize_pi_onboard_backend(candidate_json);
+            if(observe_saved_draft&&config_ini_draft_observer) {
+                ConfigIniDraftSnapshot draft{filename,config_file_stamp(filename),saved.configuration,{}};
+                draft.raw_source=saved.configuration;
+                for(const auto &[section,values]:saved.configuration.items())
+                    for(const auto &[key,value]:values.items()) {
+                        (void)value;
+                        draft.present_fields.push_back(section+"."+key);
+                    }
+                config_ini_draft_observer(draft);
+            }
+            config_handler_deserialization::deserialize_json_to_runtime_config(candidate_json,candidate_config);
+            validate_saved_onboard_backend(candidate_config.transmit_backend);
+            validate_selector_input(saved.private_settings.band_selector,candidate_json,candidate_config);
+            candidate_config.enable_web=config.enable_web;
+            candidate_config.rp1_development_confirmation_json=config.rp1_development_confirmation_json;
+            candidate_config.simulated_backend_override=config.simulated_backend_override;
+            if(candidate_config.simulated_backend_override)
+                candidate_config.transmit_backend=TransmitBackendKind::SIMULATED;
+            std::string error;
+            if(!validate_config_candidate(candidate_config,&error,false)) {
+                if(error_message)*error_message=error;
+                return false;
+            }
+            nlohmann::json details;
+            if(candidate_config.transmit&&!validate_wspr_semantics(candidate_config,&error,&details)) {
+                if(error_message)*error_message=error;
+                if(error_details)*error_details=details;
+                return false;
+            }
+            config_handler_serialization::serialize_runtime_config_to_json(candidate_config,candidate_json);
+            return true;
+        } catch(const std::exception &error) {
+            if(error_message)*error_message=error.what();
+            return false;
+        }
+    }
+
     bool build_candidate_from_ini(
         const std::string &filename,
         nlohmann::json &candidate_json,
         ArgParserConfig &candidate_config,
         std::string *error_message,
         nlohmann::json *error_details,
-        std::vector<std::string> *warning_messages)
+        std::vector<std::string> *warning_messages,bool observe_saved_draft=false)
     {
         try
         {
+            if(wsprrypi::application_database_selected()) {
+                if(warning_messages)warning_messages->clear();
+                return build_candidate_from_database(filename,wsprrypi::database_configuration_input().settings,
+                    candidate_json,candidate_config,error_message,error_details,observe_saved_draft);
+            }
+            const auto draft_stamp=observe_saved_draft&&config_ini_draft_observer&&!iniFile.hasPendingChanges()
+                ?config_file_stamp(filename):std::string{};
             init_config_json_impl(candidate_json);
 
             // External INI edits are observed by the file monitor before this
@@ -1621,9 +1789,53 @@ namespace
                 iniFile.load();
             }
 
+            auto ini_data = iniFile.getData();
+            if(observe_saved_draft&&config_ini_draft_observer&&!draft_stamp.empty()){
+                // Observe saved input before required-section, migration, or
+                // semantic validation. A partial/invalid INI must remain an
+                // unconfirmed draft, never the parser's initialized defaults.
+                ConfigIniDraftSnapshot draft{filename,draft_stamp,nlohmann::json::object(),{}};
+                for(const auto &[section,known]:candidate_json.items()){
+                    if(!known.is_object()||section=="Meta")continue;
+                    const auto saved_section=ini_data.find(section);
+                    if(saved_section==ini_data.end())continue;
+                    for(const auto &[key,unused]:known.items()){
+                        (void)unused;
+                        const auto saved=saved_section->second.find(key);
+                        const auto polarity=saved_section->second.find(key+" Active High");
+                        if(saved==saved_section->second.end()&&
+                            (section!="Band GPIO"||polarity==saved_section->second.end()))continue;
+                        if(section=="Band GPIO"){
+                            auto raw=nlohmann::json::object();
+                            if(saved!=saved_section->second.end())raw[key]=saved->second;
+                            if(polarity!=saved_section->second.end())raw[key+" Active High"]=polarity->second;
+                            draft.raw_source[section][key]=std::move(raw);
+                        }else draft.raw_source[section][key]=saved->second;
+                        std::map<std::string,std::unordered_map<std::string,std::string>> one_field{
+                            {"Operation",{{"Mode","WSPR"}}}};
+                        if(saved!=saved_section->second.end())one_field[section][key]=saved->second;
+                        if(section=="Band GPIO"&&polarity!=saved_section->second.end())
+                            one_field[section][key+" Active High"]=polarity->second;
+                        nlohmann::json observed=nlohmann::json::object();
+                        try{
+                            ini_to_json_impl(filename,one_field,observed,false);
+                            if(observed.contains(section)&&observed[section].contains(key)){
+                                if(observed[section][key].is_number_float()&&!std::isfinite(observed[section][key].get<double>()))
+                                    throw std::runtime_error("Unrepresentable saved number");
+                                draft.source[section][key]=observed[section][key];
+                            }
+                        }catch(...){/* Retain the invalid saved text below. */}
+                        if(!draft.source.contains(section)||!draft.source[section].contains(key)){
+                            draft.source[section][key]=draft.raw_source[section][key];
+                        }
+                        draft.present_fields.push_back(section+"."+key);
+                    }
+                }
+                if(config_file_stamp(filename)!=draft_stamp)throw std::runtime_error("Configuration changed during draft parsing");
+                config_ini_draft_observer(draft);
+            }
             std::vector<std::string> local_warnings;
             bool missing_required_tx_item = false;
-            auto ini_data = iniFile.getData();
             const bool migration_required =
                 migrate_legacy_gpio_keys(ini_data, local_warnings);
 
@@ -1633,9 +1845,32 @@ namespace
                 local_warnings,
                 missing_required_tx_item);
 
+            std::optional<nlohmann::json> selector;
+            auto &domain = wsprrypi::pi_selector::domain();
+            const bool observed = observe_saved_draft && !iniFile.hasPendingChanges();
+            if (const auto it = ini_data.find("Band Selector"); it != ini_data.end()) {
+                try {
+                    if (it->second.size() != 1 || !it->second.contains("Profile"))
+                        throw std::invalid_argument("Expected only Profile in the Band Selector section.");
+                    selector = wsprrypi::strict_browser_json(it->second.at("Profile"),8);
+                } catch (...) {
+                    if (observed) domain.restart.store(true);
+                    throw;
+                }
+                ini_data.erase(it);
+            }
+            if (observed) {
+                std::lock_guard lock(domain.mutex);
+                if (domain.booted && domain.active != selector) domain.restart.store(true);
+            }
             ini_to_json_impl(filename, ini_data, candidate_json);
+            if (observed && wsprrypi::pi_selector::uses_i2c()) {
+                std::lock_guard lock(domain.mutex);
+                if (wsprrypi::pi_selector::saved_ptt(candidate_json) != domain.ptt) domain.restart.store(true);
+            }
             config_handler_deserialization::deserialize_json_to_runtime_config(
                 candidate_json, candidate_config);
+            validate_selector_input(selector,candidate_json,candidate_config);
             candidate_config.enable_web = config.enable_web;
             candidate_config.rp1_development_confirmation_json =
                 config.rp1_development_confirmation_json;
@@ -1719,9 +1954,220 @@ void init_config_json()
     init_config_json_impl(jConfig);
 }
 
+namespace {
+std::map<std::pair<std::string,std::string>,std::string> migration_ini_values(const std::string &bytes){
+    if(bytes.size()>wsprrypi::SqliteStateStore::maximum_record_bytes)
+        throw std::invalid_argument("Migration input exceeds configuration capacity");
+    // Match the owning INI parser's section/key, comment and last-value rules.
+    // Value conversion is the same parser used by the original config loader.
+    std::istringstream input(bytes);std::string line,section;
+    std::map<std::pair<std::string,std::string>,std::string> values;
+    while(std::getline(input,line)) {
+        const auto text=trim_copy(line);
+        if(text.empty()||text.front()==';'||text.front()=='#')continue;
+        if(text.front()=='['&&text.back()==']'){
+            section=text.substr(1,text.size()-2);
+            continue;
+        }
+        const auto equal=text.find('=');if(equal==std::string::npos)continue;
+        const auto key=trim_copy(text.substr(0,equal));
+        if(key.empty())continue;
+        auto value=text.substr(equal+1);value=value.substr(0,value.find_first_of(";#"));
+        values[{section,key}]=trim_copy(value);
+    }
+    return values;
+}
+}
+std::pair<bool,int> saved_ini_startup_policy(const std::string &bytes)
+{
+    const auto all=migration_ini_values(bytes);
+    std::map<std::string,std::string> values;
+    for(const auto *key:{"Loop TX","TX Iterations"})
+        if(const auto found=all.find({"Meta",key});found!=all.end())values[key]=found->second;
+    bool loop=false;int iterations=0;
+    if(values.contains("Loop TX")&&!values.at("Loop TX").empty()) {
+        const auto value=parse_ini_value(values.at("Loop TX"));
+        if(!value.is_boolean())throw std::invalid_argument("Saved Loop TX must be boolean");
+        loop=value.get<bool>();
+    }
+    if(values.contains("TX Iterations")&&!values.at("TX Iterations").empty()) {
+        const auto value=parse_ini_value(values.at("TX Iterations"));
+        if(!value.is_number()||!std::isfinite(value.get<double>())||
+            value<std::numeric_limits<int>::min()||value>std::numeric_limits<int>::max())
+            throw std::invalid_argument("Saved TX Iterations is outside its supported range");
+        iterations=value.get<int>();
+    }
+    return {loop,iterations};
+}
+
+wsprrypi::PrivateConfiguration saved_ini_private_configuration(const std::string &bytes,bool native_settings)
+{
+    const auto values=migration_ini_values(bytes);
+    const auto boolean=[&](const std::string &section,const std::string &key) {
+        const auto found=values.find({section,key});
+        if(found==values.end()||found->second.empty())return false;
+        const auto value=parse_ini_value(found->second);
+        if(!value.is_boolean())throw std::invalid_argument("Saved private setting must be boolean");
+        return value.get<bool>();
+    };
+    wsprrypi::PrivateConfiguration result;
+    if (native_settings) {
+        for (const auto &[key, value] : values) {
+            if (key.first != "Band Selector") continue;
+            if (key.second != "Profile" || value.size() > 16384)
+                throw std::invalid_argument("Invalid Band Selector INI field or profile size.");
+            result.band_selector = wsprrypi::strict_browser_json(value, 8);
+        }
+    }
+    result.debug_logging=boolean("Meta","debug_logging");
+    if(values.contains({"Meta","Debug Logging"})) {
+        const auto alias=boolean("Meta","Debug Logging");
+        if(values.contains({"Meta","debug_logging"})&&alias!=result.debug_logging)
+            throw std::invalid_argument("Saved debug setting has conflicting aliases");
+        result.debug_logging=alias;
+    }
+    if(native_settings){
+        result.allow_unqualified_frequency=boolean("Experimental","Allow Unqualified Frequency");
+        result.allow_non_amateur_frequency=boolean("Experimental","Allow Non-Amateur Frequency");
+    }
+    const auto network=parse_privileged_network_ini_mode(bytes);
+    if(!network.valid&&!network.missing)throw std::invalid_argument("Saved network safety policy is invalid");
+    result.network_safety=network.mode==PrivilegedNetworkMode::enforced?
+        wsprrypi::SavedNetworkSafety::Enforced:wsprrypi::SavedNetworkSafety::InsecureDisabled;
+    if(native_settings){
+        const auto startup=saved_ini_startup_policy(bytes);
+        result.startup_loop_tx=startup.first;result.startup_tx_iterations=startup.second;
+    }
+    return result;
+}
+
+nlohmann::json initial_configuration_draft()
+{
+    std::lock_guard update_lock(config_update_mutex());
+    nlohmann::json draft;
+    init_config_json_impl(draft);
+    return draft;
+}
+
+wsprrypi::IniMigrationConfiguration wsprrypi::decode_ini_migration_configuration(const std::string &bytes,StateRole role)
+{
+    if(role!=StateRole::Pi&&role!=StateRole::Controller)throw StateStorageError(StateStorageError::Code::InvalidInput);
+    IniMigrationConfiguration result;result.private_settings=saved_ini_private_configuration(bytes,role==StateRole::Pi);
+    const auto values=migration_ini_values(bytes);
+    nlohmann::json known;init_config_json_impl(known);
+    // Unknown source fields can be reported and retired. A misspelled casing
+    // of a supported field must not silently replace its value with a default.
+    const auto folded=[](std::string value){
+        for(auto &byte:value)if(byte>='A'&&byte<='Z')byte=static_cast<char>(byte-'A'+'a');
+        return value;
+    };
+    const auto casing=role==StateRole::Controller
+        ? nlohmann::json{{"Meta",{{"debug_logging",nullptr}}},{"Operation",{{"Web Port",nullptr},{"Socket Port",nullptr}}}}
+        : known;
+    for(const auto &[field,value]:values){
+        (void)value;
+        if(field.first=="Meta"&&field.second=="Debug Logging")continue;
+        for(const auto &[section,fields]:casing.items()){
+            if(folded(section)!=folded(field.first)||!fields.is_object())continue;
+            for(const auto &[key,ignored]:fields.items()){
+                (void)ignored;
+                if(folded(key)==folded(field.second)&&(section!=field.first||key!=field.second)&&!values.contains({section,key}))
+                    throw std::invalid_argument("Migration source uses noncanonical setting casing");
+            }
+        }
+    }
+    const std::set<std::string> supported_sections{"Operation","GPIO","Calibration","Si5351","WSPR","CW","Band GPIO","Experimental"};
+    std::size_t ignored=0;
+    for(const auto &[field,value]:values){
+        (void)value;
+        const auto &[section,key]=field;
+        bool supported=(section=="Security"&&key=="Privileged Network Safety")||
+            (section=="Meta"&&(key=="debug_logging"||key=="Debug Logging"));
+        if(role==StateRole::Controller)
+            supported=supported||(section=="Operation"&&(key=="Web Port"||key=="Socket Port"));
+        else{
+            supported=supported||(section=="Band Selector"&&key=="Profile")||(section=="Meta"&&(key=="Loop TX"||key=="TX Iterations"))||
+                (supported_sections.contains(section)&&known.contains(section)&&known.at(section).contains(key))||
+                (section=="GPIO"&&key=="Use NTP");
+            if(section=="Band GPIO"&&key.ends_with(" Active High"))
+                supported=known.at(section).contains(key.substr(0,key.size()-11));
+        }
+        if(!supported)++ignored;
+    }
+    if(ignored)result.warnings.push_back("Ignored "+std::to_string(ignored)+
+        " source fields outside this role's supported saved settings; original bytes remain in the migration backup.");
+    if(role==StateRole::Controller){
+        result.private_settings.allow_unqualified_frequency=false;result.private_settings.allow_non_amateur_frequency=false;
+        result.private_settings.startup_loop_tx=false;result.private_settings.startup_tx_iterations=0;
+        const auto port=[&](const char *key,int fallback){
+            const auto found=values.find({"Operation",key});if(found==values.end())return fallback;
+            int number{};const auto &text=found->second;const auto parsed=std::from_chars(text.data(),text.data()+text.size(),number);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||number<1024||number>49151)
+                throw StateStorageError(StateStorageError::Code::InvalidInput);
+            return number;
+        };
+        result.internal={{"Operation",{{"Web Port",port("Web Port",31415)},{"Socket Port",port("Socket Port",31416)}}}};
+    }else{
+        std::map<std::string,std::unordered_map<std::string,std::string>> data;
+        const std::set<std::string> sections{"Meta","Operation","GPIO","Calibration","Si5351","WSPR","CW","Band GPIO","Experimental"};
+        for(const auto &[field,value]:values)if(sections.contains(field.first))data[field.first][field.second]=value;
+        init_config_json_impl(result.internal);
+        (void)migrate_legacy_gpio_keys(data,result.warnings);
+        ini_to_json_impl("",data,result.internal);
+        ArgParserConfig parsed;
+        config_handler_deserialization::deserialize_json_to_runtime_config(result.internal,parsed);
+        config_handler_serialization::serialize_runtime_config_to_json(parsed,result.internal);
+        result.internal["Meta"]["Use INI"]=true;
+    }
+    // The current closed storage codec excludes unknown fields and observations.
+    (void)decode_persistent_configuration(encode_persistent_configuration(result.internal,result.private_settings,role),role);
+    return result;
+}
+
+void canonicalize_pi_onboard_backend(nlohmann::json &settings)
+{
+    const auto operation = settings.find("Operation");
+    if (operation == settings.end()) return;
+    const auto backend = operation->find("Transmit Backend");
+    if (backend != operation->end() && *backend == "gpio" && pi_settings_use_rp1_gpio())
+        *backend = "rp1-gpclk";
+}
+
+nlohmann::json installed_configuration_draft()
+{
+    return installed_configuration_draft(pi_settings_use_rp1_gpio());
+}
+
+nlohmann::json installed_configuration_draft(bool rp1_onboard)
+{
+    auto draft=initial_configuration_draft();
+    if (rp1_onboard) draft["Operation"]["Transmit Backend"]="rp1-gpclk";
+    // Installed stock values differ intentionally from direct-CLI defaults.
+    draft["CW"]["Message"]="HELLO";
+    draft["CW"]["Fade Shape"]="raised_cosine";
+    draft["CW"]["Fade In Ms"]=20;draft["CW"]["Fade Out Ms"]=20;
+    draft["CW"]["Fade Slice Ms"]=2;
+    return draft;
+}
+
+bool config_ini_draft_is_current(const ConfigIniDraftSnapshot &draft)
+{
+    std::lock_guard lock(config_update_mutex());
+    return !draft.file_stamp.empty()&&config_file_stamp(draft.filename)==draft.file_stamp;
+}
+std::string configuration_input_signature(const std::string &path){
+    std::lock_guard lock(config_update_mutex());
+    if(wsprrypi::application_database_selected()&&path!=wsprrypi::application_configuration_namespace())
+        throw std::invalid_argument("Configuration namespace does not match selected application state");
+    if(wsprrypi::application_database_selected())return config_file_stamp(path);
+    return wsprrypi::PiManagementJournal::read_ini_input(path).signature;
+}
+
 void ini_to_json(std::string filename)
 {
     std::lock_guard update_lock(config_update_mutex());
+    if(wsprrypi::application_database_selected())
+        throw std::logic_error("Direct file configuration parsing is unavailable for database state");
     ini_to_json_impl(filename, iniFile.getData(), jConfig);
 }
 
@@ -1735,7 +2181,9 @@ void json_to_config()
 
 namespace {
 std::string config_revision_locked() {
-    const auto bytes = jConfig.dump();
+    auto bytes = jConfig.dump();
+    if(wsprrypi::application_database_selected())
+        bytes += "\n"+wsprrypi::database_configuration_input().record_revision;
     unsigned char digest[SHA256_DIGEST_LENGTH];
     SHA256(reinterpret_cast<const unsigned char *>(bytes.data()), bytes.size(), digest);
     std::string result = "\"";
@@ -1778,8 +2226,6 @@ build_persistent_ini_data(const nlohmann::json &source)
             section_name != "WSPR" &&
             section_name != "CW" &&
             section_name != "Experimental" &&
-            section_name != "WTP" &&
-            section_name != "WTP Server" &&
             section_name != "Band GPIO")
         {
             continue;
@@ -1815,9 +2261,6 @@ build_persistent_ini_data(const nlohmann::json &source)
         {
             const std::string &key = kv.key();
             const bool persist_key =
-                (section_name == "WTP" && wtp_settings_json(WtpSettings{}).contains(key)) ||
-                (section_name == "WTP Server" &&
-                 wtp_server_settings_json(WtpServerSettings{}).contains(key)) ||
                 (section_name == "Meta" &&
                  key == "debug_logging") ||
                 (section_name == "Operation" &&
@@ -1916,8 +2359,26 @@ build_persistent_ini_data(const nlohmann::json &source)
     return new_data;
 }
 
-void persist_config_json(const nlohmann::json &source)
+void persist_config_json(const nlohmann::json &source, const ConfigPersistenceCoordinator &owner = config_persistence_owner)
 {
+    if(owner&&!explicit_config_persistence){
+        bool attempted=false,completed=false;
+        owner(source,[&]{
+            if(attempted)throw std::logic_error("Configuration persistence already attempted");
+            attempted=true;ExplicitConfigPersistence raw;persist_config_json(source);completed=true;
+        });
+        if(!completed)throw std::logic_error("Configuration persistence was not completed");
+        return;
+    }
+    if(wsprrypi::application_database_selected()) {
+        if(!explicit_config_persistence||!config_persistence_owner)
+            throw std::logic_error("Saved settings require their durable owner");
+        const auto database=wsprrypi::application_database();
+        const auto saved=database->record(wsprrypi::StateRecord::Configuration);
+        if(!saved.bytes||*saved.bytes!=wsprrypi::database_configuration_after_image(source))
+            throw std::runtime_error("Saved settings decision was not committed");
+        return;
+    }
     if (source.contains("GPIO") && source.at("GPIO").is_object() &&
         source.at("GPIO").contains("Manual PPM") &&
         source.at("GPIO").at("Manual PPM").is_number())
@@ -1946,6 +2407,24 @@ void persist_config_json(const nlohmann::json &source)
 }
 } // namespace
 
+std::string serialize_config_ini_projection_for_management(const nlohmann::json &source)
+{
+    if(wsprrypi::application_database_selected())
+        return wsprrypi::database_configuration_after_image(source);
+    const auto data = build_persistent_ini_data(source);
+    for (const auto &[section, values] : data)
+        for (const auto &[key, value] : values)
+            if (value.find_first_of(std::string("\r\n\0;#", 5)) != std::string::npos ||
+                (!value.empty() && (std::isspace(static_cast<unsigned char>(value.front())) ||
+                                   std::isspace(static_cast<unsigned char>(value.back())))))
+                throw std::invalid_argument("Configuration value cannot round-trip through INI");
+    if (source.contains("GPIO") && source.at("GPIO").is_object() &&
+        source.at("GPIO").contains("Manual PPM") &&
+        source.at("GPIO").at("Manual PPM").is_number())
+        require_persistable_gpio_manual_ppm(source.at("GPIO").at("Manual PPM").get<double>());
+    return iniFile.serialize_with_data(data);
+}
+
 void json_to_ini()
 {
     std::lock_guard update_lock(config_update_mutex());
@@ -1957,18 +2436,46 @@ void json_to_ini()
     persist_config_json(jConfig);
 }
 
+namespace {
+std::string suppressed_generation;
+}
+
+std::string maintenance_suppressed_generation() { return suppressed_generation; }
+
 bool apply_enable_on_boot_startup_policy()
 {
-    // A route restoration restarts the application, never its transmission.
+    suppressed_generation.clear();
+#ifndef _WIN32
+    // Route restoration and software upgrades start the transmitter idle.
     // This startup-only override leaves the saved boot preference unchanged.
     if (std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") != nullptr ||
-        std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr)
+        std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr ||
+        std::getenv("WSPRRYPI_UPGRADE_IDLE") != nullptr)
     {
+        const bool requested = config.transmit;
         config.transmit = false;
         config_to_json();
+        // A repeated inhibited startup must not look like an operator Stop.
+        // Only attest a saved on -> off write made here before admission.
+        auto db = wsprrypi::application_database();
+        std::string source;
+        if (db && db->role() == wsprrypi::StateRole::Pi && config.use_ini)
+        {
+            const auto record = db->record(wsprrypi::StateRecord::ManagedSettings);
+            if (record.bytes)
+            {
+                const auto saved = nlohmann::json::parse(*record.bytes);
+                const auto &enabled = saved.at("configuration").at("Operation").at("Transmit");
+                if (!requested && enabled == false) return true;
+                if (requested && enabled == true)
+                    source = saved.at("configuration_generation").get<std::string>();
+            }
+        }
         json_to_ini();
+        suppressed_generation = source;
         return true;
     }
+#endif
 
     switch (config.enable_on_boot)
     {
@@ -2037,6 +2544,7 @@ void prepare_ini_config_candidate(
     PreparedConfigCandidate &candidate_out)
 {
     std::unique_lock update_lock(config_update_mutex());
+    validate_config_ini_input(filename);
     const auto initial_revision = config_revision_locked();
     const auto file_stamp = config_file_stamp(filename);
     candidate_out = PreparedConfigCandidate{};
@@ -2047,7 +2555,7 @@ void prepare_ini_config_candidate(
             candidate_out.normalized_config,
             &candidate_out.error_reason,
             &candidate_out.error_details,
-            &candidate_out.warnings))
+            &candidate_out.warnings,true))
     {
         candidate_out.valid = false;
         candidate_out.transmit_enabled = false;
@@ -2102,19 +2610,21 @@ void commit_config_candidate(const PreparedConfigCandidate &candidate)
 
     if (candidate.migration_required)
     {
+        if(wsprrypi::application_database_selected())
+            throw std::logic_error("File migration cannot run against database state");
         iniFile.set_raw_passthrough_keys(
             {{"Security", "Privileged Network Safety"}});
         iniFile.set_filename(candidate.normalized_config.ini_filename);
         iniFile.erase_value("GPIO", "Use NTP");
         persist_config_json(candidate.normalized_json);
     }
+    if(config_snapshot_validator&&candidate.normalized_config.use_ini)
+        config_snapshot_validator(candidate.normalized_json);
 
-    const auto process_wtp_port = config.wtp_server_port_override;
     copy_config(candidate.normalized_config, config);
-    config.wtp_server_port_override = process_wtp_port;
-    wsprrypi::wtp_pi_configuration_committed(config);
+    wsprrypi::pi_configuration_committed(config);
     if (!candidate.preserve_interactive_takeover || !config.transmit)
-        wtp_pi_config_transmit_committed(config.transmit);
+        pi_config_transmit_committed(config.transmit);
     publish_test_tone_planning_config(config);
     jConfig = candidate.normalized_json;
     refresh_logger_level_from_config();
@@ -2136,15 +2646,17 @@ void dump_json(const nlohmann::json &j, std::string tag)
 
 void patch_all_from_web(const nlohmann::json &j) { (void)patch_all_from_web_revision(j, {}); }
 
-std::string patch_all_from_web_revision(const nlohmann::json &j, const std::string &expected_revision,
+static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, const std::string &expected_revision,
     LocalEnableAction action, bool confirmed,
-    const std::string& observed_owner, const std::string& observed_job)
+    const std::string& observed_owner, const std::string& observed_job,
+    const ConfigPersistenceCoordinator &coordinator, const std::function<void()> &maintenance_check = {})
 {
     std::unique_lock tone_transaction(test_tone_lifecycle_mutex());
     std::unique_lock update_lock(config_update_mutex());
     if (!expected_revision.empty() && expected_revision != config_revision_locked())
         throw std::runtime_error("revision_conflict");
     const auto initial_revision = config_revision_locked();
+    if (maintenance_check) maintenance_check();
     const bool interactive = action != LocalEnableAction::Noninteractive;
     const bool writes_enable = j.contains("Operation") && j.at("Operation").is_object() &&
                                j.at("Operation").contains("Transmit");
@@ -2153,6 +2665,9 @@ std::string patch_all_from_web_revision(const nlohmann::json &j, const std::stri
         config_file_stamp(config.ini_filename) == interactive_enable_file_stamp;
     if (interactive && j != nlohmann::json{{"Operation", {{"Transmit", true}}}})
         throw std::runtime_error("Interactive Enable only changes local output enable");
+    // Check retired sections on the input, before merge-patch can erase a null.
+    config_handler_serialization::validate_configuration_sections(j);
+    config_handler_deserialization::validate_drive_settings_patch(j);
     nlohmann::json candidate_public_json =
         config_handler_serialization::public_config_from_internal_json(jConfig);
     candidate_public_json.merge_patch(j);
@@ -2169,13 +2684,23 @@ std::string patch_all_from_web_revision(const nlohmann::json &j, const std::stri
     {
         config_handler_deserialization::deserialize_json_to_runtime_config(
             candidate_json, candidate_config);
+        if (wsprrypi::application_database_selected())
+            validate_saved_onboard_backend(candidate_config.transmit_backend);
         candidate_config.enable_web = config.enable_web;
-        candidate_config.rp1_development_confirmation_json =
-            config.rp1_development_confirmation_json;
+        candidate_config.rp1_development_confirmation_json = config.rp1_development_confirmation_json;
         candidate_config.simulated_backend_override = config.simulated_backend_override;
         if (candidate_config.simulated_backend_override)
             candidate_config.transmit_backend = TransmitBackendKind::SIMULATED;
-        candidate_config.wtp_server_port_override = config.wtp_server_port_override;
+        if (wsprrypi::application_database_selected()) {
+            const auto saved = wsprrypi::database_configuration_input().settings;
+            auto selector = saved.private_settings.band_selector;
+            if (wsprrypi::pi_selector::saved_ptt(candidate_json) != wsprrypi::pi_selector::saved_ptt(saved.configuration)) {
+                if (wsprrypi::pi_selector::uses_i2c() || (selector && selector->at("route") == "i2c"))
+                    throw std::invalid_argument("Save Amp Control with the local band selector.");
+                if (selector) (*selector)["confirmation"] = nullptr;
+            }
+            validate_selector_input(selector,candidate_json,candidate_config);
+        }
 
         // Validate new selections against fresh host metadata, never client Platform data.
         // An unchanged unavailable bus must not prevent recovery to another backend.
@@ -2187,6 +2712,8 @@ std::string patch_all_from_web_revision(const nlohmann::json &j, const std::stri
 #if defined(__APPLE__) && defined(WSPRRYPI_SI5351_TRANSPORT)
             mcp2221a::Endpoint endpoint;
             mcp2221a::resolve(native_si5351_inventory(), candidate_config.si5351_adapter_identity, endpoint, error_message);
+#elif defined(_WIN32)
+            error_message = "Local Si5351 transmission is unavailable on this host";
 #else
             error_message = candidate_config.si5351_adapter_identity.empty()
                 ? i2c_bus_inventory::selection_error(i2c_bus_inventory::discover(), candidate_config.si5351_i2c_bus)
@@ -2205,7 +2732,7 @@ std::string patch_all_from_web_revision(const nlohmann::json &j, const std::stri
             config.transmit_backend != TransmitBackendKind::SI5351;
         update_lock.unlock(); // Physical validation must not block config snapshots or local updates.
         tone_transaction.unlock();
-        if (si5351_selection_changed || selecting_si5351)
+        if ((si5351_selection_changed || selecting_si5351) && !selector_owns_i2c_preflight(candidate_config))
         {
             if (candidate_config.si5351_i2c_address < 0x60 ||
                 candidate_config.si5351_i2c_address > 0x6F)
@@ -2292,12 +2819,8 @@ std::string patch_all_from_web_revision(const nlohmann::json &j, const std::stri
             throw ConfigValidationError(error_message, error_details);
         }
 
-        const auto wtp_selection_error = wtp_runtime_selection_error(
-            candidate_config.transmit_backend == TransmitBackendKind::WTP
-                ? std::optional<WtpSettings>(candidate_config.wtp) : std::nullopt);
-        if (!wtp_selection_error.empty()) throw std::runtime_error(wtp_selection_error);
-        if (wtp_runtime_selected() && wtp_runtime_defers_reload() && candidate_config.mode != config.mode)
-            throw std::runtime_error("Stop Pico work before changing modes");
+        const auto reservation_error = management_configuration_error();
+        if (!reservation_error.empty()) throw std::runtime_error(reservation_error);
         config_handler_serialization::serialize_runtime_config_to_json(
             candidate_config, candidate_json);
     }
@@ -2312,25 +2835,43 @@ std::string patch_all_from_web_revision(const nlohmann::json &j, const std::stri
             std::string("Configuration update rejected: ") + e.what());
     }
 
-    // A failed INI write must not publish a new active [WTP] endpoint in
-    // memory while the previous endpoint remains on disk. The catalog is a
-    // separate saved list and never acts as a second runtime authority.
+    // Validation may release the locks. Recheck the scheduler and the live
+    // package grant under both locks immediately before owner persistence.
+    if (maintenance_check) maintenance_check();
+
+    // Publish the candidate only after persistence succeeds.
+    const bool managed_enable = interactive && candidate_config.use_ini && bool(config_interactive_enable_owner);
     auto persist = [&] {
-        if (candidate_config.use_ini) persist_config_json(candidate_json);
+        if (candidate_config.use_ini)
+            persist_config_json(candidate_json, managed_enable ? config_interactive_enable_owner : config_persistence_owner);
         interactive_enable_file_stamp = (interactive || retain_interactive_choice) && candidate_config.use_ini
             ? config_file_stamp(candidate_config.ini_filename) : std::string{};
     };
     if (interactive)
-        wsprrypi::wtp_pi_enable_interactive(action == LocalEnableAction::FinishCurrent,
-                                           confirmed, persist, observed_owner, observed_job);
+        wsprrypi::pi_enable_interactive(action == LocalEnableAction::FinishCurrent,
+                                           confirmed, persist, observed_owner, observed_job, managed_enable);
+    else if (coordinator)
+    {
+        if (!candidate_config.use_ini)
+            throw std::runtime_error("Configuration transaction requires an active INI");
+        bool attempted = false, completed = false;
+        coordinator(candidate_json, [&] {
+            if (attempted) throw std::logic_error("Configuration persistence already attempted");
+            attempted = true;
+            ExplicitConfigPersistence owned;
+            persist();
+            completed = true;
+        });
+        if (!completed) throw std::logic_error("Configuration persistence was not completed");
+    }
     else persist();
     // Persist edits during Test Tone, but do not replace its runtime backend,
     // mode, selectors, or reservation. End consumes the deferred INI candidate.
     if (!current_test_tone_status().owned) {
         copy_config(candidate_config, config);
-        wsprrypi::wtp_pi_configuration_committed(config);
+        wsprrypi::pi_configuration_committed(config);
         if (!interactive && (writes_enable || !config.transmit))
-            wtp_pi_config_transmit_committed(config.transmit);
+            pi_config_transmit_committed(config.transmit);
         publish_test_tone_planning_config(config);
     }
     jConfig = candidate_json;
@@ -2339,9 +2880,32 @@ std::string patch_all_from_web_revision(const nlohmann::json &j, const std::stri
     update_lock.unlock(); // set_config takes its own lock before reading config.
     if (!g_patch_all_from_web_runtime_apply_suppressed_for_test)
     {
-        callback_ini_changed();
+        notify_saved_configuration_changed();
     }
     return revision;
+}
+
+void resume_maintenance_schedule(const std::function<void()> &check)
+{
+    if (!check) throw std::invalid_argument("Missing maintenance check");
+    patch_all_from_web_revision_impl({{"Operation", {{"Transmit", true}}}}, {},
+        LocalEnableAction::Noninteractive, false, {}, {}, {}, check);
+}
+
+std::string patch_all_from_web_revision(const nlohmann::json &j, const std::string &expected_revision,
+    LocalEnableAction action, bool confirmed,
+    const std::string &observed_owner, const std::string &observed_job)
+{
+    return patch_all_from_web_revision_impl(j, expected_revision, action, confirmed,
+        observed_owner, observed_job, {});
+}
+
+std::string patch_config_with_persistence_coordinator(const nlohmann::json &j,
+    const std::string &expected_revision, const ConfigPersistenceCoordinator &coordinator)
+{
+    if (!coordinator) throw std::invalid_argument("Configuration persistence coordinator required");
+    return patch_all_from_web_revision_impl(j, expected_revision, LocalEnableAction::Noninteractive,
+        false, {}, {}, coordinator);
 }
 
 void set_patch_all_from_web_runtime_apply_suppressed_for_test(bool suppressed) noexcept
@@ -2393,29 +2957,384 @@ bool persist_rp1_gpclk_route_config(int gpio, std::string *error_message) noexce
     }
 }
 
+PreparedConfigCandidate prepare_saved_recovery_configuration(const wsprrypi::PersistentConfiguration &saved)
+{
+    std::lock_guard lock(config_update_mutex());
+    PreparedConfigCandidate candidate;
+    candidate.valid=build_candidate_from_database(config.ini_filename,saved,candidate.normalized_json,
+        candidate.normalized_config,&candidate.error_reason,&candidate.error_details,false);
+    return candidate;
+}
+
+namespace {
+PreparedConfigCandidate prepare_ini_after_image(const std::string &filename,const std::string &bytes)
+{
+    if(wsprrypi::application_database_selected()) {
+        PreparedConfigCandidate candidate;
+        const auto saved=wsprrypi::decode_persistent_configuration(bytes,wsprrypi::StateRole::Pi);
+        candidate.valid=build_candidate_from_database(filename,saved,candidate.normalized_json,
+            candidate.normalized_config,&candidate.error_reason,&candidate.error_details,false);
+        if(!candidate.valid)
+            throw std::runtime_error("Configuration after-image rejected: "+candidate.error_reason);
+        return candidate;
+    }
+#ifdef _WIN32
+    throw std::runtime_error("Active configuration requires the SQLite settings owner");
+#else
+    // The component is a singleton. Use its existing parser on an exclusively
+    // created private preparation file while holding the configuration lock;
+    // restore the live parser before invoking the durable owner. No live file
+    // or runtime setting changes during preparation.
+    std::string pattern = filename + ".preview.XXXXXX";
+    std::vector<char> path(pattern.begin(), pattern.end());path.push_back('\0');
+    const int descriptor = ::mkstemp(path.data());
+    if (descriptor < 0) throw std::runtime_error("Cannot prepare stock transaction");
+    struct PreparedFile {
+        int descriptor;const char *path;
+        ~PreparedFile(){::close(descriptor);::unlink(path);}
+    } prepared_file{descriptor,path.data()};
+    if (::fcntl(descriptor,F_SETFD,FD_CLOEXEC) || ::fchmod(descriptor,0600))
+        throw std::runtime_error("Cannot protect stock preparation");
+    std::size_t offset=0;
+    while(offset<bytes.size()) {
+        const auto count=::write(descriptor,bytes.data()+offset,bytes.size()-offset);
+        if(count<0&&errno==EINTR)continue;
+        if(count<=0)throw std::runtime_error("Cannot write stock preparation");
+        offset+=static_cast<std::size_t>(count);
+    }
+    PreparedConfigCandidate candidate;
+    try {
+        iniFile.set_filename(path.data());
+        candidate.valid=build_candidate_from_ini(filename,candidate.normalized_json,candidate.normalized_config,
+            &candidate.error_reason,&candidate.error_details,&candidate.warnings);
+        iniFile.set_filename(filename);
+    } catch (...) {
+        iniFile.set_filename(filename);
+        throw;
+    }
+    if (!candidate.valid) throw std::runtime_error("Configuration after-image rejected: " + candidate.error_reason);
+    if (candidate.normalized_json.contains("Meta"))
+        candidate.normalized_json["Meta"].erase("Legacy GPIO Migration Required");
+    return candidate;
+#endif
+}
+}
+
+void persist_stock_configuration(bool preserve_compatible_values)
+{
+    std::lock_guard tone_transaction(test_tone_lifecycle_mutex());
+    std::lock_guard update_lock(config_update_mutex());
+    const bool database_mode=wsprrypi::application_database_selected();
+    if (!config_stock_coordinator || !config.use_ini || (!database_mode&&iniFile.hasPendingChanges()))
+        throw std::runtime_error("Stock transaction requires a current, settled configuration owner");
+    const auto filename = config.ini_filename;
+    if(database_mode) {
+        validate_config_ini_input(filename);
+        const auto database=wsprrypi::application_database();
+        if(database->role()!=wsprrypi::StateRole::Pi)
+            throw std::runtime_error("Local transmitter reset requires a native settings owner");
+        const auto before=wsprrypi::database_configuration_input();
+        auto defaults=installed_configuration_draft();
+        auto policy=wsprrypi::PrivateConfiguration{};
+        if(preserve_compatible_values) {
+            defaults=before.settings.configuration;
+            policy=before.settings.private_settings;
+            canonicalize_pi_onboard_backend(defaults);
+        }
+        const auto bytes=wsprrypi::encode_persistent_configuration(defaults,policy,wsprrypi::StateRole::Pi);
+        const auto candidate=prepare_ini_after_image(filename,bytes);
+        if(wsprrypi::database_configuration_input().record_revision!=before.record_revision)
+            throw std::runtime_error("revision_conflict");
+        auto &domain=wsprrypi::pi_selector::domain();
+        const bool changed=before.settings.private_settings.band_selector!=policy.band_selector ||
+            (wsprrypi::pi_selector::uses_i2c() && wsprrypi::pi_selector::saved_ptt(before.settings.configuration)!=wsprrypi::pi_selector::saved_ptt(defaults));
+        if (changed) {
+            std::lock_guard guard(domain.mutex);
+            if (domain.output_owned()) throw std::runtime_error("output_busy");
+            domain.restart.store(true);
+        }
+        config_stock_coordinator(candidate.normalized_json,bytes);
+        return;
+    }
+#ifdef _WIN32
+    throw std::runtime_error("Active configuration requires the SQLite settings owner");
+#else
+    const auto inspect = [](const std::string &path) {
+        struct stat info{};
+        if (::lstat(path.c_str(), &info) || !S_ISREG(info.st_mode) ||
+            info.st_uid != geteuid() || info.st_nlink != 1 ||
+            (info.st_mode & 0022) || info.st_size < 0 || info.st_size > 1048576)
+            throw std::runtime_error("Stock transaction input is unavailable or untrusted");
+        return config_file_stamp(path);
+    };
+    const auto original_stamp = inspect(filename), stock_stamp = inspect(filename + ".stock");
+    const auto revision = config_revision_locked();
+    const auto bytes = iniFile.serialize_from_stock(get_raw_version_string(), preserve_compatible_values);
+    if (bytes.size() > 1048576) throw std::runtime_error("Stock transaction exceeds INI capacity");
+    const auto candidate=prepare_ini_after_image(filename,bytes);
+    if (inspect(filename)!=original_stamp || inspect(filename+".stock")!=stock_stamp ||
+        config_revision_locked()!=revision)
+        throw std::runtime_error("Configuration changed during stock validation");
+    config_stock_coordinator(candidate.normalized_json,bytes);
+    iniFile.set_filename(filename);
+#endif
+}
+
+void persist_recovery_configuration(const nlohmann::json &configuration,
+    const nlohmann::json &preserved_internal)
+{
+    std::lock_guard tone_transaction(test_tone_lifecycle_mutex());
+    std::lock_guard update_lock(config_update_mutex());
+    if(!config_stock_coordinator||!config.use_ini||
+        (!wsprrypi::application_database_selected()&&iniFile.hasPendingChanges()))
+        throw std::runtime_error("Recovery requires a settled configuration owner");
+    auto internal=jConfig;
+    // Experimental settings are excluded from the public candidate and remain
+    // server-owned. Preserve actual saved input rather than a rendered default.
+    if(preserved_internal.is_object()&&preserved_internal.contains("Experimental"))
+        internal["Experimental"]=preserved_internal["Experimental"];
+    config_handler_serialization::apply_public_config_to_internal_json(configuration,internal);
+    internal["Meta"]["Use INI"]=true;internal["Meta"]["INI Filename"]=config.ini_filename;
+    const auto bytes=serialize_config_ini_projection_for_management(internal);
+    if(bytes.size()>1048576)throw std::runtime_error("Recovery after-image exceeds INI capacity");
+    const auto candidate=prepare_ini_after_image(config.ini_filename,bytes);
+    // The transaction owner compares the normalized complete candidate to the
+    // authorized request and checks its fixed-file recovery precondition.
+    config_stock_coordinator(candidate.normalized_json,bytes);
+}
+
+bool persist_owned_network_safety_ini(const std::string &path,const std::string &before,const std::string &after)
+{
+    std::lock_guard tone(test_tone_lifecycle_mutex());
+    std::lock_guard lock(config_update_mutex());
+    if(wsprrypi::application_database_selected())
+        throw std::logic_error("File configuration writes are unavailable for database state");
+    if(!config_persistence_owner)return false;
+    if(!config_private_coordinator||!config.use_ini||path!=config.ini_filename||iniFile.hasPendingChanges()||
+        before.size()>1048576||after.size()>1048576)
+        throw std::runtime_error("Private configuration requires its managed owner");
+    const auto value=read_privileged_network_ini_value(after);
+    const auto canonical_before=render_privileged_network_ini(before,"enforced");
+    if(!parse_privileged_network_mode(value).valid||!canonical_before||
+        canonical_before!=render_privileged_network_ini(after,"enforced"))
+        throw std::runtime_error("Private configuration changes only network safety");
+    const auto candidate=prepare_ini_after_image(path,after);
+    config_private_coordinator(candidate.normalized_json,before,after);
+    // Refresh raw passthrough layout without applying runtime configuration.
+    // Subsequent ordinary saves must preserve the newly committed private value.
+    iniFile.set_filename(path);
+    return true;
+}
+
+std::string persist_owned_network_safety_setting(const std::string &expected_revision,bool insecure_disabled)
+{
+    std::lock_guard tone(test_tone_lifecycle_mutex());
+    std::lock_guard lock(config_update_mutex());
+    if(!wsprrypi::application_database_selected()||!config_private_coordinator||!config.use_ini||
+        config.ini_filename!=wsprrypi::application_configuration_namespace())
+        throw std::runtime_error("Private settings require their durable owner");
+    validate_config_ini_input(config.ini_filename);
+    const auto database=wsprrypi::application_database();
+    const auto saved=database->record(wsprrypi::StateRecord::Configuration);
+    if(!saved.bytes||!saved.record_revision||*saved.record_revision!=expected_revision)
+        throw std::runtime_error("revision_conflict");
+    auto settings=wsprrypi::decode_persistent_configuration(*saved.bytes,wsprrypi::StateRole::Pi);
+    settings.private_settings.network_safety=insecure_disabled?wsprrypi::SavedNetworkSafety::InsecureDisabled:
+        wsprrypi::SavedNetworkSafety::Enforced;
+    const auto after=wsprrypi::encode_persistent_configuration(settings.configuration,settings.private_settings,settings.role);
+    const auto candidate=prepare_ini_after_image(config.ini_filename,after);
+    config_private_coordinator(candidate.normalized_json,*saved.bytes,after);
+    const auto committed=database->record(wsprrypi::StateRecord::Configuration);
+    if(committed.bytes!=after||!committed.record_revision||
+        (after!=*saved.bytes&&*committed.record_revision==expected_revision))
+        throw std::runtime_error("Private settings decision was not committed");
+    return *committed.record_revision;
+}
+
+nlohmann::json local_band_selector_settings()
+{
+    using namespace wsprrypi;
+    std::lock_guard tone(test_tone_lifecycle_mutex());
+    std::lock_guard lock(config_update_mutex());
+    if (!application_database_selected() || application_database()->role() != StateRole::Pi)
+        throw std::runtime_error("The local Pi configuration is unavailable.");
+    const auto record = application_database()->record(StateRecord::Configuration);
+    if (!record.bytes || !record.record_revision) throw std::runtime_error("Local settings are unavailable.");
+    const auto saved = decode_persistent_configuration(*record.bytes, StateRole::Pi);
+    auto profile = saved.private_settings.band_selector.value_or(pi_selector::draft());
+    if (!saved.private_settings.band_selector) profile["route"] = "native";
+    auto &domain = pi_selector::domain();
+    const auto tone_status = current_test_tone_status();
+    const bool enabled = config.transmit || saved.configuration.at("Operation").at("Transmit") != false;
+    std::string blocked;
+    {
+        std::lock_guard guard(domain.mutex);
+        if (enabled) blocked = "Disable transmissions to edit band selection.";
+        else if (local_restore_output_held() || restore_maintenance_active()) blocked = "Finish recovery before editing band selection.";
+        else if (domain.restart.load()) blocked = "Restart WsprryPi to resolve the existing output hold.";
+        else if (!domain.rf_quiesced.load()) blocked = "RF output inactivity is unconfirmed. Check output recovery.";
+        else if (!config_selector_coordinator || !domain.transmitter_idle || !domain.transmitter_idle() || domain.output_owned() ||
+                 tone_status.owned || tone_status.state == "unknown" || exiting_wspr.load())
+            blocked = "Wait for local output and cleanup to finish.";
+    }
+    return {{"edit_blocked",blocked},{"revision", *record.record_revision}, {"band_selector", profile},
+            {"ptt", pi_selector::saved_ptt(saved.configuration)}, {"status", pi_selector::selector_status()}};
+}
+
+std::string persist_owned_band_selector(const nlohmann::json &request)
+{
+    using namespace wsprrypi;
+    pi_selector::fields(request, {"expected_revision","band_selector","ptt"});
+    const auto &profile = request.at("band_selector");
+    const auto &ptt = request.at("ptt");
+    (void)pi_selector::confirmation_for(profile, ptt);
+    (void)pi_selector::decode(profile, ptt);
+    std::lock_guard tone(test_tone_lifecycle_mutex());
+    std::lock_guard lock(config_update_mutex());
+    if (!application_database_selected() || !config_selector_coordinator || !config.use_ini ||
+        config.ini_filename != application_configuration_namespace())
+        throw std::runtime_error("The local Pi settings owner is unavailable.");
+    const auto tone_status = current_test_tone_status();
+    if (exiting_wspr.load() || tone_status.owned || tone_status.state == "unknown")
+        throw std::runtime_error("output_busy");
+    validate_config_ini_input(config.ini_filename);
+    const auto db = application_database();
+    const auto record = db->record(StateRecord::Configuration);
+    if (!record.bytes || !record.record_revision || request.at("expected_revision") != *record.record_revision)
+        throw std::runtime_error("revision_conflict");
+    auto saved = decode_persistent_configuration(*record.bytes, StateRole::Pi);
+    const auto previous_ptt = pi_selector::saved_ptt(saved.configuration);
+    const auto previous_profile = saved.private_settings.band_selector;
+    saved.configuration["Operation"]["Use Amp"] = ptt.at("enabled");
+    saved.configuration["Operation"]["Amp Pin"] = ptt.at("pin");
+    saved.configuration["Operation"]["Amp Pin Active High"] = ptt.at("active_high");
+    saved.private_settings.band_selector = profile;
+    const auto after = encode_persistent_configuration(saved.configuration, saved.private_settings, StateRole::Pi);
+    const auto candidate = prepare_ini_after_image(config.ini_filename, after);
+    const bool ptt_bound = pi_selector::uses_i2c() || profile.at("route") == "i2c" ||
+        (previous_profile && previous_profile->at("route") == "i2c");
+    if (!ptt_bound && ptt != previous_ptt)
+        throw std::invalid_argument("Use Pi Controls to change Amp Control on the native or manual route.");
+    config_selector_coordinator(candidate.normalized_json, *record.bytes, after);
+    const auto committed = db->record(StateRecord::Configuration);
+    if (committed.bytes != after || !committed.record_revision)
+        throw std::runtime_error("Band selector save could not be confirmed. Check saved settings.");
+    return *committed.record_revision;
+}
+
+std::string persist_owned_advanced_settings(const std::string &expected,const nlohmann::json &changes){
+    using namespace wsprrypi;
+    std::lock_guard tone(test_tone_lifecycle_mutex());
+    std::lock_guard lock(config_update_mutex());
+    if(!application_database_selected()||!config_advanced_coordinator||!config.use_ini||
+        config.ini_filename!=application_configuration_namespace())
+        throw LocalCommandRefused(LocalRefusal::StorageUnavailable);
+    if(exiting_wspr.load())throw LocalCommandRefused(LocalRefusal::Busy);
+    if(pi_managed_host_selected()){
+        const auto state=pi_managed_host_state();
+        if(state==PiHostReadiness::Starting)throw LocalCommandRefused(LocalRefusal::Busy);
+        if(state==PiHostReadiness::StorageRecovery)throw LocalCommandRefused(LocalRefusal::StorageUnavailable);
+    }
+    const auto database=application_database();
+    StateRecordSnapshot record;
+    try{validate_config_ini_input(config.ini_filename);record=database->record(StateRecord::Configuration);}
+    catch(...){throw LocalCommandRefused(LocalRefusal::StorageUnavailable);}
+    if(!record.bytes||!record.record_revision)throw LocalCommandRefused(LocalRefusal::StorageUnavailable);
+    if(*record.record_revision!=expected)throw LocalCommandRefused(LocalRefusal::RevisionConflict);
+    const auto before=decode_persistent_configuration(*record.bytes,StateRole::Pi);
+    const auto proposed=apply_advanced_changes(before,changes);
+    const auto after=encode_persistent_configuration(proposed.configuration,proposed.private_settings,StateRole::Pi);
+    PreparedConfigCandidate prepared;
+    try{prepared=prepare_ini_after_image(config.ini_filename,after);}
+    catch(...){throw LocalCommandRefused(LocalRefusal::InvalidRequest);}
+    if(current_test_tone_status().owned)throw LocalCommandRefused(LocalRefusal::Busy);
+    const bool active=!pi_managed_host_held();
+    config_advanced_coordinator(prepared.normalized_json,*record.bytes,after);
+    const auto committed=database->record(StateRecord::Configuration);
+    if(committed.bytes!=after||!committed.record_revision)throw std::runtime_error("Advanced settings decision was not confirmed");
+    if(after!=*record.bytes&&active){
+        // Publish only these explicit edits. Retain process overrides for
+        // untouched private fields and all live startup/iteration counters.
+        for(const auto &[name,value]:changes.items()){
+            const auto &field=*advanced_field(name);
+            jConfig[field.section][field.key]=value;
+            if(name=="Meta.debug_logging")config.debug_logging=value.get<bool>();
+            else if(name=="Operation.Web Port")config.web_port=value.get<int>();
+            else if(name=="Operation.Socket Port")config.socket_port=value.get<std::uint16_t>();
+            else if(name=="Experimental.Allow Unqualified Frequency")config.allow_unqualified_frequency=value.get<bool>();
+            else if(name=="Experimental.Allow Non-Amateur Frequency")config.allow_non_amateur_frequency=value.get<bool>();
+            else if(name=="Si5351.TX Output")config.si5351_tx_output=value.get<std::string>().back()-'0';
+            else if(name=="CW.Fade Shape")config.cw_fade_shape=value.get<std::string>();
+            else if(name=="CW.Fade In Ms")config.cw_fade_in_ms=value.get<int>();
+            else if(name=="CW.Fade Out Ms")config.cw_fade_out_ms=value.get<int>();
+            else if(name=="CW.Fade Slice Ms")config.cw_fade_slice_ms=value.get<int>();
+        }
+        ini_reload_generation.fetch_add(1,std::memory_order_release);
+        pi_configuration_committed(config);
+        publish_test_tone_planning_config(config);
+        refresh_logger_level_from_config();
+    }else if(after!=*record.bytes){
+        if(const auto host=pi_managed_host())host->signal_saved_configuration();
+    }
+    return *committed.record_revision;
+}
+
+bool persist_owned_transmit_disabled(const ConfigPersistenceCoordinator &reserved_owner)
+{
+    std::lock_guard tone(test_tone_lifecycle_mutex());
+    std::lock_guard lock(config_update_mutex());
+    if(!config_persistence_owner){
+        if(reserved_owner)throw std::runtime_error("Managed Stop owner unavailable");
+        return false;
+    }
+    if(!config.use_ini||(!wsprrypi::application_database_selected()&&iniFile.hasPendingChanges()))
+        throw std::runtime_error("Managed Stop requires an unchanged saved input");
+    validate_config_ini_input(config.ini_filename);
+    // Validate the actual saved input, not jConfig: Stop can restore a
+    // temporary Test Tone mode, and unrelated runtime edits are not saves.
+    const auto before=wsprrypi::application_database_selected()
+        ?wsprrypi::application_database()->record(wsprrypi::StateRecord::Configuration).bytes.value()
+        :wsprrypi::PiManagementJournal::read_ini_input(config.ini_filename).bytes;
+    auto saved=prepare_ini_after_image(config.ini_filename,before);
+    saved.normalized_json["Operation"]["Transmit"]=false;
+    const auto after=serialize_config_ini_projection_for_management(saved.normalized_json);
+    const auto candidate=prepare_ini_after_image(config.ini_filename,after);
+    if(config_handler_serialization::saved_configuration_from_internal_json(candidate.normalized_json)!=
+        config_handler_serialization::saved_configuration_from_internal_json(saved.normalized_json))
+        throw std::runtime_error("Managed Stop changed unrelated saved settings");
+    bool attempted=false,completed=false;
+    const auto &owner=reserved_owner?reserved_owner:config_persistence_owner;
+    owner(candidate.normalized_json,[&]{
+        if(attempted)throw std::logic_error("Managed Stop persistence already attempted");
+        attempted=true;
+        ExplicitConfigPersistence raw;
+        persist_config_json(candidate.normalized_json);completed=true;
+    });
+    if(!completed)throw std::logic_error("Managed Stop persistence was not completed");
+    return true;
+}
+
 void repair_from_web(bool attempt_repair)
 {
     std::lock_guard tone_transaction(test_tone_lifecycle_mutex());
     const std::string filename = config.ini_filename;
 
-    if (attempt_repair)
+    if (config_stock_coordinator)
+    {
+        persist_stock_configuration(attempt_repair);
+    }
+    else if (attempt_repair)
     {
         iniFile.repair_from_stock(get_raw_version_string());
-        iniMonitor.stop();
-        iniMonitor.filemon(config.ini_filename, callback_ini_changed);
-        iniMonitor.setPriority(SCHED_RR, 10);
     }
     else
     {
         iniFile.reset_to_stock(get_raw_version_string());
-        iniMonitor.stop();
-        iniMonitor.filemon(config.ini_filename, callback_ini_changed);
-        iniMonitor.setPriority(SCHED_RR, 10);
     }
 
     if (current_test_tone_status().owned) {
         // Keep the running tone's backend/mode/selector snapshot until End.
-        // The file monitor and scheduler will reconcile the saved repair.
+        // The saved-setting notification and scheduler reconcile the repair.
         ini_reload_pending.store(true, std::memory_order_release);
         llog.logS(INFO, "Configuration repair saved; runtime reload deferred until Test Tone ends.");
         return;

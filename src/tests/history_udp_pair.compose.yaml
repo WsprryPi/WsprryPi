@@ -1,0 +1,77 @@
+# Disposable software fixture. The two endpoints communicate on a private, internal bridge.
+x-fixture: &fixture
+  image: ${HISTORY_PAIR_IMAGE:?Set the Linux fixture image}
+  read_only: true
+  tmpfs:
+    - /tmp
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+
+services:
+  receiver:
+    <<: *fixture
+    read_only: false
+    networks:
+      station:
+        ipv4_address: 192.0.2.2
+    volumes:
+      - ${HISTORY_PAIR_PI:?Path to the built Pi pair driver}:/fixture/host:ro
+      - .:/fixture/tests:ro
+      - etc:/etc
+      - sync:/sync
+      - ingress:/run/wsprrypi-history-ingress
+      - policy:/var/lib/wsprrypi-logging
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        printf "%s\n" 22222222222222222222222222222222 > /etc/machine-id
+        groupadd -g 62020 wsprrylog
+        useradd --no-create-home -u 62020 -g 62020 wsprrylog
+        chown 0:62020 /run/wsprrypi-history-ingress
+        chmod 0750 /run/wsprrypi-history-ingress
+        exec python3 /fixture/tests/history_udp_pair_test.py receiver /fixture/host 192.0.2.3 192.0.2.2 /sync
+    healthcheck:
+      test: ["CMD", "test", "-f", "/sync/ready"]
+      interval: 1s
+      timeout: 1s
+      retries: 20
+  worker:
+    <<: *fixture
+    depends_on:
+      receiver:
+        condition: service_healthy
+    network_mode: service:receiver
+    user: "62020:62020"
+    mem_limit: 32m
+    pids_limit: 2
+    volumes:
+      - ${HISTORY_PAIR_WORKER:?Path to the production UDP worker}:/fixture/worker:ro
+      - ingress:/run/wsprrypi-history-ingress
+      - policy:/var/lib/wsprrypi-logging:ro
+      - etc:/etc:ro
+    command: ["/fixture/worker", "--policy", "/var/lib/wsprrypi-logging/policy.json"]
+  pico:
+    <<: *fixture
+    depends_on:
+      worker:
+        condition: service_started
+    networks:
+      station:
+        ipv4_address: 192.0.2.3
+    volumes:
+      - ${HISTORY_PAIR_PICO:?Path to the built Pico standalone_tests}:/fixture/pico:ro
+      - .:/fixture/tests:ro
+      - sync:/sync
+    command: ["python3", "/fixture/tests/history_udp_pair_test.py", "pico", "/fixture/pico", "192.0.2.3", "192.0.2.2", "/sync"]
+networks:
+  station:
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.0.2.0/28
+volumes:
+  etc:
+  ingress:
+  policy:
+  sync:

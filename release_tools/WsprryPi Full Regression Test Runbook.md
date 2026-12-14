@@ -71,8 +71,7 @@ Keep temporary remote evidence under `/tmp` or another non-repository temporary 
 ## 1. Read-only preflight
 
 1. Resolve the requested host and confirm SSH access with the intended account.
-2. Inspect the parent branch, commit, upstream divergence, working tree, retained
-   component inventory, and repository organization:
+2. Inspect the parent branch, commit, upstream divergence, working tree, retained component inventory, and repository organization:
 
    ```bash
    git branch --show-current
@@ -93,9 +92,7 @@ Keep temporary remote evidence under `/tmp` or another non-repository temporary 
    git ls-files -s | awk '$1 == "160000" { found=1; print > "/dev/stderr" } END { exit found }'
    ```
 
-3. Stop and report any unexpected dirty, divergent, missing-component, or
-   nested-Git state. Do not reset, clean, stash, switch, pull, or
-   overwrite it.
+3. Stop and report any unexpected dirty, divergent, missing-component, or nested-Git state. Do not reset, clean, stash, switch, pull, or overwrite it.
 4. Record the running service state, installed application version, served UI build identity when available, failed systemd units, and recent warning/error journal entries.
 5. Inspect current configuration without changing it. Record the station identity, mode, transmit gate, backend, GPIO assignments and polarities, boot policy, LED, amplifier, and shutdown settings.
 6. Determine whether the installed binary or served UI is stale relative to the clean checkout.
@@ -130,7 +127,7 @@ After authorization:
 
 Exercise the application through the rendered UI, not solely through direct APIs.
 
-1. Visit each primary navigation destination, including Operation, Setup, Maintenance, Logs, spots or reporting views, and About where present.
+1. Visit each primary navigation destination, including Operation, Setup, Maintenance, Logs, spots, or reporting views, and About where present.
 2. Verify controller-connected, ready/paused/transmitting, validation, saved/invalid, success, error, disabled, loading, fallback, empty, and confirmation states that can be reached safely.
 3. Exercise ordinary form controls, save/load round trips, refresh persistence, modal open/cancel behavior, navigation, and reconnect behavior.
 4. Confirm UI values agree with configuration/API readback and the journal.
@@ -189,7 +186,7 @@ Using the authorized temporary identity and hardware assignments:
 
 ## 8. Authorized test-tone and GPIO workflow
 
-1. Restate the authorized tone frequency, maximum duration, selector pin/polarity, LED pin/polarity, amplifier pin/polarity, backend/output path, dummy load or attenuation, and stop procedure.
+1. Restate the authorized tone frequency, maximum duration, selector pin/polarity, LED pin/polarity, amplifier pin/polarity, backend/output path, dummy load, or attenuation, and stop procedure.
 2. Start the test tone from Maintenance.
 3. Verify the UI reports the requested RF frequency and selector assignment.
 4. While the tone is active, sample and record:
@@ -220,17 +217,14 @@ Using the authorized temporary identity and hardware assignments:
 5. Verify the restored identity, mode, backend, boot policy, transmit gate, LED, amplifier, shutdown, selector, and GPIO values through runtime readback.
 6. Confirm all tested output pins are at safe inactive levels.
 7. Verify service active state, zero unexpected failed units, controller connectivity, current version, and no new warning/error journal entries.
-8. Recheck parent status, upstream divergence, component presence, component
-   documentation, and the absence of nested Git administration.
-   The test must not leave repository changes.
+8. Recheck parent status, upstream divergence, component presence, component documentation, and the absence of nested Git administration. The test must not leave repository changes.
 9. Remove temporary sensitive material when safe, but retain the local issue list and the baseline backup until restoration is conclusively verified.
 
 ## 11. Completion report
 
 Lead with the overall outcome and link the local issue list. Report:
 
-- target host, branch, parent commit, UI source identity when available,
-  installed version, and upstream divergence;
+- target host, branch, parent commit, UI source identity when available, installed version, and upstream divergence;
 - complete parent cleanliness and retained-component integrity;
 - automated tests and their results;
 - whether a rebuild, install, UI copy, or service restart occurred;
@@ -257,7 +251,6 @@ The full suite is complete only when:
 - original configuration is restored and checksum-verified;
 - the service and UI controller are healthy;
 - logs contain no unexplained new warnings or errors;
-- the parent working tree and all ordinary component content retain their
-  pre-test state;
+- the parent working tree and all ordinary component content retain their pre-test state;
 - findings are saved outside the repository;
 - any deliberately excluded destructive power action is clearly reported as not run.

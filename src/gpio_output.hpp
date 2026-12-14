@@ -103,6 +103,7 @@ public:
      * @return True if the state was successfully set; false otherwise.
      */
     bool toggleGPIO(bool state);
+    bool isEnabled() const noexcept { return enabled_; }
 
     /**
      * @brief Returns the most recent GPIO setup error, if any.

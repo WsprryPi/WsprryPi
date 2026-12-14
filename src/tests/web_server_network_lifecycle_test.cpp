@@ -1,5 +1,6 @@
 #include "../privileged_network_runtime.hpp"
 #include "../web_server.hpp"
+#include "../application_control/backend_services.hpp"
 #include "../httplib.hpp"
 #include "../json.hpp"
 
@@ -65,24 +66,18 @@ public:
             assert(!response->has_header("Access-Control-Allow-Origin"));
         };
 
-        // Production Pico routes: reads are snapshots and unselected recovery cannot open USB.
+        // Host status stays read-only, and local output recovery requires browser intent.
         {
             httplib::Client client("127.0.0.1", port);
             httplib::Headers headers{{"Host", "wsprrypi"}};
-            auto observation = client.Get("/api/wtp", headers);
+            auto observation = client.Get("/api/control/v1/status", headers);
             assert(observation && observation->status == 200);
             const auto snapshot = nlohmann::json::parse(observation->body);
-            assert(snapshot.at("selected") == false);
-            assert(snapshot.at("firmware_maintenance") == false);
+            assert(snapshot.at("host").at("firmware_maintenance") == false);
             assert(observation->get_header_value("Cache-Control") == "no-store");
-            for (const auto &body : {"{}", "[]", "{\"operation\":\"resume\"}", "{\"operation\":\"reconcile\",\"operation\":\"reconcile\"}"}) {
-                auto response = client.Post("/api/wtp/recover", headers, body, "application/json");
-                assert(response && response->status == 400);
-            }
-            auto response = client.Post("/api/wtp/recover", headers, "{\"operation\":\"reconcile\"}", "application/json");
-            assert(response && response->status == 409);
-            response = client.Post("/api/wtp/recover", headers, "{\"operation\":\"reconcile\"}", "application/jsonx");
-            assert(response && response->status == 400);
+            auto response = client.Post("/api/control/v1/host/local-output/recover",
+                headers, R"({"confirmed":true})", "application/json");
+            assert(response && response->status == 403);
         }
 
         // The same listener remains live while current authorization changes.
@@ -134,6 +129,20 @@ public:
         assert(std::chrono::steady_clock::now() - stop_started <
                std::chrono::seconds(2));
         assert(!server.isListening());
+        const auto retained=wsprrypi::backend_support_jobs();
+        server.start(port);
+        const auto restarted_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while(!server.isListening()&&std::chrono::steady_clock::now()<restarted_deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        assert(server.isListening());
+        assert(server.supportBundleJobManager_==retained);
+        require_status("",404);
+        server.stop();
+        assert(wsprrypi::backend_support_jobs()==retained);
+        wsprrypi::stop_backend_services();
+        bool refused=false;
+        try{(void)wsprrypi::backend_support_jobs();}catch(const std::exception &){refused=true;}
+        assert(refused); // Backend exit cannot lazily recreate a job owner.
         std::cout << "web_server_network_lifecycle_test: PASS\n";
         return 0;
     }

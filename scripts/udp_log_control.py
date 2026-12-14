@@ -2,6 +2,7 @@
 """Install/configure the dedicated UDP logging worker; no transmitter operations."""
 import argparse
 import array
+from functools import partial
 import fcntl
 import struct
 import time
@@ -25,8 +26,25 @@ SOCKET='wsprrypi-log.socket'
 MANAGED='# Managed by WsprryPi UDP logging'
 
 
-def execute(*args):
-    subprocess.run(args,check=True,stdin=subprocess.DEVNULL,timeout=15,capture_output=True)
+def execute(*args, progress_fd=None):
+    if progress_fd is None or args[0] != 'systemctl':
+        subprocess.run(args, check=True, stdin=subprocess.DEVNULL, timeout=15)
+        return
+
+    # The first wait sets the progress interval. systemctl owns completion.
+    command = ' '.join(args)
+    started = time.monotonic()
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL) as process:
+        try:
+            status = process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            os.write(progress_fd, f'Still waiting for {command}.\n'.encode())
+            status = process.wait()
+    if status:
+        elapsed = time.monotonic() - started
+        raise subprocess.SubprocessError(
+            f'{command} returned status {status} after {elapsed:.1f} seconds')
+
 
 def atomic(path,data,mode=0o644):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -150,7 +168,7 @@ def policy(ini,owner=0,validate_live=True,verify_identity=True,managed_socket=No
         slots.add(peer['slot']);addresses.add(peer['ipv4'])
     if verify_identity:
         machine=Path('/etc/machine-id').read_text().strip()
-        if not re.fullmatch('[0-9a-f]{32}',machine) or value['collector_id']!=hashlib.sha256(('wsprrypi-wtp-device-v1:'+machine).encode()).hexdigest()[:32]:raise ValueError('Logging policy belongs to another host')
+        if not re.fullmatch('[0-9a-f]{32}',machine) or value['collector_id']!=hashlib.sha256(('wsprrypi-device-v1:'+machine).encode()).hexdigest()[:32]:raise ValueError('Logging policy belongs to another host')
     if validate_live:validate_network(value,managed_socket)
     return value
 
@@ -202,12 +220,13 @@ def provision(action,ini,application,root=Path('/'),run=execute):
     sock=physical('/etc/systemd/system/'+SOCKET)
     binary=physical('/usr/local/bin/wsprrypi-log')
     helper=physical('/usr/local/lib/wsprrypi/udp_log_control.py')
+    worker_policy=physical('/var/lib/wsprrypi-logging/policy.json')
     generation=physical('/etc/systemd/system/'+SERVICE+'.d/50-udp-policy.conf')
     restart_installed=False
     production=root==Path('/')
     if production and os.getuid()!=0: raise ValueError('Logging installation requires root')
     ini=Path(ini)
-    if not ini.is_absolute():raise ValueError('Absolute INI path required')
+    if not ini.is_absolute():raise ValueError('Absolute saved-state namespace required')
     for managed in (unit,sock,generation):
         if managed.is_symlink() or (managed.exists() and not managed.read_text().startswith(MANAGED+'\n')):
             raise ValueError('Refusing unmanaged logging unit: '+str(managed))
@@ -216,7 +235,7 @@ def provision(action,ini,application,root=Path('/'),run=execute):
     if action=='remove':
         names=[name for name in (SERVICE,SOCKET) if physical('/etc/systemd/system/'+name).exists()]
         if names:run('systemctl','disable','--now',*names)
-        for item in (unit,sock,generation,binary,helper):
+        for item in (unit,sock,generation,binary,helper,worker_policy):
             if item.is_symlink():raise ValueError('Refusing unknown managed symlink')
             item.unlink(missing_ok=True)
         run('systemctl','daemon-reload');return
@@ -234,7 +253,9 @@ def provision(action,ini,application,root=Path('/'),run=execute):
         exported=subprocess.run([str(application),'--export-udp-logging-worker'],stdin=subprocess.DEVNULL,capture_output=True,timeout=15,check=False)
         if exported.returncode==3 and not exported.stdout and not exported.stderr:
             unavailable();return
-        if exported.returncode!=0:raise ValueError('Bundled logging worker extraction failed')
+        if exported.returncode!=0:
+            sys.stderr.buffer.write(exported.stderr)
+            raise ValueError(f'Bundled logging worker extraction failed with status {exported.returncode}')
         image=exported.stdout
         if not image.startswith(b'\x7fELF') or len(image)>4*1024*1024 or image[4:6]!=data[4:6] or image[18:20]!=data[18:20]:
             raise ValueError('Bundled logging worker has the wrong executable identity')
@@ -256,7 +277,7 @@ Type=simple
 User=wsprrylog
 Group=wsprrylog
 SupplementaryGroups=systemd-journal
-ExecStart=/usr/local/bin/wsprrypi-log --ini INI_ARGUMENT
+ExecStart=/usr/local/bin/wsprrypi-log --policy POLICY_ARGUMENT
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=5
@@ -280,12 +301,39 @@ MemoryMax=32M
 TasksMax=2
 [Install]
 WantedBy=multi-user.target
-'''.replace('INI_ARGUMENT',quoted(str(ini)))
+'''.replace('POLICY_ARGUMENT',quoted('/var/lib/wsprrypi-logging/policy.json'))
         restart_installed |= not unit.exists() or unit.read_bytes()!=content.encode()
         atomic(unit,content.encode())
         run('systemctl','daemon-reload')
     elif action!='configure':raise ValueError('Unsupported logging action')
     value=policy(ini,owner=0 if production else os.getuid(),verify_identity=production,managed_socket=sock)
+    # The independent worker receives only its validated policy. It cannot
+    # traverse the backend's private state directory or read its database.
+    directory=worker_policy.parent
+    if directory.is_symlink():raise ValueError('Unsafe worker policy directory')
+    if directory.exists():
+        info=directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022:
+            raise ValueError('Unsafe worker policy directory')
+    directory.mkdir(mode=0o750,parents=True,exist_ok=True)
+    group=grp.getgrnam('wsprrylog').gr_gid if production else os.getgid()
+    os.chown(directory,os.geteuid(),group)
+    os.chmod(directory,0o750)
+    if worker_policy.exists() or worker_policy.is_symlink():
+        info=worker_policy.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o022 or info.st_nlink!=1:
+            raise ValueError('Unsafe worker policy')
+    if value is None:
+        worker_policy.unlink(missing_ok=True)
+    else:
+        atomic(worker_policy,json.dumps(value,separators=(',',':')).encode(),0o640)
+        os.chown(worker_policy,os.geteuid(),group)
+        descriptor=os.open(worker_policy,os.O_RDONLY|os.O_NOFOLLOW)
+        try:os.fsync(descriptor)
+        finally:os.close(descriptor)
+    descriptor=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:os.fsync(descriptor)
+    finally:os.close(descriptor)
     enabled=value is not None and (value['sender']['enabled'] or value['collector']['enabled'])
     if production and enabled and not resource_controllers_available():
         managed=[name for name in (SOCKET,SERVICE) if physical('/etc/systemd/system/'+name).exists()]
@@ -313,8 +361,14 @@ WantedBy=multi-user.target
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('install','configure','remove','status'))
-    parser.add_argument('--ini',required=True,type=Path)
+    parser.add_argument('--state-namespace',required=True,type=Path)
     parser.add_argument('--application',default='/usr/local/bin/wsprrypi',type=Path)
+    parser.add_argument('--installer-progress-fd', type=int, help=argparse.SUPPRESS)
     args=parser.parse_args()
-    if args.action=='status':print(json.dumps(support_status(args.ini),sort_keys=True))
-    else:provision(args.action,args.ini,args.application)
+    if args.action=='status':print(json.dumps(support_status(args.state_namespace),sort_keys=True))
+    else:
+        try:
+            run = partial(execute, progress_fd=args.installer_progress_fd)
+            provision(args.action,args.state_namespace,args.application,run=run)
+        except subprocess.SubprocessError as error:
+            sys.exit(str(error))

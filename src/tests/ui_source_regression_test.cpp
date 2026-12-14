@@ -332,8 +332,8 @@ int main()
             site_source.find("getJsonWithEndpointFallback(UI_IDENTITY_ENDPOINT)\n        .done(function (response) {\n            if (response && response.installed_ui_build_id) {\n                maybePromptForUiRefresh(response);") != std::string::npos &&
             site_source.find("// Start UI build polling from global script initialization as soon as site.js") != std::string::npos &&
             site_source.find("initUiBuildChangePolling();\ninitGithubUpdatePolling();\n\nfunction getPersistedTabStorageKey") != std::string::npos &&
-            site_source.find("initUiBuildChangePolling();\n    initGithubUpdatePolling();\n    populateConfig();") != std::string::npos &&
-            site_source.find("initGithubUpdatePolling();\n    populateConfig();") != std::string::npos &&
+            site_source.find("initUiBuildChangePolling();\n    initGithubUpdatePolling();\n    let transmitterStarted") != std::string::npos &&
+            site_source.find("if (!window.ControllerMode || window.ControllerMode.transmitter)") != std::string::npos &&
             site_source.find("if (uiBuildPollTimer !== null)") != std::string::npos &&
             site_source.find("installedBuildId === dismissedUiRefreshBuildId") != std::string::npos &&
             site_source.find("maybePromptForUiRefresh(response);\n                checkForWsprryPiUpdate(response);") == std::string::npos &&
@@ -345,7 +345,7 @@ int main()
             web_server_source.find("j[\"wspr_display_branch\"] = get_exe_branch();") != std::string::npos &&
             web_server_source.find("j[\"wspr_exe_version\"] = get_exe_version();") != std::string::npos &&
             web_server_source.find("j[\"wspr_commit\"] = get_exe_commit();") != std::string::npos,
-        "site.js must poll the UI-owned installed identity independently while backend /version remains available only for service and update metadata");
+        "site.js must poll installed UI identity independently of the verified backend role and update metadata");
     require(
             makefile_source.find("BUILD_METADATA_HEADER := $(BUILD_METADATA_DIR)/build_metadata.hpp") != std::string::npos &&
             makefile_source.find("generate_build_metadata.py") != std::string::npos &&
@@ -543,7 +543,7 @@ int main()
             ui_source.find("\"Use Amp\": use_amp") != std::string::npos &&
             ui_source.find("\"Amp Pin\": amp_pin") != std::string::npos &&
             ui_source.find("\"Amp Pin Active High\": amp_pin_active_high") != std::string::npos &&
-            ui_source.find("const amp_pin = Number.isInteger(amp_pin_value) ? amp_pin_value : -1;") != std::string::npos &&
+            ui_source.find("const amp_pin = savedAmp?.pin ?? (Number.isInteger(amp_pin_value) ? amp_pin_value : -1);") != std::string::npos &&
             ui_source.find("getUseAmp() ? getAmpPin() : null") != std::string::npos &&
             ui_source.find("function validateGpioConflictFields()") != std::string::npos,
         "index.js must serialize Use Amp, retain Amp Pin as data, include Amp Pin Active High, and validate Amp GPIO conflicts only when enabled");
@@ -695,7 +695,7 @@ int main()
             site_source.find("function renderGpioFrequencyCorrection(status)") != std::string::npos &&
             site_source.find("gpioCorrectionCandidate") != std::string::npos &&
             site_source.find("gpioCorrectionCommitted") != std::string::npos &&
-            site_source.find("Candidate refreshes do not alter a committed transmission.") != std::string::npos &&
+            site_source.find("Latest estimate") != std::string::npos &&
             websocket_source.find("reply[\"gpio_correction_candidate\"]") != std::string::npos &&
             websocket_source.find("reply[\"gpio_correction_committed\"]") != std::string::npos &&
             scheduling_source.find("j[\"gpio_correction_candidate\"]") != std::string::npos &&

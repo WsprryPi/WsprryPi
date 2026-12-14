@@ -35,6 +35,7 @@ int main()
         {"AA0NT/99", "EM18", 20, "/99", false, ""},
 
         // Prefix
+        {"F/AA0NT", "EM18", 20, "F/", false, ""},
         {"W0/AA0NT", "EM18", 20, "W0/", false, ""},
         {"DL/AA0NT", "EM18", 20, "DL/", false, ""},
         {"F4/AA0NT", "EM18", 20, "F4/", false, ""},

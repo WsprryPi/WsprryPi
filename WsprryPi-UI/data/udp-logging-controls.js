@@ -14,9 +14,9 @@ async function exchange(path,method='GET',body,revision){
 function init(){
  const common={inputClass:'form-control',buttonClass:'btn btn-outline-secondary',checkClass:'form-check'};
  const member=root.document.getElementById('member-udp-logging-controls');
- if(member){
+ if(member&&!root.PicoTargetEditors){
   root.WsprryMemberUdp=root.WsprryUdp.mount(member,{...common,exchange:(path,...rest)=>exchange(`member/${path}`,...rest),context:()=>{
-   const s=root.WtpUi?.read()||{};return [s.Transport,s.Hostname,s['TCP Port'],s['USB Serial'],s['Device ID']].join('|');
+   const s=root.DeviceCatalogUi?.read()||{};return [s.Transport,s.Hostname,s['TCP Port'],s['USB Serial'],s['Device ID']].join('|');
   }});
  }
  const host=root.document.getElementById('host-udp-logging-controls');
@@ -35,5 +35,9 @@ function init(){
   usbSources:async()=>{const r=await exchange('host/logging');if(r.value.schema!=='host-usb-logging/1')throw Error('USB collection settings unavailable');return r.value;}});
  }
 }
-if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',init);else init();
+function start(){
+ if(root.ControllerMode)root.ControllerMode.onTransmitter(init);
+ else init();
+}
+if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',start);else start();
 })(typeof window==='undefined'?globalThis:window);

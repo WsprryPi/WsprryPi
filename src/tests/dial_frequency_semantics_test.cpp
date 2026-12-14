@@ -9,7 +9,9 @@
 #include "execution_plan_compiler.hpp"
 #include "frequency_semantics.hpp"
 #include "gpio_band_policy.hpp"
+#include "gpio_frequency_plan.hpp"
 #include "gpio_output.hpp"
+#include "legacy_gpio_clock_model.hpp"
 #include "scheduling.hpp"
 #include "scheduling_internal.hpp"
 #include "scheduling_rp1_test_support.hpp"
@@ -18,7 +20,7 @@
 #include "band_lookup.hpp"
 #include "wspr_transmit_backend_si5351.hpp"
 #include "web_server_config_http.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 
 #include <cmath>
 #include <algorithm>
@@ -506,6 +508,13 @@ namespace
         config.wspr.planner_preference = config.wspr_planner_preference;
     }
 
+    void accept_scheduler_fixture_config(const std::string &context = "scheduler fixture")
+    {
+        std::string error;
+        const bool accepted = validate_config_candidate(config, &error, /*require_live_backend=*/false);
+        require(accepted, context + " must accept the station configuration: " + error);
+    }
+
     void require_patch_accepts_and_runtime_plans(
         const nlohmann::json &patch,
         const std::string &expected_plan_type,
@@ -665,11 +674,270 @@ void test_explicit_tone_experimental_policy()
     clear_pi_generation_override_for_scope();
 }
 
+void require_direct_tone_not_committed(unsigned dispatches, const std::string &message)
+{
+    require(dispatches == 0 &&
+                current_transmission_request_for_test().actual_rf_frequency_hz == 0.0 &&
+                !current_controller_request_for_test().has_value() &&
+                committed_execution_route_for_test() == CommittedExecutionRouteForTest::NONE,
+            message);
+}
+
+void test_direct_cli_tone_parse_rejections(bool ancillary_gpio)
+{
+    const std::vector<std::pair<std::string, std::string>> cases = ancillary_gpio
+        ? std::vector<std::pair<std::string, std::string>>{
+              {"13560000@17X", "GPIO suffix must be an integer"},
+              {"13560000@28H", "GPIO suffix must be between 0 and 27"}}
+        : std::vector<std::pair<std::string, std::string>>{
+              {"13560000@17H", "Ancillary GPIO is unavailable in this build"}};
+    for (const auto &[token, diagnostic] : cases)
+    {
+        clear_direct_tone_startup_request();
+        std::string error;
+        require(!set_direct_tone_startup_request(token, &error) &&
+                    !has_direct_tone_startup_request() &&
+                    error.find(diagnostic) != std::string::npos,
+                token + " must fail without creating a transient startup request");
+        require_cli_parse_rejected({"--test-tone", token, "--backend", "simulated"},
+                                   token + " must fail at the production CLI boundary");
+        require_direct_tone_not_committed(0, token + " must have no committed request");
+    }
+}
+
+void test_direct_cli_tone_selector()
+{
+    constexpr double outside_band_hz = 13560000.0;
+    set_raspberry_pi_generation_override_for_test(4);
+    set_scheduler_execution_suppressed_for_test(true);
+    GPIOOutput::setTestMode(true);
+    set_band_gpio_selector_for_test(true, true);
+
+    unsigned dispatches = 0;
+    TransmissionRequest dispatched_request;
+    std::vector<GPIOOutput::TestEvent> events_at_dispatch;
+    set_direct_tone_start_invoker_for_test([&] {
+        ++dispatches;
+        dispatched_request = current_transmission_request_for_test();
+        events_at_dispatch = GPIOOutput::testEvents();
+    });
+    const auto reset_case = [&] {
+        clear_direct_tone_startup_request();
+        reset_current_transmission_request_for_test();
+        reset_current_controller_request_for_test();
+        reset_committed_execution_route_for_test();
+        reset_band_gpio_prepare_call_count_for_test();
+        GPIOOutput::clearTestEvents();
+        dispatches = 0;
+        dispatched_request = {};
+        events_at_dispatch.clear();
+    };
+    const auto parse_tone = [&](const std::string &token, bool unqualified = true,
+                                bool non_amateur = true) {
+        reset_case();
+        init_config_json();
+        json_to_config();
+        reset_getopt_state();
+        std::vector<std::string> args = {
+            "wsprrypi", "--test-tone", token, "--backend", "gpio",
+            "--transmit-gpio", "4", "--no-web", "--no-led", "--no-shutdown", "--no-amp-pin"};
+        if (unqualified)
+            args.emplace_back("--allow-unqualified-frequency");
+        if (non_amateur)
+            args.emplace_back("--allow-non-amateur-frequency");
+        auto parsed = argv_for(args);
+        require(parse_command_line(static_cast<int>(parsed.size()), parsed.data()),
+                token + " must parse through the production CLI");
+    };
+    const auto start_tone = [&](const std::string &token, double expected_hz,
+                                int gpio = kSelectorGpioUnset, bool active_high = false,
+                                bool allow_fallback = false) {
+        std::string error;
+        const bool valid = validate_config_data_for_test(&error);
+        require(valid, token + " configuration must be admitted: " + error);
+        WsprFrequencyEntry entry;
+        double carrier = 0.0;
+        require(try_get_direct_tone_startup_request(entry, carrier) && carrier == expected_hz &&
+                    !entry.allow_band_gpio_fallback &&
+                    entry.selector_gpio == (allow_fallback ? kSelectorGpioUnset : gpio),
+                token + " must retain the production parser's carrier and selector policy");
+        // Direct CLI input disables fallback. Exercise the known-band fallback
+        // at the scheduler seam after checking the real parser output.
+        entry.allow_band_gpio_fallback = allow_fallback;
+        const bool started = start_direct_tone_execution_for_test(config, entry, carrier, &error);
+        require(started, token + " must reach dispatch: " + error);
+        require(dispatches == 1 && band_gpio_prepare_call_count_for_test() == 1 &&
+                    dispatched_request.mode == TransmissionMode::TONE &&
+                    dispatched_request.dial_frequency_hz == expected_hz &&
+                    dispatched_request.actual_rf_frequency_hz == expected_hz &&
+                    !dispatched_request.use_offset && dispatched_request.applied_offset_hz == 0.0 &&
+                    !current_controller_request_for_test().has_value() &&
+                    committed_execution_route_for_test() == CommittedExecutionRouteForTest::LEGACY,
+                token + " must commit one exact legacy Tone before dispatch");
+        require(dispatched_request.hasSelectorGPIO() == (gpio != kSelectorGpioUnset) &&
+                    dispatched_request.selector_gpio_config.gpio == gpio &&
+                    dispatched_request.selector_gpio_config.active_high == active_high,
+                token + " must commit the expected selector and polarity before dispatch");
+    };
+
+    parse_tone("13560000");
+    start_tone("13560000", outside_band_hz);
+    require(events_at_dispatch.empty(), "selector-free 13,560,000 Hz must issue no GPIO requests");
+#if WSPRRYPI_BACKEND_RPI_GPIO
+    const auto plan = makeLegacyGpioTransmissionPlan(dispatched_request);
+    const auto clock = wsprrypi::selectLegacyGpioClockForAdditionalCorrection(
+        wsprrypi::LegacyGpioProcessorProfile::Bcm2711,
+        plan.symbolFrequencyHz(0), plan.symbolFrequencyHz(3), plan.ppm);
+    require(plan.symbolFrequencyHz(0) == outside_band_hz && plan.tone_spacing_hz == 0.0 &&
+                gpioPlanDividerTable(clock.corrected_rate_hz, plan).applied_frequency_hz ==
+                    outside_band_hz,
+            "legacy BCM2711 clock preparation must preserve the requested 13,560,000 Hz");
+#endif
+
+    parse_tone("13.560MHz");
+    config.band_gpio[ham_band_index(HamBand::BAND_2200M)] = {23, true, true};
+    config.band_gpio[ham_band_index(HamBand::BAND_20M)] = {24, true, false};
+    config.use_offset = true;
+    config_to_json();
+    const auto saved_settings = jConfig;
+    start_tone("13.560MHz", outside_band_hz);
+    config_to_json();
+    require(events_at_dispatch.empty() && jConfig == saved_settings,
+            "unrelated band mappings must remain unselected and unchanged");
+
+    for (const bool high : {true, false})
+    {
+        const std::string token = high ? "13560000@17H" : "13560000@17L";
+        parse_tone(token);
+        start_tone(token, outside_band_hz, 17, high);
+        require(std::any_of(events_at_dispatch.begin(), events_at_dispatch.end(), [&](const auto &event) {
+                    return event.action == "request" && event.pin == 17 &&
+                        event.active_high == high && !event.logical_state;
+                }),
+                token + " must reserve the explicit selector inactive before dispatch");
+        require(restore_committed_band_gpio_selection_for_test(true) &&
+                    GPIOOutput::testLogicalStateForPin(17) == true,
+                token + " fixture must begin cleanup with an active explicit selector");
+        parse_tone("13560000");
+        start_tone("13560000", outside_band_hz);
+        require(std::any_of(events_at_dispatch.begin(), events_at_dispatch.end(), [](const auto &event) {
+                    return event.action == "release";
+                }) &&
+                    std::all_of(events_at_dispatch.begin(), events_at_dispatch.end(), [&](const auto &event) {
+                        return event.pin == 17 && event.active_high == high && !event.logical_state &&
+                            (event.action == "write" || event.action == "release");
+                    }) &&
+                    !GPIOOutput::testLogicalStateForPin(17).has_value(),
+                token + " must be deasserted and released before selector-free dispatch");
+    }
+
+    for (const auto &[unqualified, non_amateur] : {
+             std::pair{false, false}, std::pair{true, false}, std::pair{false, true}})
+    {
+        parse_tone("13560000", unqualified, non_amateur);
+        std::string error;
+        WsprFrequencyEntry entry;
+        double carrier = 0.0;
+        require(validate_config_data_for_test(&error),
+                "missing overrides must reach the existing scheduler policy gate");
+        require(try_get_direct_tone_startup_request(entry, carrier) &&
+                    !start_direct_tone_execution_for_test(config, entry, carrier, &error) &&
+                    error.find("Both --allow-unqualified-frequency and --allow-non-amateur-frequency") !=
+                        std::string::npos &&
+                    band_gpio_prepare_call_count_for_test() == 0 && GPIOOutput::testEvents().empty(),
+                "scheduler must also reject missing overrides before selector preparation");
+        require_direct_tone_not_committed(dispatches, "missing overrides must prevent commit and dispatch");
+    }
+
+    parse_tone("13560000@4H");
+    std::string error;
+    bool valid = validate_config_data_for_test(&error);
+    require(!valid && error.find("GPIO RF Output") != std::string::npos,
+            "configuration admission must reject explicit use of the RF pin: " + error);
+    require_direct_tone_not_committed(dispatches, "RF pin conflict must prevent commit and dispatch");
+    parse_tone("13560000@17L");
+    config.use_led = true;
+    config.led_pin = 17;
+    valid = validate_config_data_for_test(&error);
+    require(!valid && error.find("Transmit LED") != std::string::npos,
+            "configuration admission must reject explicit use of the LED pin: " + error);
+    require_direct_tone_not_committed(dispatches, "LED pin conflict must prevent commit and dispatch");
+
+    parse_tone("13560000@17H");
+    require(validate_config_data_for_test(&error), "explicit preparation failure fixture must admit CLI input");
+    WsprFrequencyEntry entry;
+    double carrier = 0.0;
+    require(try_get_direct_tone_startup_request(entry, carrier), "preparation failure fixture needs an entry");
+    // Inject a malformed resolved GPIO only at the scheduler seam, after CLI admission.
+    entry.selector_gpio = -2;
+    require(!start_direct_tone_execution_for_test(config, entry, carrier, &error) &&
+                error == "Unable to resolve or prepare the direct test-tone band selector." &&
+                band_gpio_prepare_call_count_for_test() == 1 &&
+                GPIOOutput::testEvents().empty(),
+            "explicit selector preparation errors must remain fatal");
+    require_direct_tone_not_committed(dispatches, "explicit preparation failure must prevent commit and dispatch");
+
+    parse_tone("13560000");
+    require(validate_config_data_for_test(&error) && try_get_direct_tone_startup_request(entry, carrier),
+            "startup inhibition fixture must admit CLI input");
+    set_startup_quiesce_invoker_for_test([] {
+        return wsprrypi::StartupQuiesceResult{false, "test quiesce failure"};
+    });
+    require(!run_startup_quiesce_gate_for_test(config), "fixture must inhibit startup");
+    require(!start_direct_tone_execution_for_test(config, entry, carrier, &error) &&
+                error.find("test quiesce failure") != std::string::npos &&
+                band_gpio_prepare_call_count_for_test() == 0 && GPIOOutput::testEvents().empty(),
+            "startup inhibition must precede selector preparation");
+    require_direct_tone_not_committed(dispatches, "startup inhibition must prevent commit and dispatch");
+    reset_startup_quiesce_for_test();
+    require(prepare_band_gpio_for_frequency_or_log(carrier, entry, config) == BandGPIOPrepareStatus::Failed,
+            "the shared selector helper must still refuse unmatched bands by default");
+
+    parse_tone("14095600");
+    config.band_gpio[ham_band_index(HamBand::BAND_20M)] = {24, true, false};
+    start_tone("14095600", 14095600.0);
+    require(events_at_dispatch.empty(), "known numeric CLI tone must keep configured fallback disabled");
+
+    parse_tone("20m");
+    config.band_gpio[ham_band_index(HamBand::BAND_20M)] = {24, true, false};
+    start_tone("20m", 14097100.0, 24, false, true);
+    stop_active_transmission_selectors_for_test();
+
+    parse_tone("60m:legacy@17H");
+    start_tone("60m:legacy@17H", 5288700.0, 17, true);
+    stop_active_transmission_selectors_for_test();
+
+    reset_case();
+    test_direct_cli_tone_parse_rejections(true);
+    reset_direct_tone_start_invoker_for_test();
+    set_band_gpio_selector_for_test(false, false);
+    GPIOOutput::setTestMode(false);
+    set_scheduler_execution_suppressed_for_test(false);
+    clear_pi_generation_override_for_scope();
+}
+
 } // namespace
 
 void test_idle_startup_overrides()
 {
-    for (const char *flag : {"WSPRRYPI_ROUTE_RESTORE_IDLE", "WSPRRYPI_RP1_REBOOT_IDLE"})
+    {
+        const auto saved = config;
+        init_default_config();
+        config.use_ini = true;
+        config.transmit_backend = TransmitBackendKind::SIMULATED;
+        config.callsign = "AA0NTXYZ";
+        config.grid_square = "EM18IG";
+        config.transmit = false;
+        std::string error;
+        require(validate_config_data_for_test(&error),
+                "disabled managed WSPR draft must allow idle backend startup");
+        config.transmit = true;
+        require(!validate_config_data_for_test(&error),
+                "the same unsupported identity must still refuse enabled WSPR");
+        config = saved;
+    }
+
+    for (const char *flag : {"WSPRRYPI_ROUTE_RESTORE_IDLE", "WSPRRYPI_RP1_REBOOT_IDLE", "WSPRRYPI_UPGRADE_IDLE"})
     {
         setenv(flag, "offline-restoration", 1);
         for (auto policy : {EnableOnBootBehavior::Never,
@@ -698,39 +966,44 @@ void test_idle_startup_overrides()
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2 && (std::string(argv[1]) == "--apt-hold-present" ||
+                      std::string(argv[1]) == "--apt-hold-absent"))
+    {
+        const bool held = std::string(argv[1]) == "--apt-hold-present";
+        init_default_config();
+        config.use_ini = false;
+        config.transmit = true;
+        config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
+        config.mode = ModeType::WSPR;
+        for (bool route_pending : {false, true})
+        {
+            set_rp1_route_transaction_inhibited(route_pending);
+            require(runtime_transmit_requested(config), "the positive control must request transmission");
+            require(runtime_transmit_enabled(config) == (!held && !route_pending), "RP1 transmission admission");
+            require(schedule_preparation_allowed(config) == !held, "maintenance handback respects the durable hold");
+            require(runtime_transmit_preparation_enabled(config) == !held, "RP1 takeover preparation admission");
+        }
+        return 0;
+    }
     if (const auto inventory_exit = si5351_inventory_process::helper_main(argc, argv))
         return *inventory_exit;
-    if (argc == 2 && std::string(argv[1]) == "--wtp-transient-ini-only")
+    if (argc == 2 && std::string(argv[1]) == "--native-transient-ini-only")
     {
-        ScopedTemporaryFile ini("/tmp/wsprrypi-wtp-transient-XXXXXX");
+        ScopedTemporaryFile ini("/tmp/wsprrypi-native-transient-XXXXXX");
         auto data = make_managed_ini_data(
             "AA0NT", "EM18", "20m", true, WsprPlannerPreference::Auto, "Follow");
-        data["Operation"]["Transmit Backend"] = "wtp";
+        data["Operation"]["Transmit Backend"] = "gpio";
         data["Operation"]["Use LED"] = "false";
         data["Operation"]["Use Amp"] = "false";
         data["Operation"]["Use Shutdown"] = "false";
         data["Experimental"] = {
             {"Allow Unqualified Frequency", "true"},
             {"Allow Non-Amateur Frequency", "true"}};
-        data["WTP"] = {
-            {"Transport", "network"},
-            {"Hostname", "wsprrypico-0a60df.local"},
-            {"TCP Port", "18443"},
-            {"TLS Server Identity", "wsprrypico-0a60df.local"},
-            {"TLS CA File", "/tmp/ca.crt"},
-            {"TLS Client Certificate", "/tmp/client.crt"},
-            {"TLS Client Key", "/tmp/client.key"},
-            {"Endpoint", ""},
-            {"USB Serial", ""},
-            {"USB Vendor ID", "0"},
-            {"USB Product ID", "0"},
-            {"Device ID", "fd6127d11d6aca42a9905fa3fb1bf1d5"},
-            {"Allow Frequency Adjustment", "true"},
-            {"Start Uncertainty ns", "500000000"}};
+
         write_managed_ini_file(ini.path(), data);
         reset_getopt_state();
         std::vector<std::string> args = {
-            "wsprrypi", "-i", ini.path(),
+            "wsprrypi", "--backend", "simulated",
             "--dfcw-message", "ET E",
             "--dfcw-dot-frequency", "137505",
             "--dfcw-dash-frequency", "137500",
@@ -738,33 +1011,32 @@ int main(int argc, char *argv[])
         std::vector<char *> parsed_argv = argv_for(args);
         require(
             parse_command_line(static_cast<int>(parsed_argv.size()), parsed_argv.data()),
-            "managed WTP INI plus complete transient DFCW request must parse");
+            "explicit simulated transient DFCW request must parse");
         std::string message;
         double dot_hz = 0.0;
         double dash_hz = 0.0;
         double dot_seconds = 0.0;
         require(
-            config.use_ini && config.transmit_backend == TransmitBackendKind::WTP &&
+            !config.use_ini && config.transmit_backend == TransmitBackendKind::SIMULATED &&
                 try_get_dfcw_startup_request(message, dot_hz, dash_hz, dot_seconds) &&
                 message == "ET E" && nearly_equal(dot_hz, 137505.0) &&
                 nearly_equal(dash_hz, 137500.0) && nearly_equal(dot_seconds, 3.0),
-            "managed WTP transient DFCW must preserve explicit reverse-profile frequencies");
-        std::cout << "Managed WTP transient INI parsing passed" << std::endl;
+            "native transient DFCW must preserve explicit reverse-profile frequencies");
+        std::cout << "Managed native transient INI parsing passed" << std::endl;
         return EXIT_SUCCESS;
     }
     if (argc == 2 && std::string(argv[1]) == "--calibration-roundtrip-only")
     {
         init_config_json();
         json_to_config();
+        config.simulated_backend_override = true; // Explicit hardware-free candidate validation.
         for (const double value : {0.0, -0.0, 12.345678, -3.5})
         {
             auto data = make_managed_ini_data("AA0NT", "EM18", "20m", false);
-            // WTP is compiled in the portable profile. Candidate preparation
-            // validates these fixture identities without opening an endpoint.
-            data["Operation"]["Transmit Backend"] = "wtp";
-            data["WTP"] = {{"Endpoint", "/dev/calibration-test"},
-                {"USB Serial", "calibration-test"}, {"USB Vendor ID", "1"},
-                {"USB Product ID", "2"}, {"Device ID", std::string(32, 'a')}};
+            // Preserve a valid saved native backend while selecting the
+            // simulated execution profile explicitly for this fixture.
+            data["Operation"]["Transmit Backend"] = "gpio";
+
             const auto text = nlohmann::json(value).dump();
             data["Calibration"]["PPM"] = text;
             data["GPIO"]["Manual PPM"] = text;
@@ -814,10 +1086,8 @@ int main(int argc, char *argv[])
         }
         {
             auto data = make_managed_ini_data("AA0NT", "EM18", "20m", false);
-            data["Operation"]["Transmit Backend"] = "wtp";
-            data["WTP"] = {{"Endpoint", "/dev/calibration-test"},
-                {"USB Serial", "calibration-test"}, {"USB Vendor ID", "1"},
-                {"USB Product ID", "2"}, {"Device ID", std::string(32, 'a')}};
+            data["Operation"]["Transmit Backend"] = "gpio";
+
             data["GPIO"]["Manual PPM"] = "5e-324";
             iniFile.setData(data);
             PreparedConfigCandidate candidate;
@@ -1009,6 +1279,25 @@ int main(int argc, char *argv[])
         return EXIT_SUCCESS;
     }
 
+    if (argc == 3 && std::string(argv[1]) == "--rp1-drive-cli-fixture")
+    {
+        set_raspberry_pi_generation_override_for_test(4);
+        init_config_json();
+        json_to_config();
+        config.use_ini = false;
+        reset_getopt_state();
+        std::vector<std::string> args = {
+            "wsprrypi", "--backend", "simulated", "--no-web",
+            "--rp1-gpio-drive-ma", argv[2], "AA0NT", "EM18", "20", "20m"};
+        auto parsed = argv_for(args);
+        if (!parse_command_line(static_cast<int>(parsed.size()), parsed.data()))
+        {
+            return EXIT_FAILURE;
+        }
+        std::cout << "RP1 drive parsed: " << config.rp1_gpio_drive_ma << '\n';
+        return EXIT_SUCCESS;
+    }
+
     if (const char *cli_check = std::getenv("DIAL_FREQUENCY_SEMANTICS_CLI_CHECK");
         cli_check != nullptr && std::string(cli_check) == "1")
     {
@@ -1027,6 +1316,23 @@ int main(int argc, char *argv[])
         test_explicit_tone_experimental_policy();
         std::cout << "Explicit tone experimental policy tests passed" << std::endl;
         return EXIT_SUCCESS;
+    }
+
+    if (argc == 2 && std::string(argv[1]) == "--direct-tone-selector-only")
+    {
+        if (WSPRRYPI_ANCILLARY_GPIO && WSPRRYPI_BACKEND_RPI_GPIO)
+            test_direct_cli_tone_selector();
+        else if (!WSPRRYPI_ANCILLARY_GPIO)
+            test_direct_cli_tone_parse_rejections(false);
+        else
+            return EXIT_FAILURE;
+        std::cout << "Direct CLI tone selector tests passed" << std::endl;
+        return EXIT_SUCCESS;
+    }
+    if (WSPRRYPI_ANCILLARY_GPIO && WSPRRYPI_BACKEND_RPI_GPIO)
+    {
+        test_direct_cli_tone_selector();
+        set_raspberry_pi_generation_override_for_test(4);
     }
 
     init_default_config();
@@ -2759,6 +3065,7 @@ int main(int argc, char *argv[])
     }
 
     {
+        unsigned skipped_callbacks = 0;
         WsprTransmitter transmitter;
         transmitter.selectBackend(wsprrypi::BackendKind::SIMULATED);
 
@@ -2820,7 +3127,6 @@ int main(int argc, char *argv[])
         committed_request.dial_frequency_hz = 0.0;
         committed_request.actual_rf_frequency_hz = 0.0;
 
-        bool saw_skipped_callback = false;
         transmitter.setTransmissionCallbacks(
             [&](WsprTransmitter::TransmissionCallbackEvent event,
                 WsprTransmitter::LogLevel,
@@ -2829,23 +3135,12 @@ int main(int argc, char *argv[])
             {
                 if (event == WsprTransmitter::TransmissionCallbackEvent::SKIPPED)
                 {
-                    saw_skipped_callback = true;
+                    ++skipped_callbacks;
                 }
             });
         transmitter.configureExecution(committed_request);
         transmitter.transmit();
 
-        const auto skip_wait_deadline =
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-        while (!saw_skipped_callback &&
-               std::chrono::steady_clock::now() < skip_wait_deadline)
-        {
-            usleep(1000);
-        }
-
-        require(
-            saw_skipped_callback,
-            "explicit skip-window requests must emit the SKIPPED callback even without WSPR frames");
         require(
             transmitter.getState() == WsprTransmitter::State::COMPLETE,
             "skip-window execution must complete cleanly without backend RF setup");
@@ -2865,6 +3160,11 @@ int main(int argc, char *argv[])
         require(
             rejected_empty_wspr,
             "ordinary WSPR requests with no frames must still be rejected");
+
+        // Drain and join the callback worker before reading its count.
+        transmitter.shutdownForProcessExit();
+        require(skipped_callbacks == 1,
+                "one skip-window execution must dispatch exactly one SKIPPED callback");
     }
 
     {
@@ -3307,11 +3607,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime skip-window regression must accept explicit 0 and per-entry selector GPIO syntax");
+        accept_scheduler_fixture_config("runtime skip-window regression");
         require(
             set_config(true),
             "runtime skip-window regression must commit an initial WSPR request");
@@ -3350,6 +3646,9 @@ int main(int argc, char *argv[])
                 nearly_equal(next_request.actual_rf_frequency_hz, 14097100.0),
             "normal runtime scheduling must advance from a skip window to the next valid WSPR period");
         require(
+            next_request.payload.callsign == "AA0NT" && next_request.payload.locator == "EM18",
+            "the frame after a skip must use the accepted station identity");
+        require(
             next_request.hasSelectorGPIO() &&
                 next_request.selector_band == HamBand::BAND_20M &&
                 next_request.selector_gpio_config.gpio == 17 &&
@@ -3382,11 +3681,7 @@ int main(int argc, char *argv[])
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
         config.gpio_manual_ppm = 12.5;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime repeated skip regression must accept a 30m slot followed by three explicit 0 Hz slots");
+        accept_scheduler_fixture_config("runtime repeated skip regression");
         require(
             set_config(true),
             "runtime repeated skip regression must commit the initial 30m request");
@@ -3529,11 +3824,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime repeated valid-slot regression must accept repeated valid WSPR entries");
+        accept_scheduler_fixture_config("runtime repeated valid-slot regression");
         require(
             set_config(true),
             "runtime repeated valid-slot regression must commit the first 30m slot");
@@ -3622,11 +3913,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime valid-valid-skip regression must accept repeated valid entries followed by a skip");
+        accept_scheduler_fixture_config("runtime valid-valid-skip regression");
         require(
             set_config(true),
             "runtime valid-valid-skip regression must commit the first 20m slot");
@@ -3716,11 +4003,7 @@ int main(int argc, char *argv[])
         config.use_offset = false;
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
-        resolve_backend_specific_config(config);
-
-        require(
-            set_frequencies(config),
-            "runtime multi-slot skip regression must accept a trailing 0 Hz WSPR entry");
+        accept_scheduler_fixture_config("runtime multi-slot skip regression");
         require(
             set_config(true),
             "runtime multi-slot skip regression must commit the first WSPR request");
@@ -3817,8 +4100,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m@17H";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         auto managed_ini = make_managed_ini_data("AA0NT", "EM18", "0,20m@17H", true);
         iniFile.setData(managed_ini);
@@ -3894,8 +4176,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m@17H";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         auto valid_managed_ini = make_managed_ini_data("AA0NT", "EM18", "20m@17H", true);
         iniFile.setData(valid_managed_ini);
@@ -3999,8 +4280,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("W1AW", "FN31", "80m", false));
@@ -4037,8 +4317,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("<AA0NT>", "EM18", "20m", true));
@@ -4072,15 +4351,14 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("W1AW", "FN31", "80m", false));
 
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
-        callback_ini_changed();
-        callback_ini_changed();
+        notify_saved_configuration_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -4121,8 +4399,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
 
@@ -4135,7 +4412,7 @@ int main(int argc, char *argv[])
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
         iniFile.setData(
             make_managed_ini_data("W1AW", "FN31", "80m", false));
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -4195,8 +4472,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "80m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         require(
             set_config(true),
@@ -4209,7 +4485,7 @@ int main(int argc, char *argv[])
         write_managed_ini_file(
             ini_path,
             make_managed_ini_data("W1AW", "FN31", "80m", false));
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -4259,14 +4535,13 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
 
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -4280,7 +4555,7 @@ int main(int argc, char *argv[])
 
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", false));
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -4317,14 +4592,13 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
         iniFile.setData(
             make_managed_ini_data("<AA0NT>", "EM18", "20m", true));
 
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -4364,8 +4638,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "80m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         iniFile.setData(
             make_managed_ini_data("AA0NT", "BAD", "80m", true));
@@ -4399,8 +4672,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
         set_scheduler_execution_suppressed_for_test(true);
@@ -4413,7 +4685,7 @@ int main(int argc, char *argv[])
         iniFile.setData(
             make_managed_ini_data("W1AW", "FN31", "80m", true));
 
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -4463,8 +4735,7 @@ int main(int argc, char *argv[])
         config.gpio_tx_pin = 4;
         config.gpio_use_system_clock_frequency_estimate = false;
         config.gpio_manual_ppm = 12.5;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         ppm_reload_pending.store(true, std::memory_order_relaxed);
         const double expected_ppm = 12.5;
@@ -4551,10 +4822,33 @@ int main(int argc, char *argv[])
     }
 
     {
-        require_patch_rejects_with_plan_status(
-            make_identity_patch("AA0NT", "EM18IG"),
-            "BareLongCallsignRequiresExplicitType3",
-            "bare standard callsign with a 6-character locator under default planner policy");
+        ScopedTemporaryFile station("/tmp/wsprrypi-type1-locator-XXXXXX");
+        prime_valid_runtime_identity_config();
+        config.use_ini = true;
+        config.ini_filename = station.path();
+        iniFile.set_filename(config.ini_filename);
+        config_to_json();
+        json_to_ini();
+        auto patch = make_identity_patch("AA0NT", "EM18ig");
+        patch["WSPR"]["TX Power"] = 30;
+        patch_all_from_web(patch);
+        std::string error;
+        require(load_json(station.path(), &error, nullptr), "reload Type 1 station: " + error);
+        require((config.grid_square == "EM18ig" || config.grid_square == "EM18IG") &&
+                config.power_dbm == 30, "persisted station must retain the subsquare and power");
+        reset_runtime_planning_state_for_identity_test();
+        require(set_config(true), "reloaded six-character station must schedule");
+        const auto request = current_transmission_request_for_test();
+        require(request.payload.plan_type == "Type1Single" && request.payload.frameCount() == 1 &&
+                request.payload.locator == "EM18", "Type 1 frame must use the four-character square");
+        std::string symbols;
+        for (auto symbol : request.payload.frames.front().symbols)
+            symbols.push_back(static_cast<char>('0' + symbol));
+        require(symbols ==
+                "132000023222131000302321113200002232032102202212112031230201103022233010303232030"
+                "030312223301032223220223023201110310211030023110000210300110002222310323322011202",
+                "scheduled symbols must encode AA0NT EM18 30");
+        finish_runtime_planning_state_for_identity_test();
     }
 
     {
@@ -4675,8 +4969,8 @@ int main(int argc, char *argv[])
                 "<AA0NT>>",
                 "EM18IG",
                 WsprPlannerPreference::RequirePaired),
-            "PairedTransmissionUnavailable",
-            "RequirePaired cannot be satisfied for explicit Type 3 callsigns.",
+            "InvalidCallsign",
+            "Callsign has an unsupported character or message shape.",
             "explicit Type 3 config patch with nested close marker under RequirePaired");
     }
 
@@ -5991,8 +6285,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
 
         require(
             set_config(true),
@@ -6540,7 +6833,7 @@ int main(int argc, char *argv[])
 
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
-        callback_ini_changed();
+        notify_saved_configuration_changed();
         require(
             !ini_reload_pending.load(std::memory_order_relaxed),
             "GPIO test tone stop must not leave managed reload deferred after a later INI change");
@@ -6575,8 +6868,7 @@ int main(int argc, char *argv[])
         config.power_dbm = 20;
         config.frequencies = "20m";
         config.gpio_tx_pin = 4;
-        resolve_backend_specific_config(config);
-        set_frequencies(config);
+        accept_scheduler_fixture_config();
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
 
@@ -6650,7 +6942,7 @@ int main(int argc, char *argv[])
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", true));
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             ini_reload_pending.load(std::memory_order_relaxed),
@@ -6679,7 +6971,7 @@ int main(int argc, char *argv[])
 
         iniFile.setData(
             make_managed_ini_data("AA0NT", "EM18", "20m", false));
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             set_config(true),
@@ -6712,6 +7004,7 @@ int main(int argc, char *argv[])
         config.si5351_tx_output = 0;
         config.si5351_power_level = 1;
         resolve_backend_specific_config(config);
+        sync_wspr_fields_for_test();
         config_to_json();
         wsprTransmitter.backendSetStateValue(WsprTransmitter::State::TRANSMITTING);
 
@@ -6752,38 +7045,6 @@ int main(int argc, char *argv[])
     {
         init_default_config();
         config.use_ini = true;
-        config.ini_filename = "/tmp/wtp_server_settings_patch.ini";
-        config.wtp_server_port_override = 31419;
-        config_to_json();
-        require(config.wtp_server.enabled && config.wtp_server.port == 31417 &&
-                    config.wtp_server.interface == "auto",
-                "WTP server defaults must enable Plain LAN on port 31417");
-        patch_all_from_web({{"WTP Server", {{"Enabled", false},
-                                               {"Port", 31418},
-                                               {"Interface", "eth0"}}}});
-        require(!config.wtp_server.enabled && config.wtp_server.port == 31418 &&
-                    config.wtp_server.interface == "eth0" &&
-                    config.wtp_server_port_override == 31419,
-                "WTP server settings must apply through HTTP config writes");
-        const auto saved = iniFile.getData();
-        require(saved.at("WTP Server").at("Enabled") == "false" &&
-                    saved.at("WTP Server").at("Port") == "31418" &&
-                    saved.at("WTP Server").at("Interface") == "eth0",
-                "WTP server settings must persist in INI");
-        PreparedConfigCandidate candidate;
-        prepare_ini_config_candidate(config.ini_filename, candidate);
-        require(candidate.valid && !candidate.normalized_config.wtp_server.enabled &&
-                    candidate.normalized_config.wtp_server.port == 31418 &&
-                    candidate.normalized_config.wtp_server.interface == "eth0",
-                "WTP server settings must survive managed INI reload");
-        commit_config_candidate(candidate);
-        require(config.wtp_server_port_override == 31419,
-                "managed INI reload must retain transient WTP server port override");
-    }
-
-    {
-        init_default_config();
-        config.use_ini = true;
         config.ini_filename = "/tmp/mode_clock_estimate_patch.ini";
         config.mode = ModeType::QRSS;
         config.transmit = false;
@@ -6795,6 +7056,7 @@ int main(int argc, char *argv[])
         config.gpio_use_system_clock_frequency_estimate = false;
         config.transmit_backend = TransmitBackendKind::GPIO;
         resolve_backend_specific_config(config);
+        sync_wspr_fields_for_test();
         config_to_json();
 
         patch_all_from_web(nlohmann::json{
@@ -6982,6 +7244,7 @@ int main(int argc, char *argv[])
         config.gpio_use_system_clock_frequency_estimate = false;
         config.transmit_backend = TransmitBackendKind::GPIO;
         resolve_backend_specific_config(config);
+        sync_wspr_fields_for_test();
         config_to_json();
 
         patch_all_from_web({{"Calibration", {{"PPM", -275.5}}}});
@@ -7340,35 +7603,21 @@ int main(int argc, char *argv[])
     }
 
     {
-        ScopedTemporaryFile ini("/tmp/wsprrypi-wtp-transient-XXXXXX");
+        ScopedTemporaryFile ini("/tmp/wsprrypi-native-transient-XXXXXX");
         auto data = make_managed_ini_data(
             "AA0NT", "EM18", "20m", true, WsprPlannerPreference::Auto, "Follow");
-        data["Operation"]["Transmit Backend"] = "wtp";
+        data["Operation"]["Transmit Backend"] = "gpio";
         data["Operation"]["Use LED"] = "false";
         data["Operation"]["Use Amp"] = "false";
         data["Operation"]["Use Shutdown"] = "false";
         data["Experimental"] = {
             {"Allow Unqualified Frequency", "true"},
             {"Allow Non-Amateur Frequency", "true"}};
-        data["WTP"] = {
-            {"Transport", "network"},
-            {"Hostname", "wsprrypico-0a60df.local"},
-            {"TCP Port", "18443"},
-            {"TLS Server Identity", "wsprrypico-0a60df.local"},
-            {"TLS CA File", "/tmp/ca.crt"},
-            {"TLS Client Certificate", "/tmp/client.crt"},
-            {"TLS Client Key", "/tmp/client.key"},
-            {"Endpoint", ""},
-            {"USB Serial", ""},
-            {"USB Vendor ID", "0"},
-            {"USB Product ID", "0"},
-            {"Device ID", "fd6127d11d6aca42a9905fa3fb1bf1d5"},
-            {"Allow Frequency Adjustment", "true"},
-            {"Start Uncertainty ns", "500000000"}};
+
         write_managed_ini_file(ini.path(), data);
         reset_getopt_state();
         std::vector<std::string> args = {
-            "wsprrypi", "-i", ini.path(),
+            "wsprrypi", "--backend", "simulated",
             "--dfcw-message", "ET E",
             "--dfcw-dot-frequency", "137505",
             "--dfcw-dash-frequency", "137500",
@@ -7376,17 +7625,18 @@ int main(int argc, char *argv[])
         std::vector<char *> argv = argv_for(args);
         require(
             parse_command_line(static_cast<int>(argv.size()), argv.data()),
-            "managed WTP INI plus complete transient DFCW request must parse");
+            "explicit simulated transient DFCW request must parse");
         std::string message;
         double dot_hz = 0.0;
         double dash_hz = 0.0;
         double dot_seconds = 0.0;
         require(
-            config.use_ini && config.transmit_backend == TransmitBackendKind::WTP &&
+            !config.use_ini && config.transmit_backend == TransmitBackendKind::SIMULATED &&
                 try_get_dfcw_startup_request(message, dot_hz, dash_hz, dot_seconds) &&
                 message == "ET E" && nearly_equal(dot_hz, 137505.0) &&
                 nearly_equal(dash_hz, 137500.0) && nearly_equal(dot_seconds, 3.0),
-            "managed WTP transient DFCW must preserve explicit reverse-profile frequencies");
+            "native transient DFCW must preserve explicit reverse-profile frequencies");
+        config.simulated_backend_override = false;
     }
 
     {
@@ -7548,6 +7798,7 @@ int main(int argc, char *argv[])
         config.gpio_tx_pin = 4;
         resolve_backend_specific_config(config);
         config.wspr_planner_preference = WsprPlannerPreference::Auto;
+        sync_wspr_fields_for_test();
         config_to_json();
 
         patch_all_from_web(make_identity_patch(
@@ -7626,7 +7877,7 @@ int main(int argc, char *argv[])
         ini_reload_pending.store(false, std::memory_order_relaxed);
         exiting_wspr.store(true, std::memory_order_relaxed);
 
-        callback_ini_changed();
+        notify_saved_configuration_changed();
 
         require(
             !ini_reload_pending.load(std::memory_order_relaxed),
@@ -8064,9 +8315,11 @@ int main(int argc, char *argv[])
         set_scheduler_execution_suppressed_for_test(false);
     }
 
-    for (const bool managed : {false, true})
+    for (const auto &[managed, bench] : {std::pair{false, false}, std::pair{true, false},
+                                      std::pair{false, true}, std::pair{true, true}})
     {
         init_default_config();
+        config.rp1_development_confirmation_json.clear();
         reset_managed_reload_runtime_for_test();
         reset_current_transmission_request_for_test();
         reset_committed_execution_route_for_test();
@@ -8087,9 +8340,10 @@ int main(int argc, char *argv[])
             "wsprrypi",
             "--backend", "rp1-gpclk",
             "--transmit-gpio", "4",
-            "--rp1-development-confirmation-json", confirmation_json,
             "-x", "3",
             "AA0NT", "EM18", "20", "20m"};
+        if (bench)
+            args.insert(args.begin() + 1, {"--rp1-development-confirmation-json", confirmation_json});
         std::vector<char *> argv = argv_for(args);
         std::string validation_error;
         require(
@@ -8136,13 +8390,15 @@ int main(int argc, char *argv[])
         require(
             configured && reconcile_calls == 1 &&
                 committed.mode == TransmissionMode::WSPR &&
-                committed.rp1_development.enabled &&
-                committed.rp1_development.operation_id ==
-                    "wspr-frame-operation-43" &&
+                committed.rp1_development.enabled == bench &&
+                committed.rp1_development.ordinary_wspr == !bench &&
+                committed.rp1_development.non_radiating_topology_confirmed == bench &&
+                (bench ? committed.rp1_development.operation_id == "wspr-frame-operation-43"
+                       : committed.rp1_development.operation_id.starts_with("wspr-frame-")) &&
                 committed.rp1_development.route_transaction_generation == 43 &&
                 committed.rp1_development.confirmation_gpio == 4 &&
                 config.transmit == managed &&
-                config.rp1_development_confirmation_json == confirmation_json &&
+                config.rp1_development_confirmation_json == (bench ? confirmation_json : "") &&
                 (managed || (!config.loop_tx && config.tx_iterations.load() == 3)),
             "direct and managed RP1 WSPR must reconcile before its runtime gate, bind and commit the frame request, and preserve launch semantics");
 
@@ -8150,7 +8406,7 @@ int main(int argc, char *argv[])
         {
             patch_all_from_web({{"Operation", {{"Transmit", false}}}});
             require(!config.transmit &&
-                    config.rp1_development_confirmation_json == confirmation_json &&
+                    config.rp1_development_confirmation_json == (bench ? confirmation_json : "") &&
                     get_public_config_json().dump().find("wspr-frame-operation-43") == std::string::npos,
                 "HTTP configuration transactions must retain process launch confirmation without exposing or persisting it");
         }
@@ -8169,13 +8425,17 @@ int main(int argc, char *argv[])
         config.rp1_development_confirmation_json = "supplied-but-not-yet-validated";
         set_rp1_route_transaction_inhibited(true);
         bool local_effective = true;
-        WtpPiControlHooks hooks;
+        PiOutputControlHooks hooks;
         hooks.local_effective = [&local_effective]() {return local_effective;};
-        set_wtp_pi_control_hooks(std::move(hooks));
+        set_pi_control_hooks(std::move(hooks));
         for (const auto mode : {ModeType::WSPR, ModeType::QRSS,
                                 ModeType::FSKCW, ModeType::DFCW})
         {
             config.mode = mode;
+            config.transmit = false;
+            require(schedule_preparation_allowed(config) && !runtime_transmit_preparation_enabled(config) &&
+                    !runtime_transmit_enabled(config), "idle schedule eligibility cannot enable output");
+            config.transmit = true;
             require(runtime_transmit_preparation_enabled(config) &&
                     !runtime_transmit_enabled(config),
                 "managed RP1 finite modes may prepare confirmation while the route remains inhibited");
@@ -8189,6 +8449,7 @@ int main(int argc, char *argv[])
             reset_managed_reload_runtime_for_test();
         }
         config.rp1_development_confirmation_json.clear();
+        require(!schedule_preparation_allowed(config), "maintenance cannot grant missing launch confirmation");
         require(!runtime_transmit_preparation_enabled(config),
             "an inhibited managed RP1 route without explicit launch confirmation stays blocked");
         config.rp1_development_confirmation_json = R"({
@@ -8237,7 +8498,7 @@ int main(int argc, char *argv[])
         reset_rp1_development_reconcile_invoker_for_test();
         set_scheduler_execution_suppressed_for_test(false);
         reset_current_transmission_request_for_test();
-        clear_wtp_pi_control_hooks();
+        clear_pi_control_hooks();
         set_rp1_route_transaction_inhibited(false);
     }
 

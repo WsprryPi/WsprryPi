@@ -10,6 +10,51 @@ require __DIR__ . '/../card_header.php';
             </div>
 
             <div class="card-body tab-content bg-body">
+                <div data-transmitter-only>
+                    <?php require __DIR__ . '/configuration-recovery.php'; ?>
+                </div>
+                <?php require __DIR__ . '/backup-restore.php'; ?>
+                <section id="controllerAccess" data-verified-host inert class="maintenance-pane mb-4" aria-labelledby="controllerAccessTitle">
+                    <h2 id="controllerAccessTitle" class="maintenance-pane__title h5 mb-0">Controller access</h2>
+                    <p id="pairingState" class="maintenance-pane__body mb-0">Checking controller access…</p>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button id="pairingWindow" type="button" class="btn btn-outline-primary" disabled>Pair this Pi</button>
+                        <button id="pairingRemoveReview" type="button" class="btn btn-outline-danger" hidden>Remove controller…</button>
+                        <button id="pairingRefresh" type="button" class="btn btn-outline-secondary">Refresh status</button>
+                    </div>
+                    <div id="pairingCodePanel" class="pairing-code-panel" hidden>
+                        <p class="mb-2">On your controller, open Maintenance, select this host, and enter this temporary code.</p>
+                        <output id="pairingCode" class="pairing-code" tabindex="-1" aria-label="Temporary pairing code"></output>
+                        <p id="pairingExpiry" class="small mb-0 mt-2"></p>
+                    </div>
+                    <div id="pairingRemoveConfirmation" class="pt-3 border-top" hidden>
+                        <p>Remove paired management access? Running work and saved schedules continue.</p>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button id="pairingRemove" type="button" class="btn btn-danger">Remove controller</button>
+                            <button id="pairingRemoveCancel" type="button" class="btn btn-outline-secondary">Cancel</button>
+                        </div>
+                    </div>
+                    <p id="pairingLocalFeedback" class="mb-0" role="status" aria-live="polite" aria-atomic="true"></p>
+                    <form id="pairingConnectForm" class="pt-3 border-top" autocomplete="off" aria-labelledby="pairingConnectTitle">
+                        <h3 id="pairingConnectTitle" class="h6">Manage another Pi</h3>
+                        <p class="maintenance-pane__body">Open a pairing window on that Pi’s Maintenance page, then select it here.</p>
+                        <label for="pairingDevice" class="form-label">Pi to manage</label>
+                        <div class="d-flex flex-wrap gap-2 mb-3">
+                            <select id="pairingDevice" class="form-select pairing-device" required disabled><option value="">Checking nearby Pis…</option></select>
+                            <button id="pairingDiscoveryRefresh" type="button" class="btn btn-outline-secondary">Refresh devices</button>
+                        </div>
+                        <label for="pairingInput" class="form-label">Temporary pairing code</label>
+                        <input id="pairingInput" class="form-control pairing-input" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="pairingCodeHint" required>
+                        <p id="pairingCodeHint" class="form-text">Enter the eight characters shown on the other Pi.</p>
+                        <button id="pairingConnect" type="submit" class="btn btn-primary" disabled>Connect to Pi</button>
+                        <p id="pairingConnectFeedback" class="mt-3 mb-0" role="status" aria-live="polite" aria-atomic="true"></p>
+                    </form>
+                    <div id="pairingPending" class="pt-3 border-top" hidden>
+                        <p class="mb-2">A controller-access change is unconfirmed. Check its saved result before deciding what to do next.</p>
+                        <button id="pairingCheck" type="button" class="btn btn-outline-primary">Check saved result</button>
+                        <p id="pairingPendingFeedback" class="mt-2 mb-0" role="status" aria-live="polite" aria-atomic="true"></p>
+                    </div>
+                </section>
                 <section
                     id="maintenanceResult"
                     class="maintenance-result d-none mb-4"
@@ -21,7 +66,7 @@ require __DIR__ . '/../card_header.php';
                     <p class="maintenance-result__body mb-0" id="maintenanceResultBody"></p>
                 </section>
 
-                <section class="maintenance-recovery" aria-label="Recovery actions">
+                <section class="maintenance-recovery" data-transmitter-only aria-label="Recovery actions">
                     <div class="maintenance-recovery__grid">
                         <section class="maintenance-pane maintenance-pane--primary">
                             <h2 class="maintenance-pane__title h5 mb-0">Repair configuration</h2>
@@ -85,6 +130,7 @@ require __DIR__ . '/../card_header.php';
 
                 <section
                     id="networkSafetyPanel"
+                    data-transmitter-only
                     class="maintenance-pane maintenance-pane--network-safety"
                     aria-labelledby="networkSafetyTitle">
                     <div class="maintenance-network-safety__heading">
@@ -169,7 +215,7 @@ require __DIR__ . '/../card_header.php';
 
                 <section class="maintenance-utility" aria-label="Maintenance utilities">
                     <div class="maintenance-utility__grid">
-                        <section class="maintenance-pane maintenance-pane--utility" aria-labelledby="maintenanceUtilityTitle">
+                        <section class="maintenance-pane maintenance-pane--utility" data-transmitter-only aria-labelledby="maintenanceUtilityTitle">
                             <h2 id="maintenanceUtilityTitle" class="maintenance-section-title h5 mb-0">Transmit test tone</h2>
                             <p class="maintenance-pane__body mb-0">
                                 Test tone opens the manual tone dialog so you can start or stop a quick output-path check and then return to normal scheduling.
@@ -222,6 +268,7 @@ require __DIR__ . '/../card_header.php';
 
                         <section
                             id="supportBundlePanel"
+                            data-transmitter-only
                             class="maintenance-pane maintenance-pane--support"
                             aria-labelledby="supportBundlePanelTitle">
                             <h2 id="supportBundlePanelTitle" class="maintenance-section-title h5 mb-0">Support Bundle</h2>

@@ -44,8 +44,8 @@ struct Io final : wsprrypi::Rp1GpclkIo
         query.max_request_duration_ns = RP1_GPCLK_REQUEST_DURATION_NS_MAX;
         query.dma_chunk_duration_ns = RP1_GPCLK_DMA_CHUNK_DURATION_NS;
         std::strcpy(query.module_id, "rp1-gpclk-dkms");
-        std::strcpy(query.build_id, "0.0.1");
-        std::strcpy(query.compatibility_id, "v0.0.1-rp1-gpio4");
+        std::strcpy(query.build_id, "2.0.0");
+        std::strcpy(query.compatibility_id, "v2.0.0-rp1-gpio4");
 
         snapshot.header.size = sizeof(snapshot);
         snapshot.route = query.route;
@@ -273,14 +273,41 @@ void test_acquire_submit_state_stop_release()
         "release must expose closed local endpoint and cleared local lease");
 }
 
+void test_two_milliamp_provider_refuses_other_valid_options()
+{
+    Io io;
+    io.query.supported_drive_ma_mask = RP1_GPCLK_DRIVE_SUPPORT_2_MA;
+    std::strcpy(io.query.build_id, "2.0.1");
+    std::strcpy(io.snapshot.build_id, io.query.build_id);
+    std::strcpy(io.query.compatibility_id, "v2.0.1-rp1-gpio4");
+    std::strcpy(io.snapshot.compatibility_id, io.query.compatibility_id);
+    wsprrypi::Rp1GpclkLinuxProvider provider(io);
+    std::string error;
+    expect(provider.acquire(RP1_GPCLK_ROUTE_GPIO4, kRequired, error),
+        "a ready 2 mA-only provider must acquire");
+    for (const auto drive : {RP1_GPCLK_DRIVE_MA_4, RP1_GPCLK_DRIVE_MA_8, RP1_GPCLK_DRIVE_MA_12})
+    {
+        auto program = oneSecondProgram();
+        program.drive_ma = drive;
+        const auto ioctl_count = io.requests.size();
+        expect(!provider.submitEvents(program, error) &&
+            error.find("does not support the requested drive strength") != std::string::npos &&
+            io.requests.size() == ioctl_count && program.drive_ma == drive,
+            "unsupported drive must fail before ioctl without substituting 2 mA");
+    }
+    auto program = oneSecondProgram();
+    expect(provider.submitEvents(program, error) && io.events.drive_ma == RP1_GPCLK_DRIVE_MA_2,
+        "the provider must submit an explicitly selected 2 mA program");
+}
+
 void test_current_identity_pairs()
 {
     for (const auto route : {RP1_GPCLK_ROUTE_GPIO4, RP1_GPCLK_ROUTE_GPIO20}) {
         Io io;
         io.query.route = io.snapshot.route = route;
-        const char* identity = route == RP1_GPCLK_ROUTE_GPIO4 ? "v0.0.1-rp1-gpio4" : "v0.0.1-rp1-gpio20";
-        std::strcpy(io.query.build_id, "0.0.1");
-        std::strcpy(io.snapshot.build_id, "0.0.1");
+        const char* identity = route == RP1_GPCLK_ROUTE_GPIO4 ? "v2.0.0-rp1-gpio4" : "v2.0.0-rp1-gpio20";
+        std::strcpy(io.query.build_id, "2.0.0");
+        std::strcpy(io.snapshot.build_id, "2.0.0");
         std::strcpy(io.query.compatibility_id, identity);
         std::strcpy(io.snapshot.compatibility_id, identity);
         wsprrypi::Rp1GpclkLinuxProvider provider(io);
@@ -288,10 +315,10 @@ void test_current_identity_pairs()
         std::string error;
         expect(provider.query(route, kRequired, true, observed, error),
                "current provider identity must retain canonical UAPI behavior on each route");
-        std::strcpy(io.query.build_id, "1.0.1");
+        std::strcpy(io.query.build_id, "2.0.1");
         std::strcpy(io.query.compatibility_id,
-            route == RP1_GPCLK_ROUTE_GPIO4 ? "v1.0.1-rp1-gpio4" : "v1.0.1-rp1-gpio20");
-        std::strcpy(io.snapshot.build_id, "1.0.1");
+            route == RP1_GPCLK_ROUTE_GPIO4 ? "v2.0.1-rp1-gpio4" : "v2.0.1-rp1-gpio20");
+        std::strcpy(io.snapshot.build_id, "2.0.1");
         std::strcpy(io.snapshot.compatibility_id, io.query.compatibility_id);
         expect(provider.query(route, kRequired, true, observed, error),
                "a later product with the same UAPI, limits and capabilities must be accepted");
@@ -301,10 +328,10 @@ void test_current_identity_pairs()
         std::strcpy(io.query.build_id, "0.99.0");
         expect(!provider.query(route, kRequired, true, observed, error),
                "superseded development version cannot use the current route identity");
-        std::strcpy(io.query.build_id, "0.0.1");
-        std::strcpy(io.snapshot.build_id, "0.0.1");
+        std::strcpy(io.query.build_id, "2.0.0");
+        std::strcpy(io.snapshot.build_id, "2.0.0");
         std::strcpy(io.snapshot.compatibility_id, identity);
-        std::strcpy(io.query.compatibility_id, route == RP1_GPCLK_ROUTE_GPIO4 ? "v0.0.1-rp1-gpio20" : "v0.0.1-rp1-gpio4");
+        std::strcpy(io.query.compatibility_id, route == RP1_GPCLK_ROUTE_GPIO4 ? "v2.0.0-rp1-gpio20" : "v2.0.0-rp1-gpio4");
         expect(!provider.query(route, kRequired, true, observed, error),
                "current route substitution must fail closed");
     }
@@ -315,7 +342,7 @@ void test_exact_route_version_and_state_rejections()
     for (const auto route : {RP1_GPCLK_ROUTE_GPIO4, RP1_GPCLK_ROUTE_GPIO20}) {
         Io io;
         io.query.route = io.snapshot.route = route;
-        const char* identity = route == RP1_GPCLK_ROUTE_GPIO4 ? "v0.0.1-rp1-gpio4" : "v0.0.1-rp1-gpio20";
+        const char* identity = route == RP1_GPCLK_ROUTE_GPIO4 ? "v2.0.0-rp1-gpio4" : "v2.0.0-rp1-gpio20";
         std::strcpy(io.query.compatibility_id, identity);
         std::strcpy(io.snapshot.compatibility_id, identity);
         wsprrypi::Rp1GpclkLinuxProvider provider(io);
@@ -323,12 +350,12 @@ void test_exact_route_version_and_state_rejections()
         std::string error;
         expect(provider.query(route, kRequired, true, observed, error), "each exact candidate route must query independently");
         for (const auto wrong : {"v0.9.0-pi5", "v1.0.0-rp1-gpio4", "v1.0.0-rp1-gpio20",
-                                "v1.0.1-rp1-gpio4", "v1.0.1-rp1-gpio20"}) {
+                                "v2.0.1-rp1-gpio4", "v2.0.1-rp1-gpio20"}) {
             if (std::strcmp(wrong, identity) == 0) continue;
             std::strcpy(io.query.compatibility_id, wrong);
             expect(!provider.query(route, kRequired, true, observed, error), "legacy or substituted route identity must be rejected");
         }
-        for (const auto product : {"12.34.56", "2.0.0-rc.12+developer.7", "0.0.1+changed"}) {
+        for (const auto product : {"12.34.56", "2.0.0-rc.12+developer.7", "2.0.0+changed"}) {
             const auto compatible = wsprrypi::Rp1GpclkConsumerContract::compatibility(route, product);
             std::strcpy(io.query.build_id, product);
             std::strcpy(io.snapshot.build_id, product);
@@ -338,12 +365,12 @@ void test_exact_route_version_and_state_rejections()
         }
         std::strcpy(io.query.compatibility_id, identity);
         std::strcpy(io.snapshot.compatibility_id, identity);
-        std::strcpy(io.snapshot.build_id, "0.0.1");
-        for (const auto wrong : {"01.0.0", "1.0", "1.0.0-01", "1.0.0+", "1.0.0/foreign"}) {
+        std::strcpy(io.snapshot.build_id, "2.0.0");
+        for (const auto wrong : {"1.1.2", "01.0.0", "1.0", "1.0.0-01", "1.0.0+", "1.0.0/foreign"}) {
             std::strcpy(io.query.build_id, wrong);
             expect(!provider.query(route, kRequired, true, observed, error), "unselected module version must be rejected");
         }
-        std::strcpy(io.query.build_id, "0.0.1");
+        std::strcpy(io.query.build_id, "2.0.0");
         expect(provider.acquire(route, kRequired, error), "exact version and route restore acquisition");
         auto program = oneSecondProgram();
         expect(provider.submitEvents(program, error), "state rejection fixture submits");
@@ -394,6 +421,7 @@ int main()
 {
     test_query_and_readiness();
     test_acquire_submit_state_stop_release();
+    test_two_milliamp_provider_refuses_other_valid_options();
     test_current_identity_pairs();
     test_exact_route_version_and_state_rejections();
     test_fail_closed_acquire_and_snapshot();

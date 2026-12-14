@@ -23,8 +23,6 @@ namespace
 wsprrypi::BackendKind to_controller_backend(
     TransmitBackendKind backend) noexcept
 {
-    if (backend == TransmitBackendKind::WTP)
-        return wsprrypi::BackendKind::WTP;
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::BackendKind::SI5351;
     if (backend == TransmitBackendKind::SIMULATED)
@@ -36,8 +34,6 @@ wsprrypi::BackendKind to_controller_backend(
 wsprrypi::ClockSource to_controller_clock_source(
     const ArgParserConfig &cfg) noexcept
 {
-    if (cfg.transmit_backend == TransmitBackendKind::WTP)
-        return wsprrypi::ClockSource::UNSPECIFIED;
     if (cfg.transmit_backend != TransmitBackendKind::SI5351)
         return wsprrypi::ClockSource::GPIO_CLK;
 
@@ -67,7 +63,7 @@ wsprrypi::HardwareProfile to_controller_profile(
 {
     if (backend == TransmitBackendKind::SI5351)
         return wsprrypi::HardwareProfile::SI5351;
-    if (backend == TransmitBackendKind::SIMULATED || backend == TransmitBackendKind::WTP)
+    if (backend == TransmitBackendKind::SIMULATED)
         return wsprrypi::HardwareProfile::UNSPECIFIED;
     if (backend == TransmitBackendKind::RP1_GPCLK)
         return wsprrypi::HardwareProfile::RP1_GPCLK;
@@ -99,24 +95,10 @@ static wsprrypi::FadeShape cw_fade_shape_from_config(const std::string &shape)
     return wsprrypi::FadeShape::NONE;
 }
 
-static void validate_wtp_timing(double dot, const ArgParserConfig& cfg, bool dfcw) {
-    if (cfg.transmit_backend != TransmitBackendKind::WTP) return;
-    const double maximum = std::nextafter(
-        static_cast<double>(std::numeric_limits<std::int64_t>::max()) / 1e9, 0.0);
-    const double values[] = {dot, dfcw ? dot : dot * 3,
-        dot * (dfcw ? cfg.dfcw_intra_element_gap : cfg.cw_intra_element_gap),
-        dot * (dfcw ? cfg.dfcw_inter_character_gap : cfg.cw_inter_character_gap),
-        dot * (dfcw ? cfg.dfcw_inter_word_gap : cfg.cw_inter_word_gap)};
-    for (double seconds : values)
-        if (!std::isfinite(seconds) || seconds <= 0 || seconds > maximum)
-            throw std::runtime_error("Pico message timing exceeds finite nanosecond accounting.");
-}
-
 static wsprrypi::MorseTiming cw_timing_from_config(
     double dot_seconds,
     const ArgParserConfig &cfg)
 {
-    validate_wtp_timing(dot_seconds, cfg, false);
     wsprrypi::MorseTiming timing;
     timing.dot = seconds_to_nanoseconds(dot_seconds);
     timing.dash = timing.dot * 3;
@@ -133,7 +115,6 @@ static wsprrypi::MorseTiming dfcw_timing_from_config(
     double dot_seconds,
     const ArgParserConfig &cfg)
 {
-    validate_wtp_timing(dot_seconds, cfg, true);
     wsprrypi::MorseTiming timing;
     timing.dot = seconds_to_nanoseconds(dot_seconds);
     timing.dash = timing.dot;
@@ -150,10 +131,6 @@ static wsprrypi::EnvelopeSettings cw_envelope_from_config(
     const ArgParserConfig &cfg)
 {
     wsprrypi::EnvelopeSettings envelope;
-    // Host envelope settings stay saved for local backends. Pico owns its RF
-    // execution and rf-events/1 does not carry amplitude shaping.
-    if (cfg.transmit_backend == TransmitBackendKind::WTP)
-        return envelope;
     envelope.fade_shape = cw_fade_shape_from_config(cfg.cw_fade_shape);
     envelope.fade_in = std::chrono::milliseconds(cfg.cw_fade_in_ms);
     envelope.fade_out = std::chrono::milliseconds(cfg.cw_fade_out_ms);

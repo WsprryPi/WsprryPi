@@ -5,6 +5,8 @@
 
 #include "arg_parser.hpp"
 #include "arg_parser_internal.hpp"
+#include "pi_band_selector_domain.hpp"
+#include "pi_band_selector_hardware.hpp"
 
 #include "band_lookup.hpp"
 #include "config_handler.hpp"
@@ -14,15 +16,39 @@
 #include "scheduling.hpp"
 #include "system_clock_frequency_estimate.hpp"
 #include "wspr_transmit.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "output_runtime_bridge.hpp"
+#include "application_simulation_fixture.hpp"
 
 #include <iomanip>
 #include <sched.h>
 #include <sstream>
 #include <string>
+#include <optional>
+
+namespace {
+std::optional<WsprTransmitter::SimulatedRuntimeConfig> application_simulation_fixture;
+std::function<void()> application_simulation_idle;
+}
+void wsprrypi::testing::set_application_simulation_fixture(
+    const WsprTransmitter::SimulatedRuntimeConfig &options, std::function<void()> owner_idle)
+{
+    if(application_simulation_fixture||wsprTransmitter.hasSelectedBackend())
+        throw std::logic_error("Simulation fixture must precede application runtime selection");
+    application_simulation_fixture=options;
+    application_simulation_idle = std::move(owner_idle);
+}
+
+void wsprrypi::testing::visit_application_simulation_idle()
+{
+    if (application_simulation_idle)
+        application_simulation_idle();
+}
 
 void apply_runtime_config_side_effects()
 {
+    if (!transmit_backend_is_compiled(config.transmit_backend))
+        throw std::runtime_error("Unsupported transmitter backend.");
+
     const wsprrypi::BackendKind backend_kind =
         config.transmit_backend == TransmitBackendKind::SIMULATED
             ? wsprrypi::BackendKind::SIMULATED
@@ -31,6 +57,10 @@ void apply_runtime_config_side_effects()
                 : config.transmit_backend == TransmitBackendKind::RP1_GPCLK
                     ? wsprrypi::BackendKind::RP1_GPCLK
                     : wsprrypi::BackendKind::RPI_CLOCK_GPIO;
+    if (wsprrypi::pi_selector::domain().restart.load() || wsprrypi::pi_selector::domain().activation_held.load()) return;
+    wsprrypi::pi_selector::bind_outputs(config,wsprTransmitter);
+    if (wsprrypi::pi_selector::domain().restart.load() || wsprrypi::pi_selector::domain().activation_held.load()) return;
+    if (wsprrypi::pi_selector::uses_i2c() && !wsprrypi::pi_selector::hardware_error().empty()) return;
     WsprTransmitter::Si5351RuntimeConfig si5351_config;
     si5351_config.i2c_bus = config.si5351_i2c_bus;
     si5351_config.adapter_identity = config.si5351_adapter_identity;
@@ -44,16 +74,10 @@ void apply_runtime_config_side_effects()
     si5351_config.tx_output = config.si5351_tx_output;
     si5351_config.power_level = config.power_level;
     si5351_config.app_managed = config.use_ini;
-    if (config.transmit_backend == TransmitBackendKind::WTP) {
-        if (!wtp_runtime_selected()) wsprTransmitter.shutdownForProcessExit();
-        select_wtp_runtime(config.wtp);
-        if (!wtp_runtime_ready()) (void)wtp_runtime_inspect();
-    } else {
-        select_wtp_runtime(std::nullopt);
-        wsprTransmitter.selectBackend(backend_kind, si5351_config);
-    }
-    if (config.transmit_backend != TransmitBackendKind::WTP)
-        wsprTransmitter.setTransmitNow(backend_kind == wsprrypi::BackendKind::SIMULATED);
+    if(backend_kind==wsprrypi::BackendKind::SIMULATED&&application_simulation_fixture)
+        wsprTransmitter.selectBackend(backend_kind,si5351_config,*application_simulation_fixture);
+    else wsprTransmitter.selectBackend(backend_kind, si5351_config);
+    wsprTransmitter.setTransmitNow(backend_kind == wsprrypi::BackendKind::SIMULATED);
 
     llog.logS(INFO,
               "Transmit backend: ",
@@ -98,7 +122,7 @@ void apply_runtime_config_side_effects()
                 " held in a safe non-transmitting state; internal PLL remains parked.");
         }
     }
-    else if (config.transmit_backend != TransmitBackendKind::WTP)
+    else
     {
         llog.logS(INFO, "Transmit GPIO: ", config.tx_pin);
     }
@@ -110,15 +134,20 @@ void apply_runtime_config_side_effects()
                                    std::setprecision(2),
                                    config.ppm);
     }
-    else if (config.transmit_backend != TransmitBackendKind::WTP && !config.use_system_clock_frequency_estimate && config.ppm == 0.0)
+    else if (!config.use_system_clock_frequency_estimate && config.ppm == 0.0)
     {
         log_startup_config_message(WARN, "System-clock frequency estimate disabled and manual GPIO PPM is zero.");
     }
 
+    if (backend_kind == wsprrypi::BackendKind::SIMULATED && wsprrypi::pi_selector::uses_i2c()) return;
     if (config.use_led && (config.led_pin >= 0 && config.led_pin <= 27))
     {
         if (!ledControl.enableGPIOPin(config.led_pin, true))
         {
+            if (wsprrypi::pi_selector::uses_i2c()) {
+                wsprrypi::pi_selector::hardware_fault("Cannot acquire Transmit LED GPIO: " + ledControl.lastError());
+                return;
+            }
             llog.logS(ERROR,
                       "Failed to enable TX LED GPIO ",
                       config.led_pin,
@@ -132,7 +161,7 @@ void apply_runtime_config_side_effects()
         ledControl.stop();
     }
 
-    if (config.use_amp && config.amp_pin >= 0 && config.amp_pin <= 27)
+    if (!wsprrypi::pi_selector::uses_i2c() && config.use_amp && config.amp_pin >= 0 && config.amp_pin <= 27)
     {
         if (!ampControl.enableGPIOPin(
                 config.amp_pin,
@@ -159,6 +188,10 @@ void apply_runtime_config_side_effects()
             GPIOInput::PullMode::PullUp,
             callback_shutdown_system))
         {
+            if (wsprrypi::pi_selector::uses_i2c()) {
+                wsprrypi::pi_selector::hardware_fault("Cannot acquire Shutdown Button GPIO: " + shutdownMonitor.lastError());
+                return;
+            }
             llog.logS(ERROR,
                       "Failed to enable shutdown monitor GPIO ",
                       config.shutdown_pin,

@@ -1,0 +1,598 @@
+{
+  "read": [
+    {
+      "kind": "terminal",
+      "process_boot": "9100ec00534bb6287358e153a94b3960",
+      "seq": "3",
+      "terminal": {
+        "cleanup": "confirmed",
+        "context": {
+          "accepted_observed": {
+            "monotonic": {
+              "state": "known",
+              "value": {
+                "ns": "306013264631000",
+                "resolution_ns": "1000"
+              }
+            },
+            "realtime": {
+              "state": "known",
+              "value": {
+                "ns": "1796177449129041000",
+                "resolution_ns": "1000"
+              }
+            }
+          },
+          "backend": "rp1_gpclk",
+          "correction": {
+            "state": "known",
+            "value": {
+              "committed_gpio": {
+                "state": "known",
+                "value": {
+                  "additional_ppm": 2.25,
+                  "effective_ppm": -43.995,
+                  "intrinsic_ppm": -46.245,
+                  "mode": "qualified_estimate_plus_residual",
+                  "nominal_parent_hz": {
+                    "state": "known",
+                    "value": "200000000"
+                  },
+                  "parent": {
+                    "state": "known",
+                    "value": "pll_sys"
+                  },
+                  "reference_observed_utc_s": {
+                    "reason": "not_captured",
+                    "state": "unavailable"
+                  },
+                  "residual_ppm": 0.25,
+                  "selected_component_ppm": 2.0,
+                  "source": "host_clock"
+                }
+              },
+              "input_ppm": 2.25
+            }
+          },
+          "executor_id": "123456789012345678901234567890ab",
+          "frequency": {
+            "state": "known",
+            "value": {
+              "meaning": "wspr_nominal_center",
+              "nhz": "14097100000000000"
+            }
+          },
+          "key": {
+            "frame": 1,
+            "run": "1"
+          },
+          "lifecycle": "finite_frame",
+          "mode": "wspr",
+          "planned_start_utc_ns": {
+            "state": "known",
+            "value": "1795881600000000000"
+          },
+          "profile": {
+            "state": "known",
+            "value": "rp1_gpclk"
+          },
+          "source": "native_pi",
+          "trust": "local_execution_owner",
+          "wspr": {
+            "state": "known",
+            "value": {
+              "advertised_dbm": {
+                "state": "known",
+                "value": 37
+              },
+              "alternate_call": {
+                "reason": "not_applicable",
+                "state": "unavailable"
+              },
+              "call_hash": {
+                "reason": "not_applicable",
+                "state": "unavailable"
+              },
+              "callsign": {
+                "state": "known",
+                "value": "AA0NT"
+              },
+              "frame_callsign": {
+                "state": "known",
+                "value": "AA0NT"
+              },
+              "frame_count": 1,
+              "frame_locator": {
+                "state": "known",
+                "value": "EM18"
+              },
+              "locator": {
+                "state": "known",
+                "value": "EM18IG"
+              },
+              "nominal_dial_nhz": {
+                "state": "known",
+                "value": "14095600000000000"
+              },
+              "payload50": {
+                "state": "known",
+                "value": "115d9ff30c465"
+              },
+              "placement_offset_nhz": {
+                "state": "known",
+                "value": 0
+              },
+              "plan": "type1_single"
+            }
+          }
+        },
+        "outcome": "complete",
+        "reason": "confirmed",
+        "selector": {
+          "state": "unknown"
+        },
+        "source_outcome": "complete",
+        "start_observed": {
+          "monotonic": {
+            "state": "known",
+            "value": {
+              "ns": "306013264635000",
+              "resolution_ns": "1000"
+            }
+          },
+          "realtime": {
+            "state": "known",
+            "value": {
+              "ns": "1796177449129045000",
+              "resolution_ns": "1000"
+            }
+          }
+        },
+        "terminal_observed": {
+          "monotonic": {
+            "state": "known",
+            "value": {
+              "ns": "306013264635000",
+              "resolution_ns": "1000"
+            }
+          },
+          "realtime": {
+            "state": "known",
+            "value": {
+              "ns": "1796177449129045000",
+              "resolution_ns": "1000"
+            }
+          }
+        }
+      }
+    },
+    {
+      "kind": "terminal",
+      "process_boot": "9100ec00534bb6287358e153a94b3960",
+      "seq": "6",
+      "terminal": {
+        "cleanup": "confirmed",
+        "context": {
+          "accepted_observed": {
+            "monotonic": {
+              "state": "known",
+              "value": {
+                "ns": "306013267681000",
+                "resolution_ns": "1000"
+              }
+            },
+            "realtime": {
+              "state": "known",
+              "value": {
+                "ns": "1796177449132090000",
+                "resolution_ns": "1000"
+              }
+            }
+          },
+          "backend": "rp1_gpclk",
+          "correction": {
+            "state": "known",
+            "value": {
+              "committed_gpio": {
+                "state": "known",
+                "value": {
+                  "additional_ppm": 2.25,
+                  "effective_ppm": -43.995,
+                  "intrinsic_ppm": -46.245,
+                  "mode": "qualified_estimate_plus_residual",
+                  "nominal_parent_hz": {
+                    "state": "known",
+                    "value": "200000000"
+                  },
+                  "parent": {
+                    "state": "known",
+                    "value": "pll_sys"
+                  },
+                  "reference_observed_utc_s": {
+                    "reason": "not_captured",
+                    "state": "unavailable"
+                  },
+                  "residual_ppm": 0.25,
+                  "selected_component_ppm": 2.0,
+                  "source": "direct_rp1_pps"
+                }
+              },
+              "input_ppm": 2.25
+            }
+          },
+          "executor_id": "123456789012345678901234567890ab",
+          "frequency": {
+            "state": "known",
+            "value": {
+              "meaning": "wspr_nominal_center",
+              "nhz": "14097100000000000"
+            }
+          },
+          "key": {
+            "frame": 1,
+            "run": "2"
+          },
+          "lifecycle": "finite_frame",
+          "mode": "wspr",
+          "planned_start_utc_ns": {
+            "state": "known",
+            "value": "1795881720000000000"
+          },
+          "profile": {
+            "state": "known",
+            "value": "rp1_gpclk"
+          },
+          "source": "native_pi",
+          "trust": "local_execution_owner",
+          "wspr": {
+            "state": "known",
+            "value": {
+              "advertised_dbm": {
+                "state": "known",
+                "value": 37
+              },
+              "alternate_call": {
+                "reason": "not_applicable",
+                "state": "unavailable"
+              },
+              "call_hash": {
+                "reason": "not_applicable",
+                "state": "unavailable"
+              },
+              "callsign": {
+                "state": "known",
+                "value": "AA0NT"
+              },
+              "frame_callsign": {
+                "state": "known",
+                "value": "AA0NT"
+              },
+              "frame_count": 1,
+              "frame_locator": {
+                "state": "known",
+                "value": "EM18"
+              },
+              "locator": {
+                "state": "known",
+                "value": "EM18IG"
+              },
+              "nominal_dial_nhz": {
+                "state": "known",
+                "value": "14095600000000000"
+              },
+              "payload50": {
+                "state": "known",
+                "value": "115d9ff30c465"
+              },
+              "placement_offset_nhz": {
+                "state": "known",
+                "value": 0
+              },
+              "plan": "type1_single"
+            }
+          }
+        },
+        "outcome": "complete",
+        "reason": "confirmed",
+        "selector": {
+          "state": "unknown"
+        },
+        "source_outcome": "complete",
+        "start_observed": {
+          "monotonic": {
+            "state": "known",
+            "value": {
+              "ns": "306013267683000",
+              "resolution_ns": "1000"
+            }
+          },
+          "realtime": {
+            "state": "known",
+            "value": {
+              "ns": "1796177449132093000",
+              "resolution_ns": "1000"
+            }
+          }
+        },
+        "terminal_observed": {
+          "monotonic": {
+            "state": "known",
+            "value": {
+              "ns": "306013267683000",
+              "resolution_ns": "1000"
+            }
+          },
+          "realtime": {
+            "state": "known",
+            "value": {
+              "ns": "1796177449132093000",
+              "resolution_ns": "1000"
+            }
+          }
+        }
+      }
+    },
+    {
+      "kind": "terminal",
+      "process_boot": "9100ec00534bb6287358e153a94b3960",
+      "seq": "9",
+      "terminal": {
+        "cleanup": "confirmed",
+        "context": {
+          "accepted_observed": {
+            "monotonic": {
+              "state": "known",
+              "value": {
+                "ns": "306013271528000",
+                "resolution_ns": "1000"
+              }
+            },
+            "realtime": {
+              "state": "known",
+              "value": {
+                "ns": "1796177449135938000",
+                "resolution_ns": "1000"
+              }
+            }
+          },
+          "backend": "rp1_gpclk",
+          "correction": {
+            "state": "known",
+            "value": {
+              "committed_gpio": {
+                "state": "known",
+                "value": {
+                  "additional_ppm": 1.0,
+                  "effective_ppm": -45.245,
+                  "intrinsic_ppm": -46.245,
+                  "mode": "fixed_manual",
+                  "nominal_parent_hz": {
+                    "state": "known",
+                    "value": "200000000"
+                  },
+                  "parent": {
+                    "state": "known",
+                    "value": "pll_sys"
+                  },
+                  "reference_observed_utc_s": {
+                    "reason": "not_captured",
+                    "state": "unavailable"
+                  },
+                  "residual_ppm": 0.25,
+                  "selected_component_ppm": 1.0,
+                  "source": "manual"
+                }
+              },
+              "input_ppm": 1.0
+            }
+          },
+          "executor_id": "123456789012345678901234567890ab",
+          "frequency": {
+            "state": "known",
+            "value": {
+              "meaning": "wspr_nominal_center",
+              "nhz": "14097100000000000"
+            }
+          },
+          "key": {
+            "frame": 1,
+            "run": "3"
+          },
+          "lifecycle": "finite_frame",
+          "mode": "wspr",
+          "planned_start_utc_ns": {
+            "state": "known",
+            "value": "1795881840000000000"
+          },
+          "profile": {
+            "state": "known",
+            "value": "rp1_gpclk"
+          },
+          "source": "native_pi",
+          "trust": "local_execution_owner",
+          "wspr": {
+            "state": "known",
+            "value": {
+              "advertised_dbm": {
+                "state": "known",
+                "value": 37
+              },
+              "alternate_call": {
+                "reason": "not_applicable",
+                "state": "unavailable"
+              },
+              "call_hash": {
+                "reason": "not_applicable",
+                "state": "unavailable"
+              },
+              "callsign": {
+                "state": "known",
+                "value": "AA0NT"
+              },
+              "frame_callsign": {
+                "state": "known",
+                "value": "AA0NT"
+              },
+              "frame_count": 1,
+              "frame_locator": {
+                "state": "known",
+                "value": "EM18"
+              },
+              "locator": {
+                "state": "known",
+                "value": "EM18IG"
+              },
+              "nominal_dial_nhz": {
+                "state": "known",
+                "value": "14095600000000000"
+              },
+              "payload50": {
+                "state": "known",
+                "value": "115d9ff30c465"
+              },
+              "placement_offset_nhz": {
+                "state": "known",
+                "value": 0
+              },
+              "plan": "type1_single"
+            }
+          }
+        },
+        "outcome": "complete",
+        "reason": "confirmed",
+        "selector": {
+          "state": "unknown"
+        },
+        "source_outcome": "complete",
+        "start_observed": {
+          "monotonic": {
+            "state": "known",
+            "value": {
+              "ns": "306013271530000",
+              "resolution_ns": "1000"
+            }
+          },
+          "realtime": {
+            "state": "known",
+            "value": {
+              "ns": "1796177449135940000",
+              "resolution_ns": "1000"
+            }
+          }
+        },
+        "terminal_observed": {
+          "monotonic": {
+            "state": "known",
+            "value": {
+              "ns": "306013271530000",
+              "resolution_ns": "1000"
+            }
+          },
+          "realtime": {
+            "state": "known",
+            "value": {
+              "ns": "1796177449135940000",
+              "resolution_ns": "1000"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "read_pico": [
+    {
+      "assignment": "33333333333333333333333333333333",
+      "boot": "44444444444444444444444444444444",
+      "boot_generation": "0000000000000002",
+      "completion": {
+        "cleanup": "device_confirmed_inactive",
+        "duration_ns": "110592000000",
+        "end_monotonic_ns": "115592000000",
+        "frame": {
+          "advertised_dbm": 60,
+          "alternate_call": null,
+          "call_hash": null,
+          "count": 2,
+          "dial_hz": 144488000,
+          "encoded_call": "ABC/AB1CDE",
+          "encoded_grid": null,
+          "first_planned_utc_ns": "1795968001000000000",
+          "hash_input": null,
+          "index": 1,
+          "nominal_center_nhz": "144489500000000000",
+          "payload50": "116a5291b8efd",
+          "period_ns": "120000000000",
+          "placement_nhz": null,
+          "rf_correction": {
+            "backend": "direct",
+            "effective_ppb": 21000,
+            "manual_ppb": 1000,
+            "source": "pps"
+          },
+          "selector": {
+            "filter_id": 2,
+            "state": "selected"
+          },
+          "station_call": "ABC/AB1CDE",
+          "station_grid": "RR99XX",
+          "type": 2
+        },
+        "job": "eeeeeeeeeeeeeeee18ec8f61a792ca00",
+        "mode": "wspr",
+        "occurrence": "21",
+        "planned_start_utc_ns": "1795968001000000000",
+        "start_monotonic_ns": "5000000000"
+      },
+      "epoch": "1",
+      "kind": "completion",
+      "pi": "22222222222222222222222222222222",
+      "pico": "11111111111111111111111111111111",
+      "position": "01.ffffffffffffffffffffffffffffffff.2",
+      "sequence": "17"
+    },
+    {
+      "assignment": "33333333333333333333333333333333",
+      "boot": "44444444444444444444444444444444",
+      "boot_generation": "0000000000000002",
+      "completion": {
+        "cleanup": "device_confirmed_inactive",
+        "duration_ns": "110592000000",
+        "end_monotonic_ns": "115592000000",
+        "frame": {
+          "advertised_dbm": 60,
+          "alternate_call": null,
+          "call_hash": null,
+          "count": 2,
+          "dial_hz": 144488000,
+          "encoded_call": "ABC/AB1CDE",
+          "encoded_grid": null,
+          "first_planned_utc_ns": "1795968001000000000",
+          "hash_input": null,
+          "index": 1,
+          "nominal_center_nhz": "144489500000000000",
+          "payload50": "116a5291b8efd",
+          "period_ns": "120000000000",
+          "placement_nhz": null,
+          "selector": {
+            "filter_id": 2,
+            "state": "selected"
+          },
+          "station_call": "ABC/AB1CDE",
+          "station_grid": "RR99XX",
+          "type": 2
+        },
+        "job": "eeeeeeeeeeeeeeee18ec8f61a792ca00",
+        "mode": "wspr",
+        "occurrence": "21",
+        "planned_start_utc_ns": "1795968001000000000",
+        "start_monotonic_ns": "5000000000"
+      },
+      "epoch": "1",
+      "kind": "completion",
+      "pi": "22222222222222222222222222222222",
+      "pico": "11111111111111111111111111111111",
+      "position": "01.ffffffffffffffffffffffffffffffff.2",
+      "sequence": "17"
+    }
+  ]
+}

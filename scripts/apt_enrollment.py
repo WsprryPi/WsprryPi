@@ -1,0 +1,1477 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Raspberry Pi OS enrollment and package transaction guard. Runs outside package payloads."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import syslog
+import uuid
+from urllib.parse import urlsplit
+
+ROOT = Path('/var/lib/wsprrypi-apt')
+PENDING = ROOT/'transaction.json'
+RESUME = ROOT/'handback'
+RETIRED = ROOT/'finished-handback'
+IDLE_ENV = RESUME/'startup.env'
+SKIP_MAINTENANCE = RESUME/'maintenance-inactive'
+RESUME_RECORD = RESUME/'transaction.json'
+DRIVER = 'rp1-gpclk-dkms'
+DRIVER_REPOSITORY = 'WsprryPi/RP1-GPCLK-DKMS'
+DRIVER_RELEASE = re.compile(r'((?:[2-9]|[1-9][0-9]+)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-[0-9]+')
+REBOOT_NOTICE = Path('/var/lib/wsprrypi-apt-status/reboot')
+REBOOT_MARKER = Path('/run/reboot-required')
+REBOOT_PACKAGES = Path('/run/reboot-required.pkgs')
+REBOOT_UNIT = 'wsprrypi-apt-recovery.service'
+DRIVER_DRAFT = ROOT/'driver-preparation.json'
+COORDINATOR = Path('/usr/local/lib/wsprrypi-apt/rp1_coordinator.py')
+RUNTIME = Path('/usr/local/lib/wsprrypi')
+CONFIG = ROOT/'enrollment.json'
+TOOL = Path('/usr/local/lib/wsprrypi-apt/enrollment.py')
+KEY = Path('/etc/apt/keyrings/wsprrypi.gpg')
+SOURCE = Path('/etc/apt/sources.list.d/wsprrypi.sources')
+APT = Path('/etc/apt/apt.conf.d/92wsprrypi-admission')
+DPKG = Path('/etc/dpkg/dpkg.cfg.d/92wsprrypi-admission')
+UNITS = ('wsprrypi-maintenance.service', 'wsprrypi.service', 'wsprrypi-web.service')
+OLD_BINARY = Path('/usr/local/bin/wsprrypi')
+OLD_UNITS = Path('/etc/systemd/system')
+VENDOR = Path('/usr/lib/systemd/system')
+PREDECESSOR = (OLD_BINARY, *(OLD_UNITS/unit for unit in UNITS))
+NAMES = {'wsprrypi', 'rp1-gpclk-dkms'}
+MAINT = Path('/var/lib/wsprrypi-maintenance')
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def json_bytes(value):
+    return (json.dumps(value, sort_keys=True) + '\n').encode()
+
+
+def file_digest(path, algorithm='sha256'):
+    digest = hashlib.new(algorithm)
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(128 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def sync(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def safe_parent(path):
+    for parent in reversed(path.parents):
+        if not os.path.lexists(parent):
+            parent.mkdir(mode=0o700 if parent == ROOT else 0o755, exist_ok=True)
+            sync(parent.parent)
+        st = parent.lstat()
+        need(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022, f'unsafe directory {parent}')
+
+
+def verify_file(path):
+    safe_parent(path)
+    st = path.lstat()
+    need(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1 and not st.st_mode & 0o022,
+         f'unsafe file {path}')
+
+
+def contents(path):
+    verify_file(path)
+    return path.read_bytes()
+
+
+def write(path, data, mode=0o600):
+    safe_parent(path)
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        sync(path.parent)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def lock():
+    safe_parent(ROOT/'lock')
+    with contextlib.ExitStack() as stack:
+        fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+
+
+def platform():
+    model = Path('/proc/device-tree/model').read_bytes().rstrip(b'\0')
+    need(model.startswith(b'Raspberry Pi') and Path('/etc/rpi-issue').is_file()
+         and not os.path.lexists('/var/lib/wsprrypi-controller-install'), 'Raspberry Pi OS station required')
+    return suite_arch()
+
+
+def suite_arch():
+    release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines() if '=' in line)
+    suite = release.get('VERSION_CODENAME', '').strip('"')
+    arch = run('dpkg', '--print-architecture')
+    need(suite in ('trixie','bookworm') and arch in ('arm64','armhf'), 'unsupported suite or architecture')
+    return suite, arch
+
+
+def verify_application_member(path, checksums):
+    verify_file(path)
+    owner = run('dpkg-query','-S',path)
+    need(owner in (f'wsprrypi: {path}', f'wsprrypi:{run("dpkg","--print-architecture")}: {path}'),
+         f'package ownership unresolved for {path}')
+    expected = [line.split()[0] for line in checksums.splitlines()
+                if line.split(maxsplit=1)[-1] == str(path).lstrip('/')]
+    need(expected == [file_digest(path, 'md5')], f'installed file differs from its package: {path}')
+
+
+def application_ownership():
+    # Script-managed prerelease installations have a separate one-time handoff.
+    # Ordinary enrollment may claim only fresh paths or the application package.
+    installed = subprocess.run(['dpkg-query','-W','-f=${db:Status-Status}','wsprrypi'],
+                               capture_output=True, text=True)
+    need(installed.returncode in (0,1), 'cannot inspect application package status')
+    if installed.stdout == 'installed':
+        binary = Path('/usr/bin/wsprrypi')
+        verify_file(binary)
+        need(os.access(binary, os.X_OK), 'installed station binary is not executable')
+    checksums = run('dpkg-query','--control-show','wsprrypi','md5sums') if installed.stdout == 'installed' else ''
+    members = {line.split(maxsplit=1)[-1] for line in checksums.splitlines()}
+    for path in (OLD_BINARY, OLD_BINARY.with_name('wsprrypi_debug'), Path('/usr/bin/wsprrypi'),
+                 *(VENDOR/unit for unit in UNITS)):
+        if os.path.lexists(path) or str(path).lstrip('/') in members:
+            verify_application_member(path, checksums)
+
+
+def rp1_selection(*, completed=False):
+    station = Path('/var/lib/wsprrypi')
+    ticket = json.loads(contents(Path('/var/lib/rp1-gpclk-dkms/apt-handoff.json')))
+    receipt = json.loads(contents(Path('/var/lib/rp1-gpclk-dkms/provider-installation.json')))
+    runtime = json.dumps(receipt.pop('runtime'),sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()
+    need(ticket.get('successor') == receipt and ticket.get('runtimeSha256') == hashlib.sha256(runtime).hexdigest()
+         and run('dpkg-query','-W','-f=${Status} ${Version}','rp1-gpclk-dkms') ==
+         'install ok installed ' + receipt['manifest']['debianVersion'], 'released provider identity changed')
+    pending, returned = station/'rp1-apt-takeover.json', station/'rp1-apt-handback.json'
+    intent = json.loads(contents(station/'rp1-apt-package-complete.json'))
+    need(ticket['phase'] == 'complete' and intent == {'state':ticket['state'], 'digest':ticket['plan']}
+         and json.loads(contents(returned if completed else pending)) == 'selection'
+         and not os.path.lexists(pending if completed else returned), 'RP1 package handback evidence differs')
+
+
+def installer_driver_version(record):
+    # The installed application may predate this enrollment helper.
+    need(isinstance(record, dict) and record.get('client') == 'WsprryPi/WsprryPi'
+         and record.get('repository') == DRIVER_REPOSITORY and record.get('owner') == 'RP1-GPCLK-DKMS'
+         and record.get('channel') == 'release', 'foreign installer provider')
+    manifest = record['manifest']
+    version = manifest['debianVersion']
+    match = DRIVER_RELEASE.fullmatch(version)
+    need(match and manifest.get('repository') == DRIVER_REPOSITORY and match[1] == manifest.get('productVersion')
+         and manifest.get('releaseTag') == record.get('tag') == 'v'+match[1]
+         and manifest.get('sourceCommit') == record.get('sourceCommit')
+         and re.fullmatch('[0-9a-f]{40}', str(record.get('sourceCommit'))),
+         'unsupported installer provider release')
+    return version
+
+
+def installer_provider_state(policy, *, scheduled=False):
+    # Application-first migration must not manufacture a provider handback.
+    # Recheck the same idle station under the route lock before and after dpkg.
+    coordinator, system = driver_runtime()
+    need(not any(os.path.lexists(path) for path in (
+        coordinator.HOLD, coordinator.HANDED_BACK, coordinator.PACKAGE_INTENT,
+        coordinator.PACKAGE_COMPLETE, coordinator.PACKAGE_ATTEMPT, coordinator.PACKAGE_SEEN,
+        coordinator.PACKAGE_APPLIED, Path('/var/lib/rp1-gpclk-dkms/apt-handoff.json'))),
+        'incomplete provider handoff')
+    config = system.configuration()
+    need(config['transmit'] is scheduled, 'application-first migration requires matching scheduling intent')
+    record = system.ownership()
+    if record is None:
+        need(not scheduled and policy == 'disabled' and not os.path.lexists(coordinator.BINDING)
+             and not os.path.lexists(coordinator.OWNERSHIP), 'unverified installer provider')
+        return dict(settings=config, policy=policy)
+    version = installer_driver_version(record)
+    need(run('dpkg-query','-W','-f=${Status} ${Version}',DRIVER) == 'install ok installed ' + version,
+         'installed provider differs from the reviewed receipt')
+    requested = config['route']
+    args = ['--requested-route', requested, '--configured-route', requested, '--persisted-route', requested]
+    observation = coordinator.bound_inspection(system, record, args if config['backend'] == 'rp1-gpclk' else ())
+    route = observation['routes']['active']
+    if route is None:
+        need(not scheduled, "enabled schedule lacks a selected route")
+        coordinator.require_neutral(system, record)
+    else:
+        safety = observation['safety']
+        need(policy in ('preserve','auto') and config['backend'] == 'rp1-gpclk' and
+             route in ('gpio4','gpio20') and route == requested and
+             all(observation['routes'][key] == route for key in ('requested','configured','persisted')) and
+             observation['result'] == 'exact_ready' and safety['operationalReady'] is True and
+             safety['owner'] is False and safety['lease'] is False and
+             all(safety[key] == 'quiescent' for key in ('gpio','clock','dma')) and
+             observation['manager']['query']['state']['outputEnabled'] is False,
+             'installer output does not match idle station')
+    return dict(settings=config, policy=policy, route=route, receipt=file_digest(coordinator.OWNERSHIP),
+                binding=file_digest(coordinator.BINDING))
+
+
+def confirm_selection_under_lock(tx):
+    # PENDING already denies new switches. Wait for any previously admitted
+    # selection using the same lock as the confirmed operator worker.
+    fd = os.open('/run/lock/wsprrypi-rp1-reconcile.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o600
+             and info.st_nlink == 1, 'unsafe RP1 reconciliation lock')
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if 'installer_provider' in tx:
+            previous = tx['installer_provider']
+            scheduled = tx.get('applicationMigration') is True
+            need(installer_provider_state(previous['policy'], scheduled=scheduled) == previous, 'installer provider changed')
+            if scheduled and tx['phase'] == 'checking':
+                coordinator, system = driver_runtime()
+                need(coordinator.capture_driver_intent(system, previous['settings']) == tx['station'],
+                     'scheduler changed during admission')
+            return
+        route = tx.get('completed_route')
+        rp1_selection(completed=route is not None)
+        helper = Path('/usr/local/lib/wsprrypi/runtime_reconcile.py')
+        verify_file(helper)
+        if route is not None:
+            # The script predecessor need not expose a new CLI command.
+            coordinator, system = driver_runtime()
+            coordinator.verify_completed_route(system, route)
+            return
+        need(run('/usr/bin/python3','-EsB',str(helper),'verify-takeover-selection') == 'neutral',
+             'station did not confirm neutral RP1 hardware')
+    finally:
+        os.close(fd)
+
+
+def verify_predecessor(manifest):
+    completed = os.path.lexists('/var/lib/wsprrypi/rp1-apt-handback.json')
+    rp1_selection(completed=completed)
+    verify_script_station(manifest)
+    if completed:
+        coordinator, system = driver_runtime()
+        with system.lock(wait=True):
+            route = system.configuration()['route']
+            coordinator.verify_completed_route(system, route)
+            return route
+    return None
+
+
+def verify_script_station(manifest):
+    need(isinstance(manifest,dict) and set(manifest) == {str(p) for p in PREDECESSOR},
+         'expected exact installer binary and three service identities')
+    for path in PREDECESSOR:
+        verify_file(path)
+        need(file_digest(path) == manifest[str(path)] and not os.path.lexists(retained(path)),
+             f'unrecognized installer file or interrupted retirement: {path}')
+        result = subprocess.run(['dpkg-query','-S',path], capture_output=True)
+        need(result.returncode == 1, f'predecessor already owned by a package: {path}')
+    need(not any(os.path.lexists(p) for p in (Path('/usr/bin/wsprrypi'), OLD_BINARY.with_name('wsprrypi_debug'),
+             *(VENDOR/unit for unit in UNITS))), 'conflicting station software already present')
+
+
+def retained(path):
+    return path.with_name(path.name + '.apt-predecessor')
+
+
+def takeover_complete(manifest):
+    receipt = ROOT/'rp1-application-takeover.json'
+    if not os.path.lexists(receipt):
+        return False
+    need(contents(receipt) == json_bytes(manifest), 'completed takeover identity differs')
+    return True
+
+
+def service_arguments(unit, executable):
+    value = run('systemctl','show',unit,'--property=ExecStart','--value')
+    commands = re.findall(r'(?:^|\{ )path=([^ ;]+) ; argv\[\]=(.+?) ;', value)
+    prefix = str(executable) + ' '
+    need(len(commands) == 1 and commands[0][0] == str(executable) and commands[0][1].startswith(prefix),
+         f'unrecognized service command: {unit}')
+    return commands[0][1][len(prefix):]
+
+
+def verify_running_image(unit, executable, *, starting=False):
+    # Type=simple can acknowledge start after fork, before exec. During
+    # handback, keep the fence until the main process has the reviewed image.
+    deadline = time.monotonic() + 10
+    while True:
+        pid = run('systemctl','show',unit,'--property=MainPID','--value')
+        if pid.isascii() and pid.isdecimal() and int(pid) > 1:
+            try:
+                if os.path.samefile(Path('/proc')/pid/'exe', executable):
+                    return
+            except FileNotFoundError:
+                pass
+        need(starting and time.monotonic() < deadline,
+             f'running service image differs from reviewed executable: {unit}')
+        time.sleep(0.1)
+
+
+def legacy_services():
+    result = {}
+    for unit in UNITS:
+        fragment = run('systemctl','show',unit,'--property=FragmentPath','--value')
+        need(fragment == str(OLD_UNITS/unit), f'unrecognized predecessor fragment for {unit}')
+        enabled = subprocess.run(['systemctl','is-enabled',unit],capture_output=True,text=True).stdout.strip()
+        need(enabled in ('enabled','disabled'), f'unrecognized service policy for {unit}')
+        link = OLD_UNITS/'multi-user.target.wants'/unit
+        need((link.is_symlink() and link.resolve() == OLD_UNITS/unit) if enabled == 'enabled'
+             else not os.path.lexists(link), f'custom enablement for {unit}')
+        if unit_state(unit, OLD_BINARY):
+            verify_running_image(unit, OLD_BINARY)
+        result[unit] = {'enabled':enabled, 'arguments':service_arguments(unit, OLD_BINARY)}
+    return result
+
+
+def retire_predecessor(manifest):
+    for path in PREDECESSOR:
+        destination = retained(path)
+        if os.path.lexists(path):
+            verify_file(path)
+            need(file_digest(path) == manifest[str(path)] and not os.path.lexists(destination),
+                 f'predecessor changed: {path}')
+            path.rename(destination)
+            sync(path.parent)
+        verify_file(destination)
+        need(file_digest(destination) == manifest[str(path)], f'retained predecessor changed: {path}')
+    subprocess.run(['systemctl','daemon-reload'],check=True)
+
+
+def adopt_services(tx):
+    # The installer uses local unit fragments. Retarget only the standard
+    # enablement links that were identified before stopping the services.
+    for unit, previous in tx['services'].items():
+        enabled = previous['enabled']
+        vendor = VENDOR/unit
+        verify_file(vendor)
+        need(run('dpkg-query','-S',vendor) == f'wsprrypi: {vendor}', f'unowned package unit: {unit}')
+        link = OLD_UNITS/'multi-user.target.wants'/unit
+        if enabled == 'enabled':
+            need(link.is_symlink(), f'enablement changed: {unit}')
+            target = link.resolve()
+            if target != vendor:
+                need(target == OLD_UNITS/unit, f'custom enablement: {unit}')
+                with tempfile.TemporaryDirectory(dir=link.parent) as staging:
+                    replacement = Path(staging)/'link'
+                    replacement.symlink_to(vendor)
+                    os.replace(replacement,link)
+                sync(link.parent)
+        else:
+            need(not os.path.lexists(link), f'disabled service changed: {unit}')
+    subprocess.run(['systemctl','daemon-reload'],check=True)
+    for unit, expected in tx['services'].items():
+        fragment = run('systemctl','show',unit,'--property=FragmentPath','--value')
+        need(Path(fragment).resolve() == VENDOR/unit, f'local service shadows {unit}')
+        actual = subprocess.run(['systemctl','is-enabled',unit],capture_output=True,text=True).stdout.strip()
+        need(actual == expected['enabled'], f'package service enablement differs: {unit}')
+        need(service_arguments(unit, Path('/usr/bin/wsprrypi')) == expected['arguments'],
+             f'package service arguments changed: {unit}')
+        unit_state(unit)
+
+
+def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None):
+    suite, arch = platform()
+    existing = json.loads(contents(CONFIG)) if os.path.lexists(CONFIG) else {}
+    if predecessor is None:
+        predecessor = existing.get('predecessor')
+    if predecessor is not None and not takeover_complete(predecessor):
+        verify_script_station(predecessor)
+        if not os.path.lexists('/var/lib/wsprrypi/rp1-apt-takeover.json'):
+            need(b'/var/lib/wsprrypi/rp1-apt-takeover.json' in contents(OLD_BINARY),
+                 'reviewed script-installed WsprryPi lacks the persistent driver takeover inhibit')
+    else:
+        application_ownership()
+    url = urlsplit(repo)
+    need(re.fullmatch(r'[A-Za-z0-9:/._~%-]+', repo) and url.scheme in ('https','file') and
+         ((url.scheme == 'https' and url.hostname) or (url.scheme == 'file' and not url.netloc and url.path.startswith('/'))),
+         'expected an HTTPS repository or an absolute local repository URI')
+    repo = repo.rstrip('/')
+    fingerprint = fingerprint.upper()
+    need(re.fullmatch('[A-F0-9]{40}|[A-F0-9]{64}', fingerprint), 'invalid primary fingerprint')
+    with tempfile.TemporaryDirectory() as home:
+        gpg = ['gpg','--homedir',home,'--batch','--no-options']
+        subprocess.run([*gpg,'--import',str(key)], check=True)
+        listing = run(*gpg,'--with-colons','--fingerprint','--list-keys').splitlines()
+        primary = [listing[i+1].split(':')[9] for i,line in enumerate(listing) if line.startswith('pub:') and listing[i+1].startswith('fpr:')]
+        need(primary == [fingerprint], 'repository primary key fingerprint mismatch')
+        keyring = subprocess.check_output([*gpg,'--export',fingerprint])
+    source = f'Types: deb\nURIs: {repo}\nSuites: {suite}\nComponents: main\nArchitectures: {arch}\nSigned-By: {KEY}\n'
+    program = f'/usr/bin/python3 -EsB {TOOL}'
+    files = {TOOL: Path(__file__).read_bytes(), KEY:keyring,
+             APT:f'DPkg::Pre-Install-Pkgs {{ "{program} before"; }};\nDPkg::Post-Invoke {{ "{program} finish"; }};\n'.encode(),
+             DPKG:f'pre-invoke={program} dpkg-before\nstatus-logger={program} status\npost-invoke={program} dpkg-finish\n'.encode()}
+    if predecessor is not None or Path('/usr/bin/wsprrypi').exists():
+        entry = Path(__file__)
+        coordinator_source = COORDINATOR if entry == TOOL else entry.with_name('runtime_reconcile.py')
+        files[COORDINATOR] = coordinator_source.read_bytes()
+        files[OLD_UNITS/REBOOT_UNIT] = f"""[Unit]
+Description=Verify pending Wsprry Pi driver recovery
+ConditionPathExists=|{RESUME_RECORD}
+ConditionPathExists=|{RETIRED}/{RESUME_RECORD.name}
+After=wsprrypi.service wsprrypi-maintenance.service
+[Service]
+Type=oneshot
+ExecStart={program} boot-finish
+TimeoutStartSec=300
+""".encode()
+        files[OLD_UNITS/'multi-user.target.d/93-wsprrypi-apt.conf'] = f'[Unit]\nWants={REBOOT_UNIT}\n'.encode()
+    for unit in UNITS:
+        files[Path('/etc/systemd/system')/(unit+'.d')/'93-wsprrypi-package.conf'] = f'[Unit]\nConditionPathExists=!{PENDING}\n'.encode()
+    maintenance = Path('/etc/systemd/system/wsprrypi-maintenance.service.d/93-wsprrypi-package.conf')
+    files[maintenance] += f'ConditionPathExists=!{SKIP_MAINTENANCE}\n'.encode()
+    service = Path('/etc/systemd/system/wsprrypi.service.d/93-wsprrypi-package.conf')
+    files[service] += f'[Service]\nEnvironmentFile=-{IDLE_ENV}\n'.encode()
+    config = dict(repo=repo, suite=suite, arch=arch, fingerprint=fingerprint, machine=Path('/etc/machine-id').read_text().strip())
+    need(re.fullmatch('[0-9a-f]{32}',config['machine']), 'station lacks a machine identity')
+    # Only enrollment records these choices. Provisioning consumes them when
+    # the application package is introduced.
+    if predecessor is not None or 'predecessor' in existing:
+        config['predecessor'] = predecessor if predecessor is not None else existing['predecessor']
+    installed = predecessor is not None or Path('/usr/bin/wsprrypi').exists()
+    config['web'] = web or existing.get('web') or ('preserve' if installed else 'enabled')
+    config['rp1'] = rp1 or existing.get('rp1') or ('preserve' if installed else 'auto')
+    config['files'] = {str(path): hashlib.sha256(data).hexdigest()
+                       for path, data in {**files, SOURCE: source.encode()}.items()}
+    files[CONFIG] = json_bytes(config)
+    files[SOURCE] = source.encode()
+    with lock():
+        need(not PENDING.exists() and not RESUME.exists(), 'package recovery pending')
+        for path,data in files.items():
+            if os.path.lexists(path):
+                mode = 0o600 if path == CONFIG else 0o644
+                need(contents(path) == data and stat.S_IMODE(path.stat().st_mode) == mode,
+                     f'conflicting enrollment file {path}')
+        # Activate the source last. An interrupted enrollment can repeat the same inputs.
+        for path,data in files.items():
+            if path == SOURCE:
+                subprocess.run(['systemctl','daemon-reload'], check=True)
+            if not path.exists():
+                write(path, data, 0o600 if path == CONFIG else 0o644)
+
+
+def candidates(lines):
+    targets = {}
+    for name in lines:
+        path = Path(name.removesuffix('\n'))
+        need(path.is_absolute() and '..' not in path.parts and '\n' not in str(path)
+             and path.is_file(), 'invalid APT archive stream')
+        package = run('dpkg-deb','-f',path,'Package')
+        if package in NAMES:
+            need(package not in targets, 'duplicate protected package')
+            sha = file_digest(path)
+            targets[package] = dict(version=run('dpkg-deb','-f',path,'Version'), arch=run('dpkg-deb','-f',path,'Architecture'), sha=sha)
+    return targets
+
+
+def verify_enrollment(config):
+    need(config['machine'] == Path('/etc/machine-id').read_text().strip(), 'station identity changed')
+    for filename, expected in config['files'].items():
+        path = Path(filename)
+        verify_file(path)
+        need(file_digest(path) == expected and stat.S_IMODE(path.stat().st_mode) == 0o644,
+             f'enrollment file changed: {path}')
+
+
+def authenticate(targets, config):
+    verify_enrollment(config)
+    prefix = config['repo'].replace('file:///', 'file:/') + '/dists/' + config['suite'] + '/main/binary-'
+    indexes = run('apt-get','indextargets','--format','$(URI) $(FILENAME) $(TRUSTED)','Identifier: Packages')
+    allowed = set()
+    for line in indexes.splitlines():
+        uri, filename, trusted = line.rsplit(' ',2)
+        if trusted != 'yes' or uri != prefix + config['arch'] + '/Packages':
+            continue
+        data = run('/usr/lib/apt/apt-helper','cat-file',filename)
+        for paragraph in data.split('\n\n'):
+            fields = dict(line.split(': ',1) for line in paragraph.splitlines() if ': ' in line and not line.startswith(' '))
+            name = fields.get('Package')
+            if name in targets and (fields.get('Version'),fields.get('Architecture'),fields.get('SHA256')) == tuple(targets[name][k] for k in ('version','arch','sha')):
+                allowed.add(name)
+    need(allowed == set(targets), 'archive is absent from the enrolled authenticated package index')
+
+
+def unit_state(unit, executable=Path('/usr/bin/wsprrypi')):
+    result = subprocess.run(['systemctl','show',unit,'--property=LoadState,ActiveState,ExecStart'], capture_output=True, text=True)
+    props = dict(line.split('=',1) for line in result.stdout.splitlines())
+    need(result.returncode == 0 or (result.returncode == 4 and props.get('LoadState') == 'not-found'), f'cannot inspect {unit}')
+    need(props['LoadState'] in ('not-found','loaded','masked') and props['ActiveState'] in ('inactive','failed','active'),
+         f'unsettled service {unit}')
+    need(props['ActiveState'] != 'active' or props['LoadState'] == 'loaded', f'cannot restore active {unit}')
+    if props['LoadState'] == 'loaded':
+        command = re.findall(r'(?:^|\{ )path=([^ ;]+) ; argv\[\]=(.+?) ;', props.get('ExecStart',''))
+        need(len(command) == 1 and command[0][0] == str(executable), f'unowned service command for {unit}')
+        argv = command[0][1].split()
+        need(argv and argv[0] == str(executable) and '--controller-only' not in argv,
+             f'unrecognized station role for {unit}')
+        if unit == UNITS[0]:
+            need(argv[1:] == ['--maintenance-worker','--role','pi'], 'unrecognized maintenance role')
+        if unit == UNITS[2]:
+            need(argv[1:] == ['--web-service'], 'unrecognized web service role')
+    return props['ActiveState'] == 'active'
+
+
+def confirm_maintenance_idle(executable=Path('/usr/bin/wsprrypi'), *, wait=False):
+    verify_file(executable)
+    deadline = time.monotonic() + 10
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired('package-idle', 10)
+        try:
+            response = subprocess.check_output([executable,'--maintenance','package-idle'],
+                                               text=True, timeout=min(remaining, 5))
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if not wait or time.monotonic() >= deadline:
+                raise
+            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+            continue
+        need(time.monotonic() < deadline, 'maintenance idle check expired')
+        ack = json.loads(response)
+        need(isinstance(ack, dict) and set(ack) == {'schema','idle'}
+             and ack['schema'] == 'wsprrypi-package-idle/1' and ack['idle'] is True,
+             'maintenance owner did not confirm idle')
+        return
+
+
+def check_maintenance(active, executable=Path('/usr/bin/wsprrypi')):
+    if active:
+        confirm_maintenance_idle(executable)
+    elif MAINT.exists():
+        fd = os.open(MAINT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            registry = MAINT/'jobs.json'
+            if registry.exists():
+                value = json.loads(contents(registry))
+                need(value['schema']=='recovery-jobs/1' and value['role']=='pi' and value['active'] is None,
+                     'unfinished maintenance job')
+                need(set(value['jobs']) == {p.name for p in (MAINT/'jobs').iterdir()}, 'interrupted job admission')
+                for job in value['jobs']:
+                    need(re.fullmatch('[0-9a-f]{32}',job), 'invalid job identity')
+                    state = json.loads(contents(MAINT/'jobs'/job/'job.json'))
+                    need(state['state'] in ('ready','completed','failed') and
+                         not (state['state']=='failed' and state.get('confirmation_sha256')), 'unfinished recovery')
+            else:
+                need(not (MAINT/'jobs').exists() or not any((MAINT/'jobs').iterdir()), 'unknown maintenance state')
+            need(not (MAINT/'pruning.json').exists(), 'maintenance prune pending')
+        finally:
+            os.close(fd)
+
+
+def driver_runtime():
+    # The enrolled coordinator owns APT sequencing. The installed application
+    # owns its service and verifies the running executable and startup worker.
+    for name in ('runtime_reconcile.py', 'route_application.py', 'rp1_gpclk_dkms_install.py'):
+        verify_file(RUNTIME/name)
+    sys.path[:0] = [str(COORDINATOR.parent), str(RUNTIME)]
+    import rp1_coordinator as coordinator
+    import runtime_reconcile as installed
+    return coordinator, installed.Linux()
+
+
+def prepare_driver_plan(state, version):
+    match = DRIVER_RELEASE.fullmatch(version)
+    need(match, 'provider candidate has no supported release tag')
+    helper = RUNTIME/'rp1_gpclk_dkms_install.py'
+    verify_file(helper)
+    subprocess.run(['/usr/bin/python3','-EsB',str(helper),'prepare','--state-dir',str(state),
+                    '--source','release:v'+match[1],'--wsprry-source','release','--install','true'], check=True)
+
+
+def driver_record():
+    if RESUME_RECORD.exists():
+        def unique_fields(items):
+            result = dict(items)
+            need(len(result) == len(items), 'ambiguous handback record')
+            return result
+
+        record = json.loads(contents(RESUME_RECORD), object_pairs_hook=unique_fields)
+        if record.get('driver'):
+            return record
+    return None
+
+
+def require_active_driver_policy(config):
+    need(suite_arch() == (config['suite'], config['arch']), 'station suite or architecture changed since enrollment')
+    need(config['rp1'] in ('auto','preserve') and
+         not os.path.lexists('/etc/rp1-gpclk-dkms/disable-dkms') and
+         os.environ.get('SYSTEMD_OFFLINE') != '1' and
+         (config['suite'], config['arch']) != ('bookworm', 'armhf'),
+         'inactive driver policy cannot take over an owned RP1 runtime')
+
+
+def driver_unstarted(coordinator):
+    if coordinator.takeover_phase() == 'complete':
+        rp1_selection(completed=True)
+        return True
+    return (coordinator.takeover_phase() is None and not os.path.lexists(coordinator.PACKAGE_INTENT)
+            and not os.path.lexists('/var/lib/rp1-gpclk-dkms/apt-handoff.json'))
+
+
+def discard_driver_review(tx):
+    state = Path(tx['state'])
+    need(tx['phase'] in ('checking','releasing') and 'attempt' not in tx and
+         state.parent == ROOT and state.name.startswith('rp1-plan-'), 'cannot retire unknown driver review')
+    # Keep the journal until its scratch data is gone. A retry can finish
+    # removal if the previous process stopped partway through the tree.
+    if os.path.lexists(state):
+        shutil.rmtree(state)
+    os.rename(RESUME, RETIRED)
+    sync(ROOT)
+    clean_retired()
+
+
+def finish_driver_draft(coordinator, tx):
+    if not os.path.lexists(DRIVER_DRAFT):
+        return
+    token = json.loads(contents(DRIVER_DRAFT))
+    need(isinstance(token,str) and re.fullmatch('[a-f0-9]{32}', token), 'invalid driver preparation record')
+    state = ROOT/('rp1-plan-'+token)
+    stage = ROOT/('driver-admission-'+token)
+    if tx is None:
+        need(driver_unstarted(coordinator), 'driver preparation conflicts with existing ownership')
+        for path in (state, stage):
+            if os.path.lexists(path):
+                shutil.rmtree(path)
+    else:
+        need(tx['state'] == str(state) and not os.path.lexists(stage), 'published driver review differs')
+    DRIVER_DRAFT.unlink()
+    sync(ROOT)
+
+
+def joint_fence(tx):
+    need(json.loads(contents(PENDING)) == dict(driverState=tx['state']) and
+         not any(unit_state(u) for u in UNITS), 'combined transaction lost custody')
+
+
+def verify_held_attempt(coordinator, tx):
+    attempt = tx['attempt']
+    need(attempt['digest'] == tx['intent']['digest'] and
+         attempt['archiveSha256'] == tx['targets'][DRIVER]['sha'] and
+         tx['intent']['state'] == tx['state'], 'driver attempt differs from admitted transaction')
+    for path in (coordinator.PACKAGE_ATTEMPT, coordinator.PACKAGE_SEEN):
+        need(json.loads(contents(path)) == attempt, 'driver archive witness differs')
+
+
+def resume_joint(coordinator, tx, targets):
+    # APT may omit an already unpacked member or retry just one of two
+    # archives. Never issue another retirement for the remaining package.
+    joint_fence(tx)
+    verify_held_attempt(coordinator, tx)
+    need(coordinator.takeover_phase() == 'package' and
+         json.loads(contents(coordinator.PACKAGE_INTENT)) == tx['intent'],
+         'joint recovery lost provider custody')
+    need(all(tx['targets'].get(name) == candidate for name, candidate in targets.items())
+         and set(tx['targets']) - set(targets) <= set(tx['unpacked']),
+         'different or missing joint archive during recovery')
+    for stage in ('unpacked', 'configured'):
+        tx[stage] = [name for name in tx[stage] if name not in targets]
+    write(RESUME_RECORD, json_bytes(tx))
+
+
+def driver_before(config, targets, archives, tx):
+    legacy = bool(config.get('predecessor') and not takeover_complete(config['predecessor']))
+    binary = OLD_BINARY if legacy else Path('/usr/bin/wsprrypi')
+    if tx and 'wsprrypi' in tx['targets'] and tx['phase'] in ('retiring','held'):
+        need(legacy == tx['legacy'] and (not legacy or len(archives) == len(targets)) and
+             (not legacy or tx.get('predecessor') == config['predecessor']), 'joint predecessor changed')
+        require_active_driver_policy(config)
+        coordinator, system = driver_runtime()
+        with system.lock(wait=True):
+            if tx['phase'] == 'retiring':
+                need(tx['targets'] == targets and len(archives) == len(targets)
+                     and json.loads(contents(PENDING)) == dict(driverState=tx['state']),
+                     'joint retirement changed')
+                verify_held_attempt(coordinator, tx)
+                need(coordinator.takeover_phase() == 'package' and
+                     json.loads(contents(coordinator.PACKAGE_INTENT)) == tx['intent'] and
+                     not any(unit_state(unit, OLD_BINARY) for unit in UNITS),
+                     'joint retirement lost custody')
+                retire_predecessor(tx['predecessor'])
+                tx['phase'] = 'held'
+            resume_joint(coordinator, tx, targets)
+        return
+    if legacy:
+        need(set(targets) in ({DRIVER}, NAMES) and len(archives) == len(targets),
+             'first managed driver installation requires the isolated reviewed archive set')
+        verify_script_station(config['predecessor'])
+        services = legacy_services()
+    else:
+        need(str(COORDINATOR) in config['files'], 'missing enrolled station coordinator')
+        application_ownership()
+        need(binary.exists(), 'missing managed application')
+    if tx:
+        need(tx.get('legacy', True) == legacy, 'application custody changed')
+    coordinator, system = driver_runtime()
+    with system.lock(wait=True):
+        clean_retired()
+        finish_driver_draft(coordinator, tx)
+        if tx is not None and driver_unstarted(coordinator):
+            # A killed hook may have published its review without acquiring
+            # station ownership. Replan against the current signed archive.
+            discard_driver_review(tx)
+            tx = None
+        require_active_driver_policy(config)
+        if tx is None:
+            need(not any(p.exists() for p in (PENDING, RESUME, RETIRED)), 'station handback pending')
+            need(driver_unstarted(coordinator), 'station already has a driver handoff or unresolved intent')
+            system.verify_takeover_installation()
+            installer_driver_version(system.ownership())
+            coordinator.require_isolated_dpkg()
+            settings = system.configuration()
+            need(settings['backend'] == 'rp1-gpclk' and settings['route'] in ('gpio4','gpio20'),
+                 'driver takeover requires a configured RP1 route')
+            token = uuid.uuid4().hex
+            state = ROOT/('rp1-plan-'+token)
+            staging = ROOT/('driver-admission-'+token)
+            need(not any(os.path.lexists(p) for p in (state, staging)), 'driver preparation paths already exist')
+            # Journal private scratch paths before downloading. A killed planner
+            # never fences station jobs and the next attempt reclaims only its draft.
+            write(DRIVER_DRAFT,json_bytes(token))
+            try:
+                state.mkdir(mode=0o700)
+                prepare_driver_plan(state, targets[DRIVER]['version'])
+                client = json.loads(contents(state/'client.json'))
+                coordinator.verify_package_candidate(state, client['planSha256'], targets[DRIVER]['sha'])
+                tx = dict(driver=True, legacy=legacy, state=str(state), targets=targets, phase='checking',
+                          previous=(json.loads(contents(coordinator.PACKAGE_COMPLETE))
+                                    if coordinator.takeover_phase() == 'complete' else None),
+                          active=[u for u in UNITS if unit_state(u, binary)],
+                          station=coordinator.capture_driver_intent(system, settings),
+                          unpacked=[], configured=[])
+                if legacy and 'wsprrypi' in targets:
+                    tx.update(predecessor=config['predecessor'], services=services)
+                staging.mkdir(mode=0o700)
+                write(staging/RESUME_RECORD.name, json_bytes(tx))
+                os.rename(staging, RESUME)
+                sync(ROOT)
+            finally:
+                finish_driver_draft(coordinator, driver_record())
+        need(tx['targets'] == targets, 'different driver archive during recovery')
+        need(not tx['configured'], 'driver is configured; finish handback with dpkg --configure -a')
+        state = Path(tx['state'])
+        try:
+            if tx['phase'] == 'checking':
+                check_maintenance(unit_state(UNITS[0], binary), binary)
+            if 'station' in tx and driver_unstarted(coordinator):
+                need(tx['station'] == coordinator.capture_driver_intent(system, system.configuration()),
+                     'station changed before release')
+            tx.update(phase='releasing', unpacked=[], configured=[])
+            write(RESUME_RECORD, json_bytes(tx))
+            archive_sha = targets[DRIVER]['sha']
+            def record_idle():
+                station = tx.get('station') or {}
+                if station.get('schedule') is None or 'suspended' in tx:
+                    return
+                idle = coordinator.observe_schedule(system, system.configuration())
+                tx['suspended'] = idle if coordinator.suppressed_schedule(station, idle) else None
+                write(RESUME_RECORD, json_bytes(tx))
+
+            intent, release = coordinator.prepare_package(system, state, coordinator.package_provider, archive_sha,
+                                                          previous=tx.get('previous'), on_idle=record_idle)
+        except Exception:
+            # The station lock excludes concurrent takeover. Before the first
+            # durable intent there is no ownership to recover and a corrected
+            # candidate can be admitted. After intent, preserve all evidence.
+            if driver_unstarted(coordinator):
+                discard_driver_review(tx)
+            raise
+        need(release is not None and release[1] == archive_sha, 'driver release differs from the admitted archive')
+        attempt = coordinator.begin_attempt(system, intent, archive_sha)
+        # Bind the complete protected stream a second time before dpkg. Only
+        # the driver archive is a witness for the RP1 owner's native attempt.
+        need(candidates(archives) == targets, 'protected APT archive changed during release')
+        driver_paths = [line for line in archives if file_digest(Path(line.rstrip('\n'))) == archive_sha]
+        coordinator.package_archives(system, driver_paths)
+        if 'wsprrypi' in targets:
+            if os.path.lexists(PENDING):
+                need(json.loads(contents(PENDING)) == dict(driverState=tx['state']), 'different package hold')
+            else:
+                write(PENDING, json_bytes(dict(driverState=tx['state'])))
+            for unit in reversed(UNITS):
+                if unit_state(unit, binary):
+                    subprocess.run(['systemctl','stop',unit], check=True)
+            need(not any(unit_state(u, binary) for u in UNITS), 'combined upgrade failed to stop services')
+        if 'predecessor' in tx:
+            # Journal the native witness before the first installer fragment
+            # moves. A killed rename sequence resumes under the same fence.
+            tx.update(phase='retiring', intent=intent, attempt=attempt)
+            write(RESUME_RECORD, json_bytes(tx))
+            retire_predecessor(tx['predecessor'])
+        tx.update(phase='held', intent=intent, attempt=attempt)
+        write(RESUME_RECORD, json_bytes(tx))
+
+
+def report_route_failure(coordinator):
+    # Never publish the privileged transaction or raw provider diagnostics.
+    try:
+        write(coordinator.ROUTE_NOTICE, b'route-review\n', 0o644)
+    except (ValueError, OSError):
+        print('Could not publish the route warning to the Web UI.', file=sys.stderr)
+    print('Wsprry Pi driver installed. Automatic route restoration could not be verified. '
+          'Transmission remains disabled. Review Setup > Transmitter.', file=sys.stderr)
+
+
+def finish_route(coordinator, system, tx):
+    # Native installation has finished. Never treat a legacy hold or a
+    # deliberately neutral predecessor as permission to assign a GPIO.
+    station = tx.get('station')
+    if not station or station['route'] is None or station['service']['ActiveState'] != 'active':
+        return
+    need(coordinator.takeover_phase() == 'selection', 'route recovery lost station inhibition')
+    if tx.get('restoring'):
+        # A crash after route-ensure may have lost the live acknowledgement.
+        # Do not issue a second mutation or accept a stale result.
+        report_route_failure(coordinator)
+        return
+    tx['restoring'] = True
+    write(RESUME_RECORD, json_bytes(tx))
+    try:
+        coordinator.restore_driver_locked(system, station)
+    except (coordinator.installer.ContractError, subprocess.SubprocessError, ValueError, OSError):
+        need(coordinator.takeover_phase() == 'selection', 'station inhibition was lost during restoration')
+        report_route_failure(coordinator)
+        return
+    if tx.get('suspended') is None:
+        print('Wsprry Pi driver installed. Route restored. Transmission is disabled.', file=sys.stderr)
+
+
+def finish_schedule(coordinator, system, tx):
+    # A durable grant precedes the one local submission. Never resubmit on
+    # unknown outcome, including process death after the owner's commit.
+    application = tx.get('applicationMigration') is True and 'driver' not in tx
+    if ('resumeSchedule' in tx or (not application and
+            (tx.get('suspended') is None or coordinator.takeover_phase() != 'complete'))):
+        return
+    try:
+        need(application or (tx.get('driver') is True and tx.get('restoring') is True), 'missing driver handback')
+        station = tx.get('station')
+        need(isinstance(station, dict) and station.get('route') in ('gpio4','gpio20'), 'missing station')
+        if application:
+            previous = tx['installer_provider']
+            need(set(tx['targets']) == {'wsprrypi'} and 'predecessor' in tx and
+                 previous['settings']['transmit'] is True and previous['route'] == station['route'] and
+                 coordinator.takeover_phase() is None and system.boot() == station['boot'],
+                 'installer schedule custody changed')
+            settings = dict(previous['settings'], transmit=False)
+            idle = coordinator.observe_schedule(system, settings)
+            need(coordinator.suppressed_schedule(station, idle), 'no installer scheduling suppression')
+            tx.update(suspended=idle, restoring=True)
+            write(RESUME_RECORD, json_bytes(tx))
+        else:
+            rp1_selection(completed=True)
+        grant = coordinator.schedule_grant(system, station, tx['suspended'])
+        if application:
+            need(grant['process'] == idle['process'] and
+                 installer_provider_state(previous['policy']) == dict(previous, settings=settings) and
+                 system.service_pid() == grant['pid'], 'installer provider changed during handback')
+        else:
+            coordinator.verify_completed_route(system, station['route'], ready_pid=grant['pid'])
+        tx['resumeSchedule'] = grant
+        payload = json_bytes(tx)
+        write(RESUME_RECORD, payload)
+        result = subprocess.run([str(coordinator.companion.BINARY), '--resume-scheduling',
+                                 hashlib.sha256(payload).hexdigest()], stdin=subprocess.DEVNULL,
+                                capture_output=True, check=True, timeout=15)
+        reply = coordinator.strict_json(result.stdout)
+        need(isinstance(reply, dict) and set(reply) == {'scheduled'} and reply['scheduled'] is True,
+             'scheduler did not acknowledge handback')
+        coordinator.verify_schedule_commit(system, station, tx['suspended'], grant)
+    except (coordinator.installer.ContractError, subprocess.SubprocessError, ValueError, OSError):
+        print('Upgrade installed. Scheduling could not be confirmed. Check Operation before enabling.', file=sys.stderr)
+        return
+    print('Upgrade installed. Scheduling resumed for the next eligible slot.', file=sys.stderr)
+
+
+def complete_migration(tx):
+    for path in PREDECESSOR:
+        old = retained(path)
+        if os.path.lexists(old):
+            verify_file(old)
+            need(file_digest(old) == tx['predecessor'][str(path)], f'retained file changed: {old}')
+            old.unlink()
+            sync(old.parent)
+    write(ROOT/'rp1-application-takeover.json', json_bytes(tx['predecessor']))
+
+
+def finish_joint_services(tx):
+    item = tx['targets']['wsprrypi']
+    status = run('dpkg-query','-W','-f=${Status} ${Version} ${Architecture}', 'wsprrypi')
+    need(status == f"install ok installed {item['version']} {item['arch']}", 'application successor differs')
+    if PENDING.exists():
+        need(json.loads(contents(PENDING)) == dict(driverState=tx['state']), 'combined custody changed')
+        write(IDLE_ENV, b'WSPRRYPI_UPGRADE_IDLE=1\n')
+        if UNITS[0] not in tx['active']:
+            write(SKIP_MAINTENANCE, b'1\n')
+        subprocess.run(['systemctl','daemon-reload'], check=True)
+        PENDING.unlink()
+        sync(ROOT)
+    for unit in tx['active']:
+        if not unit_state(unit):
+            subprocess.run(['systemctl','start',unit], check=True)
+        verify_running_image(unit, Path('/usr/bin/wsprrypi'), starting=True)
+    if UNITS[0] in tx['active']:
+        confirm_maintenance_idle(wait=True)
+
+
+def needs_module_reboot():
+    # Linux cannot reverse modules_disabled=1 during this boot. A missing
+    # binding, a failed route, or another package's marker proves nothing.
+    switch = Path('/proc/sys/kernel/modules_disabled')
+    return (switch.exists() and switch.read_bytes() == b'1\n' and
+            any(not (Path('/sys/module')/name).exists()
+                for name in ('rp1_route_controller', 'rp1_gpclk_dkms')))
+
+
+def append_marker(path, line, *, create_only=False):
+    safe_parent(path)
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags, 0o644), 'a+b') as stream:
+        info = os.fstat(stream.fileno())
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
+             not info.st_mode & 0o022, 'unsafe reboot marker')
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        stream.seek(0)
+        data = stream.read(1048577)
+        need(len(data) <= 1048576, 'oversized reboot marker')
+        if not (create_only and data) and line not in data.splitlines():
+            stream.write((b'\n' if data and not data.endswith(b'\n') else b'') + line + b'\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def report_recovery(message):
+    print(message, file=sys.stderr)
+    # APT captures stderr. The boot service already sends it to the journal.
+    stream = os.fstat(2)
+    if os.environ.get('JOURNAL_STREAM') != f'{stream.st_dev}:{stream.st_ino}':
+        syslog.syslog(syslog.LOG_NOTICE, message)
+
+
+def reboot_pending(system, tx):
+    boot = system.boot()
+    previous = tx.get('moduleRebootBoot')
+    if previous != boot and not needs_module_reboot():
+        return False
+    if previous != boot:
+        tx['moduleRebootBoot'] = boot
+        write(RESUME_RECORD, json_bytes(tx))
+    report_recovery('Wsprry Pi driver installed. This kernel cannot load the required RP1 module. '
+                    'Transmission is off. An administrator must reboot with module loading available. '
+                    'Wsprry Pi will retry automatically after reboot.')
+    for path, line in ((REBOOT_NOTICE, b'module-loading-disabled'),
+                       (REBOOT_MARKER, b'*** System restart required ***'),
+                       (REBOOT_PACKAGES, DRIVER.encode())):
+        try:
+            if path == REBOOT_NOTICE:
+                write(path, line + b'\n', 0o644)
+            else:
+                append_marker(path, line, create_only=path == REBOOT_MARKER)
+        except (ValueError, OSError):
+            report_recovery(f'Could not publish reboot notice at {path}.')
+    return True
+
+
+def driver_finish(tx):
+    if tx['phase'] != 'held':
+        return
+    target = tx['targets'][DRIVER]
+    status = run('dpkg-query','-W','-f=${Status} ${Version} ${Architecture}',DRIVER)
+    installed = status == f"install ok installed {target['version']} {target['arch']}"
+    if set(tx['configured']) != set(tx['targets']):
+        for name in set(tx['targets']) - set(tx['configured']):
+            item = tx['targets'][name]
+            query = subprocess.run(['dpkg-query','-W','-f=${Status} ${Version} ${Architecture}',name],
+                                   text=True, capture_output=True)
+            # dpkg reports the outgoing package as unpacked before it runs
+            # the incoming preinst. Rollback is not a successor witness.
+            if name in tx['unpacked'] and query.returncode == 0 and query.stdout not in {
+                    f"install ok {state} {item['version']} {item['arch']}" for state in
+                    ('unpacked', 'half-configured', 'triggers-awaited', 'triggers-pending', 'installed')}:
+                tx['unpacked'].remove(name)
+                write(RESUME_RECORD, json_bytes(tx))
+            need(query.stdout != f"install ok installed {item['version']} {item['arch']}",
+                 f"missing {name} completion evidence; retry with apt --reinstall install {name}={item['version']}")
+        return
+    config = json.loads(contents(CONFIG))
+    verify_enrollment(config)
+    require_active_driver_policy(config)
+    if tx.get('legacy', True) and 'wsprrypi' not in tx['targets']:
+        verify_script_station(config['predecessor'])
+        legacy_services()
+    else:
+        application_ownership()
+    need(installed, 'configured driver differs')
+    if 'wsprrypi' in tx['targets']:
+        item = tx['targets']['wsprrypi']
+        need(run('dpkg-query','-W','-f=${Status} ${Version} ${Architecture}','wsprrypi') ==
+             f"install ok installed {item['version']} {item['arch']}", 'configured application differs')
+    coordinator, system = driver_runtime()
+    if 'wsprrypi' in tx['targets']:
+        # Starting the daemon can itself acquire the reconciliation lock.
+        # Check custody before releasing the fence, then recheck under lock.
+        verify_held_attempt(coordinator, tx)
+        need(json.loads(contents(coordinator.PACKAGE_INTENT)) == tx['intent'],
+             'combined handback lost provider intent')
+        if PENDING.exists():
+            joint_fence(tx)
+            need(coordinator.takeover_phase() == 'package', 'combined handback lost package hold')
+            tx['starting'] = True
+            write(RESUME_RECORD, json_bytes(tx))
+        else:
+            need(tx.get('starting') is True, 'combined handback lost service fence')
+        if 'predecessor' in tx:
+            need(tx['predecessor'] == config['predecessor'], 'joint installer manifest changed')
+            adopt_services(tx)
+        finish_joint_services(tx)
+        if UNITS[1] in tx['active']:
+            # Type=simple is active before the daemon accepts observations.
+            # Wait outside the route lock so startup can acquire it.
+            system.installation_editing_state(allow_starting=True)
+    with system.lock(wait=True):
+        verify_held_attempt(coordinator, tx)
+        write(coordinator.PACKAGE_APPLIED, json_bytes(tx['attempt']))
+        if coordinator.takeover_phase() == 'package':
+            coordinator.package_idle(system, tx['intent']['digest'], applied=True)
+            if reboot_pending(system, tx):
+                return
+        coordinator.finish_package(system, Path(tx['state']), coordinator.package_provider, tx['intent'])
+        if coordinator.takeover_phase() == 'complete':
+            need(tx.get('restoring') is True, 'unexpected completed handback')
+            rp1_selection(completed=True)
+            if 'resumeSchedule' not in tx:
+                coordinator.verify_completed_route(system, tx['station']['route'])
+                if tx.get('suspended') is not None:
+                    print('Scheduling handback interrupted. Check Operation before enabling.', file=sys.stderr)
+            else:
+                print('Scheduling handback already attempted. Check Operation for current status.', file=sys.stderr)
+        else:
+            rp1_selection()
+            if not tx.get('restoring'):
+                coordinator.verify_takeover_selection(system)
+            finish_route(coordinator, system, tx)
+            # Only this fresh route acknowledgement can mint a grant. Recovery
+            # of an already completed route must never replay authorization.
+            finish_schedule(coordinator, system, tx)
+        if 'predecessor' in tx:
+            complete_migration(tx)
+        if 'wsprrypi' in tx['targets']:
+            write(APPLICATION_RECEIPT, json_bytes(tx['targets']['wsprrypi']))
+        os.rename(RESUME, RETIRED)
+        sync(ROOT)
+        clean_retired()
+
+
+APPLICATION_RECEIPT = ROOT/'configured-application.json'
+
+
+def running_matches(unit):
+    pid = run('systemctl','show',unit,'--property=MainPID','--value')
+    if not pid.isascii() or not pid.isdecimal() or int(pid) <= 1:
+        return False
+    try:
+        # dpkg replaces the inode even for a byte-identical reinstall.
+        return file_digest(Path('/proc')/pid/'exe') == file_digest(Path('/usr/bin/wsprrypi'))
+    except FileNotFoundError:
+        return False
+
+
+def identical_application(targets, active, *, configuring=False):
+    if set(targets) != {'wsprrypi'} or not APPLICATION_RECEIPT.exists():
+        return False
+    item = targets['wsprrypi']
+    allowed = {'install ok installed'}
+    if configuring:
+        allowed.update(('install ok unpacked', 'install ok half-configured'))
+    status = run('dpkg-query','-W','-f=${Status} ${Version} ${Architecture}','wsprrypi')
+    return (contents(APPLICATION_RECEIPT) == json_bytes(item) and
+            status in {f"{state} {item['version']} {item['arch']}" for state in allowed} and
+            all(running_matches(unit) for unit in active))
+
+
+def verify_station_hold(tx):
+    kept = tx.get('unchanged', [])
+    need(tx['phase'] == 'held' and [u for u in UNITS if unit_state(u)] == kept,
+         'station hold lost')
+    if kept:
+        need(not tx['active'] and identical_application(tx['targets'], kept, configuring=True),
+             'unchanged application no longer matches the running services')
+
+
+def before(lines):
+    lines = list(lines)
+    targets = candidates(lines)
+    if not targets:
+        if not driver_record():
+            return
+        with lock():
+            tx = driver_record()
+            if tx:
+                need((not lines or ('moduleRebootBoot' in tx and set(tx['configured']) == set(tx['targets'])))
+                     and tx['phase'] == 'held' and set(tx['unpacked']) == set(tx['targets']),
+                     'driver transaction requires its reviewed archive')
+                verify_enrollment(json.loads(contents(CONFIG)))
+        return
+    with lock():
+        config = json.loads(contents(CONFIG))
+        authenticate(targets, config)
+        driver = driver_record()
+        need(not driver or 'moduleRebootBoot' not in driver, 'station driver recovery pending after reboot')
+        if DRIVER in targets and not driver and os.path.lexists('/var/lib/rp1-gpclk-dkms/provider-installation.json'):
+            try:
+                receipt = json.loads(contents(Path('/var/lib/rp1-gpclk-dkms/provider-installation.json')))
+            except ValueError as error:
+                raise ValueError('invalid managed RP1 provider receipt') from error
+            need(isinstance(receipt, dict) and receipt.get('client') == 'WsprryPi/WsprryPi' and
+                 isinstance(receipt.get('runtime'), dict), 'unrecognized managed RP1 provider')
+        if driver or (DRIVER in targets and (
+                (config.get('predecessor') and not takeover_complete(config['predecessor'])) or
+                os.path.lexists('/var/lib/rp1-gpclk-dkms/provider-installation.json'))):
+            driver_before(config, targets, lines, driver)
+            return
+        if PENDING.exists():
+            tx = json.loads(contents(PENDING))
+            need(all(tx['targets'].get(k)==v for k,v in targets.items()), 'different archives during interrupted upgrade')
+        else:
+            legacy = config.get('predecessor')
+            if legacy is not None and takeover_complete(legacy):
+                legacy = None
+            if legacy is not None:
+                need(set(targets) == {'wsprrypi'}, 'complete provider release before application takeover')
+                installer_provider = None
+                if os.path.lexists('/var/lib/rp1-gpclk-dkms/apt-handoff.json'):
+                    completed_route = verify_predecessor(legacy)
+                else:
+                    verify_script_station(legacy)
+                    coordinator, system = driver_runtime()
+                    with system.lock(wait=True):
+                        system.verify_takeover_installation()
+                        scheduled = system.configuration()['transmit'] is True
+                        installer_provider = installer_provider_state(config['rp1'], scheduled=scheduled)
+                        if scheduled:
+                            station = coordinator.capture_driver_intent(system, installer_provider['settings'])
+                            need(station['schedule'] and station['schedule']['effective'] is True,
+                                 'missing effective installer schedule')
+                    completed_route = None
+            else:
+                application_ownership()
+            # APT can configure previously unpacked packages without passing
+            # their archive to this hook. Refuse a new grant in that state.
+            states = run('dpkg-query','-W','-f=${binary:Package}\t${db:Status-Status}\t${db:Status-Eflag}\n')
+            for line in states.splitlines():
+                package, status, error = line.split('\t')
+                need(status in ('installed','config-files','not-installed') and error=='ok',
+                     f'outstanding dpkg work for {package}')
+            if 'rp1-gpclk-dkms' in targets:
+                preflight = Path('/usr/libexec/rp1-gpclk-dkms/package_preflight.py')
+                if os.path.lexists(preflight):
+                    verify_file(preflight)
+                    result = json.loads(run('/usr/bin/python3','-I',str(preflight),'remove'))
+                    need(result.get('status') == 'permitted', 'provider refuses external replacement')
+            need(not RESUME.exists(), 'service restoration pending')
+            executable = OLD_BINARY if legacy is not None else Path('/usr/bin/wsprrypi')
+            tx = dict(targets=targets, phase='checking', active=[u for u in UNITS if unit_state(u, executable)], unpacked=[], configured=[])
+            if legacy is not None:
+                tx.update(predecessor=legacy, services=legacy_services(), completed_route=completed_route)
+                if installer_provider is not None:
+                    tx['installer_provider'] = installer_provider
+                    if scheduled:
+                        need(UNITS[1] in tx['active'], 'scheduled daemon stopped')
+                        tx.update(applicationMigration=True, station=station)
+            write(PENDING,json_bytes(tx))
+        executable = OLD_BINARY if 'predecessor' in tx else Path('/usr/bin/wsprrypi')
+        if tx['phase'] == 'checking':
+            try:
+                if 'predecessor' in tx:
+                    confirm_selection_under_lock(tx)
+                check_maintenance(unit_state(UNITS[0], executable), executable)
+            except BaseException:
+                PENDING.unlink()
+                sync(ROOT)
+                raise
+            if 'predecessor' not in tx and identical_application(tx['targets'], tx['active']):
+                tx['unchanged'], tx['active'] = tx['active'], []
+                tx['phase'] = 'held'
+            else:
+                tx['phase']='stopping'
+            write(PENDING,json_bytes(tx))
+        if tx['phase']=='stopping':
+            for unit in reversed(UNITS):
+                if unit_state(unit, executable):
+                    subprocess.run(['systemctl','stop',unit],check=True)
+            need(not any(unit_state(u, executable) for u in UNITS), 'station services still active')
+            tx['phase']='retiring' if 'predecessor' in tx else 'held'
+            write(PENDING,json_bytes(tx))
+        if tx['phase']=='retiring':
+            retire_predecessor(tx['predecessor'])
+            tx['phase']='held'
+            write(PENDING,json_bytes(tx))
+        verify_station_hold(tx)
+        # New archive admission invalidates observations from an earlier unpack,
+        # including an identical-version reinstall after a partial transaction.
+        for stage in ('unpacked', 'configured'):
+            tx[stage] = [name for name in tx[stage] if name not in targets]
+        write(PENDING, json_bytes(tx))
+
+
+def dpkg_before():
+    # APT can run several dpkg processes, and a direct configure retry has
+    # no APT archive callback. Recheck the live hold at both boundaries.
+    if driver_record():
+        with lock():
+            tx = driver_record()
+            config = json.loads(contents(CONFIG))
+            verify_enrollment(config)
+            require_active_driver_policy(config)
+            need(tx and tx['phase'] == 'held', 'driver release incomplete')
+            action = os.environ.get('DPKG_HOOK_ACTION')
+            need(action == 'configure' or (action in ('unpack','install','triggers-only') and
+                 os.environ.get('DPKG_FRONTEND_LOCKED') == 'true'), 'driver recovery requires APT or dpkg configuration')
+            coordinator, system = driver_runtime()
+            if 'wsprrypi' in tx['targets'] and PENDING.exists():
+                joint_fence(tx)
+                verify_held_attempt(coordinator, tx)
+                need(coordinator.takeover_phase() == 'package' and
+                     json.loads(contents(coordinator.PACKAGE_INTENT)) == tx['intent'],
+                     'combined transaction lost provider custody')
+                return
+            if 'moduleRebootBoot' in tx:
+                # The station transaction is configured. Other packages may
+                # now span separate unpack and configure calls under APT.
+                need(set(tx['configured']) == set(tx['targets']), 'station configuration incomplete')
+                verify_held_attempt(coordinator, tx)
+                coordinator.package_idle(system, tx['intent']['digest'], applied=True)
+                return
+            if tx.get('legacy', True):
+                coordinator.require_isolated_dpkg()
+            if coordinator.takeover_phase() in ('selection', 'complete'):
+                need(set(tx['configured']) == set(tx['targets']) and action == 'configure', 'driver handback awaits final verification')
+                if not tx.get('restoring'):
+                    coordinator.verify_takeover_selection(system)
+            else:
+                coordinator.package_idle(system, tx['intent']['digest'])
+        return
+    if not PENDING.exists():
+        return
+    with lock():
+        if PENDING.exists():
+            tx = json.loads(contents(PENDING))
+            verify_enrollment(json.loads(contents(CONFIG)))
+            verify_station_hold(tx)
+
+
+def progress(stream):
+    # dpkg may start several processes per APT transaction. Only a matching
+    # processing event from this invocation can acknowledge a status change.
+    processing = {}
+    for line in stream:
+        parts = line.rstrip('\n').split(': ',2)
+        if len(parts)!=3 or not (PENDING.exists() or RESUME_RECORD.exists()):
+            continue
+        kind, middle, last = parts
+        if kind=='processing':
+            processing[last.split(':')[0]] = middle
+            continue
+        if kind!='status':
+            continue
+        name = middle.split(':')[0]
+        stage = {'unpacked':'unpacked','installed':'configured'}.get(last)
+        # An upgrade can temporarily report the predecessor as unpacked,
+        # then return to installed without ever configuring the successor.
+        rollback = processing.get(name) in ('install','upgrade') and last in ('half-installed','installed','not-installed')
+        if not rollback and (not stage or processing.get(name) not in (('install','upgrade') if stage=='unpacked' else ('configure',))):
+            continue
+        with lock():
+            record = RESUME_RECORD if driver_record() else PENDING
+            if not record.exists():
+                continue
+            tx = json.loads(contents(record))
+            if name not in tx['targets'] or tx['phase']!='held' or (stage=='configured' and name not in tx['unpacked']):
+                continue
+            if rollback:
+                if name in tx['unpacked']:
+                    tx['unpacked'].remove(name)
+                    if name in tx['configured']:
+                        tx['configured'].remove(name)
+                    write(record,json_bytes(tx))
+                continue
+            if stage=='unpacked' and name in tx['configured']:
+                tx['configured'].remove(name)
+            if name not in tx[stage]:
+                tx[stage].append(name)
+            write(record,json_bytes(tx))
+    # The post-invoke hook owns service handback after dpkg has exited its work.
+
+
+def clean_retired():
+    if os.path.lexists(RETIRED):
+        safe_parent(RETIRED/RESUME_RECORD.name)
+        need({entry.name for entry in RETIRED.iterdir()} <= {IDLE_ENV.name, SKIP_MAINTENANCE.name, RESUME_RECORD.name},
+             'unexpected files in retired package handback')
+        if (RETIRED/RESUME_RECORD.name).exists() and 'moduleRebootBoot' in json.loads(contents(RETIRED/RESUME_RECORD.name)):
+            if REBOOT_NOTICE.exists():
+                verify_file(REBOOT_NOTICE)
+                REBOOT_NOTICE.unlink()
+                sync(REBOOT_NOTICE.parent)
+            report_recovery('Wsprry Pi driver recovery finished. ' +
+                            ('Check the transmitter route in Setup.' if (REBOOT_NOTICE.parent/'route').exists()
+                             else 'Provider verification completed.'))
+        for entry in (IDLE_ENV, SKIP_MAINTENANCE, RESUME_RECORD):
+            (RETIRED/entry.name).unlink(missing_ok=True)
+        RETIRED.rmdir()
+        sync(ROOT)
+
+
+def finish(*, boot_only=False):
+    if not any(path.exists() for path in (PENDING, RESUME, RETIRED)):
+        return
+    with lock():
+        clean_retired()
+        driver = driver_record()
+        if boot_only and not (driver and 'moduleRebootBoot' in driver):
+            return
+        if driver:
+            if 'moduleRebootBoot' in driver and not boot_only:
+                if driver['moduleRebootBoot'] == Path('/proc/sys/kernel/random/boot_id').read_text().strip():
+                    reboot_pending(driver_runtime()[1], driver)
+                return
+            try:
+                driver_finish(driver)
+            except Exception:
+                if boot_only:
+                    write(REBOOT_NOTICE, b'provider-unverified\n', 0o644)
+                    report_recovery('Wsprry Pi could not verify RP1 recovery after reboot. Check the service log.')
+                raise
+            return
+        pending = PENDING.exists()
+        if not pending and not RESUME.exists():
+            return
+        tx = json.loads(contents(PENDING if pending else RESUME_RECORD))
+        if tx['phase'] != 'held':
+            return
+        if set(tx['configured']) != set(tx['targets']):
+            # A crash can separate native dpkg state from its status logger.
+            # The installed version alone cannot prove an identical reinstall.
+            missing = sorted(set(tx['targets']) - set(tx['configured']))
+            installed = all(subprocess.run(
+                ['dpkg-query','-W','-f=${Status} ${Version} ${Architecture}',name],
+                capture_output=True,text=True).stdout ==
+                f"install ok installed {tx['targets'][name]['version']} {tx['targets'][name]['arch']}"
+                for name in missing)
+            need(not installed, 'missing dpkg completion evidence; retry the reviewed archives with apt-get --reinstall install ' +
+                 ' '.join(f"{name}={tx['targets'][name]['version']}" for name in missing))
+            return
+        verify_enrollment(json.loads(contents(CONFIG)))
+        for name, item in tx['targets'].items():
+            value = run('dpkg-query','-W','-f=${Status} ${Version} ${Architecture}',name)
+            need(value == f"install ok installed {item['version']} {item['arch']}",
+                 f'configured package changed during handback: {name}')
+        application_ownership()
+        if 'unchanged' in tx:
+            verify_station_hold(tx)
+        if 'predecessor' in tx:
+            if pending or not tx.get('applicationMigration'):
+                confirm_selection_under_lock(tx)
+            adopt_services(tx)
+        if 'wsprrypi' in tx['targets'] or tx['active']:
+            need(Path('/usr/bin/wsprrypi').is_file(), 'configured station executable missing')
+        for unit in tx['active']:
+            unit_state(unit)
+        if UNITS[1] in tx['active']:
+            write(IDLE_ENV, b'WSPRRYPI_UPGRADE_IDLE=1\n')
+            if UNITS[0] not in tx['active']:
+                # Starting the backend pulls its Wants= maintenance dependency.
+                write(SKIP_MAINTENANCE, b'1\n')
+        if pending:
+            write(RESUME_RECORD,json_bytes(tx))
+            PENDING.unlink()
+            sync(ROOT)
+        for unit in tx['active']:
+            if not unit_state(unit):
+                subprocess.run(['systemctl','start',unit],check=True)
+            need(unit_state(unit), f'service did not become active: {unit}')
+            verify_running_image(unit, Path('/usr/bin/wsprrypi'), starting=True)
+        if UNITS[0] in tx['active']:
+            confirm_maintenance_idle(wait=True)
+        if SKIP_MAINTENANCE.exists():
+            need(not unit_state(UNITS[0]), 'previously inactive maintenance service started')
+        if tx.get('applicationMigration') is True:
+            coordinator, system = driver_runtime()
+            system.installation_editing_state()
+            with system.lock(wait=True):
+                finish_schedule(coordinator, system, tx)
+        if 'predecessor' in tx:
+            complete_migration(tx)
+        # Publish handback once. A crash cannot expose jobs with stale service
+        # policy or lose idle startup while a restart is still outstanding.
+        if 'wsprrypi' in tx['targets']:
+            write(APPLICATION_RECEIPT, json_bytes(tx['targets']['wsprrypi']))
+        os.rename(RESUME, RETIRED)
+        sync(ROOT)
+        clean_retired()
+
+
+def main():
+    need(os.geteuid()==0,'root required')
+    parser=argparse.ArgumentParser()
+    commands=parser.add_subparsers(dest='action', required=True)
+    enroll=commands.add_parser('enroll')
+    enroll.add_argument('--repo', required=True)
+    enroll.add_argument('--key', type=Path, required=True)
+    enroll.add_argument('--fingerprint', required=True)
+    enroll.add_argument('--rp1-predecessor-manifest',type=Path,help='root-owned reviewed SHA-256 manifest for the installer binary and service fragments')
+    enroll.add_argument('--web', choices=('enabled','disabled','preserve'))
+    enroll.add_argument('--rp1', choices=('auto','disabled','preserve'))
+    for name in ('before','status','finish','boot-finish','dpkg-before','dpkg-finish'):
+        commands.add_parser(name)
+    args=parser.parse_args()
+    if args.action=='enroll':
+        enrollment(args.repo,args.key,args.fingerprint,args.web,args.rp1,
+                   json.loads(contents(args.rp1_predecessor_manifest)) if args.rp1_predecessor_manifest else None)
+    elif args.action=='before':
+        before(sys.stdin)
+    elif args.action=='dpkg-before':
+        dpkg_before()
+    elif args.action=='status':
+        progress(sys.stdin)
+    elif args.action == 'boot-finish':
+        finish(boot_only=True)
+    elif args.action == 'finish' or not os.environ.get('DPKG_FRONTEND_LOCKED'):
+        finish()
+
+
+if __name__=='__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit('WsprryPi package transaction refused: '+str(error))

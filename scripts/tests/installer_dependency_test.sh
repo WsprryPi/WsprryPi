@@ -37,6 +37,8 @@ python3 -B "${SCRIPT_DIR}/installer_output_test.py"
 python3 -B "${SCRIPT_DIR}/picotool_install_test.py"
 python3 -B "${SCRIPT_DIR}/picotool_build_test.py"
 python3 "${SCRIPT_DIR}/service_install_recovery_test.py"
+python3 -B "${SCRIPT_DIR}/history_install_test.py"
+python3 -B "${SCRIPT_DIR}/startup_recovery_pair_test.py"
 "${SCRIPT_DIR}/build_resource_preflight_test.sh"
 
 if ! awk '
@@ -297,6 +299,7 @@ fi
     LOCAL_REPO_DIR=/fixture
     metadata_selected=false
     metadata_helpers_fail=false
+    RP1_APPLICATION_HARDWARE=rp1
     metadata_helpers=0
     metadata_removals=0
     metadata_warnings=0
@@ -306,7 +309,7 @@ fi
         local description="$1"
         shift
         case "$description" in
-            "Create route-runtime directory"|"Install route application companion"|\
+            "Create route-runtime directory"|"Install route application companion"|"Install Insights station control adapter"|\
             "Install runtime reconciliation support"|"Remove runtime reconciliation support") ;;
             "Install RP1 qualification helper and bundled evidence")
                 [[ "$#" == 3 && "$1" == python3 && "$2" == /fixture/scripts/rp1_qualification.py && "$3" == install-runtime ]] || return 1

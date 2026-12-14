@@ -31,6 +31,7 @@
 
 #include "support_request_guard.hpp"
 #include <condition_variable>
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -38,11 +39,12 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <optional>
 
 class SupportBundleJobManager;
 class PrivilegedNetworkAdmin;
 namespace httplib { class Server; struct Response; }
-namespace wsprrypi { class Rp1GpclkRouteService; }
+namespace wsprrypi { class Rp1GpclkRouteService; class PiPairRuntime; }
 
 /**
  * @class WebServer
@@ -63,6 +65,8 @@ namespace wsprrypi { class Rp1GpclkRouteService; }
 class WebServer
 {
 public:
+    // Typed fixture isolation only; no CLI/INI/browser control exposes this.
+    void bind_loopback_for_test();
     /**
      * @brief Constructs a WebServer instance.
      *
@@ -91,6 +95,8 @@ public:
 
     // True only after the HTTP listener has bound, not merely after thread start.
     bool isListening();
+    bool loopback_fixture() const noexcept{return loopback_fixture_;}
+    std::optional<int> listening_port();
 
     /**
      * @brief Stops the web server.
@@ -114,8 +120,9 @@ private:
     friend class WebServerNetworkLifecycleTest;
 
     int port_;                         ///< Port on which the server listens.
+    bool loopback_fixture_{};
     // Declared before svr so route captures are destroyed before the manager.
-    std::unique_ptr<SupportBundleJobManager> supportBundleJobManager_;
+    std::shared_ptr<SupportBundleJobManager> supportBundleJobManager_;
     std::unique_ptr<PrivilegedNetworkAdmin> privilegedNetworkAdmin_;
     wsprrypi::Rp1GpclkRouteService* rp1GpclkRouteService_ = nullptr;
     bool supportBundleRoutesRegistered_ = false;

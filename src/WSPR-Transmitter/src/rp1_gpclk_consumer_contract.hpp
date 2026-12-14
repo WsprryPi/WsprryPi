@@ -10,7 +10,7 @@ namespace wsprrypi {
 // Interface/limit/capability checks admit the provider. Product identity is
 // bounded SemVer data, with the route identity format defined by the UAPI contract.
 struct Rp1GpclkConsumerContract {
-    static constexpr std::string_view repository = "WsprryPi/RP1-GPIO-CLK-DKMS";
+    static constexpr std::string_view repository = "WsprryPi/RP1-GPCLK-DKMS";
     static constexpr std::string_view module = "rp1-gpclk-dkms";
     static bool validProduct(std::string_view product) {
         if (product.empty() || product.size() > 48) return false;
@@ -18,6 +18,8 @@ struct Rp1GpclkConsumerContract {
             "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"
             "(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?");
         if (!std::regex_match(product.begin(), product.end(), syntax)) return false;
+        const auto major = product.substr(0, product.find('.'));
+        if (major == "0" || major == "1") return false;
         const auto dash = product.find('-');
         const auto plus = product.find('+');
         if (dash == std::string_view::npos || (plus != std::string_view::npos && dash > plus)) return true;

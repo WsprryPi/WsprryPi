@@ -1,17 +1,22 @@
+#include "application_control/backend_services.hpp"
 /**
  * @file scheduling_runtime.cpp
  * @brief Owns transmitter callbacks and process runtime lifecycle.
  */
 
 #include "scheduling.hpp"
-#include "wtp_runtime_bridge.hpp"
-#include "wtp_endpoint/runtime.hpp"
-#include "wtp_integration/fleet_runtime.hpp"
-#include "wtp_integration/usb_logging.hpp"
+#include "output_runtime_bridge.hpp"
+#include "controller_runtime.hpp"
+#include "pi_managed_host_runtime.hpp"
+#include "pi_recovery_runtime.hpp"
+#include "local_output/runtime.hpp"
+#include "device_management/fleet_runtime.hpp"
+#include "device_management/usb_logging.hpp"
 #include "udp_logging/host.hpp"
-#include "wtp_pi_control.hpp"
+#include "pi_output_control.hpp"
 #include "transmitter_runtime_bridge.hpp"
 #include "scheduling_internal.hpp"
+#include "native_recurrence.hpp"
 
 #include "gpio_input.hpp"
 #include "gpio_output.hpp"
@@ -19,9 +24,15 @@
 #include "test_tone_response.hpp"
 #include "machine_power_control.hpp"
 #include "ppm_manager.hpp"
+#include "local_frequency_provider.hpp"
 #include "privileged_network_runtime.hpp"
 #include "rp1_route_bridge.hpp"
 #include "runtime_config_operations.hpp"
+#include "application_storage/application_state.hpp"
+#include "backend_capabilities.hpp"
+#if WSPRRYPI_BACKEND_SIMULATED
+#include "application_simulation_fixture.hpp"
+#endif
 #include "signal_handler.hpp"
 #include "transmitter_runtime_bridge.hpp"
 #include "version.hpp"
@@ -32,6 +43,8 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <exception>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <mutex>
@@ -40,8 +53,10 @@
 #include <thread>
 
 #include <string.h>
+#ifndef _WIN32
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
 
 static std::atomic<bool> transmission_runtime_failed{false};
 
@@ -86,6 +101,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
     case WsprTransmissionCallbackEvent::STARTING:
     {
         const double frequency = value;
+        const auto observed = transmitter_history_start_time();
 
         if (config.mode == ModeType::WSPR &&
             (!active_wspr_plan_in_progress || active_wspr_frame_index == 0U))
@@ -93,8 +109,8 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             consume_tx_iteration_if_needed();
         }
 
-        if (config.transmit_backend != TransmitBackendKind::WTP)
-            assert_transmit_gpio_outputs("transmission start");
+        const auto selector = assert_transmit_gpio_outputs("transmission start");
+        transmitter_history_start(observed, selector);
 
         // Notify clients of start.
         send_ws_message("transmit", "starting");
@@ -117,7 +133,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             {
                 llog.logS(to_log_level(level),
                           "Started QRSS transmission at frequency: ",
-                          transmitter_format_frequency_mhz(config.qrss.frequency_hz),
+                          transmitter_format_frequency_mhz(current_transmission_request.actual_rf_frequency_hz),
                           " MHz",
                           active_gpio_log_suffix(),
                           ".");
@@ -126,7 +142,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             {
                 llog.logS(to_log_level(level),
                           "Started FSKCW transmission at mark frequency: ",
-                          transmitter_format_frequency_mhz(config.fskcw.mark_frequency_hz),
+                          transmitter_format_frequency_mhz(current_transmission_request.actual_rf_frequency_hz),
                           " MHz",
                           active_gpio_log_suffix(),
                           ".");
@@ -135,7 +151,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             {
                 llog.logS(to_log_level(level),
                           "Started DFCW transmission at dot frequency: ",
-                          transmitter_format_frequency_mhz(config.dfcw.dot_frequency_hz),
+                          transmitter_format_frequency_mhz(current_transmission_request.actual_rf_frequency_hz),
                           " MHz",
                           active_gpio_log_suffix(),
                           ".");
@@ -177,9 +193,6 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
 
     case WsprTransmissionCallbackEvent::COMPLETE:
     {
-        if (config.transmit_backend == TransmitBackendKind::WTP && config.mode == ModeType::WSPR &&
-            (!active_wspr_plan_in_progress || active_wspr_frame_index == 0U))
-            consume_tx_iteration_if_needed();
         const double elapsed = value;
         bool do_config = true;
         const std::size_t previous_wspr_frame_index = active_wspr_frame_index;
@@ -217,10 +230,11 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
                       "Completed transmission.");
         }
 
-        finalize_transmission_stop_cleanup(
+        const bool cleaned = finalize_transmission_stop_cleanup(
             &config,
             runtime_should_hold_selector_gpios_initialized(config),
             "transmission completion");
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Complete, cleaned);
 
         // Notify the websocket clients.
         send_ws_message("transmit", "finished");
@@ -242,6 +256,11 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
         else if (active_wspr_plan_in_progress || active_wspr_plan_placement)
         {
             reset_active_wspr_plan_state();
+        }
+        if(!continuing_wspr_plan&&wsprrypi::native_occurrence_active()){
+            const bool inactive=transmitter_output_inactive_confirmed();
+            wsprrypi::finish_native_occurrence(inactive);
+            pi_end_scheduled(inactive);
         }
 
         if (shutdown_when_idle && do_config)
@@ -301,12 +320,17 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
             : msg;
         llog.logS(ERROR, "Transmission failed: ", reason);
 
-        finalize_transmission_stop_cleanup(
+        const bool cleaned = finalize_transmission_stop_cleanup(
             &config,
             false,
             "transmission failure",
             true,
             true);
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Failed, cleaned);
+        reset_active_wspr_plan_state();
+        const bool native_work=wsprrypi::native_occurrence_active();
+        wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
+        if(native_work)pi_end_scheduled(transmitter_output_inactive_confirmed());
         send_ws_message("transmit", "failed", reason);
 
         if (config.use_ini)
@@ -337,11 +361,16 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
                   s_elapsed,
                   " seconds.");
 
-        finalize_transmission_stop_cleanup(
+        const bool cleaned = finalize_transmission_stop_cleanup(
             &config,
             runtime_should_hold_selector_gpios_initialized(config),
             "transmission cancellation",
             true);
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Cancelled, cleaned);
+        reset_active_wspr_plan_state();
+        const bool native_work=wsprrypi::native_occurrence_active();
+        wsprrypi::finish_native_occurrence(transmitter_output_inactive_confirmed());
+        if(native_work)pi_end_scheduled(transmitter_output_inactive_confirmed());
         if (suppress_ws_event)
         {
             llog.logS(
@@ -368,10 +397,11 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
 
         // Return transmit GPIO outputs to the same idle path used by every
         // terminal transmitter event.
-        deassert_transmit_gpio_outputs(
+        const bool cleaned = deassert_transmit_gpio_outputs(
             &config,
             runtime_should_hold_selector_gpios_initialized(config),
             "transmission skip");
+        transmitter_history_terminal(wsprrypi::history::SourceOutcome::Skipped, cleaned);
 
         if (!msg.empty())
             llog.logS(to_log_level(level), msg, ".");
@@ -415,6 +445,7 @@ void transmitter_cb(WsprTransmissionCallbackEvent event,
  */
 void ppm_callback(double /*new_ppm*/)
 {
+#if !WSPRRYPI_CONTROLLER_ONLY
     refresh_frequency_estimate_for_config();
     // Notify other subsystems to reload/recalibrate with the fresh PPM.
     ppm_reload_pending.store(true, std::memory_order_relaxed);
@@ -425,6 +456,7 @@ void ppm_callback(double /*new_ppm*/)
         llog.logS(DEBUG, "The system-clock frequency estimate provider has updated its value.");
         config.frequency_estimate_good = true;
     }
+#endif
 }
 
 /**
@@ -439,6 +471,9 @@ void ppm_callback(double /*new_ppm*/)
  */
 bool ppm_init()
 {
+#if WSPRRYPI_CONTROLLER_ONLY
+    return false;
+#else
     bool retval = true;
 
     // Register the PPM update callback
@@ -472,6 +507,7 @@ bool ppm_init()
     }
 
     return retval;
+#endif
 }
 
 /**
@@ -579,14 +615,17 @@ void stop_runtime_components_for_process_exit() noexcept
     request_wspr_shutdown("runtime teardown");
     ini_reload_pending.store(false, std::memory_order_relaxed);
 
+    wsprrypi::drain_backend_requests();
+
     webServer.stop();
     socketServer.stop();
-    stop_runtime_config_monitor();
+    socketServer.stop_command_runtime();
+    wsprrypi::stop_backend_services();
     wsprrypi::stop_usb_logging();
-    wsprrypi::stop_wtp_fleet();
-    wsprrypi::stop_wtp_pi_endpoint();
+    wsprrypi::device_stop_fleet();
+    wsprrypi::stop_pi_output_runtime();
     shutdownMonitor.stop();
-    ppmManager.stop();
+    wsprrypi::stop_local_frequency_provider();
     transmitter_shutdown_for_process_exit();
     reset_active_wspr_plan_state();
     deassert_transmit_gpio_outputs(
@@ -600,14 +639,16 @@ void stop_runtime_components_for_process_exit() noexcept
 
 void stop_runtime_components_for_test() noexcept
 {
+    wsprrypi::drain_backend_requests();
     webServer.stop();
     socketServer.stop();
-    stop_runtime_config_monitor();
+    socketServer.stop_command_runtime();
+    wsprrypi::stop_backend_services();
     wsprrypi::stop_usb_logging();
-    wsprrypi::stop_wtp_fleet();
-    wsprrypi::stop_wtp_pi_endpoint();
+    wsprrypi::device_stop_fleet();
+    wsprrypi::stop_pi_output_runtime();
     shutdownMonitor.stop();
-    ppmManager.stop();
+    wsprrypi::stop_local_frequency_provider();
     transmitter_stop_and_join();
     deassert_transmit_gpio_outputs(
         &config,
@@ -631,6 +672,16 @@ void stop_runtime_components_for_test() noexcept
  */
 bool wspr_loop()
 {
+    if (controller_only_mode()) return controller_only_loop();
+    wsprrypi::PiRecoveryRuntime recovery;
+    if(!recovery.await_configuration())return exiting_wspr.load(std::memory_order_acquire);
+    // The saved source has passed owning validation before any selector,
+    // backend, or ancillary worker starts. Unwind every native worker before
+    // main releases the persistence/readiness owner on an exception.
+    struct NativeUnwind {
+        int exceptions=std::uncaught_exceptions();
+        ~NativeUnwind(){if(std::uncaught_exceptions()>exceptions)stop_runtime_components_for_process_exit();}
+    } native_unwind;
     transmission_runtime_failed.store(false, std::memory_order_release);
     const bool any_selector_gpio_configured =
         has_configured_selector_gpios(config);
@@ -677,18 +728,27 @@ bool wspr_loop()
     // automatic-transmit path can run.  This latch is process-lifetime by
     // design: ordinary reloads and toggles cannot clear a hardware-safety
     // failure; Pico retains its separate explicit reconciliation boundary.
-    if (!run_startup_quiesce_gate(config))
-    {
-        if (config.transmit_backend == TransmitBackendKind::WTP)
-            llog.logS(ERROR, "Pico startup is not ready; inspect endpoint status and explicitly reconcile before scheduling.");
-        else
-            llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
-    }
-
+    const bool startup_quiesced=run_startup_quiesce_gate(config);
+    bool awaiting_upgrade_route = false;
+    bool upgrade_route_failed = false;
     if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
     {
-        const auto reconciliation = reconcile_rp1_idle_startup(config.gpio_tx_pin);
-        if (!reconciliation.ok)
+        const char *upgrade = std::getenv("WSPRRYPI_UPGRADE_IDLE");
+        const bool upgrading = config.use_ini && upgrade && std::strcmp(upgrade, "1") == 0;
+        const bool upgrade_hold = upgrading && !startup_quiesced && !config.transmit &&
+            std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") == nullptr &&
+            std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") == nullptr;
+        const auto reconciliation = reconcile_rp1_idle_startup(config.gpio_tx_pin, upgrade_hold);
+        // Even an already-attached route must pass idle reconciliation before
+        // --settings read can report a ready application to the installer.
+        upgrade_route_failed = upgrading && !reconciliation.ok;
+        awaiting_upgrade_route = upgrade_hold && reconciliation.policy_domain == "upgrade-pending";
+        if (awaiting_upgrade_route)
+        {
+            llog.logS(INFO, reconciliation.message, " Transmission remains inhibited: ",
+                      startup_quiesce_error_state());
+        }
+        else if (!reconciliation.ok)
         {
             llog.logS(ERROR,
                 "RP1 GPCLK startup reconciliation failed; transmission remains inhibited: ",
@@ -701,35 +761,49 @@ bool wspr_loop()
         }
     }
 
-    if (config.use_ini && !startup_quiesce_inhibited_state())
+    if (!startup_quiesced && !awaiting_upgrade_route)
+        llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
+
+    bool endpoint_ready=false;
+    if (config.use_ini && !upgrade_route_failed && !startup_quiesce_inhibited_state())
     {
         std::string endpoint_error;
-        if (!wsprrypi::start_wtp_pi_endpoint(config, &endpoint_error))
-            llog.logS(ERROR, "WTP Pi endpoint unavailable: ", endpoint_error);
+        endpoint_ready=wsprrypi::start_pi_output_runtime(config, &endpoint_error);
+        if (!endpoint_ready)
+            llog.logS(ERROR, "Local output authority unavailable: ", endpoint_error);
     }
 
     if (config.use_ini) {
-        wsprrypi::start_wtp_fleet(config.ini_filename);
+        wsprrypi::start_fleet(config.ini_filename);
         wsprrypi::start_udp_logging_policy(config.ini_filename);
-        try { wsprrypi::start_usb_logging(config.ini_filename); }
+        try { wsprrypi::start_usb_logging(config.ini_filename,wsprrypi::application_database_selected()?
+            wsprrypi::UsbLoggingCatalogSnapshot([]{return wsprrypi::application_catalog().snapshot({}).first;}):wsprrypi::UsbLoggingCatalogSnapshot{}); }
         catch (const std::exception&) { llog.logS(ERROR, "USB log collector unavailable; review its saved settings."); }
     }
-    const bool start_web = web_server_start_enabled(config);
-    const bool start_websocket = websocket_server_start_enabled(config);
+    if(const auto host=wsprrypi::pi_managed_host()){
+        wsprrypi::finish_pi_host_startup(*host, startup_quiesced, endpoint_ready);
+    }
+    recovery.finish_native_startup();
+    const bool start_web = web_server_start_enabled(config)&&!wsprrypi::application_database_selected();
+    const bool start_websocket = websocket_server_start_enabled(config)&&!wsprrypi::application_database_selected();
     const int startup_web_port = config.web_port;
-    const uint16_t startup_socket_port = config.socket_port;
+    const int startup_socket_port = config.socket_port;
     const bool startup_socket_loopback_only = config.socket_loopback_only;
     const auto startup_socket_loopback_family = config.socket_loopback_family;
     if (!config.enable_web)
     {
         llog.logS(INFO, "Web UI disabled via CLI (--no-web)");
     }
-    else if (start_web)
+    else if(wsprrypi::application_database_selected())
+        llog.logS(INFO,"Browser listeners run in the separate web service.");
+    else if (start_web&&!recovery.owns_http())
     {
         try
         {
             webServer.start(startup_web_port);
+#ifndef _WIN32
             webServer.setThreadPriority(SCHED_RR, 10);
+#endif
         }
         catch (const std::exception &error)
         {
@@ -760,10 +834,10 @@ bool wspr_loop()
         llog.logS(DEBUG, "Skipping web server.");
     }
 
-    if (start_websocket)
+    if (start_websocket&&!recovery.owns_websocket())
     {
-        if (!socketServer.start(
-                startup_socket_port,
+        if (startup_socket_port<1||startup_socket_port>65535||!socketServer.start(
+                static_cast<std::uint16_t>(startup_socket_port),
                 SOCKET_KEEPALIVE,
                 startup_socket_loopback_only,
                 startup_socket_loopback_family))
@@ -772,7 +846,9 @@ bool wspr_loop()
             stop_runtime_components_for_process_exit();
             return false;
         }
+#ifndef _WIN32
         socketServer.setThreadPriority(SCHED_RR, 10);
+#endif
     }
     else if (!start_websocket)
     {
@@ -804,24 +880,12 @@ bool wspr_loop()
     }
 
     // Set transmission server and set priority
+#ifndef _WIN32
     transmitter_set_thread_scheduling(SCHED_FIFO, 50);
+#endif
 
     // Set transmission event callbacks
-    transmitter_set_callbacks(
-        [](WsprTransmissionCallbackEvent event,
-           WsprTransmitLogLevel level,
-           const std::string &msg,
-           double value)
-        {
-            transmitter_cb(event, level, msg, value);
-        });
-
-    // Monitor INI file for changes
-    if (config.use_ini)
-    {
-        // Start INI monitor
-        start_runtime_config_monitor(config.ini_filename);
-    }
+    transmitter_set_callbacks(transmitter_cb);
 
     llog.logS(INFO, "WSPR loop running.");
     set_startup_diagnostic_deferral(false);
@@ -926,6 +990,7 @@ bool wspr_loop()
 
     // Reboot bootstrap has no current route transaction to acknowledge. The
     // separate worker restores the route and restarts us with its fresh token.
+#ifndef _WIN32
     if (const char *restoration = std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE");
         restoration && std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") == nullptr)
     {
@@ -933,7 +998,10 @@ bool wspr_loop()
         while (start_web && !webServer.isListening() &&
                std::chrono::steady_clock::now() < listener_deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        if (startup_quiesce_inhibited_state() ||
+        // A reconciled route alone cannot acknowledge a managed daemon
+        // whose local output endpoint is still in recovery.
+        if ((config.use_ini && !endpoint_ready) ||
+            startup_quiesce_inhibited_state() ||
             (start_web && !webServer.isListening()) ||
             config.transmit_backend != TransmitBackendKind::RP1_GPCLK ||
             !acknowledge_rp1_restoration(restoration, config.transmit))
@@ -944,10 +1012,11 @@ bool wspr_loop()
         }
     }
 
+#endif
     // -------------------------------------------------------------------------
     // Loop (block wspr_loop only) until shutdown is triggered
     // -------------------------------------------------------------------------
-    wsprrypi::activate_wtp_pi_endpoint();
+    wsprrypi::activate_pi_output_runtime();
     std::uint64_t published_tone_revision = 0;
     {
         std::unique_lock<std::mutex> lk(exitwspr_mtx);
@@ -964,14 +1033,19 @@ bool wspr_loop()
                     {"command", "test_tone_status"},
                     {"test_tone", test_tone_status_json(tone_status)}}.dump());
             }
-            wsprrypi::poll_wtp_pi_endpoint();
+            wsprrypi::poll_pi_output_runtime();
+            wsprrypi::poll_pi_managed_migration();
+            wsprrypi::poll_native_recurrence();
             if (ini_reload_pending.load(std::memory_order_acquire) &&
                 !web_test_tone.load() && !transmitter_reload_should_defer() &&
-                wtp_pi_begin_configuration())
+                pi_begin_configuration())
             {
-                wtp_pi_end_configuration();
+                pi_end_configuration();
                 (void)set_config(false);
             }
+#if WSPRRYPI_BACKEND_SIMULATED
+            wsprrypi::testing::visit_application_simulation_idle();
+#endif
             lk.lock();
         }
     }
@@ -983,6 +1057,8 @@ bool wspr_loop()
     // -------------------------------------------------------------------------
     llog.logS(DEBUG, "Stopping runtime components.");
 
+    wsprrypi::drain_backend_requests();
+
     llog.logS(DEBUG, "Stopping web server.");
     webServer.stop();
     llog.logS(DEBUG, "Web server stopped.");
@@ -990,21 +1066,21 @@ bool wspr_loop()
     llog.logS(DEBUG, "Stopping socket server.");
     socketServer.stop();
     llog.logS(DEBUG, "Socket server stopped.");
+    socketServer.stop_command_runtime();
 
-    llog.logS(DEBUG, "Stopping configuration monitor.");
+    wsprrypi::stop_backend_services();
+
     ini_reload_pending.store(false, std::memory_order_relaxed);
-    stop_runtime_config_monitor(); // Stop config file monitor before transmitter teardown.
     wsprrypi::stop_usb_logging();
-    wsprrypi::stop_wtp_fleet();
-    wsprrypi::stop_wtp_pi_endpoint();
-    llog.logS(DEBUG, "Configuration monitor stopped.");
+    wsprrypi::device_stop_fleet();
+    wsprrypi::stop_pi_output_runtime();
 
     llog.logS(DEBUG, "Stopping shutdown monitor.");
     shutdownMonitor.stop(); // Stop the GPIO monitor
     llog.logS(DEBUG, "Shutdown monitor stopped.");
 
     llog.logS(DEBUG, "Stopping PPM manager.");
-    ppmManager.stop(); // Stop PPM manager (if active)
+    wsprrypi::stop_local_frequency_provider(); // Stop PPM manager (if active)
     llog.logS(DEBUG, "PPM manager stopped.");
 
     llog.logS(DEBUG, "Stopping transmitter.");
@@ -1030,8 +1106,6 @@ bool wspr_loop()
     llog.logS(DEBUG, "Runtime components stopped.");
 
     llog.logS(INFO, get_project_name(), "exiting.");
-    // Flush all file system buffers to disk
-    sync();
 
     return !transmission_runtime_failed.load(std::memory_order_acquire);
 }
@@ -1054,7 +1128,12 @@ void reboot_machine()
     }
     else if (result.status == MachinePowerStatus::Failed)
     {
+#ifdef _MSC_VER
+        char message[256]{};if(::strerror_s(message,sizeof message,result.error_number))(void)::strcpy_s(message,sizeof message,"Unknown error");
+        llog.logE(ERROR, "Reboot failed: ", message);
+#else
         llog.logE(ERROR, "Reboot failed: ", std::strerror(result.error_number));
+#endif
     }
 }
 
@@ -1076,6 +1155,11 @@ void shutdown_machine()
     }
     else if (result.status == MachinePowerStatus::Failed)
     {
+#ifdef _MSC_VER
+        char message[256]{};if(::strerror_s(message,sizeof message,result.error_number))(void)::strcpy_s(message,sizeof message,"Unknown error");
+        llog.logE(ERROR, "Shutdown failed: ", message);
+#else
         llog.logE(ERROR, "Shutdown failed: ", std::strerror(result.error_number));
+#endif
     }
 }

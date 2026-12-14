@@ -31,7 +31,8 @@ class PolicyTests(unittest.TestCase):
 
     def test_checked_markdown_and_unknown_paths_require_ci(self):
         for path in ["AGENTS.md", "docs/AGENTS.md", "docs/support-bundle-private-intake.md",
-                     "docs/licenses/notice.md", "docs/development/wtp-reply-routing-results/fixture.md",
+                     "docs/development/sqlite-data-model.md",
+                     "docs/licenses/notice.md",
                      "release_tools/rp1-qualification/README.md", "LICENSE.md",
                      "release_tools/NOTICE.md", "docs/COPYING.rst", "docs/PROVENANCE.md",
                      "src/tests/fixture.md", "WsprryPi-UI/tests/fixture.rst", "scripts/README.md",
@@ -80,7 +81,7 @@ class PolicyTests(unittest.TestCase):
             with self.subTest(raw=raw), patch.object(scope.subprocess, "check_output", return_value=raw):
                 self.assertTrue(scope.full_ci_required(ROOT, "push", event)[0])
 
-    def test_workflow_cannot_bypass_scope_failure_or_skip_by_event_paths(self):
+    def test_selected_jobs_cannot_bypass_scope_failure_or_skip_by_event_paths(self):
         text = (ROOT / ".github/workflows/debian-non-hardware.yml").read_text()
         self.assertNotIn("paths-ignore:", text)
         self.assertNotIn("\n    paths:", text)
@@ -92,18 +93,31 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("make -C src ci-change-scope-test", gate)
         self.assertIn("run: python3 -B scripts/ci/change_scope.py", gate)
         self.assertIn("run_full_ci: ${{ steps.classify.outputs.run_full_ci }}", gate)
+        self.assertIn("run: python3 -B scripts/tests/network_build_test.py", jobs["ci-build-regressions"])
+        self.assertNotIn("scripts/tests/network_build_test.py", gate)
         self.assertTrue(jobs)
         guard = ("if: ${{ !cancelled() && (needs.change_scope.result != 'success' || "
                  "needs.change_scope.outputs.run_full_ci != 'false') }}")
+        runtime_jobs = {"macos-simulated-profile", "macos-native-management", "macos-isolated-controller",
+                        "macos-controller-recovery", "ci-build-regressions"}
+        deferred_jobs = {"ubuntu-gcc13-release", "native-controller-components"}
         for name, body in jobs.items():
             with self.subTest(job=name):
-                self.assertIn("    needs: change_scope\n", body)
-                self.assertIn(guard, body)
+                needs = "[change_scope, ci-build-regressions]" if name in deferred_jobs else "change_scope"
+                self.assertIn(f"    needs: {needs}\n", body)
+                # Explicit manual partial qualification skips unselected jobs;
+                # every selected job retains the fail-closed source guard.
+                expected = guard if name in runtime_jobs else guard.replace(
+                    "!cancelled()", "!cancelled() && inputs.macos_runtime_only != true")
+                self.assertIn(expected, body)
 
     def test_documentation_successor_cannot_cancel_an_older_source_run(self):
         text = (ROOT / ".github/workflows/debian-non-hardware.yml").read_text()
         group = next(line for line in text.splitlines() if line.startswith("  group:"))
         self.assertIn("${{ github.sha }}", group)
+        self.assertIn("${{ inputs.macos_runtime_only }}", group)
+        self.assertIn("${{ inputs.macos_controller_only }}", group)
+        self.assertNotIn("macos_runtime_profiles", group)
         self.assertNotEqual(group.replace("${{ github.sha }}", "1"*40),
                             group.replace("${{ github.sha }}", "2"*40))
 

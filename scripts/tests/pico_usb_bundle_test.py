@@ -30,6 +30,31 @@ class DistributionTests(unittest.TestCase):
     def tearDown(self):self.temp.cleanup()
     def select(self):return self.store.refresh(self.net,force=True)['identity']
     def invoke(self,*args):return entry.run(list(args),bundle,self.store,self.cache,self.state)
+
+    def test_development_plan_uses_version_from_packaged_manifest(self):
+        policy = json.loads((SCRIPTS.parent/'config/pico-usb-installer.json').read_bytes())
+        self.store = bundle.Store(self.store.root, policy, owner=False)
+        self.select()
+        version = self.store.development_version
+        self.assertIsNotNone(version)
+        self.assertEqual(policy['development_manifest'],
+                         f'https://github.com/{bundle.REPOSITORY}/releases/download/v{version}/release-manifest.json')
+        cases = [([], ['--version', version]), (['--branch=devel'], ['--version', version]),
+                 (['--version=0.1.0-ci.100.1'], []), (['--stable'], []), (['--branch', 'main'], []),
+                 (['--local-build', '/checkout'], []), (['--local-bundle', '/local'], []),
+                 (['--bundle', '/verified'], [])]
+        for options, expected in cases:
+            arguments = ['plan', '--output', str(self.cache/('1'*32)), *options]
+            with self.subTest(options=options), patch.object(entry, 'invoke', return_value=(0, {})) as core:
+                self.invoke(*arguments)
+                self.assertEqual(core.call_args.args[2], arguments + expected)
+
+    def test_development_manifest_rejects_floating_or_foreign_urls(self):
+        for url in ('https://github.com/WsprryPi/WsprryPico/releases/download/ci-devel/release-manifest.json',
+                    'https://example.com/releases/download/v0.1.0-ci.100.1/release-manifest.json', None):
+            with self.subTest(url=url), self.assertRaisesRegex(bundle.Unavailable, 'versioned'):
+                bundle.Store(self.store.root, {**POLICY, 'development_manifest': url}, owner=False)
+
     def test_contract_two_uses_its_exact_schema_and_preserves_old_installer(self):
         original=self.select();policy=copy.deepcopy(POLICY)
         manifest,payload=fixture(102,'0.3.0',contract=2)
@@ -70,6 +95,14 @@ class DistributionTests(unittest.TestCase):
         code,result=entry.invoke(self.manifest,payload,['erase'])
         self.assertEqual(code,2);self.assertFalse(result['recovery_required'])
         self.assertIn('lacks full erase',result['error'])
+    def test_old_core_refuses_required_settings_compatibility_before_plan(self):
+        output=self.cache/('1'*32)
+        code,result=entry.invoke(self.manifest,self.payload,
+                                 ['plan','--output',str(output),'--require-control-sha256','a'*64])
+        self.assertEqual(code,2)
+        self.assertFalse(result['recovery_required'])
+        self.assertIn('cannot check settings compatibility',result['error'])
+        self.assertFalse(output.exists())
     def test_erase_retains_expired_host_backups_before_and_after_execution(self):
         identity=self.select();bucket=self.store.snapshot(self.state,identity);backups=[]
         for index in range(4):
@@ -233,6 +266,43 @@ class DistributionTests(unittest.TestCase):
                 return r
             net.mutate=mutate
             with self.subTest(mode=mode),self.assertRaises(bundle.Unavailable):bundle.published(net,'devel')
+
+    def test_split_ci_requires_both_successful_jobs_from_the_exact_attempt(self):
+        for mode in ('success', 'missing', 'trimmed', 'skipped', 'stale', 'boolean-attempt', 'boolean-run-attempt', 'wrong-source',
+                     'duplicate-id', 'legacy-marker'):
+            manifest, payload = fixture()
+            if mode != 'legacy-marker':
+                payload['usb_installer.py'] += b"\nCI_VERIFICATION_JOBS = ('host-tests', 'firmware-build', 'verify')\n"
+            net = Network(manifest, payload)
+            def mutate(record):
+                if mode == 'boolean-run-attempt' and 'workflow_id' in record:
+                    return {**record, 'run_attempt': True}
+                if 'jobs' not in record or mode == 'trimmed':
+                    return record
+                jobs = list(record['jobs'])
+                for index, name in enumerate(('host-tests', 'firmware-build'), 44):
+                    jobs.append({**jobs[0], 'name': name, 'id': index})
+                if mode == 'missing':
+                    jobs.pop()
+                if mode == 'skipped':
+                    jobs[-1]['conclusion'] = 'skipped'
+                if mode == 'stale':
+                    jobs[-1]['run_attempt'] += 1
+                if mode == 'boolean-attempt':
+                    jobs[-1]['run_attempt'] = True
+                if mode == 'wrong-source':
+                    jobs[-1]['head_sha'] = 'a' * 40
+                if mode == 'duplicate-id':
+                    jobs[-1]['id'] = jobs[-2]['id']
+                return {'total_count': len(jobs), 'jobs': jobs}
+            net.mutate = mutate
+            with self.subTest(mode=mode):
+                if mode == 'success':
+                    saved, _ = bundle.published(net, 'devel')
+                    self.assertEqual(saved['verify_job']['name'], 'verify')
+                else:
+                    with self.assertRaises(bundle.Unavailable):
+                        bundle.published(net, 'devel')
     def test_malformed_source_or_api_metadata_retains_checked_installer(self):
         identity=self.select()
         for field,value in [('content',7),('repository',[]),('head_repository',[]),('jobs',[1]),('workflow_runs',[1])]:

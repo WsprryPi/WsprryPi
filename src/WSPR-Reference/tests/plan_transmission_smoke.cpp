@@ -22,6 +22,14 @@ struct PlanCase
 int main()
 {
     const std::vector<PlanCase> cases = {
+        {"AA0NT", "ZZ18", 20, wspr::TransmissionPlanPreference::Auto,
+         wspr::TransmissionPlanType::Invalid, wspr::TransmissionPlanStatus::InvalidLocator, false},
+        {"AA0NT", "EM18IZ", 30, wspr::TransmissionPlanPreference::Auto,
+         wspr::TransmissionPlanType::Invalid, wspr::TransmissionPlanStatus::InvalidLocator, false},
+        {"<AA0NT>", "EM18ZX", 20, wspr::TransmissionPlanPreference::Auto,
+         wspr::TransmissionPlanType::Invalid, wspr::TransmissionPlanStatus::InvalidLocator, false},
+        {"AA0NT/AB", "EM18", 20, wspr::TransmissionPlanPreference::Auto,
+         wspr::TransmissionPlanType::Invalid, wspr::TransmissionPlanStatus::InvalidCallsign, false},
         {"AA0NT",
          "EM18",
          20,
@@ -61,9 +69,9 @@ int main()
          "EM18IG",
          20,
          wspr::TransmissionPlanPreference::Auto,
-         wspr::TransmissionPlanType::Invalid,
-         wspr::TransmissionPlanStatus::BareLongCallsignRequiresExplicitType3,
-         false},
+         wspr::TransmissionPlanType::Type1Single,
+         wspr::TransmissionPlanStatus::Ok,
+         true},
         {"<AA0NT>",
          "EM18",
          20,

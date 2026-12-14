@@ -28,12 +28,19 @@
 
 // Primary header for this source file
 #include "arg_parser.hpp"
+#include "backend_capabilities.hpp"
+#include "pi_managed_host_runtime.hpp"
+#include "pi_band_selector_domain.hpp"
 #include "test_tone_frequency_plan.hpp"
 #include "arg_parser_internal.hpp"
 
 // Project headers
 #include "config_handler.hpp"
+#include "application_storage/application_state.hpp"
+#include "WSPR-Transmitter/src/usb_adapter_identity.hpp"
+#ifndef _WIN32
 #include "WSPR-Transmitter/src/linux_i2c_identity.hpp"
+#endif
 #if defined(__APPLE__) && defined(WSPRRYPI_SI5351_TRANSPORT)
 #include "WSPR-Transmitter/src/mcp2221a_macos.hpp"
 #endif
@@ -62,25 +69,9 @@
 #include <vector>
 
 // System headers
+#if !WSPRRYPI_CONTROLLER_ONLY
 #include <getopt.h>
-#include <sched.h>
-
-/**
- * @brief Global instance of the MonitorFile for INI file change detection.
- *
- * The `iniMonitor` object continuously monitors the specified INI file for changes.
- * It provides real-time notifications when the file is modified, enabling the application
- * to reload configuration settings dynamically without requiring a restart.
- *
- * This instance is typically used alongside the `ini` object to automatically re-validate
- * and apply updated configuration settings.
- *
- * The `iniMonitor` object works by checking the file's last modified timestamp and comparing
- * it with the previous known state. If a change is detected, it returns `true` on `changed()`.
- *
- * @see https://github.com/WsprryPi/MonitorFile for detailed documentation and examples.
- */
-MonitorFile iniMonitor;
+#endif
 
 /**
  * @brief Instance of BandLookup.
@@ -96,21 +87,10 @@ MonitorFile iniMonitor;
 BandLookup lookup;
 
 /**
- * @brief Semaphore indicating a pending INI file reload.
+ * @brief Deferred saved-configuration reload notification.
  *
- * The `ini_reload_pending` atomic flag acts as a semaphore to signal when an
- * INI file change has been detected and a configuration reload is required.
- * This ensures that the reload process does not conflict with an ongoing
- * transmission.
- *
- * - `true` indicates that an INI reload is pending.
- * - `false` indicates that no reload is currently required.
- *
- * This flag is typically set when the `iniMonitor` detects a file change and
- * is checked periodically by the INI monitoring thread. If a transmission is
- * in progress, the reload is deferred until the transmission completes.
- *
- * @note The atomic nature ensures thread-safe access across multiple threads.
+ * Verified persistence advances the generation and signals the scheduler.
+ * Runtime application waits until transmitter ownership permits it.
  */
 std::atomic<bool> ini_reload_pending(false);
 std::atomic<std::uint64_t> ini_reload_generation(0);
@@ -195,6 +175,7 @@ namespace
         cfg.wspr.planner_preference = cfg.wspr_planner_preference;
     }
 
+#if !WSPRRYPI_CONTROLLER_ONLY
     void sync_cw_mode_config(ArgParserConfig &cfg)
     {
         cfg.qrss.dot_seconds = cfg.modulation_dot_seconds;
@@ -205,6 +186,7 @@ namespace
         cfg.dfcw.dash_frequency_hz =
             cfg.dfcw.dot_frequency_hz + cfg.modulation_fsk_offset_hz;
     }
+#endif
 
     bool persisted_qrss_config_available(const ArgParserConfig &cfg) noexcept
     {
@@ -292,11 +274,13 @@ void defer_startup_diagnostic(LogLevel level, std::string message)
         DeferredStartupDiagnostic{level, std::move(message)});
 }
 
+#if !WSPRRYPI_CONTROLLER_ONLY
 static void clear_deferred_startup_diagnostics()
 {
     std::lock_guard<std::mutex> lock(deferred_startup_diagnostics_mtx);
     deferred_startup_diagnostics.clear();
 }
+#endif
 
 void emit_deferred_startup_diagnostics()
 {
@@ -317,20 +301,12 @@ void set_startup_diagnostic_deferral(bool enabled) noexcept
     startup_diagnostic_deferral_enabled.store(enabled, std::memory_order_release);
 }
 
-/**
- * @brief Callback for INI file change detection
- *
- * This function runs as a background thread, periodically checking
- * if the monitored INI file has been modified. When a change is detected:
- *
- * - It sets a deferred reload flag (`ini_reload_pending`) to apply the
- *   changes after the transmission completes.
- */
-void callback_ini_changed()
+// Called after saved-setting persistence, never by filesystem polling.
+void notify_saved_configuration_changed()
 {
     if (exiting_wspr.load(std::memory_order_acquire))
     {
-        llog.logS(DEBUG, "Ignoring INI reload while shutdown is in progress.");
+        llog.logS(DEBUG, "Ignoring saved settings reload while shutdown is in progress.");
         return;
     }
 
@@ -341,14 +317,14 @@ void callback_ini_changed()
     const bool should_defer = transmitter_reload_should_defer();
     llog.logS(
         DEBUG,
-        "INI reload defer predicate snapshot: ",
+        "Saved settings reload defer predicate snapshot: ",
         transmitter_reload_defer_debug_snapshot());
 
     if (should_defer)
     {
         llog.logS(
             INFO,
-            "INI file changed during transmission.");
+            "Saved settings changed during transmission.");
         llog.logS(
             INFO,
             "Deferring managed reload until the current TX completes (generation ",
@@ -357,19 +333,8 @@ void callback_ini_changed()
         return;
     }
 
-    llog.logS(INFO, "INI file changed, reloading.");
+    llog.logS(INFO, "Saved settings changed, reloading.");
     (void)set_config(true);
-}
-
-void start_runtime_config_monitor(const std::string &filename)
-{
-    iniMonitor.filemon(filename, callback_ini_changed);
-    iniMonitor.setPriority(SCHED_RR, 10);
-}
-
-void stop_runtime_config_monitor() noexcept
-{
-    iniMonitor.stop();
 }
 
 static void normalize_wspr_callsign(std::string &callsign)
@@ -400,6 +365,8 @@ static std::string transmit_gpio_validation_message()
     oss << ".";
     return oss.str();
 }
+
+static std::vector<std::string> split_frequency_tokens(const std::string &);
 
 static bool validate_pi_io_gpio_assignments(
     const ArgParserConfig &candidate,
@@ -467,18 +434,13 @@ static bool validate_pi_io_gpio_assignments(
         }
     }
 
-    for (const BandGPIOConfig &band_config : candidate.band_gpio)
+    const auto selector_pin_available = [&](int gpio)
     {
-        if (!band_config.enabled || band_config.gpio < 0)
-        {
-            continue;
-        }
-
-        if (gpio_rf_output_reserved && band_config.gpio == candidate.gpio_tx_pin)
+        if (gpio_rf_output_reserved && gpio == candidate.gpio_tx_pin)
         {
             if (error_message != nullptr)
             {
-                *error_message = "GPIO" + std::to_string(band_config.gpio) +
+                *error_message = "GPIO" + std::to_string(gpio) +
                                  " is reserved by GPIO RF Output.";
             }
             return false;
@@ -486,16 +448,46 @@ static bool validate_pi_io_gpio_assignments(
 
         for (const ReservedAssignment &reserved : reserved_assignments)
         {
-            if (band_config.gpio != reserved.gpio)
+            if (gpio != reserved.gpio)
             {
                 continue;
             }
 
             if (error_message != nullptr)
             {
-                *error_message = "GPIO" + std::to_string(band_config.gpio) +
+                *error_message = "GPIO" + std::to_string(gpio) +
                                  " is reserved by " + reserved.label + ".";
             }
+            return false;
+        }
+        return true;
+    };
+
+    if (!candidate.native_selector_enabled) {
+        for (const auto &token : split_frequency_tokens(candidate.frequencies)) {
+            if (token.find('@') != std::string::npos) {
+                if (error_message) *error_message = "Remove the frequency's GPIO suffix or choose native Band GPIO.";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    for (const BandGPIOConfig &band_config : candidate.band_gpio)
+    {
+        if (band_config.enabled && band_config.gpio >= 0 &&
+            !selector_pin_available(band_config.gpio))
+        {
+            return false;
+        }
+    }
+
+    if (candidate.mode == ModeType::TONE && !candidate.use_ini &&
+        direct_tone_startup_request.has_value())
+    {
+        const int gpio = direct_tone_startup_request->entry.selector_gpio;
+        if (gpio != kSelectorGpioUnset && !selector_pin_available(gpio))
+        {
             return false;
         }
     }
@@ -530,6 +522,17 @@ static bool validate_pi_io_gpio_assignments(
     return true;
 }
 
+bool selector_owns_i2c_preflight(const ArgParserConfig &candidate)
+{
+    if (candidate.band_selector_profile.empty()) return false;
+    const auto profile = nlohmann::json::parse(candidate.band_selector_profile);
+    if (profile.at("route") != "i2c") return false;
+    const auto &adapter = profile.at("adapter");
+    return candidate.si5351_adapter_identity.empty()
+        ? adapter.contains("bus") && adapter.at("bus") == candidate.si5351_i2c_bus
+        : adapter.contains("identity") && adapter.at("identity") == candidate.si5351_adapter_identity;
+}
+
 bool backend_ready_for_transmission(
     const ArgParserConfig &candidate,
     std::string *error_message)
@@ -546,6 +549,9 @@ bool backend_ready_for_transmission(
 
     if (candidate.transmit_backend == TransmitBackendKind::SI5351)
     {
+        // The startup quiesce and staged Si5351 backend share the selector lease.
+        // A separate probe process cannot acquire that adapter.
+        if (selector_owns_i2c_preflight(candidate)) return true;
         return si5351_device_detected(
             candidate.si5351_i2c_bus,
             candidate.si5351_i2c_address,
@@ -658,7 +664,6 @@ static TransmitBackendKind parse_transmit_backend_option(
             return static_cast<char>(std::tolower(c));
         });
 
-    if (lowered == "wtp") return TransmitBackendKind::WTP;
     if (lowered == "gpio")
     {
         if (require_compiled &&
@@ -696,9 +701,10 @@ static TransmitBackendKind parse_transmit_backend_option(
     }
 
     throw std::invalid_argument(
-        "Invalid backend. Expected 'gpio', 'rp1-gpclk', 'si5351', 'wtp', or 'simulated'.");
+        "Invalid backend. Expected 'gpio', 'rp1-gpclk', 'si5351', or 'simulated'.");
 }
 
+#if !WSPRRYPI_CONTROLLER_ONLY
 static int parse_integer_option(
     const char *raw_value,
     const std::string &option_name,
@@ -715,6 +721,8 @@ static int parse_integer_option(
     return parsed;
 }
 
+#endif
+
 static double parse_double_option(
     const char *raw_value,
     const std::string &option_name)
@@ -730,6 +738,7 @@ static double parse_double_option(
     return parsed;
 }
 
+#if !WSPRRYPI_CONTROLLER_ONLY
 static double parse_frequency_hz_option(
     const char *raw_value,
     const std::string &option_name)
@@ -819,6 +828,8 @@ static double parse_frequency_hz_option(
     return rounded;
 }
 
+#endif
+
 static bool validate_cli_frequency_hz(
     double frequency_hz,
     bool allow_zero,
@@ -866,6 +877,7 @@ static bool validate_cli_frequency_hz(
     return true;
 }
 
+#if !WSPRRYPI_CONTROLLER_ONLY
 static ModeType parse_mode_option(const char *raw_value)
 {
     std::string value = trim_copy_string(raw_value == nullptr ? "" : raw_value);
@@ -969,6 +981,8 @@ static std::string parse_cw_fade_shape_option(const char *raw_value)
     throw std::invalid_argument(
         "Invalid CW fade shape. Expected none, linear, or raised_cosine.");
 }
+
+#endif
 
 static bool parse_gpio_number_strict(
     std::string_view raw_value,
@@ -1153,7 +1167,7 @@ bool set_direct_tone_startup_request(
                 preferences);
             if (!planned)
                 throw std::invalid_argument(planned.error);
-            actual_rf_frequency_hz = planned.plan->actual_rf_frequency_hz;
+            actual_rf_frequency_hz = static_cast<double>(planned.plan->actual_rf_frequency_hz);
         }
         else
         {
@@ -1512,18 +1526,6 @@ bool validate_config_candidate(
         return false;
     }
 
-    try {
-        validate_wtp_settings(candidate.wtp, candidate.transmit_backend == TransmitBackendKind::WTP);
-        if (candidate.transmit_backend == TransmitBackendKind::WTP &&
-            (candidate.use_led || candidate.use_amp || candidate.use_shutdown || candidate.frequencies.find('@') != std::string::npos ||
-             std::any_of(candidate.band_gpio.begin(), candidate.band_gpio.end(),
-                         [](const BandGPIOConfig &entry) { return entry.enabled; })))
-            throw std::runtime_error("Pico WTP requires TX LED, amplifier, shutdown-button and band GPIO controls disabled.");
-    } catch (const std::exception &e) {
-        if (error_message) *error_message = e.what();
-        return false;
-    }
-
     if (!has_ancillary_gpio())
     {
         const bool band_gpio_requested = std::any_of(
@@ -1533,8 +1535,10 @@ bool validate_config_candidate(
             {
                 return entry.enabled;
             });
-        if (candidate.use_led || candidate.use_amp || candidate.use_shutdown ||
-            band_gpio_requested)
+        const bool selector_owns_amp = !candidate.band_selector_profile.empty() &&
+            nlohmann::json::parse(candidate.band_selector_profile).at("route") == "i2c";
+        if (candidate.use_led || (candidate.use_amp && !selector_owns_amp) || candidate.use_shutdown ||
+            (candidate.native_selector_enabled && band_gpio_requested))
         {
             if (error_message != nullptr)
             {
@@ -1714,6 +1718,11 @@ bool validate_config_candidate(
 
     if (transmit_backend_uses_gpio_output(candidate.transmit_backend))
     {
+        if (candidate.transmit_backend == TransmitBackendKind::GPIO &&
+            get_raspberry_pi_generation() == 5 && !operator_exposes_rp1_gpio()) {
+            if (error_message) *error_message = "Onboard output on Raspberry Pi 5 requires an RP1-capable build.";
+            return false;
+        }
         const bool route_neutral_pi5_gpio_configuration =
             candidate.transmit_backend == TransmitBackendKind::GPIO &&
             get_raspberry_pi_generation() == 5 &&
@@ -1761,7 +1770,7 @@ bool validate_config_candidate(
     }
     else if (candidate.transmit_backend == TransmitBackendKind::SI5351)
     {
-        if (!linux_i2c_identity::valid(candidate.si5351_adapter_identity)) {
+        if (!usb_adapter_identity::valid(candidate.si5351_adapter_identity)) {
             if (error_message) *error_message = "Invalid stable Si5351 adapter identity.";
             return false;
         }
@@ -2022,7 +2031,9 @@ bool validate_config_data_for_test(
         return false;
     }
 
-    if (config.mode == ModeType::WSPR)
+    // Managed settings can retain a draft identity while local transmission is off.
+    // Apply the on-air planner gate when enabling output and for direct CLI jobs.
+    if (config.mode == ModeType::WSPR && (!config.use_ini || config.transmit))
     {
         const std::string trimmed_callsign = trim_copy_string(config.callsign);
         const std::string trimmed_locator = trim_copy_string(config.grid_square);
@@ -2058,16 +2069,6 @@ bool validate_config_data()
             validation_error_is_missing_required(validation_error)
                 ? "Missing required parameters."
                 : "Invalid configuration.");
-
-        if (config.transmit_backend == TransmitBackendKind::WTP)
-        {
-            // WTP validation can stop before legacy derived fields are populated.
-            // Preserve the actual endpoint/admission failure instead of reporting
-            // an unrelated empty derived frequency list.
-            llog.logE(ERROR, " - ", validation_error);
-            if (config.use_ini) return false;
-            std::exit(EXIT_FAILURE);
-        }
 
         if (validation_error_is_capability_failure(validation_error))
         {
@@ -2531,7 +2532,7 @@ bool handle_early_cli_options(int argc, char *argv[])
             std::cout << nlohmann::json{{"Transport", "mcp2221a-hid"},
                 {"I2C Adapters", adapters}, {"Discovery Error", inventory.error}}.dump(2) << std::endl;
             std::exit(inventory.error.empty() ? EXIT_SUCCESS : EXIT_FAILURE);
-#else
+#elif !defined(_WIN32)
             const auto inventory = linux_i2c_identity::discover();
             auto adapters = nlohmann::json::array();
             for (const auto& adapter : inventory.adapters)
@@ -2541,6 +2542,8 @@ bool handle_early_cli_options(int argc, char *argv[])
             std::cout << nlohmann::json{{"Transport", "linux-i2c"},
                 {"I2C Adapters", adapters}, {"Discovery Error", inventory.error}}.dump(2) << std::endl;
             std::exit(inventory.error.empty() ? EXIT_SUCCESS : EXIT_FAILURE);
+#else
+            throw std::runtime_error("Local I2C adapters are unavailable on this host");
 #endif
         }
 
@@ -2571,8 +2574,12 @@ bool handle_early_cli_options(int argc, char *argv[])
     return false;
 }
 
-bool parse_command_line(int argc, char *argv[])
+bool parse_command_line(int argc, char *argv[], bool *history_observation)
 {
+#if WSPRRYPI_CONTROLLER_ONLY
+    (void)argc;(void)argv;(void)history_observation;
+    throw std::logic_error("Local transmitter command parsing is unavailable in the controller build");
+#else
     startup_config_handoff_ready.store(false, std::memory_order_release);
     clear_deferred_startup_diagnostics();
     clear_direct_tone_startup_request();
@@ -2595,7 +2602,7 @@ bool parse_command_line(int argc, char *argv[])
     }
 
     // Check if any arguments (besides the program name) were provided.
-    if (argc == 1) // No arguments or options provided.
+    if (argc == 1 && !wsprrypi::application_database_selected()) // No arguments or saved state provided.
     {
         print_usage("No arguments provided.", EXIT_FAILURE);
     }
@@ -2623,11 +2630,50 @@ bool parse_command_line(int argc, char *argv[])
     json_to_config();
     std::vector<char *> args(argv, argv + argc); // Copy arguments for modification
 
+    if(wsprrypi::application_database_selected()){
+        if(wsprrypi::application_database()->role()!=wsprrypi::StateRole::Pi)
+            throw std::invalid_argument("Native startup requires native application state");
+        const auto name=wsprrypi::application_configuration_namespace();
+        const auto simulated=config.simulated_backend_override;
+        config.use_ini=true;config.ini_filename=name;
+        std::string error;std::vector<std::string> warnings;bool loaded=false;
+        try{loaded=load_json(name,&error,&warnings);}catch(const std::exception &failure){error=failure.what();}
+        for(const auto &warning:warnings)defer_startup_diagnostic(WARN,warning);
+#ifndef _WIN32
+        // The database path normally reloads later. During maintenance the
+        // validated candidate must pass through the idle policy before any
+        // scheduler or route owner can observe the saved enable.
+        if (loaded && (std::getenv("WSPRRYPI_UPGRADE_IDLE") ||
+                       std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") ||
+                       std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE")))
+            startup_config_handoff_ready.store(true, std::memory_order_release);
+#endif
+        if(!loaded){
+            defer_startup_diagnostic(ERROR,"Saved settings unavailable or unconfirmed: "+error);
+            init_default_config();config.use_ini=true;config.ini_filename=name;config.transmit=false;
+            config.simulated_backend_override=simulated;
+            if(simulated)config.transmit_backend=TransmitBackendKind::SIMULATED;
+            config_to_json();startup_config_handoff_ready.store(true,std::memory_order_release);
+        }
+        try {
+            const auto saved = wsprrypi::database_configuration_input();
+            initialize_privileged_network_runtime(saved.settings.private_settings.network_safety ==
+                wsprrypi::SavedNetworkSafety::Enforced ? "enforced" : "insecure-disabled");
+        } catch (const wsprrypi::InvalidSavedBandSelector &) {
+            // Recovery must start even when a damaged private profile prevents
+            // decoding the ordinary configuration. Keep every local output held.
+            wsprrypi::pi_selector::domain().restart.store(true);
+            initialize_privileged_network_runtime("enforced");
+        }
+        if(const auto host=wsprrypi::pi_managed_host())host->restore_recovery_listener_ports();
+    }
+
     // First pass: Look for "-i <file>" before processing other options
     for (auto it = args.begin() + 1; it != args.end(); ++it)
     {
         if ((std::string(*it) == "-i" || std::string(*it) == "--ini-file") && (it + 1) != args.end())
         {
+            if(wsprrypi::application_database_selected())throw std::invalid_argument("Active INI input is unavailable after SQLite selection");
             config.ini_filename = *(it + 1);
             config.use_ini = true;
             config.loop_tx = true;
@@ -2637,6 +2683,7 @@ bool parse_command_line(int argc, char *argv[])
 
             try
             {
+                validate_config_ini_input(config.ini_filename);
                 iniFile.set_raw_passthrough_keys(
                     {{"Security", "Privileged Network Safety"}});
                 iniFile.set_filename(config.ini_filename);
@@ -2714,6 +2761,7 @@ bool parse_command_line(int argc, char *argv[])
                 defer_startup_diagnostic(WARN, "NETWORK SAFETY OFF");
             }
 
+            if(const auto host=wsprrypi::pi_managed_host())host->restore_recovery_listener_ports();
             // Remove "-i <file>" from args
             args.erase(it, it + 2);
             break; // Exit loop after removing argument
@@ -2747,6 +2795,7 @@ bool parse_command_line(int argc, char *argv[])
     resolve_backend_specific_config(config);
 
     bool explicit_power_level = false;
+    bool history_observation_seen = false;
 
     static struct option long_options[] = {
         {"help", no_argument, nullptr, 'h'},
@@ -2764,6 +2813,7 @@ bool parse_command_line(int argc, char *argv[])
         {"no-allow-non-amateur-frequency", no_argument, nullptr, 1059},
         {"no-web", no_argument, nullptr, 1020},
         {"no-http", no_argument, nullptr, 1061},
+        {"history-observation", optional_argument, nullptr, 1064},
         {"no-offset", no_argument, nullptr, 1021},
         {"no-system-clock-frequency-estimate", no_argument, nullptr, 1022},
         {"gpio-frequency-residual-ppm", required_argument, nullptr, 1051},
@@ -2841,7 +2891,6 @@ bool parse_command_line(int argc, char *argv[])
         {"socket-loopback-only", no_argument, nullptr, 1060},
         {"socket-loopback-family", required_argument, nullptr, 1062},
         {"rp1-development-confirmation-json", required_argument, nullptr, 1063},
-        {"wtp-server-port", required_argument, nullptr, 1064},
         {nullptr, 0, nullptr, 0}};
 
     while (true)
@@ -2860,24 +2909,19 @@ bool parse_command_line(int argc, char *argv[])
         switch (c)
         {
         // No arguments
-        case 1064:
-        {
-            const std::string value = optarg;
-            unsigned int parsed = 0;
-            const auto result = std::from_chars(value.data(),
-                                                value.data() + value.size(), parsed);
-            if (result.ec != std::errc{} ||
-                result.ptr != value.data() + value.size() ||
-                parsed == 0 || parsed > 65535)
-                print_usage("WTP server port must be 1 through 65535.", EXIT_FAILURE);
-            config.wtp_server_port_override = static_cast<std::uint16_t>(parsed);
-            break;
-        }
         case 1060:
             config.socket_loopback_only = true;
             break;
         case 1061:
             config.enable_http = false;
+            break;
+        case 1064:
+            if (history_observation_seen || optarg ||
+                std::string_view(argv[optind - 1]) != "--history-observation")
+                print_usage("--history-observation takes no value and may be specified once using its full name.", EXIT_FAILURE);
+            history_observation_seen = true;
+            if (history_observation)
+                *history_observation = true;
             break;
         case 1062:
         {
@@ -3024,7 +3068,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--mode is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--mode is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.mode = parse_mode_option(optarg);
             }
@@ -3038,7 +3082,7 @@ bool parse_command_line(int argc, char *argv[])
         {
             if (config.use_ini)
             {
-                print_usage("--cw-message is invalid when using INI file.", EXIT_FAILURE);
+                print_usage("--cw-message is invalid when using saved settings.", EXIT_FAILURE);
             }
             const std::string message = trim_copy_string(optarg == nullptr ? "" : optarg);
             if (message.empty())
@@ -3056,7 +3100,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-base-frequency is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-base-frequency is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 const double frequency_hz =
                     parse_frequency_hz_option(optarg, "--cw-base-frequency");
@@ -3081,7 +3125,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-shift-hz is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-shift-hz is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.modulation_fsk_offset_hz =
                     parse_double_option(optarg, "--cw-shift-hz");
@@ -3099,7 +3143,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-dot-seconds is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-dot-seconds is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.modulation_dot_seconds =
                     parse_double_option(optarg, "--cw-dot-seconds");
@@ -3117,7 +3161,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-intra-element-gap is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-intra-element-gap is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.cw_intra_element_gap =
                     parse_double_option(optarg, "--cw-intra-element-gap");
@@ -3134,7 +3178,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-inter-character-gap is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-inter-character-gap is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.cw_inter_character_gap =
                     parse_double_option(optarg, "--cw-inter-character-gap");
@@ -3151,7 +3195,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-inter-word-gap is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-inter-word-gap is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.cw_inter_word_gap =
                     parse_double_option(optarg, "--cw-inter-word-gap");
@@ -3168,7 +3212,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-fade-shape is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-fade-shape is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.cw_fade_shape = parse_cw_fade_shape_option(optarg);
             }
@@ -3184,7 +3228,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-fade-in-ms is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-fade-in-ms is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.cw_fade_in_ms =
                     parse_integer_option(optarg, "--cw-fade-in-ms");
@@ -3201,7 +3245,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-fade-out-ms is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-fade-out-ms is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.cw_fade_out_ms =
                     parse_integer_option(optarg, "--cw-fade-out-ms");
@@ -3218,7 +3262,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-fade-slice-ms is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-fade-slice-ms is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.cw_fade_slice_ms =
                     parse_integer_option(optarg, "--cw-fade-slice-ms");
@@ -3235,7 +3279,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-start-minute is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-start-minute is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.schedule_start_minute =
                     parse_integer_option(optarg, "--cw-start-minute");
@@ -3252,7 +3296,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-repeat-minutes is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-repeat-minutes is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.schedule_repeat_minutes =
                     parse_integer_option(optarg, "--cw-repeat-minutes");
@@ -3269,7 +3313,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--cw-start-second is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--cw-start-second is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.schedule_start_second =
                     parse_integer_option(optarg, "--cw-start-second");
@@ -3418,7 +3462,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--dfcw-intra-element-gap is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--dfcw-intra-element-gap is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.dfcw_intra_element_gap =
                     parse_double_option(optarg, "--dfcw-intra-element-gap");
@@ -3435,7 +3479,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--dfcw-inter-character-gap is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--dfcw-inter-character-gap is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.dfcw_inter_character_gap =
                     parse_double_option(optarg, "--dfcw-inter-character-gap");
@@ -3452,7 +3496,7 @@ bool parse_command_line(int argc, char *argv[])
             {
                 if (config.use_ini)
                 {
-                    print_usage("--dfcw-inter-word-gap is invalid when using INI file.", EXIT_FAILURE);
+                    print_usage("--dfcw-inter-word-gap is invalid when using saved settings.", EXIT_FAILURE);
                 }
                 config.dfcw_inter_word_gap =
                     parse_double_option(optarg, "--dfcw-inter-word-gap");
@@ -3655,7 +3699,7 @@ bool parse_command_line(int argc, char *argv[])
             }
             else
             {
-                print_usage("Test tone is invalid when using INI file.", EXIT_FAILURE);
+                print_usage("Test tone is invalid when using saved settings.", EXIT_FAILURE);
             }
             break;
         }
@@ -3724,58 +3768,35 @@ bool parse_command_line(int argc, char *argv[])
             }
             break;
         }
-        case 'd': // Power Level 0-7
+        case 'd': // Legacy backend-specific power option
         {
             try
             {
-                int power = std::stoi(optarg);
+                const int power = parse_integer_option(optarg, "--power_level");
                 if (config.transmit_backend == TransmitBackendKind::SI5351)
                 {
                     if (power < 1 || power > 4)
-                    {
-                        config.si5351_power_level = 1;
-                    }
-                    else
-                    {
-                        config.si5351_power_level = power;
-                    }
+                        print_usage("Invalid Si5351 power level. Expected 1 through 4.", EXIT_FAILURE);
+                    config.si5351_power_level = power;
                 }
                 else if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
                 {
-                    config.rp1_gpio_drive_ma =
-                        is_supported_rp1_gpio_drive_ma(power)
-                            ? power
-                            : kDefaultRp1GpioDriveMa;
-                }
-                else if (power < 0 or power > 7)
-                {
-                    config.gpio_power_level = 7;
+                    if (!is_supported_rp1_gpio_drive_ma(power))
+                        print_usage("Invalid RP1 GPIO drive. Expected 2, 4, 8, or 12 mA.", EXIT_FAILURE);
+                    config.rp1_gpio_drive_ma = power;
                 }
                 else
                 {
+                    if (power < 0 || power > 7)
+                        print_usage("Invalid GPIO power level. Expected 0 through 7.", EXIT_FAILURE);
                     config.gpio_power_level = power;
                 }
                 resolve_backend_specific_config(config);
                 explicit_power_level = true;
             }
-            catch (const std::exception &)
+            catch (const std::exception &error)
             {
-                if (config.transmit_backend == TransmitBackendKind::SI5351)
-                {
-                    llog.logE(WARN, "Invalid Si5351 power level, defaulting to 1.");
-                    config.si5351_power_level = 1;
-                }
-                else if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
-                {
-                    llog.logE(WARN, "Invalid RP1 GPIO drive, defaulting to 2 mA.");
-                    config.rp1_gpio_drive_ma = kDefaultRp1GpioDriveMa;
-                }
-                else
-                {
-                    llog.logE(WARN, "Invalid GPIO power level, defaulting to 7.");
-                    config.gpio_power_level = 7;
-                }
-                resolve_backend_specific_config(config);
+                print_usage(error.what(), EXIT_FAILURE);
             }
             break;
         }
@@ -3897,11 +3918,9 @@ bool parse_command_line(int argc, char *argv[])
         !qrss_dot_seconds_arg.empty();
     if (any_qrss_arg)
     {
-        // A managed WTP run may take its authenticated transport identity
-        // from the INI while binding one explicit finite startup request.
-        if (config.use_ini && config.transmit_backend != TransmitBackendKind::WTP)
+        if (config.use_ini)
         {
-            print_usage("QRSS test mode is invalid when using INI file.", EXIT_FAILURE);
+            print_usage("QRSS test mode is invalid when using saved settings.", EXIT_FAILURE);
         }
 
         if (qrss_message_arg.empty() ||
@@ -3939,9 +3958,9 @@ bool parse_command_line(int argc, char *argv[])
         !fskcw_dot_seconds_arg.empty();
     if (any_fskcw_arg)
     {
-        if (config.use_ini && config.transmit_backend != TransmitBackendKind::WTP)
+        if (config.use_ini)
         {
-            print_usage("FSKCW test mode is invalid when using INI file.", EXIT_FAILURE);
+            print_usage("FSKCW test mode is invalid when using saved settings.", EXIT_FAILURE);
         }
 
         if (fskcw_message_arg.empty() ||
@@ -3990,9 +4009,9 @@ bool parse_command_line(int argc, char *argv[])
     }
     if (any_dfcw_arg)
     {
-        if (config.use_ini && config.transmit_backend != TransmitBackendKind::WTP)
+        if (config.use_ini)
         {
-            print_usage("DFCW test mode is invalid when using INI file.", EXIT_FAILURE);
+            print_usage("DFCW test mode is invalid when using saved settings.", EXIT_FAILURE);
         }
 
         if (dfcw_message_arg.empty() ||
@@ -4106,6 +4125,7 @@ bool parse_command_line(int argc, char *argv[])
     config_to_json();
 
     return true;
+#endif
 }
 
 bool consume_startup_config_handoff() noexcept

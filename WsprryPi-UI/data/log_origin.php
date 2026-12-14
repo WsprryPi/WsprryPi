@@ -38,7 +38,7 @@ function log_origin(array $entry, int $version = 1): array {
     static $hostId = null;
     if ($hostId === null) {
         $machine = trim((string)@file_get_contents('/etc/machine-id'));
-        $hostId = preg_match('/^[0-9a-f]{32}$/D', $machine) ? substr(hash('sha256', 'wsprrypi-wtp-device-v1:' . $machine), 0, 32) : '';
+        $hostId = preg_match('/^[0-9a-f]{32}$/D', $machine) ? substr(hash('sha256', 'wsprrypi-device-v1:' . $machine), 0, 32) : '';
     }
     return [
         'log_schema' => 'wsprry-log/1', 'source' => $kind === 'pico' ? 'pico:' . ($field('WSPRRY_ORIGIN_ID', 32) ?? '') : 'local',

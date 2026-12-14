@@ -47,6 +47,23 @@ IFS=$'\n\t'
 #
 # -----------------------------------------------------------------------------
 
+# Dispatch the native controller before the Pi installer needs Bash 4 features.
+if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then
+    if [[ "${1:-}" == "--controller-only" ]]; then
+        shift
+        controller_script_directory=$(dirname -- "${BASH_SOURCE[0]}")
+        controller_entry=controller_linux.py
+        if [[ "$(uname -s)" == Darwin ]]; then
+            controller_entry=controller_macos.py
+        fi
+        if [[ ! -f "$controller_script_directory/$controller_entry" ]]; then
+            printf '%s\n' 'The controller installer requires the local WsprryPi checkout.' >&2
+            exit 1
+        fi
+        exec /usr/bin/python3 -B "$controller_script_directory/$controller_entry" "$@"
+    fi
+fi
+
 declare DEFAULT_REPO_BRANCH="main"
 declare DEFAULT_SEM_VER="3.2.0"
 
@@ -255,7 +272,7 @@ declare UI_PUBLICATION_REPORTED="false"
 declare UI_PUBLICATION_RESULT_FILE=""
 declare INSTALL_RP1_GPCLK_DKMS="${INSTALL_RP1_GPCLK_DKMS:-auto}"
 declare RP1_GPCLK_DKMS_SOURCE="${RP1_GPCLK_DKMS_SOURCE:-auto}"
-declare RP1_GPCLK_DKMS_REPOSITORY="${RP1_GPCLK_DKMS_REPOSITORY-WsprryPi/RP1-GPIO-CLK-DKMS}"
+declare RP1_GPCLK_DKMS_REPOSITORY="${RP1_GPCLK_DKMS_REPOSITORY-WsprryPi/RP1-GPCLK-DKMS}"
 declare REMOVE_RP1_GPCLK_DKMS="${REMOVE_RP1_GPCLK_DKMS:-auto}"
 declare RP1_GPCLK_DKMS_STATE_DIR=""
 declare RP1_GPCLK_DKMS_HELPER=""
@@ -270,6 +287,8 @@ declare BINARY_VERSION=""
 declare -a BINARY_RUNTIME_PACKAGES=()
 declare BINARY_PREVIOUS=""
 declare BINARY_INSTALLED="false"
+declare UPGRADE_IDLE_POLICY=""
+declare STATE_TRANSITION_STARTED="false"
 declare BINARY_DESTINATION=""
 declare BINARY_INSTALL_DIR="/usr/local/bin"
 
@@ -329,6 +348,8 @@ declare BUILD_TYPE_OVERRIDE="${BUILD_TYPE_OVERRIDE:-}"
 declare WSPR_BUILD_TYPE=""
 declare WSPR_EXE=""
 readonly WSPR_INI="wsprrypi.ini"
+readonly WSPR_STATE_ROOT="/var/lib/wsprrypi/application-state"
+readonly WSPR_LISTENERS="/usr/local/etc/wsprrypi-listeners.json"
 
 # -----------------------------------------------------------------------------
 # @brief Resolve the effective build type and executable name.
@@ -834,6 +855,7 @@ readonly RUNTIME_APT_PACKAGES=(
     "libc6"
     "libsystemd0"
     "libavahi-client3"
+    "libsqlite3-0"
 )
 readonly WEB_APT_PACKAGES=("apache2" "php")
 readonly BUILD_APT_PACKAGES=(
@@ -841,6 +863,7 @@ readonly BUILD_APT_PACKAGES=(
     "libgpiod-dev"
     "libsystemd-dev"
     "libssl-dev"
+    "libsqlite3-dev"
     "libavahi-client-dev"
 )
 # readelf inspects supplied files; it does not compile or execute WsprryPi.
@@ -999,6 +1022,8 @@ declare NO_WEB="${NO_WEB:-false}"
 #   WAS_RUNNING=$(systemctl is-active --quiet myservice && echo true || echo false)
 # -----------------------------------------------------------------------------
 declare WAS_RUNNING="false"
+declare WAS_WEB_RUNNING="false"
+declare WAS_MAINTENANCE_RUNNING="false"
 
 # -----------------------------------------------------------------------------
 # @var REBOOT
@@ -1033,6 +1058,9 @@ egress() {
     if [[ "$status" -ne 0 ]]; then
         rollback_executable || status=1
         restore_daemon_state || status=1
+    fi
+    if [[ "$status" -eq 0 ]]; then
+        finish_upgrade_idle || status=1
     fi
     cleanup_uninstall_source
     cleanup_precompiled_executable
@@ -2454,9 +2482,9 @@ rp1_gpclk_dkms_installation_selected() {
 # Source selection remains independent; no alternate repository is discovered.
 validate_rp1_gpclk_repository() {
     case "$RP1_GPCLK_DKMS_REPOSITORY" in
-        WsprryPi/RP1-GPIO-CLK-DKMS) return 0 ;;
+        WsprryPi/RP1-GPCLK-DKMS) return 0 ;;
         *)
-            warn "RP1_GPCLK_DKMS_REPOSITORY must be WsprryPi/RP1-GPIO-CLK-DKMS."
+            warn "RP1_GPCLK_DKMS_REPOSITORY must be WsprryPi/RP1-GPCLK-DKMS."
             return 1
             ;;
     esac
@@ -2584,6 +2612,14 @@ validate_rp1_gpclk_build_dependencies() {
     return 0
 }
 
+stage_rp1_provider_requirements() {
+    local directory="$1"
+    shift
+    exec_command "Stage consumer interface requirements" install -m 0600 \
+        "$LOCAL_REPO_DIR/config/rp1-provider-requirements.json" \
+        "$directory/rp1-provider-requirements.json" "$@"
+}
+
 # -----------------------------------------------------------------------------
 # @brief Remove only the fresh RP1 provider planning directory from this run.
 # @details The independently owned installed provider and its operational record
@@ -2614,7 +2650,7 @@ cleanup_rp1_gpclk_dkms_state() {
 }
 
 # -----------------------------------------------------------------------------
-# @brief Resolve and validate the RP1-GPIO-CLK-DKMS installation before provider mutation.
+# @brief Resolve and validate the RP1-GPCLK-DKMS installation before provider mutation.
 # @details Uses the checked-out helper when available. A streamed installer
 #          retrieves the helper from the exact WsprryPi source selector already
 #          chosen for this installer invocation. The helper enumerates and
@@ -2656,7 +2692,7 @@ prepare_rp1_gpclk_dkms_installation() {
             local helper_url="${GIT_RAW_BASE}/${REPO_ORG}/${REPO_NAME}/${REPO_BRANCH}/scripts/rp1_gpclk_dkms_install.py"
             if ! exec_command "Download RP1 installer helper" curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
                 --output "$RP1_GPCLK_DKMS_HELPER" "$helper_url" "$debug"; then
-                warn "Unable to retrieve the RP1-GPIO-CLK-DKMS installer helper from $helper_url."
+                warn "Unable to retrieve the RP1-GPCLK-DKMS installer helper from $helper_url."
                 cleanup_rp1_gpclk_dkms_state
                 return 1
             fi
@@ -2665,9 +2701,7 @@ prepare_rp1_gpclk_dkms_installation() {
     fi
 
     if [[ "$DRY_RUN" != "true" ]]; then
-        exec_command "Stage consumer interface requirements" install -m 0600 \
-            "$LOCAL_REPO_DIR/config/rp1-provider-requirements.json" \
-            "$RP1_GPCLK_DKMS_STATE_DIR/rp1-provider-requirements.json" "$debug" || return 1
+        stage_rp1_provider_requirements "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || return 1
     fi
     local prepare_args=(
         --provider-repository "$RP1_GPCLK_DKMS_REPOSITORY"
@@ -2688,11 +2722,10 @@ prepare_rp1_gpclk_dkms_installation() {
     if [[ "$DRY_RUN" != "true" ]]; then
         failure_output_file="$RP1_GPCLK_DKMS_STATE_DIR/prepare-output.log"
     fi
-    if ! EXEC_COMMAND_STATUS_MODE=quiet \
-        EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Resolve RP1-GPIO-CLK-DKMS installation plan" \
+    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
+        exec_command "Resolve RP1-GPCLK-DKMS installation plan" \
         python3 "$RP1_GPCLK_DKMS_HELPER" "${prepare_args[@]}" "$debug"; then
-        warn "RP1-GPIO-CLK-DKMS installation planning failed before provider or application installation."
+        warn "RP1-GPCLK-DKMS installation planning failed before provider or application installation."
         cleanup_rp1_gpclk_dkms_state
         return 1
     fi
@@ -2717,7 +2750,7 @@ apply_rp1_gpclk_dkms_installation() {
     validate_rp1_gpclk_repository || return 1
     if [[ "$DRY_RUN" != "true" && \
         ( -z "${RP1_GPCLK_DKMS_STATE_DIR:-}" || -z "${RP1_GPCLK_DKMS_HELPER:-}" ) ]]; then
-        warn "RP1-GPIO-CLK-DKMS plan state is unavailable."
+        warn "RP1-GPCLK-DKMS plan state is unavailable."
         return 1
     fi
 
@@ -2730,9 +2763,9 @@ apply_rp1_gpclk_dkms_installation() {
         apply_args+=(--debug)
     fi
     if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Apply RP1-GPIO-CLK-DKMS installation plan" \
+        exec_command "Apply RP1-GPCLK-DKMS installation plan" \
         python3 "$RP1_GPCLK_DKMS_HELPER" "${apply_args[@]}" "$debug"; then
-        warn "RP1-GPIO-CLK-DKMS installation failed closed; inspect the failure details above, retained installer log, and provider state."
+        warn "RP1-GPCLK-DKMS installation failed closed; inspect the failure details above, retained installer log, and provider state."
         return 1
     fi
     debug_end "$debug"
@@ -2756,7 +2789,7 @@ prepare_rp1_gpclk_runtime_update() {
     validate_rp1_gpclk_repository || return 1
     if [[ "$DRY_RUN" != "true" &&
         ( -z "${RP1_GPCLK_DKMS_STATE_DIR:-}" || -z "${RP1_GPCLK_DKMS_HELPER:-}" ) ]]; then
-        warn "RP1-GPIO-CLK-DKMS plan state is unavailable."
+        warn "RP1-GPCLK-DKMS plan state is unavailable."
         return 1
     fi
 
@@ -2771,7 +2804,15 @@ prepare_rp1_gpclk_runtime_update() {
     if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
         exec_command "Prepare neutral RP1 runtime for application update" \
         python3 "$RP1_GPCLK_DKMS_HELPER" "${update_args[@]}" "$debug"; then
-        warn "RP1-GPIO-CLK-DKMS runtime update preparation failed closed; application files and services were not changed."
+        if [[ "$DRY_RUN" == "true" ]]; then
+            warn "RP1-GPCLK-DKMS runtime update preparation dry run failed."
+            return 1
+        fi
+        local daemon_state
+        if ! daemon_state=$(systemctl show --property=ActiveState --value "${WSPR_SERVICE}.service" 2>/dev/null) || [[ -z "$daemon_state" ]]; then
+            daemon_state="unknown (systemd status unavailable)"
+        fi
+        warn "RP1-GPCLK-DKMS runtime update preparation failed. Current ${WSPR_SERVICE}.service state: ${daemon_state}."
         return 1
     fi
     debug_end "$debug"
@@ -2797,7 +2838,7 @@ activate_rp1_gpclk_runtime_administration() {
     validate_rp1_gpclk_repository || return 1
     if [[ "$DRY_RUN" != "true" && \
         ( -z "${RP1_GPCLK_DKMS_STATE_DIR:-}" || -z "${RP1_GPCLK_DKMS_HELPER:-}" ) ]]; then
-        warn "RP1-GPIO-CLK-DKMS runtime plan state is unavailable."
+        warn "RP1-GPCLK-DKMS runtime plan state is unavailable."
         return 1
     fi
 
@@ -2810,9 +2851,9 @@ activate_rp1_gpclk_runtime_administration() {
         runtime_args+=(--debug)
     fi
     if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Activate neutral RP1-GPIO-CLK-DKMS administration" \
+        exec_command "Activate neutral RP1-GPCLK-DKMS administration" \
         python3 "$RP1_GPCLK_DKMS_HELPER" "${runtime_args[@]}" "$debug"; then
-        warn "RP1-GPIO-CLK-DKMS neutral runtime activation failed closed; no GPIO route or output was requested."
+        warn "RP1-GPCLK-DKMS neutral runtime activation failed closed; no GPIO route or output was requested."
         return 1
     fi
     exec_command "Reload systemd after RP1 runtime activation" \
@@ -2872,12 +2913,13 @@ prepare_owned_rp1_gpclk_runtime_removal() {
         local helper_url="${GIT_RAW_BASE}/${REPO_ORG}/${REPO_NAME}/${REPO_BRANCH}/scripts/rp1_gpclk_dkms_install.py"
         if ! exec_command "Download RP1 installer helper" curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
             --output "$helper" "$helper_url" "$debug"; then
-            warn "Unable to retrieve the RP1-GPIO-CLK-DKMS installer helper from $helper_url."
+            warn "Unable to retrieve the RP1-GPCLK-DKMS installer helper from $helper_url."
             rm -rf -- "$state_dir"
             return 1
         fi
         exec_command "Protect RP1 installer helper" chmod 0700 "$helper" "$debug" || return 1
     fi
+    stage_rp1_provider_requirements "$state_dir" "$debug" || { rm -rf -- "$state_dir"; return 1; }
     local update_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" prepare-runtime-removal)
     local failure_output_file="$state_dir/runtime-removal-output.log"
     if [[ "$debug" == "debug" ]]; then
@@ -2886,7 +2928,7 @@ prepare_owned_rp1_gpclk_runtime_removal() {
     if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
         exec_command "Prepare owned RP1 runtime for removal" \
         python3 "$helper" "${update_args[@]}" "$debug"; then
-        warn "RP1-GPIO-CLK-DKMS runtime recovery failed before application teardown."
+        warn "RP1-GPCLK-DKMS runtime recovery failed before application teardown."
         rm -rf -- "$state_dir"
         return 1
     fi
@@ -2946,7 +2988,7 @@ remove_owned_rp1_gpclk_dkms_provider() {
             local helper_url="${GIT_RAW_BASE}/${REPO_ORG}/${REPO_NAME}/${REPO_BRANCH}/scripts/rp1_gpclk_dkms_install.py"
             if ! exec_command "Download RP1 installer helper" curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
                 --output "$RP1_GPCLK_DKMS_HELPER" "$helper_url" "$debug"; then
-                warn "Unable to retrieve the RP1-GPIO-CLK-DKMS installer helper from $helper_url."
+                warn "Unable to retrieve the RP1-GPCLK-DKMS installer helper from $helper_url."
                 cleanup_rp1_gpclk_dkms_state
                 return 1
             fi
@@ -2954,6 +2996,9 @@ remove_owned_rp1_gpclk_dkms_provider() {
         fi
     fi
 
+    if [[ "$DRY_RUN" != "true" ]]; then
+        stage_rp1_provider_requirements "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || { cleanup_rp1_gpclk_dkms_state; return 1; }
+    fi
     local remove_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" remove --remove "$REMOVE_RP1_GPCLK_DKMS")
     local removal_output_file=""
     if [[ "$debug" == "debug" ]]; then
@@ -2966,7 +3011,7 @@ remove_owned_rp1_gpclk_dkms_provider() {
     if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$removal_output_file" \
         exec_command "Check owned RP1 provider" \
             python3 "$RP1_GPCLK_DKMS_HELPER" "${remove_args[@]}" "$debug"; then
-        warn "RP1-GPIO-CLK-DKMS owned-provider removal failed; the ownership record was retained for recovery."
+        warn "RP1-GPCLK-DKMS owned-provider removal failed; the ownership record was retained for recovery."
         cleanup_rp1_gpclk_dkms_state
         return 1
     fi
@@ -2984,7 +3029,7 @@ assert value['contract']=='wsprrypi-rp1-provider-removal-v1' and value['outcome'
 print(value['outcome'])
 PY_REMOVAL_RESULT
         ); then
-            warn "RP1-GPIO-CLK-DKMS client did not supply a valid structured removal outcome."
+            warn "RP1-GPCLK-DKMS client did not supply a valid structured removal outcome."
             cleanup_rp1_gpclk_dkms_state
             return 1
         fi
@@ -5531,7 +5576,7 @@ cleanup_uninstall_source() {
 validate_uninstall_helpers() {
     local scripts="$LOCAL_REPO_DIR/scripts" name path
     local python_helpers=(
-        udp_log_control.py rp1_qualification.py install_runtime_reconcile.py
+        udp_log_control.py rp1_qualification.py rp1_startup.py install_runtime_reconcile.py
         runtime_reconcile.py route_application.py rp1_gpclk_dkms_install.py install_ownership.py
         pico_usb_deploy.py pico_usb_bundle.py picotool_install.py precompiled_binary.py
     )
@@ -5631,7 +5676,10 @@ git_clone() {
         logD "Would stage installation source in a private temporary directory."
         return 0
     fi
-    INSTALL_SOURCE_DIR=$(runuser -u "$SUDO_USER" -- mktemp -d /tmp/wsprrypi-install.XXXXXXXX) || return 1
+    # On a Zero 2 W, /tmp can be a small tmpfs. Keep compiler outputs on disk.
+    local staging_parent=/tmp
+    [[ "$BINARY_SOURCE" != build ]] || staging_parent=/var/tmp
+    INSTALL_SOURCE_DIR=$(runuser -u "$SUDO_USER" -- mktemp -d "$staging_parent/wsprrypi-install.XXXXXXXX") || return 1
     LOCAL_REPO_DIR="$INSTALL_SOURCE_DIR/source"
     LOCAL_SOURCE_DIR="$LOCAL_REPO_DIR/src"
     LOCAL_SYSTEMD_DIR="$LOCAL_REPO_DIR/systemd"
@@ -5727,7 +5775,6 @@ set_time() {
     eval set -- "$(debug_filter "$@")"
 
     # Declare local variables
-    local need_set=false
     local current_date tz yn
 
     # Get the current date and time
@@ -5736,19 +5783,15 @@ set_time() {
 
     # Log and return if the timezone is not GMT or BST
     if [[ "$tz" != "GMT" && "$tz" != "BST" && "$tz" != "UTC" ]]; then
-        need_set=true
         debug_print "Timezone '$tz' is neither GMT, BST, nor UTC" "$debug"
         debug_end "$debug"
         return 0
     fi
 
-    # Check if the script is in terse mode
-    if [[ "$TERSE" == "true" && "$need_set" == "true" ]]; then
-        logW "Timezone detected as $tz, which may need to be updated."
+    if [[ "$TERSE" == true || ! -t 0 ]]; then
+        logI "Keeping the existing $tz timezone for unattended installation."
         debug_end "$debug"
-        return 1
-    else
-        logI "Timezone detected as $tz."
+        return 0
     fi
 
     # Inform the user about the current date and time
@@ -6133,6 +6176,8 @@ ARGUMENTS_LIST=(
 OPTIONS_LIST=(
     "-h|--help 0 usage Show these instructions 1"
     "-v|--version 0 print_version Display $WSPR_SERVICE version 1"
+    "--forward-station-history 0 enable_station_history Enable station history forwarding 0"
+    "--no-forward-station-history 0 disable_station_history Disable forwarding and retain station data 0"
     "--no-web 0 set_no_web Disable web UI installation and Apache integration (service will run with --no-web) 0"
     "--binary-source 1 set_binary_source Choose auto (default), build, local, or release executable 0"
     "--binary-path 1 set_binary_path Use a local executable (default: invoking user's ~/wsprrypi) 0"
@@ -6460,10 +6505,8 @@ usage() {
 #
 # @details This function attempts to stop the service only if it is running,
 #          disable it if it is enabled, remove the service unit file (even if
-#          the service was never installed), and always resets the failed state
-#          for each service. The user will be asked for confirmation if any
-#          unexpected dependencies are found. After all services are processed,
-#          the systemd daemon is reloaded to apply the changes.
+#          the service was never installed), and reload systemd while preserving
+#          failure records for diagnosis.
 #
 # @return None
 #
@@ -6515,8 +6558,6 @@ remove_legacy_services() {
         done
     done
 
-    # final cleanup
-    exec_command "Reset systemd states" systemctl reset-failed "$debug"
     exec_command "Reload systemd daemon" systemctl daemon-reload "$debug"
 
     debug_end "$debug"
@@ -7237,7 +7278,7 @@ resolve_binary_source() {
 }
 
 cleanup_precompiled_executable() {
-    if [[ -n "$BINARY_PREVIOUS" && "$BINARY_INSTALLED" != "recovery-failed" ]]; then
+    if [[ -n "$BINARY_PREVIOUS" && "$BINARY_INSTALLED" != "recovery-failed" && "$BINARY_INSTALLED" != "state-retained" ]]; then
         rm -f -- "$BINARY_PREVIOUS"
         BINARY_PREVIOUS=""
     fi
@@ -7249,6 +7290,14 @@ cleanup_precompiled_executable() {
 
 rollback_executable() {
     [[ "$BINARY_INSTALLED" == "true" ]] || return 0
+    if state_transition_needs_recovery; then
+        BINARY_INSTALLED="state-retained"
+        logE "Saved-state migration is established or incomplete. Retaining the SQLite-capable executable and previous binary backup; rerun the installer to complete service setup. Automatic service restart is withheld."
+        return 1
+    fi
+    if systemctl is-active --quiet wsprrypi-web.service 2>/dev/null; then
+        exec_command "Stop browser service for executable recovery" systemctl stop wsprrypi-web.service || { BINARY_INSTALLED="recovery-failed"; return 1; }
+    fi
     if systemctl is-active --quiet "$WSPR_SERVICE" 2>/dev/null; then
         exec_command "Stop $WSPR_SERVICE for executable recovery" \
             systemctl stop "$WSPR_SERVICE" || { BINARY_INSTALLED="recovery-failed"; return 1; }
@@ -7266,6 +7315,24 @@ rollback_executable() {
             rm -f -- "$BINARY_DESTINATION" || return 1
     fi
     BINARY_INSTALLED="false"
+}
+
+state_transition_needs_recovery() {
+    [[ "$STATE_TRANSITION_STARTED" == "true" ]] || return 1
+    local root="${1:-$WSPR_STATE_ROOT}"
+    [[ -e "$root" || -L "$root" || -e "${root}.prepare" || -L "${root}.prepare" ]]
+}
+
+validate_application_state_executable() {
+    local format
+    format=$(runuser -u "$SUDO_USER" -- "$1" --storage-format) || {
+        logE "Selected executable cannot report SQLite storage support."
+        return 1
+    }
+    [[ "$format" == "application-state/1" ]] || {
+        logE "Selected executable does not support application-state/1; select a compatible executable or build this source."
+        return 1
+    }
 }
 
 prepare_precompiled_executable() {
@@ -7319,7 +7386,68 @@ prepare_install_executable() {
     fi
 }
 
+arm_upgrade_idle() {
+    local directory="$1"
+    local policy="$directory/90-wsprrypi-upgrade-idle.conf"
+    local source="$LOCAL_SYSTEMD_DIR/upgrade-idle.conf" replace_retained=false
+    [[ -f "$source" && ! -L "$source" ]] || return 1
+    [[ ! -L "$directory" ]] || return 1
+    if [[ -e "$policy" || -L "$policy" ]]; then
+        [[ -f "$policy" && ! -L "$policy" ]] || return 1
+        if cmp -s "$source" "$policy"; then
+            UPGRADE_IDLE_POLICY="$policy"
+            systemctl daemon-reload
+            return
+        fi
+        # Recognize only the exact override retained by an interrupted older installer.
+        if ! printf '%s\n' '[Service]' 'Environment=WSPRRYPI_UPGRADE_IDLE=1 WSPRRYPI_ROUTE_RESTORE_IDLE=1' | cmp -s - "$policy"; then
+            logE "Cannot replace the existing systemd override at $policy."
+            return 1
+        fi
+        replace_retained=true
+    fi
+    if [[ ! -d "$directory" ]]; then install -d -m 0755 "$directory" || return 1; fi
+    local temporary
+    temporary=$(mktemp "$directory/.upgrade-idle.XXXXXXXX") || return 1
+    if ! install -m 0644 "$source" "$temporary"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+    if [[ "$replace_retained" == true ]]; then
+        mv -f -- "$temporary" "$policy" || { rm -f -- "$temporary"; return 1; }
+    else
+        ln -- "$temporary" "$policy" || { rm -f -- "$temporary"; return 1; }
+        rm -f -- "$temporary" || return 1
+    fi
+    UPGRADE_IDLE_POLICY="$policy"
+    systemctl daemon-reload
+}
+
+finish_upgrade_idle() {
+    [[ -n "$UPGRADE_IDLE_POLICY" ]] || return 0
+    local policy="$UPGRADE_IDLE_POLICY"
+    [[ -f "$policy" && ! -L "$policy" ]] || return 1
+    # The installer may already have removed its temporary source checkout.
+    printf '%s\n' '[Service]' 'Environment=WSPRRYPI_UPGRADE_IDLE=1' | cmp -s - "$policy" || return 1
+    rm -f -- "$policy" && systemctl daemon-reload || return 1
+    UPGRADE_IDLE_POLICY=""
+}
+
 stop_binary_service() {
+    if systemctl is-active --quiet wsprrypi-maintenance.service 2>/dev/null; then
+        local maintenance_jobs
+        maintenance_jobs=$("$BINARY_INSTALL_DIR/$WSPR_EXE" --maintenance jobs) || return 1
+        if ! python3 -c 'import json,sys; value=json.load(sys.stdin); sys.exit(0 if type(value) is dict and set(value)=={"schema","active","jobs"} and value["schema"]=="recovery-job-list/1" and value["active"] is None and type(value["jobs"]) is list else 1)' <<<"$maintenance_jobs"; then
+            logE "A maintenance job is active or unavailable. Finish or recover it before updating the executable."
+            return 1
+        fi
+        WAS_MAINTENANCE_RUNNING="true"
+        exec_command "Stop maintenance worker before executable replacement" systemctl stop wsprrypi-maintenance.service "$@" || return 1
+    fi
+    if systemctl is-active --quiet wsprrypi-web.service 2>/dev/null; then
+        WAS_WEB_RUNNING="true"
+        exec_command "Stop browser service before executable replacement" systemctl stop wsprrypi-web.service "$@" || return 1
+    fi
     if systemctl is-active --quiet "$WSPR_SERVICE" 2>/dev/null; then
         WAS_RUNNING="true"
         exec_command "Stop ${WSPR_SERVICE}.service" systemctl stop "${WSPR_SERVICE}.service" "$@" || return 1
@@ -7463,6 +7591,13 @@ manage_exe() {
             return 0
         fi
         [[ -f "$source_path" ]] || { logE "Executable is missing: $source_path"; return 1; }
+        validate_application_state_executable "$source_path" || return 1
+        # Install required attribution before replacing any executable. A
+        # missing notice refuses publication while the old binary stays intact.
+        local notice="${LOCAL_REPO_DIR}/docs/licenses/botan/BSD-2-Clause.txt"
+        [[ -f "$notice" && ! -L "$notice" && -s "$notice" ]] || { logE "Required Botan license notice is missing or unsafe."; return 1; }
+        exec_command "Create application license directory" install -d -m 755 /usr/local/share/licenses/wsprrypi "$debug" || return 1
+        exec_command "Install Botan license notice" install -m 644 "$notice" /usr/local/share/licenses/wsprrypi/BOTAN-LICENSE.txt "$debug" || return 1
         local pending
         pending=$(mktemp "${exe_path}.new.XXXXXXXX") || return 1
         if ! exec_command "Stage executable for $exe_path" \
@@ -7472,9 +7607,16 @@ manage_exe() {
         fi
         BINARY_DESTINATION="$exe_path"
         if [[ -e "$exe_path" || -L "$exe_path" ]]; then
+            if ! LC_ALL=C grep -aFq 'WSPRRYPI_UPGRADE_IDLE' "$pending"; then
+                logE "The selected executable cannot start with Transmit off during an upgrade."
+                rm -f -- "$pending"
+                return 1
+            fi
             BINARY_PREVIOUS=$(mktemp "${exe_path}.previous.XXXXXXXX") || { rm -f -- "$pending"; return 1; }
             exec_command "Back up existing executable at $exe_path" \
                 cp -p -- "$exe_path" "$BINARY_PREVIOUS" "$debug" || { rm -f -- "$pending" "$BINARY_PREVIOUS"; BINARY_PREVIOUS=""; return 1; }
+
+            arm_upgrade_idle "/etc/systemd/system/${WSPR_SERVICE}.service.d" || { rm -f -- "$pending"; return 1; }
         fi
         if ! stop_binary_service "$debug"; then
             rm -f -- "$pending"
@@ -7551,6 +7693,24 @@ manage_pico_usb_runtime() {
     debug_end "$debug"
 }
 
+# Resolve this once for the application lifecycle, independently of provider policy.
+prepare_application_startup() {
+    local selector="${LOCAL_REPO_DIR}/scripts/rp1_startup.py"
+    if [[ "$DRY_RUN" == true && "$IS_REPO" != true && "$INSTALL_SOURCE_READY" != true ]]; then
+        RP1_APPLICATION_HARDWARE=deferred
+        logI "Dry run: source unavailable. Pi 5/CM5 use RP1 startup integration; on recognized older Pis omit it and retire only verified files. Unknown hardware holds the change."
+        return 0
+    fi
+    RP1_APPLICATION_HARDWARE=$(python3 -B "$selector" classify) || return 1
+    if [[ "$RP1_APPLICATION_HARDWARE" == non-rp1 ]]; then
+        if [[ "$DRY_RUN" == true ]]; then
+            python3 -B "$selector" "$ACTION" --plan || return 1
+        else
+            exec_command "Retire attributable non-RP1 startup files" python3 -B "$selector" "$ACTION" "$@" || return 1
+        fi
+    fi
+}
+
 # Install the application-owned route companion from the selected checkout.
 begin_application_ownership() {
     [[ "$DRY_RUN" == "true" ]] && return 0
@@ -7560,8 +7720,10 @@ begin_application_ownership() {
 
 complete_application_ownership() {
     [[ "$DRY_RUN" == "true" ]] && return 0
+    local flags=()
+    [[ "$RP1_APPLICATION_HARDWARE" != non-rp1 ]] || flags+=(--omit-route-cache)
     exec_command "Commit application installation ownership" python3 \
-        "$LOCAL_REPO_DIR/scripts/install_ownership.py" complete "$@"
+        "$LOCAL_REPO_DIR/scripts/install_ownership.py" complete "${flags[@]}" "$@"
 }
 
 preserve_shared_picotool() {
@@ -7583,6 +7745,10 @@ manage_route_application() {
     if [[ "$ACTION" == "install" ]]; then
         exec_command "Create route-runtime directory" \
             install -d -o root -g root -m 0755 /usr/local/lib/wsprrypi "$@" || return 1
+        exec_command "Install Insights station control adapter" \
+            install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/history_install.py" \
+            /usr/local/lib/wsprrypi/history_install.py "$@" || return 1
+        [[ "$RP1_APPLICATION_HARDWARE" == rp1 ]] || return 0
         exec_command "Install route application companion" \
             install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/route_application.py" \
             /usr/local/lib/wsprrypi/route_application.py "$@" || return 1
@@ -7591,6 +7757,7 @@ manage_route_application() {
         exec_command "Install RP1 qualification helper and bundled evidence" \
             python3 "${LOCAL_REPO_DIR}/scripts/rp1_qualification.py" install-runtime "$@" || return 1
     elif [[ "$ACTION" == "uninstall" ]]; then
+        [[ "$RP1_APPLICATION_HARDWARE" == rp1 ]] || return 0
         exec_command "Remove attributable RP1 qualification helper files" \
             python3 "${LOCAL_REPO_DIR}/scripts/rp1_qualification.py" remove-runtime "$@" || return 1
         exec_command "Remove runtime reconciliation support" \
@@ -7642,6 +7809,7 @@ manage_config() {
     local source_path
     local stock_source_path=""
     local stock_config_path=""
+    local managed_config=false
     local retval=0
 
     # Ensure the configuration arguments are provided
@@ -7682,8 +7850,17 @@ manage_config() {
             stock_config_path="${config_path}.stock"
         fi
 
+        # Managed settings bind the exact active INI, including comments.
+        # Only the application owner may migrate that record. Publish current
+        # stock separately; never invalidate existing authority during update.
+        if [[ "$config_file" == "$WSPR_INI" &&
+              ( -e "${config_path}.managed-settings.json" ||
+                -e "${config_path}.pi-management" ) ]]; then
+            logI "Preserving managed active configuration for application validation."
+            managed_config=true
+        fi
         # If we are doing the INI file, see if we can merge
-        if [[ "${config_file}" == "$WSPR_INI" ]]; then
+        if [[ "${config_file}" == "$WSPR_INI" && "$managed_config" != true ]]; then
             local old_path=""
             local merged_ini=""
 
@@ -7712,7 +7889,9 @@ manage_config() {
         debug_print \
             "Copying configuration from $source_path to $config_path." \
             "$debug"
-        if [[ "$DRY_RUN" == "true" ]]; then
+        if [[ "$managed_config" == true ]]; then
+            : # The managed owner retains the active image.
+        elif [[ "$DRY_RUN" == "true" ]]; then
             logD "Exec: cp -f $source_path $config_path"
         else
             exec_command \
@@ -7722,12 +7901,14 @@ manage_config() {
         fi
 
         # Update version in the active configuration
-        replace_string_in_script \
-            "$config_path" \
-            "SEMANTIC_VERSION" \
-            "$SEM_VER" \
-            "Set version in INI" \
-            "$debug" || retval=1
+        if [[ "$managed_config" != true ]]; then
+            replace_string_in_script \
+                "$config_path" \
+                "SEMANTIC_VERSION" \
+                "$SEM_VER" \
+                "Set version in INI" \
+                "$debug" || retval=1
+        fi
 
         # Install the stock configuration copy for the primary INI
         if [[ -n "$stock_source_path" && -n "$stock_config_path" ]]; then
@@ -8281,6 +8462,38 @@ install_systemd_service_unit() {
 
 # shellcheck disable=SC2317
 # shellcheck disable=SC2329
+enable_station_history() { FORWARD_STATION_HISTORY=on; }
+disable_station_history() { FORWARD_STATION_HISTORY=off; }
+
+lock_installation() {
+    exec {HISTORY_INSTALL_LOCK_FD}>/run/wsprrypi-history-install.lock || return 1
+    flock -x "$HISTORY_INSTALL_LOCK_FD"
+}
+
+configure_station_history() {
+    local choice="${FORWARD_STATION_HISTORY:-preserve}"
+    local base=/etc/wsprry-history
+    case "$choice" in
+        on|off|preserve) ;;
+        *) logE "Forward station history must be on or off."; return 1 ;;
+    esac
+    HISTORY_CHECK_BACKEND=false
+    if [[ "$choice" != on && -z "${HISTORY_STATION_ARTIFACT:-}" &&
+          ! -e "$base/station-install.json" && ! -e "$base/forwarding.enabled" &&
+          ! -e /etc/systemd/system/wsprrypi.service.d/60-history-observation.conf ]]; then
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        logI "Dry run: Forward station history $choice."
+        return 0
+    fi
+    if [[ -z "${HISTORY_INSTALL_LOCK_FD:-}" ]]; then
+        lock_installation || return 1
+    fi
+    python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" "$choice" "$1" || return 1
+    HISTORY_CHECK_BACKEND=true
+}
+
 manage_service() {
     local debug
     debug=$(debug_start "$@")
@@ -8330,6 +8543,7 @@ manage_service() {
             debug_end "$debug"
             return 1
         fi
+        configure_station_history "$exec_start" || return 1
         repair_systemd_service_mask \
             "$daemon_systemd_name" "$service_path" "$runtime_service_path" "/dev/null" "$debug" || {
             debug_end "$debug"
@@ -8356,17 +8570,28 @@ manage_service() {
             esac
         fi
 
-        install_systemd_service_unit \
+        local base_policy=render
+        if [[ "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
+            base_policy=$(python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" base-policy) || return 1
+        fi
+        if [[ "$base_policy" == preserve ]]; then
+            logI "Preserving the existing backend unit and its startup arguments."
+        else
+            install_systemd_service_unit \
             "$source_path" "$service_path" "$runtime_service_path" \
             "$daemon_systemd_name" "$semantic_version" "$daemon_name" \
             "$exec_start" "$syslog_identifier" "/dev/null" "$debug" || {
             debug_end "$debug"
             return 1
         }
+        fi
         exec_command "Reload systemd" systemctl daemon-reload "$debug" || {
             debug_end "$debug"
             return 1
         }
+        if [[ "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
+            python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" loaded || return 1
+        fi
         exec_command "Enable systemd service" \
             systemctl enable "$daemon_systemd_name" "$debug" || {
             debug_end "$debug"
@@ -8377,6 +8602,9 @@ manage_service() {
             debug_end "$debug"
             return 1
         }
+        if [[ "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
+            python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" running || return 1
+        fi
 
     elif [[ "$ACTION" == "uninstall" ]]; then
         if [[ -e "$service_path" || -L "$service_path" ]]; then
@@ -8409,17 +8637,112 @@ manage_service() {
 # -----------------------------------------------------------------------------
 # @brief Resolve the REST and WebSocket ports used by the installed service.
 # @details Mirrors the application's valid unprivileged port range and default
-#          fallback so Apache and readiness checks follow preserved INI values.
+#          validation so Apache and readiness checks follow admitted saved values.
 #          Results are returned in WSPRRYPI_WEB_PORT and WSPRRYPI_SOCKET_PORT.
 # -----------------------------------------------------------------------------
 # The dedicated worker is extracted from the same verified application image.
+manage_application_state() {
+    if [[ "$ACTION" == "uninstall" ]]; then
+        logI "Retaining saved application state and migration backups."
+        return 0
+    fi
+    if [[ "$DRY_RUN" == "true" ]]; then
+        logI "Would validate existing SQLite state, migrate the original INI once, or explicitly initialize a fresh installation."
+        return 0
+    fi
+    STATE_TRANSITION_STARTED="true"
+    exec_command "Admit saved application state" python3 \
+        "$LOCAL_REPO_DIR/scripts/application_state_install.py" \
+        --binary "$BINARY_INSTALL_DIR/$WSPR_EXE" --state-directory "$WSPR_STATE_ROOT" \
+        --ini-source "/usr/local/etc/$WSPR_INI" --listeners "$WSPR_LISTENERS"
+}
+
+manage_browser_service() {
+    local debug
+    debug=$(debug_start "$@")
+    eval set -- "$(debug_filter "$@")"
+    local unit="wsprrypi-web.service"
+    local service_path="/etc/systemd/system/$unit"
+    local runtime_path="/run/systemd/system/$unit"
+    if [[ "$ACTION" == "uninstall" ]]; then
+        if [[ -e "$service_path" || -L "$service_path" ]]; then
+            exec_command "Stop and disable browser service" systemctl disable --now "$unit" "$debug" || return 1
+            exec_command "Remove browser service unit" rm -f -- "$service_path" "$debug" || return 1
+            exec_command "Reload systemd" systemctl daemon-reload "$debug" || return 1
+        fi
+        return 0
+    fi
+    [[ "$ACTION" == "install" ]] || return 1
+    repair_systemd_service_mask "$unit" "$service_path" "$runtime_path" "/dev/null" "$debug" || return 1
+    install_systemd_service_unit "$LOCAL_SYSTEMD_DIR/browser.service" "$service_path" "$runtime_path" \
+        "$unit" "$SEM_VER" "wsprrypi-web" "/usr/local/bin/$WSPR_EXE --web-service" "wsprrypi-web" "/dev/null" "$debug" || return 1
+    exec_command "Reload systemd" systemctl daemon-reload "$debug" || return 1
+    if [[ "${NO_WEB:-false}" == "true" ]]; then
+        exec_command "Disable browser service for --no-web" systemctl disable --now "$unit" "$debug" || return 1
+    else
+        exec_command "Enable browser service" systemctl enable "$unit" "$debug" || return 1
+        exec_command "Start browser service" systemctl restart "$unit" "$debug" || return 1
+    fi
+    debug_end "$debug"
+}
+
+resolve_wsprrypi_maintenance_role() {
+    python3 "$LOCAL_REPO_DIR/scripts/application_state_install.py" --read-listeners "$WSPR_LISTENERS" --role-only
+}
+
+manage_maintenance_service() {
+    local debug
+    debug=$(debug_start "$@")
+    eval set -- "$(debug_filter "$@")"
+    local unit="wsprrypi-maintenance.service"
+    local service_path="/etc/systemd/system/$unit"
+    local runtime_path="/run/systemd/system/$unit"
+    if [[ "$ACTION" == "uninstall" ]]; then
+        if [[ -e "$service_path" || -L "$service_path" ]]; then
+            exec_command "Stop and disable maintenance worker" systemctl disable --now "$unit" "$debug" || return 1
+            exec_command "Remove maintenance service unit" rm -f -- "$service_path" "$debug" || return 1
+            exec_command "Reload systemd" systemctl daemon-reload "$debug" || return 1
+        fi
+        logI "Retaining encrypted backups, recovery jobs, and their fixed local runtime for recovery."
+        return 0
+    fi
+    [[ "$ACTION" == "install" ]] || return 1
+    if [[ "$DRY_RUN" == "true" ]]; then
+        logI "Would package the verified recovery helper and enable its independent maintenance service."
+        return 0
+    fi
+    local role
+    role=$(resolve_wsprrypi_maintenance_role) || return 1
+    [[ "$role" == pi || "$role" == controller ]] || return 1
+    exec_command "Package the fixed maintenance runtime" python3 "$LOCAL_REPO_DIR/scripts/recovery_runtime_install.py" \
+        --binary "$BINARY_INSTALL_DIR/$WSPR_EXE" --checkout "$LOCAL_REPO_DIR" "$debug" || return 1
+    repair_systemd_service_mask "$unit" "$service_path" "$runtime_path" "/dev/null" "$debug" || return 1
+    install_systemd_service_unit "$LOCAL_SYSTEMD_DIR/maintenance.service" "$service_path" "$runtime_path" \
+        "$unit" "$SEM_VER" "wsprrypi-maintenance" "/usr/local/bin/$WSPR_EXE --maintenance-worker --role $role" "wsprrypi-maintenance" "/dev/null" "$debug" || return 1
+    exec_command "Reload systemd" systemctl daemon-reload "$debug" || return 1
+    exec_command "Enable maintenance worker" systemctl enable "$unit" "$debug" || return 1
+    exec_command "Start maintenance worker" systemctl restart "$unit" "$debug" || return 1
+    debug_end "$debug"
+}
+
 manage_udp_logging() {
     [[ "$DRY_RUN" == "true" ]] && return 0
     local operation=install
     [[ "$ACTION" == "uninstall" ]] && operation=remove
-    exec_command "Manage optional UDP logging service" python3 \
+    local namespace="$WSPR_STATE_ROOT/removed-configuration"
+    if [[ "$operation" == "install" ]]; then
+        namespace=$("$BINARY_INSTALL_DIR/$WSPR_EXE" --check-state --state-directory "$WSPR_STATE_ROOT" --companion-namespace) || return 1
+    fi
+    local output_dir status=0
+    output_dir=$(mktemp -d /tmp/wsprrypi-udp-install.XXXXXXXX) || return 1
+    EXEC_COMMAND_FAILURE_OUTPUT_FILE="$output_dir/helper.log" \
+        exec_command "Manage optional UDP logging service" python3 \
         "$LOCAL_REPO_DIR/scripts/udp_log_control.py" "$operation" \
-        --ini "/usr/local/etc/$WSPR_INI" --application "$BINARY_INSTALL_DIR/$WSPR_EXE"
+        --state-namespace "$namespace" --application "$BINARY_INSTALL_DIR/$WSPR_EXE" \
+        --installer-progress-fd 3 3>&2 || status=$?
+    rm -f -- "$output_dir/helper.log"
+    rmdir -- "$output_dir"
+    return "$status"
 }
 
 resolve_wsprrypi_service_ports() {
@@ -8427,50 +8750,16 @@ resolve_wsprrypi_service_ports() {
     debug=$(debug_start "$@")
     eval set -- "$(debug_filter "$@")"
 
-    local ini_path="${1:-/usr/local/etc/${WSPR_INI}}"
-    local configured_web="" configured_socket="" resolved=""
-    WSPRRYPI_WEB_PORT=31415
-    WSPRRYPI_SOCKET_PORT=31416
-
-    if [[ -r "$ini_path" ]]; then
-        resolved=$(awk '
-            function trim(value) {
-                gsub(/^[ \t]+|[ \t]+$/, "", value)
-                return value
-            }
-            /^[[:space:]]*[;#]/ || /^[[:space:]]*$/ { next }
-            /^[[:space:]]*\[/ {
-                section = tolower($0)
-                sub(/^[[:space:]]*\[/, "", section)
-                sub(/\][[:space:]]*$/, "", section)
-                section = trim(section)
-                next
-            }
-            section == "operation" && index($0, "=") {
-                line = $0
-                sub(/[;#].*$/, "", line)
-                key = line
-                sub(/=.*/, "", key)
-                key = tolower(trim(key))
-                value = line
-                sub(/^[^=]*=/, "", value)
-                value = trim(value)
-                if (key == "web port") web = value
-                if (key == "socket port") socket = value
-            }
-            END { printf "%s|%s", web, socket }
-        ' "$ini_path")
-        IFS='|' read -r configured_web configured_socket <<<"$resolved"
+    local listeners="${1:-$WSPR_LISTENERS}"
+    local resolved
+    if [[ "$DRY_RUN" == "true" && ! -e "$listeners" && ! -L "$listeners" ]]; then
+        logI "Listener ports will be resolved from admitted application state during installation."
+        WSPRRYPI_WEB_PORT=31415
+        WSPRRYPI_SOCKET_PORT=31416
+        return 0
     fi
-
-    if [[ "$configured_web" =~ ^[0-9]+$ ]] && \
-        ((10#$configured_web >= 1024 && 10#$configured_web <= 49151)); then
-        WSPRRYPI_WEB_PORT=$((10#$configured_web))
-    fi
-    if [[ "$configured_socket" =~ ^[0-9]+$ ]] && \
-        ((10#$configured_socket >= 1024 && 10#$configured_socket <= 49151)); then
-        WSPRRYPI_SOCKET_PORT=$((10#$configured_socket))
-    fi
+    resolved=$(python3 "$LOCAL_REPO_DIR/scripts/application_state_install.py" --read-listeners "$listeners") || return 1
+    IFS='|' read -r WSPRRYPI_WEB_PORT WSPRRYPI_SOCKET_PORT <<<"$resolved"
 
     debug_print "Effective service ports: REST=${WSPRRYPI_WEB_PORT}, WebSocket=${WSPRRYPI_SOCKET_PORT}." "$debug"
     debug_end "$debug"
@@ -8501,9 +8790,8 @@ validate_wsprrypi_runtime() {
     fi
 
     local attempts_remaining=30 service_ready=false direct_api_ready=false
-    local proxy_api_ready=false
-    local installed_ini="/usr/local/etc/${WSPR_INI}"
-    resolve_wsprrypi_service_ports "$installed_ini" "$debug"
+    local proxy_api_ready=false ports_resolved=false
+    local installed_ini="$WSPR_LISTENERS"
 
     while ((attempts_remaining-- > 0)); do
         if systemctl is-active --quiet "${WSPR_SERVICE}.service" 2>/dev/null; then
@@ -8512,6 +8800,14 @@ validate_wsprrypi_runtime() {
                 direct_api_ready=true
                 proxy_api_ready=true
                 break
+            fi
+            if [[ "$ports_resolved" != "true" ]]; then
+                resolve_wsprrypi_service_ports "$installed_ini" "$debug" || return 1
+                ports_resolved=true
+            fi
+            if ! systemctl is-active --quiet wsprrypi-web.service 2>/dev/null; then
+                sleep 1
+                continue
             fi
             if curl --fail --silent --show-error --max-time 2 \
                 "http://127.0.0.1:${WSPRRYPI_WEB_PORT}/version" \
@@ -8536,7 +8832,7 @@ validate_wsprrypi_runtime() {
         return 1
     fi
     if [[ "$direct_api_ready" != "true" ]]; then
-        warn "WsprryPi service is active, but its configured local REST endpoint on port ${WSPRRYPI_WEB_PORT} did not become ready; inspect the installed INI and service journal."
+        warn "WsprryPi service is active, but its configured local REST endpoint on port ${WSPRRYPI_WEB_PORT} did not become ready; inspect saved listener settings and the service journal."
         debug_end "$debug"
         return 1
     fi
@@ -8897,7 +9193,7 @@ manage_apache() {
     server_name="${DEFAULT_SERVERNAME}"
     network_policy_file="/usr/local/etc/wsprrypi-apache-network-policy.conf"
     network_policy_renderer="${LOCAL_REPO_DIR}/scripts/render-apache-privileged-network-policy.py"
-    installed_ini="/usr/local/etc/${WSPR_INI}"
+    installed_ini="$WSPR_LISTENERS"
 
     if [[ -z "$ACTION" || "$ACTION" == install ]]; then
         if [[ ! -f "$network_policy_renderer" ]]; then
@@ -9528,7 +9824,7 @@ find_active_apache_site_conf() {
 #          tag is present, the block is appended to the file.
 #
 # @param $1 Apache vhost config path to update.
-# @param $2 Effective installed INI path.
+# @param $2 Trusted listener bootstrap path.
 # @param $3 Optional debug flag.
 #
 # @return 0 on success, 1 otherwise.
@@ -9541,12 +9837,12 @@ install_wsprrypi_proxy_block() {
     eval set -- "$(debug_filter "$@")"
 
     local config_file="${1:-}"
-    local installed_ini="${2:-/usr/local/etc/${WSPR_INI}}"
+    local installed_ini="${2:-$WSPR_LISTENERS}"
     local tmp_file block_file
     local backup_file
     local proxy_block
 
-    resolve_wsprrypi_service_ports "$installed_ini" "$debug"
+    resolve_wsprrypi_service_ports "$installed_ini" "$debug" || return 1
 
     if [[ "$DRY_RUN" == "true" ]]; then
         logD "Exec: update managed WsprryPi proxy block in $config_file for REST port ${WSPRRYPI_WEB_PORT} and WebSocket port ${WSPRRYPI_SOCKET_PORT}"
@@ -9570,6 +9866,8 @@ install_wsprrypi_proxy_block() {
     # Support bundle API family and signed private-intake availability.
     ProxyPass        /wsprrypi/api/support-bundles http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-bundles
     ProxyPassReverse /wsprrypi/api/support-bundles http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-bundles
+    ProxyPass        /wsprrypi/api/recovery http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/recovery
+    ProxyPassReverse /wsprrypi/api/recovery http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/recovery
     ProxyPass        /wsprrypi/api/support-intake http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-intake
     ProxyPassReverse /wsprrypi/api/support-intake http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-intake
     ProxyPass        /wsprrypi/api/network-safety http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/network-safety
@@ -9579,8 +9877,6 @@ install_wsprrypi_proxy_block() {
 
     ProxyPass        /wsprrypi/api/control/v1 http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/control/v1
     ProxyPassReverse /wsprrypi/api/control/v1 http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/control/v1
-    ProxyPass        /wsprrypi/api/wtp http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/wtp
-    ProxyPassReverse /wsprrypi/api/wtp http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/wtp
 
     Include /usr/local/etc/wsprrypi-apache-network-policy.conf
 
@@ -9825,6 +10121,10 @@ cleanup_files_in_directories() {
 }
 
 restore_daemon_state() {
+    if [[ "${BINARY_INSTALLED:-false}" == "state-retained" ]]; then
+        logE "Saved-state transition needs installer completion; automatic service restart is withheld."
+        return 1
+    fi
     if [[ "${BINARY_INSTALLED:-false}" == "recovery-failed" ]]; then
         logE "Executable recovery needs attention; automatic service restart is withheld."
         return 1
@@ -9840,6 +10140,10 @@ restore_daemon_state() {
     # Get from args
     daemon_name="${WSPR_SERVICE}"
 
+    if [[ -n "$UPGRADE_IDLE_POLICY" && "$BINARY_INSTALLED" != true ]]; then
+        logE "Automatic restart of the previous executable is withheld after the interrupted upgrade."
+        return 1
+    fi
     # Restore Daemon
     debug_print "Restoring daemon" "$debug"
     # If it was running before, and the service still exists, start it again
@@ -9850,6 +10154,14 @@ restore_daemon_state() {
                 logE "Error: Unable to restart ${WSPR_SERVICE}."
                 retval=1
             }
+    fi
+    if [[ "${WAS_WEB_RUNNING:-false}" == true && "${NO_WEB:-false}" != true ]] && \
+        systemctl list-unit-files wsprrypi-web.service &>/dev/null; then
+        exec_command "Restore browser service" systemctl start wsprrypi-web.service "$debug" || retval=1
+    fi
+    if [[ "${WAS_MAINTENANCE_RUNNING:-false}" == true ]] && \
+        systemctl list-unit-files wsprrypi-maintenance.service &>/dev/null; then
+        exec_command "Restore maintenance worker" systemctl start wsprrypi-maintenance.service "$debug" || retval=1
     fi
 
     debug_end "$debug"
@@ -10023,7 +10335,7 @@ finish_script() {
     elif [[ "$ACTION" == "uninstall" && "$overall_status" -eq 0 ]]; then
         printf "\n%s has been uninstalled. Shared apt packages were retained.\n" "$REPO_TITLE"
         if [[ "$RP1_GPCLK_DKMS_PROVIDER_REMOVAL_UNPROVEN" == "true" ]]; then
-            printf "The RP1-GPIO-CLK-DKMS provider was not removed, as I was unable to prove\n"
+            printf "The RP1-GPCLK-DKMS provider was not removed, as I was unable to prove\n"
             printf "WsprryPi's secure ownership of the module.\n"
         fi
         printf "\n"
@@ -10065,9 +10377,16 @@ manage_wsprry_pi() {
     debug=$(debug_start "$@")
     eval set -- "$(debug_filter "$@")"
 
-    local service_command="/usr/local/bin/$WSPR_EXE -J -i /usr/local/etc/$WSPR_INI"
+    local service_command="/usr/local/bin/$WSPR_EXE -J --state-directory $WSPR_STATE_ROOT"
     if [[ "${NO_WEB:-false}" == "true" ]]; then
         service_command+=" --no-web"
+    fi
+
+    if [[ "$ACTION" == install && "$DRY_RUN" == true && "$IS_REPO" != true && "$INSTALL_SOURCE_READY" != true ]]; then
+        prepare_install_executable "$WSPR_EXE" "$debug" || return 1
+        logD "Dry run: would stage the selected source, provision application helpers, and install the backend service."
+        configure_station_history "$service_command"
+        return $?
     fi
 
     # Define the group of functions to install/uninstall
@@ -10080,10 +10399,12 @@ manage_wsprry_pi() {
         "manage_support_bundle_runtime"
         "manage_pico_usb_runtime"
         "manage_route_application"
-        "manage_config \"$WSPR_INI\" \"/usr/local/etc/\""
+        "manage_application_state"
+        "manage_maintenance_service"
         "manage_i2c"
-        "manage_service \"/usr/bin/$WSPR_EXE\" \"$service_command\" \"false\""
         "manage_udp_logging"
+        "manage_service \"/usr/bin/$WSPR_EXE\" \"$service_command\" \"false\""
+        "manage_browser_service"
         "activate_rp1_gpclk_runtime_administration"
         "manage_web"
         "manage_apache"
@@ -10188,7 +10509,8 @@ manage_wsprry_pi() {
                 break
             elif [[ "$ACTION" == "uninstall" ]]; then
                 if [[ "$function_name" == "prepare_owned_rp1_gpclk_runtime_removal" ||
-                    "$function_name" == "remove_owned_rp1_gpclk_dkms_provider" ]]; then
+                    "$function_name" == "remove_owned_rp1_gpclk_dkms_provider" ||
+                    "$function_name" == "manage_route_application" ]]; then
                     overall_status=1
                     break
                 fi
@@ -10215,9 +10537,6 @@ manage_wsprry_pi() {
 # about completed operations belong to the existing command results instead.
 display_action_notes() {
     if [[ "$ACTION" == "install" ]]; then
-        if rp1_gpclk_dkms_installation_selected; then
-            logI "Resolved RP1-GPIO-CLK-DKMS installation plan."
-        fi
         if [[ "$BINARY_SOURCE" == "auto" ]]; then
             logI "Dry run: release availability is unresolved; application build steps depend on that selection."
         elif [[ "$BINARY_SOURCE" != "build" ]]; then
@@ -10234,7 +10553,7 @@ display_action_notes() {
             logI "Web UI disabled (--no-web)."
         fi
     elif [[ "$REMOVE_RP1_GPCLK_DKMS" == "false" ]]; then
-        logI "RP1-GPIO-CLK-DKMS preserved by explicit operator opt-out."
+        logI "RP1-GPCLK-DKMS preserved by explicit operator opt-out."
     elif [[ "$DRY_RUN" == "true" ]]; then
         logI "Dry run: would recover exact owned RP1 runtime before application teardown."
     fi
@@ -10286,11 +10605,19 @@ _main() {
         esac
     done
 
+    if [[ -e /var/lib/wsprrypi-controller-install || -L /var/lib/wsprrypi-controller-install ]]; then
+        printf '%s\n' 'This host retains a controller installation. Use the explicit controller installer.' >&2
+        return 1
+    fi
+
     # Check and set up the environment
     handle_execution_context "$debug" # Get execution context and set environment variables
     process_args "$@" "$debug" || return $? # Parse command-line arguments
     validate_binary_options || return 1
     enforce_sudo "$debug"             # Ensure proper privileges for script execution
+    if [[ "$DRY_RUN" != true ]]; then
+        lock_installation || return 1
+    fi
     setup_log "$debug"                # Setup logging environment
 
     logI "Checking environment." # Below takes a sec, show signs of life
@@ -10354,6 +10681,7 @@ _main() {
         git_clone "$debug" || return 1
         prepare_rp1_gpclk_dkms_installation "$debug" || return 1
         prepare_precompiled_executable "$debug" || return 1
+        prepare_application_startup "$debug" || return 1
         begin_application_ownership "$debug" || return 1
         prepare_rp1_gpclk_runtime_update "$debug" || return 1
         if [[ "$BINARY_SOURCE" != "build" ]]; then
@@ -10378,6 +10706,7 @@ _main() {
     # Validate all teardown helpers before provider, service, or file removal.
     prepare_uninstall_source "$debug" || return 1
     if [[ "$ACTION" == uninstall ]]; then
+        prepare_application_startup "$debug" || return 1
         preserve_shared_picotool "$debug" || return 1
     fi
 
@@ -10411,6 +10740,12 @@ main() {
 #          statistics to the user.
 # -----------------------------------------------------------------------------
 if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then
+    for installer_argument in "$@"; do
+        if [[ "$installer_argument" == "--controller-only" ]]; then
+            printf '%s\n' 'Supply --controller-only as the first installer argument.' >&2
+            exit 1
+        fi
+    done
     trap egress EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM

@@ -20,10 +20,7 @@
 - [Notes \& Limitations](#notes--limitations)
 - [Usage](#usage)
 
-This endpoint exposes **systemd-journald** logs over **Server‑Sent Events (SSE)**.
-It is designed as a **data‑only transport layer**: the PHP service emits normalized
-JSON events, and the consumer application is responsible for rendering,
-persistence, and UX decisions.
+This endpoint exposes **systemd-journald** logs over **Server‑Sent Events (SSE)**. It is designed as a **data‑only transport layer**: the PHP service emits normalized JSON events, and the consumer application is responsible for rendering, persistence, and UX decisions.
 
 ---
 
@@ -39,9 +36,7 @@ Response is an **SSE stream** (`text/event-stream`).
 
 ## Unified Event Schema
 
-Every SSE `data:` message contains exactly one JSON object with the following
-fields. **All events — journal entries, internal messages, and heartbeats —
-use the same schema.**
+Every SSE `data:` message contains exactly one JSON object with the following fields. **All events — journal entries, internal messages, and heartbeats — use the same schema.**
 
 ```json
 {
@@ -227,13 +222,13 @@ Rendering, persistence, and UI conventions are consumer-defined.
 
 ## USB origin metadata
 
-Journal entries additionally expose `log_schema`, `source`, `origin_kind`, `origin_id`, `origin_name`, `origin_boot`, `origin_sequence`, `origin_utc_ns`, `origin_monotonic_ns`, `event_code`, `facility`, `dropped`, `collector_id`, `receipt_us`, `ingress` and `forwarders`. Counters and times remain decimal strings; unavailable origin values remain null. Historical native records may lack origin session/sequence metadata. `__CURSOR` always remains the actual journal cursor.
+Journal entries additionally expose `log_schema`, `source`, `origin_kind`, `origin_id`, `origin_name`, `origin_boot`, `origin_sequence`, `origin_utc_ns`, `origin_monotonic_ns`, `event_code`, `facility`, `dropped`, `collector_id`, `receipt_us`, `ingress`, and `forwarders`. Counters and times remain decimal strings; unavailable origin values remain null. Historical native records may lack origin session/sequence metadata. `__CURSOR` always remains the actual journal cursor.
 
 Imported USB records are sent by the application process to its journal unit with custom `WSPRRY_*` origin fields. The adapter preserves journald's trusted fields and receipt timestamp. The browser uses origin UTC when available and explicitly labels receipt-only timestamps `received`. Source and severity context include the verified collector identity in the cursor storage key. No cursor is resumed or stored before collector identity is verified, and internal SSE messages cannot advance it.
 
 `GET`/`PUT /api/control/v1/host/logging` manage the Pi-owned `host-usb-logging/1` collection policy. PUT requires the exact `collector_id`, `If-Match` and a bounded list of saved Fleet USB source identities. Firmware export is independent: `GET`/`PUT /api/control/v1/member/logging`, through selected physical USB management, proxy the current `logging` resource with target/revision guards. Closing or pausing the browser view does not change either policy.
 
-The collector resolves only dedicated Logging role 6 under the selected physical USB parent. Console role 0 remains available during collection. USB-Logging/1 STATUS and START replies are closed, versioned and device/boot-bound; selected-Pico settings use the shared Control/1 contract. Native Pi collector policy and USB logging wire framing retain their own formats. Earlier firmware lacking role 6 reports `dedicated_logging_unsupported` without opening Console.
+The collector resolves only dedicated Logging role 6 under the selected physical USB parent. Console role 0 remains available during collection. USB-Logging/1 STATUS and START replies are closed, versioned, and device/boot-bound; selected-Pico settings use the shared Control/1 contract. Native Pi collector policy and USB logging wire framing retain their own formats. Earlier firmware lacking role 6 reports `dedicated_logging_unsupported` without opening Console.
 
 ## Pico clock-state events
 

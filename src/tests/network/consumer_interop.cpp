@@ -1,3 +1,4 @@
+#include "udp_logging/management.hpp"
 // SPDX-License-Identifier: MIT
 // Deterministic actual Pi coordinator/OpenSSL -> Pico ConsumerRadioApi/Mbed
 // TLS. Transport is in-process; this does not qualify lwIP routing or hardware.
@@ -9,14 +10,12 @@
 #include "standalone/progress.hpp"
 #include "provisioning/consumer_profile.hpp"
 #include "provisioning/hostname.hpp"
-#include "wtp_integration/application.hpp"
-#include "wtp_integration/browser_api.hpp"
-#include "wtp_integration/configuration.hpp"
-#include "wtp_runtime_bridge.hpp"
+#include "device_management/browser_api.hpp"
+#include "device_management/management_identity.hpp"
+#include "device_management/configuration.hpp"
 #include "privileged_network_policy.hpp"
 #include "protected_browser_fixture.hpp"
-#include "../wtp_backend_peer.hpp"
-#include "wtp_integration/consumer_radio.hpp"
+#include "device_management/consumer_radio.hpp"
 #include <cassert>
 #include <fstream>
 #include <filesystem>
@@ -62,42 +61,30 @@ struct Random : pico::provisioning::RandomSource {
     return !fail && RAND_bytes(out.data(), out.size()) == 1;
   }
 };
-struct HostClock : pi::WtpScheduleClock {
+struct HostClock {
   std::uint64_t now = 1000;
-  std::uint64_t now_ms() const override { return now; }
-  std::optional<std::uint64_t> utc_now_ns() const override {
+  std::uint64_t now_ms() const { return now; }
+  std::optional<std::uint64_t> utc_now_ns() const {
     return 1800000000000000000ULL;
   }
-  void wait_ms(std::uint64_t ms) override { now += ms; }
+  void wait_ms(std::uint64_t ms) { now += ms; }
 };
-struct NoWtp : pi::wtp::ByteStream {
-  unsigned io{};
-  pi::wtp::IoResult read(std::span<std::uint8_t>) override {
-    ++io;
-    return {pi::wtp::IoState::Failed};
-  }
-  pi::wtp::IoResult write(std::span<const std::uint8_t>) override {
-    ++io;
-    return {pi::wtp::IoState::Failed};
-  }
-  void close() noexcept override {}
-};
-struct FixtureEngine : pico::wtp::RfEngine {
+struct FixtureEngine : pico::execution::RfEngine {
   pico::standalone::DryRunEngine dry;
   bool can_disable=true, failure_report=false, reported_active=false;
   unsigned disables{},prepares{};
-  std::optional<pico::wtp::Job> accepted;
-  pico::wtp::PrepareResult prepare(const pico::wtp::Job &j) override {
+  std::optional<pico::execution::Job> accepted;
+  pico::execution::PrepareResult prepare(const pico::execution::Job &j) override {
     ++prepares;
     auto result = dry.prepare(j);
     if (result.accepted) accepted = j;
     return result;
   }
   bool schedules_locally() const override { return true; }
-  bool schedule(const pico::wtp::Job &j,std::uint64_t n,const pico::wtp::LocalStartConditions &c) override {return dry.schedule(j,n,c);}
-  bool begin(const pico::wtp::Job &j,std::uint64_t n) override {return dry.begin(j,n);}
-  pico::wtp::EngineReport poll(std::uint64_t n) override {
-    return failure_report ? pico::wtp::EngineReport{pico::wtp::EngineState::Failed,reported_active,{}} : dry.poll(n);
+  bool schedule(const pico::execution::Job &j,std::uint64_t n,const pico::execution::LocalStartConditions &c) override {return dry.schedule(j,n,c);}
+  bool begin(const pico::execution::Job &j,std::uint64_t n) override {return dry.begin(j,n);}
+  pico::execution::EngineReport poll(std::uint64_t n) override {
+    return failure_report ? pico::execution::EngineReport{pico::execution::EngineState::Failed,reported_active,{}} : dry.poll(n);
   }
   bool disable(std::uint64_t n) override {++disables;return can_disable&&dry.disable(n);}
   bool output_active() const override {return reported_active;}
@@ -110,7 +97,7 @@ struct ResourceFixture {
   network_test::Clock clock;
   FixtureEngine engine;
   network_test::Identity identities;
-  pico::wtp::JobService service{clock,engine,identities,network_test::Fixture::physical_policy()};
+  pico::execution::JobService service{clock,engine,identities,network_test::Fixture::physical_policy()};
   pico::standalone::Scheduler scheduler{store,service};
   network_test::Network network;
   pico::network::BrowserApi api{service,store,scheduler,network,device,"test-firmware"};
@@ -128,19 +115,19 @@ struct PolicyCrypto : pico::network::ConsumerRadioCrypto {
   std::array<std::uint8_t, 32> public_key() const override {
     return actual.public_key();
   }
-  bool authenticate(pico::wtp::FrameBuffer &packet,
+  bool authenticate(pico::execution::FrameBuffer &packet,
                     const pico::network::ConsumerRadioBinding &binding,
                     std::string_view password) override {
     return actual.authenticate(packet, binding, password);
   }
-  std::optional<pico::wtp::InputView>
-  open(pico::wtp::FrameBuffer &packet,
+  std::optional<pico::execution::InputView>
+  open(pico::execution::FrameBuffer &packet,
        const pico::network::ConsumerRadioBinding &binding,
        std::uint64_t sequence) override {
     return actual.open(packet, binding, sequence);
   }
   std::optional<pico::network::HttpResponse>
-  seal(pico::wtp::InputView plain,
+  seal(pico::execution::InputView plain,
        const pico::network::ConsumerRadioBinding &binding,
        std::uint64_t sequence) {
     if (version || management_edit) {
@@ -164,7 +151,7 @@ struct PolicyCrypto : pico::network::ConsumerRadioCrypto {
     return actual.seal(plain, binding, sequence);
   }
   std::optional<pico::network::HttpResponse>
-  seal_parts(std::span<const pico::wtp::InputView> parts,
+  seal_parts(std::span<const pico::execution::InputView> parts,
              const pico::network::ConsumerRadioBinding &binding,
              std::uint64_t sequence) override {
     if (version || management_edit) {
@@ -175,14 +162,14 @@ struct PolicyCrypto : pico::network::ConsumerRadioCrypto {
     return actual.seal_parts(parts, binding, sequence);
   }
   std::optional<pico::network::HttpResponse>
-  seal_buffer(pico::wtp::OutputBuffer plain,
+  seal_buffer(pico::execution::OutputBuffer plain,
               const pico::network::ConsumerRadioBinding &binding,
               std::uint64_t sequence) override {
     if (version || management_edit) return seal(plain.view(), binding, sequence);
     return actual.seal_buffer(std::move(plain), binding, sequence);
   }
   std::optional<pico::network::HttpResponse>
-  seal_source(pico::wtp::ResponseSourcePtr plain,
+  seal_source(pico::execution::ResponseSourcePtr plain,
               const pico::network::ConsumerRadioBinding &binding,
               std::uint64_t sequence) override {
     if (version || management_edit) {
@@ -199,6 +186,9 @@ struct PolicyCrypto : pico::network::ConsumerRadioCrypto {
   }
   void clear() override { actual.clear(); }
 };
+// These adapter checks execute synchronously; the current target coordinator
+// is exercised separately by the actual independent management pair.
+bool with_management(const std::function<void()> &operation,bool = false) {operation();return true;}
 struct Test {
   ResourceFixture f;
   network_test::Flash progress_flash;
@@ -206,7 +196,6 @@ struct Test {
   Media media;
   Random random;
   HostClock host;
-  NoWtp wtp;
   pico::provisioning::ProfileStore profiles{media};
   pico::provisioning::RuntimeProfile runtime;
   pico::provisioning::LocalSettings local_settings{
@@ -221,8 +210,7 @@ struct Test {
                                         f.service.status().boot_id
                                         , &crypto[3]
                                         };
-  WtpSettings settings;
-  std::unique_ptr<pi::WtpApplication> app;
+  DeviceConnectionSettings settings;
   std::string authority = "192.168.1.53", origin = "http://192.168.1.53";
   pico::network::ConsumerInterface interface =
       pico::network::ConsumerInterface::Station;
@@ -268,11 +256,7 @@ struct Test {
                                    profiles.sequence(), true, false, false,
                                    true, true});
     settings.device_id = device;
-    app = std::make_unique<pi::WtpApplication>(
-        host, wtp, settings,
-        pi::wtp::SessionOptions{std::string(32, '1'), std::string(32, '2'),
-                                device},
-        [] { return false; });
+
   }
   auto client() {
     return std::make_unique<pi::ConsumerRadioClient>(
@@ -313,9 +297,9 @@ struct Test {
         replay = false;
       } else
         previous_packet = body;
-      r.buffered_body = std::make_shared<pico::wtp::FrameBuffer>();
+      r.buffered_body = std::make_shared<pico::execution::FrameBuffer>();
       assert(r.buffered_body->reserve(body.size()));
-      r.buffered_body->append(pico::wtp::InputView(body));
+      r.buffered_body->append(pico::execution::InputView(body));
     } else
       r.body = body;
     const auto before = f.store.config_sequence();
@@ -350,7 +334,7 @@ struct Test {
                                    const std::string &body = {},
                                    const std::string &revision = {}) {
     pi::PicoHttpResponse result;
-    assert(app->idle_management(
+    assert(with_management(
         [&] {
           result = pi::pico_configuration_request(
               [&](auto resource, auto verb, auto payload, auto etag) {
@@ -363,7 +347,6 @@ struct Test {
               c.generation());
         },
         true));
-    assert(wtp.io == 0);
     return result;
   }
 };
@@ -471,13 +454,13 @@ void session_policy_cases() {
     assert(c->login(device, carrier, "test-password").status == 200);
     --t.host.now;
     assert(!c->active());
-    assert(t.mutations == 0 && t.wtp.io == 0);
+    assert(t.mutations == 0);
   }
   // Historical peers refuse at negotiation; they cannot regain mutation authority.
   for (const auto old : {1U,2U,3U,4U,5U}) {
     Test t;for (auto &crypto:t.crypto) crypto.version=old;
     auto c=t.client();assert(c->login(device,"consumer_station","test-password").status==409);
-    assert(!c->active() && t.mutations==0 && t.wtp.io==0);
+    assert(!c->active() && t.mutations==0);
   }
   // Even authentic encrypted discovery cannot extend an unsupported policy.
   for (unsigned fault = 0; fault < 8; ++fault) {
@@ -496,7 +479,7 @@ void session_policy_cases() {
     const auto result = c->login(device, "consumer_station", "test-password");
     assert(result.status == 409 && !c->active());
     assert(Json::parse(result.body)["error"]["code"] == "unsupported_management_contract");
-    assert(t.mutations == 0 && t.wtp.io == 0);
+    assert(t.mutations == 0);
   }
   std::cout << "Native authenticated bounded policy selection: short "
                "and default boundaries plus historical-peer refusal passed\n";
@@ -522,7 +505,7 @@ void recovery_cases() {
   assert(a->request("status","GET").status==200);
   auto stale=scope;stale["boot_id"]=std::string(32,'f');t.host.now+=1000;
   assert(b->retire(device,"consumer_station",t.authority,"test-password",stale).status==409);
-  assert(t.mutations==0&&t.wtp.io==0);
+  assert(t.mutations==0);
 }
 
 // Current closed configuration resources retain independent standalone WSPR
@@ -551,7 +534,7 @@ void hostname_progress_preservation_cases() {
     Test t;
     auto &progress = t.progress;
     const auto fields =
-        pico::wtp::json::parse(R"({"callsign":"BB1BB","locator":null})");
+        pico::execution::json::parse(R"({"callsign":"BB1BB","locator":null})");
     assert(progress.save(*fields, std::string(64, 'a')));
     const auto saved_draft = progress.fields();
     const auto saved_sequence = progress.sequence();
@@ -607,7 +590,7 @@ void hostname_progress_preservation_cases() {
                        {"config", {{"allow_non_amateur_frequency", true}}}};
     assert(t.coordinated(*c, "POST", edit.dump(), config.etag).status == 200);
     assert(t.runtime.consumer_profile()->tls.hostname == "pico-a.local");
-    assert(t.f.store.watermark() == 1791970000000000000ULL && t.wtp.io == 0);
+    assert(t.f.store.watermark() == 1791970000000000000ULL);
     assert(progress.fields() == saved_draft &&
            progress.sequence() == saved_sequence);
     assert(t.f.store.config()->callsign != "BB1BB");
@@ -664,7 +647,7 @@ void configuration_write_preservation_cases() {
     candidate["expires_utc_s"] = 1900000010;
     t.f.flash.fail = true;
     assert(c->request(resource, method, payload(candidate).dump(), fresh.etag).status == 503);
-    assert(*t.f.store.config() == expected && t.f.store.watermark() == watermark && t.wtp.io == 0);
+    assert(*t.f.store.config() == expected && t.f.store.watermark() == watermark);
   }
   std::cout << "Current merge updates preserve independent WSPR dial and unrelated settings; target, revision and atomic-save checks passed\n";
 }
@@ -765,30 +748,30 @@ void retirement_job_authority_cases() {
     assert(victim->login(device,"consumer_station","test-password").status==200);
     t.host.now+=1000;assert(peer->login(device,"consumer_station","test-password").status==200);
     unsigned sequence=0;
-    const auto invoke=[&](const std::string &operation,pico::wtp::RequestBody body) {
-      pico::wtp::Request request;request.principal="fixture-owner";request.session_id=std::string(32,'b');
+    const auto invoke=[&](const std::string &operation,pico::execution::RequestBody body) {
+      pico::execution::Request request;request.principal="fixture-owner";request.session_id=std::string(32,'b');
       request.request_id=std::string(31,'0')+std::to_string(++sequence);request.operation=operation;
       request.body=std::move(body);request.payload_digest[0]=sequence;return t.f.service.handle(request);
     };
-    assert(invoke("HELLO",pico::wtp::HelloBody{{"WTP/1"}}).ok);
-    assert(invoke("CLAIM",pico::wtp::ClaimBody{std::string(32,'b'),60000}).ok);
-    pico::wtp::Job job{std::string(32,'c'),"rf-events/1","tone",1'000'000'000,{},false};
+    assert(invoke("HELLO",pico::execution::HelloBody{{pico::execution::session_version}}).ok);
+    assert(invoke("CLAIM",pico::execution::ClaimBody{std::string(32,'b'),60000}).ok);
+    pico::execution::Job job{std::string(32,'c'),"rf-events/1","tone",1'000'000'000,{},false};
     assert(job.events.push_back({0,job.total_duration_ns,true,7'040'000'000'000'000ULL}));
     assert(invoke("LOAD",std::move(job)).ok);
-    if (phase>=1) assert(invoke("ARM",pico::wtp::ArmBody{std::string(32,'c'),t.f.clock.snapshot().utc_now_ns+3'000'000'000,1000}).ok);
+    if (phase>=1) assert(invoke("ARM",pico::execution::ArmBody{std::string(32,'c'),t.f.clock.snapshot().utc_now_ns+3'000'000'000,1000}).ok);
     if (phase>=2) {
       t.f.clock.now+=3'000'000'000;t.f.service.poll();
-      assert(t.f.service.status().state==pico::wtp::State::Running);
+      assert(t.f.service.status().state==pico::execution::State::Running);
     }
     if (phase==3) {t.f.engine.failure_report=true;t.f.service.poll();}
     if (phase==4) {
       t.f.engine.can_disable=false;t.f.engine.reported_active=true;
-      assert(!invoke("ABORT",pico::wtp::AbortBody{std::string(32,'c')}).ok);
+      assert(!invoke("ABORT",pico::execution::AbortBody{std::string(32,'c')}).ok);
     }
     const auto before=t.f.service.status();
-    const std::array expected{pico::wtp::State::Loaded,pico::wtp::State::Armed,pico::wtp::State::Running,pico::wtp::State::Failed,pico::wtp::State::Failed};
+    const std::array expected{pico::execution::State::Loaded,pico::execution::State::Armed,pico::execution::State::Running,pico::execution::State::Failed,pico::execution::State::Failed};
     assert(before.state==expected[phase] && before.owner_id==std::string(32,'b') && before.job_id==std::string(32,'c'));
-    if (phase>=3) assert(before.terminal_records.front().error==(phase==3 ? pico::wtp::ErrorCode::DeviceFault : pico::wtp::ErrorCode::OutputStateUnknown));
+    if (phase>=3) assert(before.terminal_records.front().error==(phase==3 ? pico::execution::ErrorCode::DeviceFault : pico::execution::ErrorCode::OutputStateUnknown));
     const auto flash=t.f.flash.bytes,profile=t.media.data;
     const auto scheduler=t.f.scheduler.status();const auto watermark=t.f.store.watermark();
     const auto disables=t.f.engine.disables,prepares=t.f.engine.prepares;
@@ -803,7 +786,7 @@ void retirement_job_authority_cases() {
     assert(victim->request("status","GET").status!=200 && peer->request("status","GET").status==200);
     assert(t.f.service.status()==before && t.f.flash.bytes==flash && t.media.data==profile);
     assert(t.f.scheduler.status()==scheduler && t.f.store.watermark()==watermark && t.f.service.output_inhibited()==inhibit);
-    assert(t.f.engine.disables==disables && t.f.engine.prepares==prepares && t.mutations==0 && t.wtp.io==0);
+    assert(t.f.engine.disables==disables && t.f.engine.prepares==prepares && t.mutations==0);
   }
 }
 
@@ -826,20 +809,69 @@ void local_retirement_refusal_cases() {
   t.random.fail=false;
   assert(native->active() && native->request("status","GET").status==200 && peer->request("status","GET").status==200);
   assert(t.handler_calls["/api/consumer/v1/recovery/start"]==starts+1 && t.handler_calls["/api/consumer/v1/recovery/finish"]==finishes);
-  assert(t.mutations==0 && t.wtp.io==0);
+  assert(t.mutations==0);
 }
 
-struct RuntimeReset {
-  ~RuntimeReset() {select_wtp_runtime(std::nullopt);}
+// Test-only outer request adapter. The clients, AEAD, strict resource adapters,
+// and Pico handlers are production code; no execution runtime is constructed.
+struct NativeManagementFixture {
+  Test &test;
+  std::unique_ptr<pi::ConsumerRadioClient> client;
+  std::string carrier,selection{pi::device_random_identity()};
+  explicit NativeManagementFixture(Test &value):test(value){}
+  Json state() const {return {{"carrier",carrier},{"host",test.authority},{"selection_id",selection},
+      {"connected",client&&client->active()},{"session",client?client->lost_session():Json(nullptr)}};}
+  pi::PicoHttpResponse request(const std::string &resource,const std::string &method,
+      const std::string &body={},const std::string &revision={},const std::string &expected={}) {
+    const auto refused=[](unsigned status,const char *code){return pi::PicoHttpResponse{status,Json{{"error",{{"code",code}}}}.dump(),{}};};
+    if(!expected.empty()&&expected!=selection)return refused(409,"connection_changed");
+    if(resource=="member/management") {
+      if(method=="GET")return {200,state().dump(),{}};
+      const auto input=pi::strict_browser_json(body);const auto action=input.value("action","");
+      if(action=="disconnect"){if(client)client->logout();client.reset();selection=pi::device_random_identity();return {200,"{}",{}};}
+      if(action=="connect") {
+        if(input.size()!=4||!input.contains("password")||!input["password"].is_string())return refused(400,"invalid_management_selection");
+        if(client&&client->active())return refused(409,"management_session_already_selected");
+        if(input.value("host","")!=test.authority)return refused(400,"invalid_consumer_endpoint");
+        carrier=input.value("carrier","");client=test.client();
+        const auto reply=client->login(device,carrier,input["password"].get_ref<const std::string&>());selection=pi::device_random_identity();return reply;
+      }
+      if(action!="inspect_logins"&&action!="retire_login")return refused(400,"invalid_management_selection");
+      if(input.value("host","")!=test.authority)return refused(400,"invalid_consumer_endpoint");
+      const bool retiring=action=="retire_login";
+      if(retiring&&input.value("selection_id","")!=selection)return refused(409,"connection_changed");
+      const auto scope=input.value("scope",Json(nullptr));
+      pi::ConsumerRadioClient proof([&](auto path,auto verb,auto payload,auto media){
+        if(retiring&&path=="/api/consumer/v1/recovery/finish"&&client&&scope.is_object()) {
+          const auto &saved=client->lost_session();
+          if(saved.is_object()&&saved.value("selector",Json(nullptr))==scope.value("target_selector",Json(nullptr))&&
+              saved.value("boot_id",Json(nullptr))==scope.value("boot_id",Json(nullptr)))client->clear();
+        }
+        return test.send(path,verb,payload,media);
+      },[&]{return test.host.now;});
+      auto result=retiring?proof.retire(device,input.value("carrier",""),test.authority,input.value("password",""),scope):
+          proof.recovery(device,input.value("carrier",""),test.authority);
+      if(result.status==200){if(retiring)selection=pi::device_random_identity();auto value=Json::parse(result.body);value["selection_id"]=selection;result.body=value.dump();}
+      return result;
+    }
+    if(!client||!client->active())return refused(401,"consumer_login_required");
+    if(resource.starts_with("member/")) {
+      const auto name=resource.substr(7);
+      const pi::PicoManagementExchange exchange=[&](auto p,auto m,auto b,auto e){return client->request(p,m,b,e);};
+      if(name.starts_with("udp-logging"))return pi::pico_udp_logging_request(exchange,client->device(),client->boot(),name,method,body,revision);
+      if(name=="configuration")return pi::pico_configuration_request(exchange,client->device(),client->boot(),method,body,revision,carrier,client->generation());
+      if(name=="progress"||name=="progress/update"||name=="progress/apply")return pi::pico_progress_request(exchange,client->device(),client->boot(),name,method,body,revision,carrier,client->generation());
+      return pi::pico_resource_request(exchange,client->device(),client->boot(),name,method,body,revision,carrier,client->generation());
+    }
+    return client->request(resource,method,body,revision);
+  }
 };
 void runtime_recovery_continuity_cases() {
   for (bool after_effect : {false,true}) {
     Test t;
-    set_wtp_runtime_for_test(t.settings,t.host,t.wtp,{std::string(32,'1'),std::string(32,'2'),device},[]{return false;});
-    RuntimeReset reset;
-    set_wtp_management_transports_for_test({},[&](auto p,auto m,auto b,auto type){return t.send(p,m,b,type);});
-    const auto management=[&](const Json &body) {return wtp_runtime_management("member/management","POST",body.dump(),"");};
-    const auto state=[] {return Json::parse(wtp_runtime_management("member/management","GET","","").body);};
+    NativeManagementFixture owner(t);
+    const auto management=[&](const Json &body) {return owner.request("member/management","POST",body.dump(),"");};
+    const auto state=[&] {return owner.state();};
     const Json connect={{"action","connect"},{"carrier","consumer_station"},{"host",t.authority},{"password","test-password"}};
     // The native result reached its handler but the browser need not observe it.
     assert(management(connect).status==200);
@@ -856,7 +888,7 @@ void runtime_recovery_continuity_cases() {
     assert(t.handler_calls["/api/consumer/v1/recovery/start"]==proof_starts && t.handler_calls["/api/consumer/v1/recovery/finish"]==proof_finishes);
     local_self["scope"]["generation"]=native.at("session").at("generation");t.random.fail=true;
     assert(management(local_self).status!=200);t.random.fail=false;
-    assert(state().at("connected")==true && wtp_runtime_management("member/configuration","GET","","").status==200);
+    assert(state().at("connected")==true && owner.request("member/configuration","GET","","").status==200);
     assert(t.handler_calls["/api/consumer/v1/recovery/start"]==proof_starts+1 && t.handler_calls["/api/consumer/v1/recovery/finish"]==proof_finishes);
     t.host.now+=1000;
 
@@ -875,7 +907,7 @@ void runtime_recovery_continuity_cases() {
         {"selection_id",inspected.at("selection_id")},{"scope",scope_for(victim->lost_session())}};
     assert(management(retire).status==200);
     assert(state().at("connected")==true && state().at("session")==native.at("session"));
-    assert(wtp_runtime_management("member/configuration","GET","","").status==200);
+    assert(owner.request("member/configuration","GET","","").status==200);
     assert(victim->request("status","GET").status!=200 && healthy->request("status","GET").status==200);
     const auto calls=t.exchanges;
     assert(management(retire).status!=200 && t.exchanges==calls); // Old selection cannot dispatch.
@@ -896,63 +928,75 @@ void runtime_recovery_continuity_cases() {
     // Only the dedicated five-second proof is expired; ordinary sessions stay live.
     t.host.now+=5000;assert(management(retire).status==200);
     assert(state().at("connected")==false && healthy->request("status","GET").status==200);
-    assert(t.mutations==0 && t.wtp.io==0);
+    assert(t.mutations==0);
   }
 }
 
-struct PeerClock : pi::WtpScheduleClock {
-  backend_test::Peer peer;
-  std::uint64_t now_ms() const override {return peer.now;}
-  std::optional<std::uint64_t> utc_now_ns() const override {return backend_test::Peer::utc_base+peer.mono();}
-  void wait_ms(std::uint64_t n) override {peer.advance(peer.now+n);}
-};
 void runtime_recovery_admission_cases() {
-  for (unsigned phase=0;phase<7;++phase) {
-    // Failed/unknown output is deliberately latched by the production host.
-    // Isolate each fixture instead of bypassing that latch for test teardown.
-    std::cout.flush();
-    const auto child=fork();assert(child>=0);
-    if (child) {
-      int result=0;assert(waitpid(child,&result,0)==child);
-      assert(WIFEXITED(result) && WEXITSTATUS(result)==0);
-      continue;
-    }
-    PeerClock clock;clock.peer.device_id=device;
-    WtpSettings settings;settings.device_id=device;
-    set_wtp_runtime_for_test(settings,clock,clock.peer,{backend_test::sid,backend_test::owner_id,device},[&]{clock.peer.open();return true;});
-    unsigned consumer_calls=0;
-    set_wtp_management_transports_for_test({},[&](auto,auto,auto,auto){++consumer_calls;return pi::PicoHttpResponse{503,"",{}};});
-    assert(wtp_runtime_inspect().ok);
-    if (phase==0) wtp_runtime_prepare_skip();
-    else if (phase==6) {clock.peer.close();clock.peer.advance(clock.peer.now+1000);wtp_runtime_poll_idle();}
-    else {
-      clock.peer.owner=std::string(32,'e');clock.peer.expiry=clock.peer.mono()+60'000'000'000ULL;
-      if (phase>=2) {clock.peer.job=pi::wtp::Job{};clock.peer.job->job_id=backend_test::jid;clock.peer.job->total_duration_ns=60'000'000'000ULL;}
-      const std::array states{pi::wtp::State::Empty,pi::wtp::State::Empty,pi::wtp::State::Loaded,pi::wtp::State::Armed,pi::wtp::State::Running,pi::wtp::State::Failed};
-      clock.peer.state=states[phase];clock.peer.start=clock.peer.mono()+5'000'000'000ULL;
-      clock.peer.active=phase==4 || phase==5;
-      clock.peer.advance(clock.peer.now+1000);wtp_runtime_poll_idle();
-    }
-    assert(!wtp_runtime_switch_allowed());
-    const auto before=Json::parse(wtp_runtime_json());const auto operations=clock.peer.operations;
-    const auto owner=clock.peer.owner;const auto state=clock.peer.state;const bool output=clock.peer.active;
-    const auto selection=Json::parse(wtp_runtime_management("member/management","GET","","").body).at("selection_id");
-    const Json inspect={{"action","inspect_logins"},{"carrier","consumer_station"},{"host","192.168.1.53"}};
-    const Json retire={{"action","retire_login"},{"carrier","consumer_station"},{"host","192.168.1.53"},{"password","test-password"},
-        {"selection_id",selection},{"scope",{{"target_selector",std::string(32,'b')},{"device_id",device},{"boot_id",backend_test::boot},{"generation","1"}}}};
-    for (const auto &request : {inspect,retire}) {
-      const auto result=wtp_runtime_management("member/management","POST",request.dump(),"");
-      assert(result.status==409 && Json::parse(result.body).at("error").at("code")=="host_busy_or_output_unresolved");
-    }
-    const auto after=Json::parse(wtp_runtime_json());
-    for (const auto *field : {"phase","session_phase","uncertain","safety_fault","owns","recovery_required","remote"})
-      assert(before.at(field)==after.at(field));
-    assert(consumer_calls==0 && clock.peer.operations==operations && clock.peer.owner==owner && clock.peer.state==state && clock.peer.active==output);
-    assert(!wtp_runtime_switch_allowed());
-    // exit() runs static runtime cleanup while this typed clock/peer is still
-    // alive; no fixture operation clears ownership or output uncertainty.
-    std::exit(0);
+  Test t;NativeManagementFixture owner(t);
+  assert(owner.request("member/management","POST",Json{{"action","connect"},{"carrier","consumer_station"},
+      {"host",t.authority},{"password","test-password"}}.dump()).status==200);
+  const std::string session(32,'d');
+  assert(network_test::internal_command(t.f.service,"HELLO",pico::execution::HelloBody{{pico::execution::session_version}},"native-fixture",session).ok);
+  assert(network_test::internal_command(t.f.service,"CLAIM",pico::execution::ClaimBody{session,60000},"native-fixture",session).ok);
+  const auto before=t.f.service.status();
+  const auto list=owner.request("member/management","POST",Json{{"action","inspect_logins"},{"carrier","consumer_station"},{"host",t.authority}}.dump());
+  assert(list.status==200); // Login recovery is independent of native output ownership.
+  assert(owner.request("member/application","GET").status==200);
+  const auto after=t.f.service.status();
+  assert(before.owner_id==after.owner_id&&before.state==after.state&&before.output_active==after.output_active);
+  assert(t.mutations==0);
+}
+
+void gray_line_cases() {
+  Test t;auto c=t.client();assert(c->login(device,"consumer_station","test-password").status==200);
+  const auto invoke=[&](const std::string& method,const std::string& body={},const std::string& revision={}) {
+    pi::PicoHttpResponse result;
+    assert(with_management([&]{result=pi::pico_resource_request(
+      [&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);},
+      c->device(),c->boot(),"gray-line",method,body,revision,"consumer_station",c->generation());},true));
+    return result;
+  };
+  const auto before=invoke("GET");assert(before.status==200);
+  const auto original=Json::parse(before.body);auto settings=original.at("saved");
+  settings["morning"]["enabled"]=true;settings["morning"]["wspr_dial_frequency_hz"]=7038600;
+  Json edit={{"contract","Wsprry-Control/1"},{"schema","gray-line"},{"target",original.at("target")},{"settings",settings}};
+  assert(invoke("PUT","{",before.etag).status==400);
+  for(unsigned fault=0;fault<9;++fault) {
+    auto bad=edit;
+    if(fault==0)bad["target"]["boot_id"]=std::string(32,'f');
+    if(fault==1)bad["settings"]["morning"]["upper_mdeg"]=-6000;
+    if(fault==2)bad["settings"]["evening"]["extra"]=1;
+    if(fault==3)bad["contract"]="Wsprry-Control/0";
+    if(fault==4)bad["settings"]["morning"]["message_frequency_nhz"]="18446744073709551616";
+    if(fault==5)bad["schema"]="gray-line/0";
+    if(fault==6)bad["settings"]=Json::array();
+    if(fault==7)bad["settings"]["morning"]["wspr_dial_frequency_hz"]=1234567;
+    if(fault==8)bad["settings"]["evening"]["message_frequency_nhz"]="1";
+    assert(invoke("PUT",bad.dump(),before.etag).status>=400);
+    const auto unchanged=invoke("GET");assert(unchanged.etag==before.etag && Json::parse(unchanged.body).at("saved")==original.at("saved"));
   }
+  for(unsigned fault=0;fault<3;++fault) {
+    unsigned writes=0;pi::PicoHttpResponse refused;
+    const auto hostile=[&](auto path,auto method,auto body,auto revision) {
+      if(method!="GET")++writes;
+      auto result=c->request(path,method,body,revision);
+      if(path=="capabilities" && result.status==200) {
+        auto value=Json::parse(result.body);
+        if(fault==0)value.erase("gray_line");
+        if(fault==1)value["gray_line"]["maximum"]=90001;
+        if(fault==2)value["gray_line"]["schema"]="gray-line/0";
+        result.body=value.dump();
+      }
+      return result;
+    };
+    assert(with_management([&]{refused=pi::pico_resource_request(hostile,c->device(),c->boot(),
+      "gray-line","PUT",edit.dump(),before.etag,"consumer_station",c->generation());},true));
+    assert(refused.status==502U && writes==0);
+  }
+  const auto saved=invoke("PUT",edit.dump(),before.etag);assert(saved.status==200 && saved.etag!=before.etag);
+  assert(Json::parse(saved.body).at("saved")==settings);
+  assert(invoke("PUT",edit.dump(),before.etag).status==412);
 }
 
 void resource_admission_cases() {
@@ -960,7 +1004,7 @@ void resource_admission_cases() {
     Test t; auto c=t.client(); assert(c->login(device,"consumer_station","test-password").status==200);
     const auto request=[&](const std::string &method,const std::string &body={},const std::string &revision={}) {
       pi::PicoHttpResponse result;
-      assert(t.app->idle_management([&]{result=pi::pico_resource_request([&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);},
+      assert(with_management([&]{result=pi::pico_resource_request([&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);},
         c->device(),c->boot(),method=="GET" ? "application" : "hardware",method,body,revision,"consumer_station",c->generation());},true));
       return result;
     };
@@ -968,24 +1012,24 @@ void resource_admission_cases() {
     const auto app=Json::parse(loaded.body);
     const Json edit={{"contract","Wsprry-Control/1"},{"schema","hardware"},{"target",app["target"]},{"pins",app["application"]["hardware"]["saved"]}};
     unsigned sequence=0;
-    const auto invoke=[&](std::string operation,pico::wtp::RequestBody body) {
-      pico::wtp::Request r; r.principal="fixture-owner";r.session_id=std::string(32,'b');
+    const auto invoke=[&](std::string operation,pico::execution::RequestBody body) {
+      pico::execution::Request r; r.principal="fixture-owner";r.session_id=std::string(32,'b');
       r.request_id=std::string(31,'0')+std::to_string(++sequence);r.operation=operation;r.body=std::move(body);r.payload_digest[0]=sequence;
       return t.f.service.handle(r);
     };
-    assert(invoke("HELLO",pico::wtp::HelloBody{{"WTP/1"}}).ok);
-    assert(invoke("CLAIM",pico::wtp::ClaimBody{std::string(32,'b'),60000}).ok);
+    assert(invoke("HELLO",pico::execution::HelloBody{{pico::execution::session_version}}).ok);
+    assert(invoke("CLAIM",pico::execution::ClaimBody{std::string(32,'b'),60000}).ok);
     if (phase>=1) {
-      pico::wtp::Job job{std::string(32,'c'),"rf-events/1","tone",1'000'000'000,{},false};
+      pico::execution::Job job{std::string(32,'c'),"rf-events/1","tone",1'000'000'000,{},false};
       assert(job.events.push_back({0,job.total_duration_ns,true,7'040'000'000'000'000ULL}));
       assert(invoke("LOAD",std::move(job)).ok);
     }
-    if (phase>=2) assert(invoke("ARM",pico::wtp::ArmBody{std::string(32,'c'),t.f.clock.snapshot().utc_now_ns+3'000'000'000,1000}).ok);
-    if (phase==3) {t.f.clock.now+=3'000'000'000;t.f.service.poll();assert(t.f.service.status().state==pico::wtp::State::Running);}
-    if (phase==4) {t.f.engine.can_disable=false;(void)invoke("ABORT",pico::wtp::AbortBody{std::string(32,'c')});assert(t.f.service.status().state==pico::wtp::State::Failed);}
+    if (phase>=2) assert(invoke("ARM",pico::execution::ArmBody{std::string(32,'c'),t.f.clock.snapshot().utc_now_ns+3'000'000'000,1000}).ok);
+    if (phase==3) {t.f.clock.now+=3'000'000'000;t.f.service.poll();assert(t.f.service.status().state==pico::execution::State::Running);}
+    if (phase==4) {t.f.engine.can_disable=false;(void)invoke("ABORT",pico::execution::AbortBody{std::string(32,'c')});assert(t.f.service.status().state==pico::execution::State::Failed);}
     const auto bytes=t.f.flash.bytes;const auto status=t.f.service.status();
     const auto result=request("PUT",edit.dump(),loaded.etag);
-    assert(result.status==409 && t.f.flash.bytes==bytes && t.f.service.status()==status && t.mutations==0 && t.wtp.io==0);
+    assert(result.status==409 && t.f.flash.bytes==bytes && t.f.service.status()==status && t.mutations==0);
   }
 }
 void type23_profile_cases() {
@@ -1000,13 +1044,13 @@ void type23_profile_cases() {
     assert(saved["config"]["station"]["callsign"]==call && saved["config"]["station"]["locator"]==grid);
     const auto before=t.f.flash.bytes;const auto profile=t.profiles.sequence();
     pi::PicoHttpResponse resources;
-    assert(t.app->idle_management([&]{ resources=pi::pico_resource_request([&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);},
+    assert(with_management([&]{ resources=pi::pico_resource_request([&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);},
       c->device(),c->boot(),"application","GET",{}, {},carrier,c->generation());},true));
     assert(resources.status==200);
     const auto application=Json::parse(resources.body)["application"];
     assert(application["schema"]=="application" && application["station"]["station"]["callsign"]==call && application["wspr_plan"]["supported"]==true);
     assert(application["wspr_plan"]["frames"]==(grid.size()==4 || std::string(call).starts_with('<') ? 1 : 2));
-    assert(t.f.flash.bytes==before && t.profiles.sequence()==profile && t.wtp.io==0 && t.mutations==0);
+    assert(t.f.flash.bytes==before && t.profiles.sequence()==profile && t.mutations==0);
     c->logout();
   }
   std::cout<<"Type 2/3 profile readback through native station/AP crypto and strict resource adapters passed\n";
@@ -1014,10 +1058,9 @@ void type23_profile_cases() {
 void interactive(bool ap,bool configured=true) {
   Test t(configured);
   if (ap) { t.authority="192.168.4.1"; t.origin="http://192.168.4.1"; t.interface=pico::network::ConsumerInterface::AccessPoint; }
-  set_wtp_runtime_for_test(t.settings,t.host,t.wtp,{std::string(32,'1'),std::string(32,'2'),device},[]{return false;});
-  struct Reset { ~Reset() { select_wtp_runtime(std::nullopt); } } reset;
-  set_wtp_management_transports_for_test({},[&](auto path,auto method,auto body,auto media){return t.send(path,method,body,media);});
-  pi::WtpBrowserApi api([]{return Json::parse(wtp_runtime_json());},wtp_runtime_management,[](auto){return pi::PicoHttpResponse{409,R"({"error":{"code":"not_owner"}})",{}};});
+  NativeManagementFixture owner(t);
+  pi::DeviceBrowserApi api([]{return Json{{"selected",false},{"ready",false}};},
+      [&](auto r,auto m,auto b,auto e,auto selected){return owner.request(r,m,b,e,selected);});
   std::cout<<"READY consumer"<<std::endl;
   std::string line;
   while (std::getline(std::cin,line)) {
@@ -1054,16 +1097,16 @@ void interactive(bool ap,bool configured=true) {
         if (config) config->password.clear();
         std::cout<<Json{{"healthy",healthy},{"config",config ? Json::parse(pico::standalone::serialize_config(*config)) : Json(nullptr)},
           {"generation",std::to_string(reload.config_sequence())},{"cursor",std::to_string(reload.watermark())},
-          {"bytes_sha256",pico::network::bootstrap_hex(pico::wtp::sha256(t.f.flash.bytes))},
+          {"bytes_sha256",pico::network::bootstrap_hex(pico::execution::sha256(t.f.flash.bytes))},
           {"inhibit",t.f.service.output_inhibited()},{"pending_restart",t.f.scheduler.hardware_restart_required()},
           {"application_error",t.f.scheduler.hardware_application_failed()},{"scheduler",Json::parse(t.f.scheduler.status())},
-          {"disables",t.f.engine.disables},{"prepares",t.f.engine.prepares},{"mutations",t.mutations},{"wtp_io",t.wtp.io}}.dump()<<std::endl;
+          {"disables",t.f.engine.disables},{"prepares",t.f.engine.prepares},{"mutations",t.mutations}}.dump()<<std::endl;
       } else std::cout<<"{}"<<std::endl;
       continue;
     }
     const auto result=protected_browser_fixture(api,command);
     std::cout<<Json{{"status",result.status},{"body",pi::strict_browser_json(result.body)},{"etag",result.etag},
-      {"wtp_io",t.wtp.io},{"mutations",t.mutations}}.dump()<<std::endl;
+      {"mutations",t.mutations}}.dump()<<std::endl;
   }
 }
 void scheduler_frequency_interop(const char *path) {
@@ -1073,25 +1116,13 @@ void scheduler_frequency_interop(const char *path) {
   config.manual_correction_ppb = 2500;
   assert(f.store.save(config));
   const auto saved = f.flash.bytes;
-  unsigned sequence = 0;
-  auto send = [&](const Json &wire) {
-    const Json body{{"contract","Wsprry-Control/1"},{"session_id",wire.at("session_id")},
-                    {"request_id",wire.at("request_id")},
-                    {"operation",wire.at("op")},{"body",wire.at("body")}};
-    pico::network::HttpRequest request{"POST","/api/control/v1/jobs",body.dump(),
-        {{"host","127.0.0.1:8443"},{"origin","https://127.0.0.1:8443"},
-         {"x-wsprrypico-request","1"},{"content-type","application/json"}}};
-    const auto response = f.api.handle(request,"scheduler-frequency-test","127.0.0.1:8443");
-    if (response.status != 200) std::cerr << response.body_text() << '\n';
-    assert(response.status == 200 && Json::parse(response.body_text()).at("ok") == true);
+  const std::string native_session(32,'1');
+  const auto command=[&](std::string op,pico::execution::RequestBody body={}){
+    const auto result=network_test::internal_command(f.service,std::move(op),std::move(body),"scheduler-frequency-test",native_session);
+    assert(result.ok);
   };
-  auto command = [&](const char *operation, const Json &body) {
-    send(Json{{"session_id",std::string(32,'1')},
-              {"request_id",std::string(24,'0') + std::to_string(10000000 + ++sequence)},
-              {"op",operation},{"body",body}});
-  };
-  command("HELLO",{{"versions",{"WTP/1"}},{"client_name","scheduler frequency interop"},{"client_version","1"}});
-  command("CLAIM",{{"owner_id",std::string(32,'2')},{"lease_ms",30000}});
+  command("HELLO",pico::execution::HelloBody{{pico::execution::session_version}});
+  command("CLAIM",pico::execution::ClaimBody{native_session,30000});
   std::ifstream input(path);
   assert(input.is_open());
   std::string line;
@@ -1101,16 +1132,21 @@ void scheduler_frequency_interop(const char *path) {
   while (std::getline(input,line)) {
     assert(frame < 5);
     const auto wire = Json::parse(line);
-    send(wire);
+    assert(wire.at("schema")=="native-plan-fixture/1");
+    pico::execution::Job submitted;submitted.job_id=wire.at("job_id");submitted.mode=wire.at("mode");
+    submitted.total_duration_ns=std::stoull(wire.at("total_duration_ns").get<std::string>());submitted.allow_frequency_adjustment=true;
+    for(const auto &event:wire.at("events"))submitted.events.push_back({std::stoull(event.at("offset_ns").get<std::string>()),
+        std::stoull(event.at("duration_ns").get<std::string>()),event.at("rf_on").get<bool>(),std::stoull(event.at("frequency_nhz").get<std::string>())});
+    command("LOAD",std::move(submitted));
     assert(f.engine.accepted && f.engine.accepted->mode == "wspr");
     const auto &job = *f.engine.accepted;
-    assert(f.engine.prepares == frame + 1 && job.job_id == wire.at("body").at("job_id").get<std::string>() &&
+    assert(f.engine.prepares == frame + 1 && job.job_id == wire.at("job_id").get<std::string>() &&
            job.events.size() == 162 && job.total_duration_ns == 110591999892ULL);
     const auto shift = frame < 2 ? 37000000000LL : frame == 2 ? -21000000000LL : 0LL;
     std::set<std::uint64_t> actual;
     for (std::size_t i = 0; i < job.events.size(); ++i) {
       const auto &event = job.events[i];
-      const auto &sent = wire.at("body").at("events").at(i);
+      const auto &sent = wire.at("events").at(i);
       assert(event.rf_on && event.frequency_nhz &&
              *event.frequency_nhz == std::stoull(sent.at("frequency_nhz").get<std::string>()) &&
              event.offset_ns == i * 682666666ULL && event.duration_ns == 682666666ULL);
@@ -1120,11 +1156,11 @@ void scheduler_frequency_interop(const char *path) {
     for (auto tone : zero) expected.insert(static_cast<std::uint64_t>(static_cast<std::int64_t>(tone) + shift));
     assert(actual == expected);
     assert(f.flash.bytes == saved); // Neither the dial nor calibration is persisted again.
-    command("ABORT",{{"job_id",job.job_id}});
+    command("ABORT",pico::execution::AbortBody{job.job_id});
     ++frame;
   }
   assert(frame == 5);
-  command("RELEASE",Json::object());
+  command("RELEASE");
 
   // Compare to a real Pico standalone producer, rather than another helper call.
   FixtureEngine standalone_engine;
@@ -1245,6 +1281,7 @@ int main(int argc, char **argv) {
   session_policy_cases();
   cases(false);
   cases(true);
+  gray_line_cases();
   resource_admission_cases();
   type23_profile_cases();
   {
@@ -1338,7 +1375,7 @@ int main(int argc, char **argv) {
     good["contract"]="Wsprry-Control/1";
     assert(pi::valid_management_contract(good, "consumer_station", device,
                                          t.f.service.status().boot_id, "1"));
-    for (unsigned variant = 0; variant < 13; ++variant) {
+    for (unsigned variant = 0; variant < 16; ++variant) {
       auto bad = good;
       if (variant == 0)
         bad["schema"] = "unknown-management";
@@ -1365,6 +1402,9 @@ int main(int argc, char **argv) {
       if (variant == 11)
         bad["carriers"][2]["available"] = "true";
       if (variant == 12) bad.erase("contract");
+      if (variant == 13) bad["operations"]["GET"].erase(bad["operations"]["GET"].begin());
+      if (variant == 14) bad["operations"]["GET"][1]=bad["operations"]["GET"][0];
+      if (variant == 15) bad["operations"]["GET"][0]="unknown-resource";
       assert(!pi::valid_management_contract(bad, "consumer_station", device,
                                             t.f.service.status().boot_id, "1"));
     }
@@ -1383,7 +1423,7 @@ int main(int argc, char **argv) {
     assert(t.mutations == 0);
   }
   // Discovery refusals pass through the actual native coordinator and never write.
-  for (unsigned variant=0;variant<12;++variant) {
+  for (unsigned variant=0;variant<13;++variant) {
     Test t;auto c=t.client();assert(c->login(device,"consumer_station","test-password").status==200);
     const auto before_bytes=t.f.flash.bytes;
     const auto exchange=[&](const std::string& resource,const std::string& method,const std::string& body,const std::string& revision) {
@@ -1407,12 +1447,13 @@ int main(int argc, char **argv) {
           j["limits"]["idle_ms"]=300000;
           j["limits"]["absolute_ms"]=900000;
         }
+        if(variant==12)j["unsupported"]={"unknown_plain","unknown_tls","ble_json"};
         response.body=j.dump();
       }
       return response;
     };
     pi::PicoHttpResponse config,resource,progress;
-    assert(t.app->idle_management([&]{
+    assert(with_management([&]{
       config=pi::pico_configuration_request(exchange,c->device(),c->boot(),"GET",{}, {},"consumer_station",c->generation());
       resource=pi::pico_resource_request(exchange,c->device(),c->boot(),"application","GET",{}, {},"consumer_station",c->generation());
       progress=pi::pico_progress_request(exchange,c->device(),c->boot(),"progress","GET",{}, {},"consumer_station",c->generation());
@@ -1433,7 +1474,7 @@ int main(int argc, char **argv) {
     assert(c->login(device,"consumer_station","test-password").status==200);
     const auto real=[&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);};
     pi::PicoHttpResponse before;
-    assert(t.app->idle_management([&]{before=pi::pico_resource_request(real,c->device(),c->boot(),"amplifier-timing","GET",{}, {},"consumer_station",c->generation());},true));
+    assert(with_management([&]{before=pi::pico_resource_request(real,c->device(),c->boot(),"amplifier-timing","GET",{}, {},"consumer_station",c->generation());},true));
     assert(before.status==200);
     const auto target=Json::parse(before.body)["target"];
     const auto bytes=t.f.flash.bytes;
@@ -1462,12 +1503,45 @@ int main(int argc, char **argv) {
     };
     const Json input{{"contract","Wsprry-Control/1"},{"schema","amplifier-timing"},{"target",target},{"timing",{{"lead_ms",0},{"tail_ms",0}}}};
     pi::PicoHttpResponse result;
-    assert(t.app->idle_management([&]{result=pi::pico_resource_request(hostile,c->device(),c->boot(),"amplifier-timing","PUT",input.dump(),before.etag,"consumer_station",c->generation());},true));
-    const unsigned timing_status=(variant==5 || variant>=6)?502U:409U;
+    assert(with_management([&]{result=pi::pico_resource_request(hostile,c->device(),c->boot(),"amplifier-timing","PUT",input.dump(),before.etag,"consumer_station",c->generation());},true));
+    const unsigned timing_status=502U;
     if(result.status!=timing_status)std::cerr<<"Timing hostile variant "<<variant<<" status "<<result.status<<" "<<result.body<<" mutations "<<t.mutations<<" unchanged "<<(t.f.flash.bytes==bytes)<<std::endl;
     assert(result.status==timing_status);
     if(variant==5)assert(Json::parse(result.body)["error"]["code"]=="invalid_remote_response");
     assert(Json::parse(result.body)["mutation_attempted"]==false && t.mutations==0 && t.f.flash.bytes==bytes);
+    c->logout();
+  }
+  // Verify the current selector through the encrypted production coordinator.
+  {
+    Test t;
+    auto c=t.client();
+    assert(c->login(device,"consumer_station","test-password").status==200);
+    const auto exchange=[&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);};
+    const auto call=[&](std::string method,std::string body={},std::string revision={}) {
+      pi::PicoHttpResponse result;
+      assert(with_management([&]{result=pi::pico_resource_request(exchange,c->device(),c->boot(),
+          "filter-selector",method,body,revision,"consumer_station",c->generation());},true));
+      return result;
+    };
+    const auto before=call("GET");
+    assert(before.status==200);
+    const auto original=Json::parse(before.body);
+    const Json settings={{"backend","i2c"},{"policy","required"},{"release_ms",20},{"settle_ms",20},
+        {"sda",4},{"scl",5},{"variant","pcf8574a"},{"address",63},{"mode","binary"},
+        {"inversion_mask",255},{"idle",129},{"intermediate",0},
+        {"labels",{"P0","P1","P2","P3","P4","P5","P6","P7"}},
+        {"ranges",Json::array({{{"name","20m"},{"low_hz",14000000},{"high_hz",14350000},{"channel",3},{"binary",0}}})}};
+    Json input={{"contract","Wsprry-Control/1"},{"schema","filter-selector"},{"target",original.at("target")},{"settings",settings}};
+    const auto saved=call("PUT",input.dump(),before.etag);
+    assert(saved.status==200);
+    const auto readback=call("GET");
+    assert(readback.status==200 && readback.etag==saved.etag);
+    const auto record=Json::parse(readback.body);
+    assert(record.at("saved")==settings && record.at("runtime").at("backend")=="gpio" && record.at("pending_restart")==true);
+    const auto flash=t.f.flash.bytes;
+    input["settings"]["selectors"]=Json::array();
+    assert(call("PUT",input.dump(),readback.etag).status==400);
+    assert(t.f.flash.bytes==flash && call("GET").etag==readback.etag);
     c->logout();
   }
   // Malformed selector metadata/readback must refuse before persistence.
@@ -1475,7 +1549,7 @@ int main(int argc, char **argv) {
     Test t;auto c=t.client();assert(c->login(device,"consumer_station","test-password").status==200);
     const auto real=[&](auto p,auto m,auto b,auto e){return c->request(p,m,b,e);};
     pi::PicoHttpResponse before;
-    assert(t.app->idle_management([&]{before=pi::pico_resource_request(real,c->device(),c->boot(),"filter-selector","GET",{}, {},"consumer_station",c->generation());},true));assert(before.status==200);
+    assert(with_management([&]{before=pi::pico_resource_request(real,c->device(),c->boot(),"filter-selector","GET",{}, {},"consumer_station",c->generation());},true));assert(before.status==200);
     const auto readback=Json::parse(before.body);const auto target=readback["target"];const auto bytes=t.f.flash.bytes;
     const auto hostile=[&](auto p,auto m,auto b,auto e){auto r=real(p,m,b,e);auto v=Json::parse(r.body);
       if(p=="capabilities" && variant<4){auto &d=v["filter_selector"];if(variant==0)d["schema"]="unknown-filter-selector";if(variant==1)d["path"]="/api/control/v1/config";if(variant==2)d=Json::array();if(variant==3)d["maximum_ranges"]=11;}
@@ -1483,19 +1557,19 @@ int main(int argc, char **argv) {
         if(variant==4)v["extra"]=0;
         if(variant==5)v["saved"]["release_ms"]=20.0;
         if(variant==6)v["target"]["boot_id"]=std::string(32,'f');
-        if(variant==7)v["selected_id"]=9;
+        if(variant==7)v["runtime"]["id"]=9;
         if(variant==8)v["boot_active"]=Json::array();
         if(variant==9){v["saved"]["policy"]="required";v["pending_restart"]=false;}
         if(variant==10)v["reserved"][0]["role"]="relay";
         if(variant==11)v["reserved"].push_back(v["reserved"][0]);
         if(variant==12)v["storage_healthy"]=false;
-        if(variant==13){v["selection_known"]=false;v["selected_id"]=1;}
+        if(variant==13){v["runtime"]["stage"]="unknown";v["runtime"]["id"]=1;}
         if(variant==14){v["rf_active"]=true;v["output_active"]=false;}
         if(variant==15)v["saved"]["settle_ms"]=251;
       }r.body=v.dump();return r;};
     const Json input{{"contract","Wsprry-Control/1"},{"schema","filter-selector"},{"target",target},{"settings",readback["saved"]}};pi::PicoHttpResponse result;
-    assert(t.app->idle_management([&]{result=pi::pico_resource_request(hostile,c->device(),c->boot(),"filter-selector","PUT",input.dump(),before.etag,"consumer_station",c->generation());},true));
-    const unsigned selector_status=(variant==2 || variant>=4)?502U:409U;
+    assert(with_management([&]{result=pi::pico_resource_request(hostile,c->device(),c->boot(),"filter-selector","PUT",input.dump(),before.etag,"consumer_station",c->generation());},true));
+    const unsigned selector_status=502U;
     if(result.status!=selector_status)std::cerr<<"Selector hostile variant "<<variant<<" status "<<result.status<<" "<<result.body<<" mutations "<<t.mutations<<" unchanged "<<(t.f.flash.bytes==bytes)<<std::endl;
     assert(result.status==selector_status);if(variant==2)assert(Json::parse(result.body)["error"]["code"]=="invalid_remote_response");assert(Json::parse(result.body)["mutation_attempted"]==false && t.mutations==0 && t.f.flash.bytes==bytes);c->logout();
   }
@@ -1522,7 +1596,7 @@ int main(int argc, char **argv) {
       r.body=v.dump();return r;
     };
     pi::PicoHttpResponse result;
-    assert(t.app->idle_management([&]{result=pi::pico_resource_request(hostile,c->device(),c->boot(),"si5351","GET",{}, {},"consumer_station",c->generation());},true));
+    assert(with_management([&]{result=pi::pico_resource_request(hostile,c->device(),c->boot(),"si5351","GET",{}, {},"consumer_station",c->generation());},true));
     assert(result.status!=200 && Json::parse(result.body)["mutation_attempted"]==false);
     assert(t.mutations==0 && t.f.flash.bytes==bytes);c->logout();
   }

@@ -25,7 +25,7 @@ from fixture_filesystem import temporary_root
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 os.environ["LOCAL_REPO_DIR"]=str(ROOT)
-PROVIDER_ROOT = pathlib.Path(os.environ.get('RP1_DKMS_SOURCE', ROOT.parent/'RP1-GPIO-CLK-DKMS')).resolve()
+PROVIDER_ROOT = pathlib.Path(os.environ.get('RP1_DKMS_SOURCE', ROOT.parent/'RP1-GPCLK-DKMS')).resolve()
 sys.path[:0] = [str(ROOT/"scripts"), str(PROVIDER_ROOT/"scripts")]
 import rp1_gpclk_dkms_install as CLIENT
 SCRIPT = PROVIDER_ROOT / 'scripts/provider_lifecycle.py'
@@ -128,6 +128,39 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
         self.resolved = {"tag": "v2.1.0", "commit": "a" * 40, "manifest": self.manifest, "packagePath": str(self.package)}
         self.record = self.root / "record.json"
 
+    def test_update_refusal_reports_observed_daemon_state(self):
+        script = r'''
+source "$INSTALL_SCRIPT"
+ACTION=install DRY_RUN=false INSTALL_RP1_GPCLK_DKMS=true
+RP1_GPCLK_DKMS_STATE_DIR="$FIXTURE" RP1_GPCLK_DKMS_HELPER=fixture
+warn() { echo "$1"; }
+validate_rp1_gpclk_repository() { return 0; }
+exec_command() {
+    echo prepare >> "$FIXTURE/calls"
+    echo "$RESULT_STATE" > "$FIXTURE/daemon-state"
+    return 1
+}
+systemctl() {
+    local IFS=" "
+    echo "$*" >> "$FIXTURE/calls"
+    [[ "$*" == "show --property=ActiveState --value wsprrypi.service" && "$RESULT_STATE" != unavailable ]] || return 1
+    cat "$FIXTURE/daemon-state"
+}
+prepare_rp1_gpclk_runtime_update
+'''
+        for state in ("active", "inactive", "failed", "unavailable"):
+            with self.subTest(state=state):
+                (self.root / "calls").write_text("")
+                (self.root / "daemon-state").write_text("active")
+                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                    env={**os.environ, "INSTALL_SCRIPT": str(ROOT / "scripts/install.sh"),
+                         "FIXTURE": str(self.root), "RESULT_STATE": state})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                expected = "unknown (systemd status unavailable)" if state == "unavailable" else state
+                self.assertIn("wsprrypi.service state: " + expected, result.stdout)
+                self.assertEqual((self.root / "calls").read_text().splitlines(),
+                    ["prepare", "show --property=ActiveState --value wsprrypi.service"])
+
     def test_selected_shell_dry_run_never_invokes_python_or_resolution_tools(self):
         install_script = ROOT / "scripts" / "install.sh"
         shell = r'''
@@ -173,11 +206,11 @@ cleanup_rp1_gpclk_dkms_state
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(sentinel.exists())
-            self.assertEqual(result.stdout.count("Complete: (dry)"), 6)
+            self.assertEqual(result.stdout.count("Complete: (dry)"), 7)
             self.assertNotIn("[INFO ]", result.stdout)
-            self.assertNotIn("Resolve RP1-GPIO-CLK-DKMS installation plan", result.stdout)
+            self.assertIn("Complete: (dry) Resolve RP1-GPCLK-DKMS installation plan", result.stdout)
             self.assertIn(
-                "Complete: (dry) Apply RP1-GPIO-CLK-DKMS installation plan",
+                "Complete: (dry) Apply RP1-GPCLK-DKMS installation plan",
                 result.stdout,
             )
             self.assertIn(
@@ -185,7 +218,7 @@ cleanup_rp1_gpclk_dkms_state
                 result.stdout,
             )
             self.assertIn(
-                "Complete: (dry) Activate neutral RP1-GPIO-CLK-DKMS administration",
+                "Complete: (dry) Activate neutral RP1-GPCLK-DKMS administration",
                 result.stdout,
             )
             self.assertIn(
@@ -196,8 +229,8 @@ cleanup_rp1_gpclk_dkms_state
                 "Complete: (dry) Start WsprryPi after RP1 runtime activation",
                 result.stdout,
             )
-            self.assertIn("Name:    Resolve RP1-GPIO-CLK-DKMS installation plan", result.stderr)
-            self.assertIn("Name:    Apply RP1-GPIO-CLK-DKMS installation plan", result.stderr)
+            self.assertIn("Name:    Resolve RP1-GPCLK-DKMS installation plan", result.stderr)
+            self.assertIn("Name:    Apply RP1-GPCLK-DKMS installation plan", result.stderr)
             helper = install_script.parent / "rp1_gpclk_dkms_install.py"
             prepare_command = (
                 f"Command: python3 {helper} --provider-repository {repository} prepare --state-dir dry-run:no-state-created "
@@ -255,7 +288,7 @@ activate_rp1_gpclk_runtime_administration debug
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
-            self.assertNotIn("RP1-GPIO-CLK-DKMS", result.stderr)
+            self.assertNotIn("RP1-GPCLK-DKMS", result.stderr)
             self.assertFalse(sentinel.exists())
 
     def test_auto_pi5_shell_path_still_reaches_provider_planner(self):
@@ -272,6 +305,7 @@ logI() { printf '[INFO ] %s\n' "$1"; }
 ACTION=install
 DRY_RUN=true
 INSTALL_RP1_GPCLK_DKMS=auto
+FGGLD= RESET= FGGRN= FGRED= MOVE_UP= CLEAR_LINE=
 prepare_rp1_gpclk_dkms_installation
 cleanup_rp1_gpclk_dkms_state
 [[ ! -e "$SENTINEL" ]]
@@ -288,7 +322,7 @@ cleanup_rp1_gpclk_dkms_state
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("Resolve RP1-GPIO-CLK-DKMS installation plan", result.stdout)
+        self.assertIn("Complete: (dry) Resolve RP1-GPCLK-DKMS installation plan", result.stdout)
         self.assertFalse((self.root / "auto-pi5-planner").exists())
 
     def test_shell_rp1_identity_requires_pi5_model_and_bcm2712(self):
@@ -433,7 +467,7 @@ cleanup_rp1_gpclk_dkms_state
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("[INFO ]", result.stdout)
-        self.assertNotIn("Resolve RP1-GPIO-CLK-DKMS installation plan", result.stdout)
+        self.assertIn("Complete: Resolve RP1-GPCLK-DKMS installation plan", result.stdout)
         arguments = capture.read_text().splitlines()
         self.assertEqual(arguments.count("CALL"), 5)
         self.assertEqual(arguments.count("ARG=--debug"), 4)
@@ -446,6 +480,10 @@ source "$INSTALL_SCRIPT"
 python3() {
     { printf '%s\t' "$@"; printf '\n'; } >>"$CAPTURE"
     if [[ "$1" == -I ]]; then command python3 "$@"; return; fi
+    if [[ "${4:-}" == prepare-runtime-removal || "${4:-}" == remove ]]; then
+        cmp -- "$LOCAL_REPO_DIR/config/rp1-provider-requirements.json" \
+            "${1%/*}/rp1-provider-requirements.json" || return 1
+    fi
     local index
     for ((index=1; index<$#; index++)); do
         if [[ "${!index}" == --result-file ]]; then
@@ -456,7 +494,7 @@ python3() {
     local arg
     for arg in "$@"; do
         if [[ "$arg" == remove ]]; then
-            printf 'RP1-GPIO-CLK-DKMS absent: no provider removal was required.\n'
+            printf 'RP1-GPCLK-DKMS absent: no provider removal was required.\n'
         fi
     done
     return 0
@@ -524,7 +562,7 @@ ACTION=install DRY_RUN=false INSTALL_RP1_GPCLK_DKMS=true
             'prepare_rp1_gpclk_runtime_update', 'apply_rp1_gpclk_dkms_installation',
             'activate_rp1_gpclk_runtime_administration', 'prepare_owned_rp1_gpclk_runtime_removal',
             'remove_owned_rp1_gpclk_dkms_provider')
-        for repository in ('', 'WsprryPi/RP1-DKMS', 'attacker/provider', 'WsprryPi/RP1-GPIO-CLK-DKMS;false'):
+        for repository in ('', 'WsprryPi/RP1-DKMS', 'attacker/provider', 'WsprryPi/RP1-GPCLK-DKMS;false'):
             for operation in operations:
                 with self.subTest(repository=repository, operation=operation):
                     capture = self.root / 'invalid-repository-effects'
@@ -567,7 +605,7 @@ cleanup_rp1_gpclk_dkms_state
         self.assertLessEqual(max(map(len, result.stdout.splitlines())), 80)
         helper = install_script.parent / "rp1_gpclk_dkms_install.py"
         self.assertIn(
-            f"Command: python3 {helper} --provider-repository WsprryPi/RP1-GPIO-CLK-DKMS remove --remove auto --debug",
+            f"Command: python3 {helper} --provider-repository WsprryPi/RP1-GPCLK-DKMS remove --remove auto --debug",
             result.stderr,
         )
 
@@ -602,7 +640,14 @@ remove_owned_rp1_gpclk_dkms_provider debug
         self.assertIn('[[ "$ACTION" == "install" ]] || return 0', install_source)
         self.assertIn('*route_args, "--output-inhibit", "1", "--install"', helper_source)
         self.assertNotIn('"--live-output"', helper_source)
-        self.assertNotRegex(helper_source, r'\["(?:dtoverlay|modprobe|insmod|rmmod|systemctl|service|reboot|shutdown)"')
+        self.assertNotRegex(helper_source, r'\["(?:dtoverlay|modprobe|insmod|rmmod|service|reboot|shutdown)"')
+        # Passive predecessor recovery observes unit state without administering
+        # services. Every direct systemctl operation except show remains banned.
+        systemctl_effect = r'\["systemctl"(?!,\s*"show"(?:,|\]))'
+        self.assertNotRegex(helper_source, systemctl_effect)
+        for operation in ("start", "stop", "restart", "enable", "disable", "daemon-reload"):
+            with self.subTest(operation=operation):
+                self.assertRegex(f'["systemctl", "{operation}", unit]', systemctl_effect)
         self.assertNotRegex(helper_source, r"config\.txt[^\n]*(?:write|replace|unlink)")
 
     def test_packages_precede_planning_and_runtime_recovery_precedes_apply(self):
@@ -650,7 +695,7 @@ remove_owned_rp1_gpclk_dkms_provider debug
             source.index("prepare_owned_rp1_gpclk_runtime_removal()")
         ]
         activation = function.index(
-            'exec_command "Activate neutral RP1-GPIO-CLK-DKMS administration"'
+            'exec_command "Activate neutral RP1-GPCLK-DKMS administration"'
         )
         reload = function.index(
             'exec_command "Reload systemd after RP1 runtime activation"'
@@ -704,10 +749,10 @@ printf 'SETUP_CONTINUES\n'
     def test_helper_invocations_use_exec_command_and_propagate_debug(self):
         source = (ROOT / "scripts/install.sh").read_text()
         self.assertNotRegex(source, r'if ! python3 "\$RP1_GPCLK_DKMS_HELPER"')
-        self.assertEqual(source.count('exec_command "Resolve RP1-GPIO-CLK-DKMS installation plan"'), 1)
-        self.assertEqual(source.count('exec_command "Apply RP1-GPIO-CLK-DKMS installation plan"'), 1)
+        self.assertEqual(source.count('exec_command "Resolve RP1-GPCLK-DKMS installation plan"'), 1)
+        self.assertEqual(source.count('exec_command "Apply RP1-GPCLK-DKMS installation plan"'), 1)
         self.assertEqual(source.count('exec_command "Prepare neutral RP1 runtime for application update"'), 1)
-        self.assertEqual(source.count('exec_command "Activate neutral RP1-GPIO-CLK-DKMS administration"'), 1)
+        self.assertEqual(source.count('exec_command "Activate neutral RP1-GPCLK-DKMS administration"'), 1)
         self.assertGreaterEqual(source.count('args+=(--debug)'), 4)
         self.assertIn('runtime-update-output.log', source)
         self.assertIn('runtime-removal-output.log', source)
@@ -751,8 +796,10 @@ manage_apache() { record_step manage_apache; }
 manage_web() { record_step manage_web; }
 manage_service() { record_step manage_service; }
 manage_udp_logging() { record_step manage_udp_logging; }
+manage_browser_service() { record_step manage_browser_service; }
+manage_maintenance_service() { record_step manage_maintenance_service; }
 manage_i2c() { record_step manage_i2c; }
-manage_config() { record_step manage_config; }
+manage_application_state() { record_step manage_application_state; }
 manage_route_application() { record_step manage_route_application; }
 remove_application_ownership() { record_step remove_application_ownership; }
 manage_support_bundle_runtime() { record_step manage_support_bundle_runtime; }
@@ -795,18 +842,22 @@ printf 'return_status=%s\n' "$status" >>"$CAPTURE"
 
     def test_provider_removal_precedes_teardown_and_later_failures_fail_uninstall(self):
         expected_teardown = {
-            "manage_apache", "manage_web", "manage_service", "manage_udp_logging", "manage_i2c",
-            "manage_config", "manage_route_application",
+            "manage_apache", "manage_web", "manage_browser_service", "manage_service", "manage_udp_logging", "manage_i2c",
+            "manage_application_state", "manage_maintenance_service", "manage_route_application",
             "manage_support_bundle_runtime", "manage_pico_usb_runtime",
             "manage_exe", "manage_sound",
             "flag_need_reboot", "prepare_owned_rp1_gpclk_runtime_removal",
         }
         for failing_step in (
-            "manage_service", "manage_udp_logging", "manage_route_application", "manage_pico_usb_runtime", "manage_exe",
+            "manage_browser_service", "manage_service", "manage_udp_logging", "manage_route_application", "manage_pico_usb_runtime", "manage_exe",
         ):
             with self.subTest(failing_step=failing_step):
                 lines, stdout = self.run_uninstall_orchestration(failing_step)
-                self.assertTrue(expected_teardown.issubset(lines))
+                if failing_step == "manage_route_application":
+                    self.assertNotIn("remove_application_ownership", lines)
+                    self.assertNotIn("manage_exe", lines)
+                else:
+                    self.assertTrue(expected_teardown.issubset(lines))
                 self.assertIn("remove_owned_rp1_gpclk_dkms_provider", lines)
                 self.assertLess(
                     lines.index("remove_owned_rp1_gpclk_dkms_provider"),
@@ -822,19 +873,20 @@ printf 'return_status=%s\n' "$status" >>"$CAPTURE"
         provider = lines.index("remove_owned_rp1_gpclk_dkms_provider")
         self.assertGreater(provider, lines.index("prepare_owned_rp1_gpclk_runtime_removal"))
         self.assertLess(provider, lines.index("manage_udp_logging"))
-        self.assertLess(lines.index("manage_udp_logging"), lines.index("manage_service"))
+        self.assertLess(lines.index("manage_browser_service"), lines.index("manage_service"))
+        self.assertLess(lines.index("manage_service"), lines.index("manage_udp_logging"))
         self.assertLess(provider, lines.index("manage_service"))
         self.assertLess(provider, lines.index("manage_exe"))
         self.assertIn("finish_status=0", lines)
         self.assertIn("return_status=0", lines)
         self.assertIn("Uninstallation successful", stdout)
-        self.assertNotIn("RP1-GPIO-CLK-DKMS provider was not removed", stdout)
+        self.assertNotIn("RP1-GPCLK-DKMS provider was not removed", stdout)
 
     def test_successful_uninstall_reports_unproven_provider_preservation(self):
         lines, stdout = self.run_uninstall_orchestration(provider_unproven=True)
         self.assertIn("finish_status=0", lines)
         self.assertIn(
-            "The RP1-GPIO-CLK-DKMS provider was not removed, as I was unable to prove\n"
+            "The RP1-GPCLK-DKMS provider was not removed, as I was unable to prove\n"
             "WsprryPi's secure ownership of the module.",
             stdout,
         )

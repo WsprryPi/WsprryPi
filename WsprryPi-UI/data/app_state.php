@@ -10,7 +10,7 @@ $viewMetadata = [
         'bodyClass' => '',
         'htmlTheme' => 'light',
         'css' => ['index.css', 'operation.css'],
-        'js' => ['local-wtp.js', 'operation.js'],
+        'js' => ['local-output.js', 'operation.js', 'pi-target-client.js', 'pico-target-client.js', 'target-operation.js', 'fleet-operation.js'],
         'partial' => __DIR__ . '/views/operation.php',
     ],
     'config' => [
@@ -22,7 +22,7 @@ $viewMetadata = [
         'bodyClass' => '',
         'htmlTheme' => 'light',
         'css' => ['index.css'],
-        'js' => ['udp-logging.js', 'udp-logging-controls.js', 'cw_timing_state.js', 'local-wtp.js', 'wtp.js', 'control-contract.js', 'si5351.js', 'gps.js', 'gpio-drive.js', 'amplifier-timing.js', 'filter-selector.js', 'wtp-management.js', 'wtp-usb-settings.js', 'wtp-firmware.js', 'fleet-schedules.js', 'index.js'],
+        'js' => ['udp-logging.js', 'udp-logging-controls.js', 'cw_timing_state.js', 'local-output.js', 'device-catalog.js', 'si5351.js', 'gps.js', 'gray-line.js', 'gpio-drive.js', 'amplifier-timing.js', 'filter-selector.js', 'pico-target-client.js', 'pico-target-editors.js', 'pi-target-client.js', 'pi-target-editors.js', 'scheduling-editor.js', 'pico-management.js', 'pico-usb-settings.js', 'index.js', 'native-station-setup.js', 'local-band-selector.js', 'insights-setup.js', 'setup-targets.js'],
         'partial' => __DIR__ . '/views/config.php',
     ],
     'logs' => [
@@ -58,7 +58,7 @@ $viewMetadata = [
         'bodyClass' => '',
         'htmlTheme' => 'light',
         'css' => ['maintenance.css'],
-        'js' => ['maintenance.js'],
+        'js' => ['maintenance.js', 'backup-restore.js', 'pairing-client.js', 'pairing.js'],
         'partial' => __DIR__ . '/views/maintenance.php',
     ],
 ];

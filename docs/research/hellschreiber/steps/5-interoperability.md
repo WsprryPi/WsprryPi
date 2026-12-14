@@ -60,7 +60,7 @@ The deterministic corpus contains:
 
 ## Experimental environment
 
-- Host: Apple arm64, macOS 26.5.2
+- Host: Apple silicon
 - Python: standard-library analyzer; no repository-wide dependency
 - Fixture audio: PCM signed 16-bit little-endian, mono, 48,000 samples/s, 1,500 Hz nominal center
 - Source archives: downloaded from official project locations and checksum-frozen before analysis

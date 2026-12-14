@@ -94,7 +94,8 @@
 }
 
 /* Connection indicator */
-#fleet-output-list .btn:disabled {
+#fleet-output-list .btn:disabled,
+#fleet-schedule-editor .btn:disabled {
     color: var(--bs-secondary-color);
     background-color: var(--bs-secondary-bg);
     border-color: var(--bs-border-color);
@@ -209,6 +210,17 @@
 
 .page-warning__message {
     max-width: 68ch;
+}
+
+.page-warning__retry {
+    --bs-btn-color: var(--bs-alert-color);
+    --bs-btn-border-color: var(--bs-alert-color);
+    --bs-btn-hover-color: var(--bs-alert-bg);
+    --bs-btn-hover-bg: var(--bs-alert-color);
+    --bs-btn-hover-border-color: var(--bs-alert-color);
+    --bs-btn-active-color: var(--bs-alert-bg);
+    --bs-btn-active-bg: var(--bs-alert-color);
+    --bs-btn-active-border-color: var(--bs-alert-color);
 }
 
 /* ------------------------------------------------------------
@@ -865,18 +877,6 @@ legend {
     white-space: pre-line;
 }
 
-#configSaveStatusDetail[role="button"] {
-    cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 0.14em;
-}
-
-#configSaveStatusDetail[role="button"]:focus-visible {
-    outline: none;
-    border-radius: 0.2rem;
-    box-shadow: var(--focus-ring);
-}
-
 @media (max-width: 767.98px) {
     .page-shell {
         padding-block: var(--page-space-lg);
@@ -1222,4 +1222,14 @@ footer .container {
 #fleet-pane .btn-outline-secondary:disabled {
     color: var(--bs-secondary-color);
     border-color: var(--bs-border-color);
+}
+
+/* Role-specific controls stay off the page until the host is verified. */
+/* The verified local controls give way to a read-only observation during recovery. */
+#operationLocalView:not([data-settings-loaded]) :is(.operation-runtime-toggle, .operation-hero__reboot, #stop_transmit, .operation-hero__controls > .operation-hero__state-label, .operation-hero__controls:has(#operationRecoveryActions[hidden]):has(#local-output-control[hidden])) { display: none; }
+#operationLastObservation:not([hidden]) ~ #operationLocalView { display: none; }
+
+:root:not([data-host-role="transmitter"]) [data-transmitter-only],
+:root:not([data-host-role="controller-only"]) [data-controller-only] {
+    display: none !important;
 }

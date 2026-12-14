@@ -27,7 +27,7 @@ RouteResponse build_rp1_gpclk_route_status(
     wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service);
 RouteResponse apply_rp1_gpclk_route(
     const std::string &request_body,
-    wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service);
+    wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service, bool handback = false);
 } // namespace web_server_routes
 
 #endif // WEB_SERVER_ADMIN_HTTP_HPP

@@ -18,12 +18,15 @@ scope['OWNER_UID'] = os.geteuid()  # Internal fixture only, never a collector co
 class Tests(unittest.TestCase):
     def record(self, channel='development'):
         return {'schema': 'rp1-gpclk-dkms-provider-installation-v1',
-                'owner': 'RP1-GPIO-CLK-DKMS', 'client':'WsprryPi/WsprryPi', 'repository': 'WsprryPi/RP1-GPIO-CLK-DKMS',
-                'channel': channel, 'sourceCommit': 'a'*40, 'productVersion': '1.0.0',
+                'owner': 'RP1-GPCLK-DKMS', 'client':'WsprryPi/WsprryPi', 'repository': 'WsprryPi/RP1-GPCLK-DKMS',
+                'channel': channel, 'sourceCommit': 'a'*40,
+                **({'tag': 'v2.0.0', 'manifest': {'repository': 'WsprryPi/RP1-GPCLK-DKMS',
+                    'sourceCommit': 'a'*40, 'releaseTag': 'v2.0.0', 'productVersion': '2.0.0'}}
+                   if channel == 'release' else {'productVersion': '2.0.0'}),
                 'sourceTree': 'b'*40, 'uapiSha256': 'c'*64, 'qualificationClaim': False,
                 'runtime': {'bindingSha256': 'd'*64, 'artifactSetSha256': 'e'*64,
-                    'compatibilityIdentities': {'gpio4': 'v1.0.0-rp1-gpio4',
-                                               'gpio20': 'v1.0.0-rp1-gpio20'}},
+                    'compatibilityIdentities': {'gpio4': 'v2.0.0-rp1-gpio4',
+                                               'gpio20': 'v2.0.0-rp1-gpio20'}},
                 'privateKey': 'NEVER EXPOSE', 'lease': 'NEVER EXPOSE',
                 'upstreamEvidence': '/private/NEVER EXPOSE',
                 'configuration': {'callsign': 'NEVER EXPOSE'}}
@@ -40,8 +43,14 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(value['compatibilityIdentities']['gpio4'],
                                 value['compatibilityIdentities']['gpio20'])
 
+    def test_mixed_and_historical_receipts_are_rejected(self):
+        for field, bad in [('repository','foreign'), ('sourceCommit','e'*40), ('productVersion','1.1.2')]:
+            value = self.record('release')
+            value['manifest'][field] = bad
+            with self.assertRaises(ValueError): scope['summarize'](value)
+
     def test_invalid_identity_never_becomes_free_text(self):
-        value = self.record(); value['repository'] = 'WsprryPi/RP1-GPIO-CLK-DKMS'
+        value = self.record(); value['repository'] = 'WsprryPi/RP1-GPCLK-DKMS'
         self.assertEqual(scope['summarize'](value)['status'], 'recorded-only')
         value['repository'] = 'attacker/provider'
         with self.assertRaises(ValueError): scope['summarize'](value)
@@ -52,7 +61,7 @@ class Tests(unittest.TestCase):
             value = self.record(); value[field] = bad
             with self.assertRaises(ValueError): scope['summarize'](value)
         value = self.record()
-        value['runtime']['compatibilityIdentities']['gpio20'] = 'v1.0.0-rp1-gpio4'
+        value['runtime']['compatibilityIdentities']['gpio20'] = 'v2.0.0-rp1-gpio4'
         with self.assertRaises(ValueError): scope['summarize'](value)
 
     def test_bounded_file_reader_refuses_unsafe_input(self):

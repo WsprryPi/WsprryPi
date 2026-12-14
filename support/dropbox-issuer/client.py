@@ -1,0 +1,147 @@
+"""Private WsprryPi support intake for a terminal on a Raspberry Pi."""
+import datetime
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+MAX_ARCHIVE = 64 * 1024 * 1024
+BLOCK = 4 * 1024 * 1024
+
+
+def hashes(path):
+    """Return ordinary SHA-256 and Dropbox's hash of 4 MiB block hashes."""
+    normal, dropbox = hashlib.sha256(), hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(BLOCK):
+            normal.update(chunk)
+            dropbox.update(hashlib.sha256(chunk).digest())
+    return normal.hexdigest(), dropbox.hexdigest()
+
+
+def post(url, path=None):
+    dest = urlsplit(url)
+    if dest.scheme != "https" or dest.username or dest.password or dest.fragment:
+        raise ValueError("Invalid HTTPS destination")
+    if path and (dest.netloc != "content.dropboxapi.com" or not dest.path.startswith("/apitul/")):
+        raise ValueError("Unexpected Dropbox destination")
+    conn = http.client.HTTPSConnection(dest.hostname, timeout=90)
+    target = dest.path + ("?" + dest.query if dest.query else "")
+    try:
+        if path:
+            with path.open("rb") as body:
+                conn.request("POST", target, body, {"Content-Type": "application/octet-stream",
+                                                    "Content-Length": str(path.stat().st_size)})
+        else:
+            conn.request("POST", target, b"")
+        result = conn.getresponse()
+        if result.status != 200:
+            raise ValueError(f"{dest.hostname} returned HTTP {result.status}")
+        data = result.read(16385)
+        if len(data) > 16384:
+            raise ValueError("Oversized response")
+        return json.loads(data)
+    finally:
+        conn.close()
+
+
+def packaged_age(work):
+    executable = Path("/usr/bin/age")
+    if executable.is_file():
+        return executable
+    print("Fetching the distribution's age package for this run.")
+    subprocess.run(["apt-get", "-o", "APT::Get::AllowUnauthenticated=false", "download", "age"], cwd=work, check=True)
+    package, = work.glob("age_*.deb")
+    subprocess.run(["dpkg-deb", "-x", package, work / "age-package"], check=True)
+    return work / "age-package/usr/bin/age"
+
+
+def confirm(prompt):
+    with open("/dev/tty", "w", encoding="utf-8") as output:
+        print(prompt + " [y/N] ", file=output, end="", flush=True)
+    with open("/dev/tty", encoding="utf-8") as tty:
+        return tty.readline().strip().lower() in ("y", "yes")
+
+
+def main(origin, issue):
+    if not re.fullmatch(r"https://[a-z0-9.-]+", origin) or not re.fullmatch(r"[1-9][0-9]{0,9}", issue):
+        raise ValueError("Expected an HTTPS Worker origin and issue number")
+    os.umask(0o077)
+    os.chdir("/")
+    case = "-".join("".join(secrets.choice("0123456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(4)) for _ in range(3))
+    artifact = secrets.token_hex(16)
+    issue_url = "https://github.com/WsprryPi/WsprryPi/issues/" + issue
+    out = Path(tempfile.mkdtemp(prefix="wsprrypi-support-", dir="/var/tmp"))
+    print(f"Keeping private support files in {out}", flush=True)
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        work = Path(tmp)
+        with zipfile.ZipFile(sys.argv[0]) as app:
+            key = json.loads(app.read("key.json"))
+            collector = work / "collector.sh"
+            collector.write_bytes(app.read("collector.sh"))
+        # The installed version may be unknowable after a broken installation.
+        subprocess.run(["bash", str(collector), "--case-id", case, "--github-issue", issue_url,
+                        "--project-version", "0.0.0-unknown", "--output-dir", str(out)], check=True)
+        result_path, = out.glob("*.result.json")
+        result = json.loads(result_path.read_bytes())
+        archive = out / result["archive_filename"]
+        archive_size = archive.stat().st_size
+        if not 0 < archive_size <= MAX_ARCHIVE:
+            raise ValueError("Archive exceeds intake size limit or is empty")
+        digest, _ = hashes(archive)
+        if not result["manifest_included"] or result["case_id"] != case or digest != result["sha256"]:
+            raise ValueError("Archive verification failed")
+        with tarfile.open(archive, "r:gz") as bundle:
+            manifest = json.load(bundle.extractfile("bundle/manifest.json"))
+        print(f"Case {case} for issue #{issue}: {archive} ({archive_size} bytes)")
+        print("Includes:", ", ".join(manifest["privacy_categories"]))
+        for warning in manifest["collection_warnings"]:
+            print("Collection warning:", warning)
+        print(f"Inspect from another SSH session with: sudo tar -tzf {archive}")
+        print("Dropbox will receive the encrypted archive and a receipt with filenames, sizes, hashes, and issue number.")
+        if not confirm("Encrypt this archive and upload both files now?"):
+            print("Cancelled. The readable archive is available locally.")
+            return
+        name = f"wsprrypi-support-{case}-{artifact}.tar.gz.age"
+        encrypted = out / name
+        subprocess.run([str(packaged_age(work)), "-r", key["recipient"], "-o", str(encrypted), str(archive)], check=True)
+        if hashes(archive)[0] != digest:
+            raise ValueError("Archive changed after review")
+        cipher_sha, cipher_dropbox = hashes(encrypted)
+        receipt = out / (name + ".receipt.json")
+        receipt.write_text(json.dumps(dict(
+            schema_version=1, project_id="wsprrypi", case_id=case, artifact_id=artifact,
+            created_at_utc=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            archive_filename=archive.name, archive_size=archive_size, archive_sha256=digest,
+            encrypted_filename=name, encrypted_size=encrypted.stat().st_size, encrypted_sha256=cipher_sha,
+            bundle_encryption_key_id=key["key_id"], issue_url=issue_url,
+            upload_state="encrypted_artifact_downloaded",
+        )) + "\n")
+        while True:
+            try:
+                links = post(f"{origin}/v1/issues/{issue}/uploads")
+                for label, path, expected in (("bundle", encrypted, cipher_dropbox), ("receipt", receipt, hashes(receipt)[1])):
+                    if post(links[label], path).get("content-hash") != expected:
+                        raise ValueError("Dropbox content hash mismatch")
+                break
+            except (OSError, http.client.HTTPException, KeyError, ValueError) as error:
+                print(f"Upload incomplete: {error}. Local files are retained.", file=sys.stderr)
+                if not confirm("Request fresh links and retry the same files?"):
+                    raise SystemExit(1)
+    print(f"Dropbox accepted and verified both files. Post only case ID {case} in issue #{issue}.")
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:])
+    except (OSError, ValueError, subprocess.CalledProcessError, http.client.HTTPException) as exc:
+        sys.exit(f"Support collection or transfer failed: {exc}")

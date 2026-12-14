@@ -2,9 +2,9 @@
 // Shared production Pi/Pico network and USB cases; no physical pad is accessed.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {browser,response}=require('./wtp_management_fixture.js');
+const {browser,response}=require('./pico_management_fixture.js');
 function currentProducer() {
-    return fs.readFileSync(path.join(__dirname,'../data/wtp-management.js'),'utf8');
+    return fs.readFileSync(path.join(__dirname,'../data/pico-management.js'),'utf8');
 }
 async function currentSave(call, producer, edits) {
     const calls=[];
@@ -13,15 +13,15 @@ async function currentSave(call, producer, edits) {
             body:request.body?JSON.stringify(request.body):'',headers:request.headers||{}});
         calls.push({request,result});return response(result.body,result.status,result.etag);
     },producer);
-    b.root.WtpUi.developmentControlsVisible=true;
+    b.root.DeviceCatalogUi.developmentControlsVisible=true;
     const management=await call({method:'GET',path:'/api/control/v1/member/management'});
     assert.equal(management.status,200,JSON.stringify(management));b.root.managementState=management.body;
-    await b.click('wtp-remote-load');
+    await b.click('pico-remote-load');
     assert.equal(calls.at(-1).result.status,200,JSON.stringify(calls.at(-1)));
-    for(const [field,value] of Object.entries(edits))b.element('wtp-remote-'+field).value=String(value);
-    await b.click('wtp-remote-save');
+    for(const [field,value] of Object.entries(edits))b.element('pico-remote-'+field).value=String(value);
+    await b.click('pico-remote-save');
     const writes=calls.filter(({request})=>request.method && request.method!=='GET');
-    assert.equal(writes.length,1,'one actual current producer Save required: '+JSON.stringify({calls,feedback:b.element('wtp-management-feedback').textContent}));
+    assert.equal(writes.length,1,'one actual current producer Save required: '+JSON.stringify({calls,feedback:b.element('pico-management-feedback').textContent}));
     assert(!Object.hasOwn(writes[0].request.body.config,'gpio_drive_ma'),'settings producer must omit new drive field');
     return writes[0].result;
 }
@@ -45,7 +45,6 @@ async function driveCases(call,{profileOwnedStation=false}={}) {
         if(profileOwnedStation) {
             assert.equal(saved.status,409,JSON.stringify(saved));
             assert.equal(saved.body.error.code,'consumer_setup_identity_required');
-            assert.equal(saved.wtp_io,0,'refused station save emits no job traffic');
             const afterRefusal=await call({control:'dump'});
             for(const key of ['bytes_sha256','generation','cursor'])assert.equal(afterRefusal[key],beforeRefusal[key],'refused station save changed '+key);
             assert.deepEqual((await get('configuration')).body.config.station,original);

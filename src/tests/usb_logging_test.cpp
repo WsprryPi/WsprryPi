@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-#include "wtp_integration/usb_logging.hpp"
+#include "device_management/usb_logging.hpp"
 #include <cassert>
-#include "wtp_settings_json.hpp"
+#include "device_connection_json.hpp"
+#include "device_management/catalog.hpp"
 #include <filesystem>
 #include <fstream>
 #include <sys/stat.h>
@@ -36,8 +37,8 @@ int main() {
     assert(parse_usb_log("@SYSLOG " + std::to_string(record.size()) + " " + record, device, boot) == event);
   }
   for (const auto &[text, severity] : std::vector<std::pair<std::string, unsigned>>{
-           {"USB control connection changed", 6}, {"USB WTP port opened", 7},
-           {"USB WTP port closed", 7}, {"USB Management port opened", 7},
+           {"USB control connection changed", 6},
+           {"USB Management port opened", 7},
            {"USB Management port closed", 7}}) {
     auto event = value;
     event["event"] = "USB_STATE"; event["severity"] = severity; event["message"] = text;
@@ -119,17 +120,18 @@ int main() {
     try { validate_usb_logging_start(invalid, device, boot); } catch (...) { refused = true; }
     assert(refused);
   }
-  const nlohmann::json attached = {{"available", true}, {"candidates", {{{"settings", {{"USB Serial", "1545B6EFBF78028C"}}}}, {{"settings", {{"USB Serial", "invalid"}}}}}}};
+  const nlohmann::json attached = {{"scope","pico-management-usb/1"},{"available", true}, {"candidates", {{{"settings", {{"USB Serial", "1545B6EFBF78028C"}}}}, {{"settings", {{"USB Serial", "invalid"}}}}}}};
   const auto observed = usb_logging_attached_sources(attached);
   assert(observed.size() == 1 && observed[0]["device_id"] == "c2a3a2a314c948b50a8562a1aeb69669");
   assert(usb_logging_attached_sources({{"available", false}}).empty());
+  auto retired=attached;retired["scope"]="unknown-usb/1";assert(usb_logging_attached_sources(retired).empty());
   // Policy authority and persistence are exercised without opening hardware.
   char directory[] = "/tmp/wsprrypi-log-test-XXXXXX";
   assert(mkdtemp(directory));
   const auto ini = std::string(directory) + "/station.ini";
   const auto machine = std::string(directory) + "/machine-id";
   { std::ofstream file(machine); file << std::string(32, '1'); }
-  WtpSettings settings;
+  DeviceConnectionSettings settings;
   settings.path = "/dev/nonexistent-usb-logging-test";
   settings.usb_serial = "1234567890ABCDEF";
   settings.vendor_id = 0x2e8a;
@@ -138,9 +140,9 @@ int main() {
   const std::string catalog_id(32, 'c');
   const nlohmann::json catalog = {{"version", 1}, {"profiles", {{{"id", catalog_id},
     {"name", "Test Pico"}, {"method", "manual"}, {"discovery_id", ""},
-    {"legacy_unverified", false}, {"settings", wtp_settings_json(settings)}}}}};
-  { std::ofstream file(ini + ".wtp-devices.json"); file << catalog.dump(); }
-  assert(chmod((ini + ".wtp-devices.json").c_str(), 0600) == 0);
+    {"legacy_unverified", false}, {"settings", device_connection_settings_json(settings)}}}}};
+  { std::ofstream file(ini + ".devices.json"); file << catalog.dump(); }
+  assert(chmod((ini + ".devices.json").c_str(), 0600) == 0);
   testing::start_usb_logging_policy(ini, machine);
   auto read = usb_logging_api("GET", "", "");
   assert(read.status == 200);
@@ -170,6 +172,19 @@ int main() {
   assert(usb_logging_api("PUT", unknown.dump(), read.etag).status == 409);
   assert(chmod((ini + ".usb-logs.json").c_str(), 0644) == 0);
   assert(usb_logging_api("GET", "", "").status == 409);
+  stop_usb_logging();
+  assert(chmod((ini+".usb-logs.json").c_str(),0600)==0);
+  DeviceCatalog owner(ini+".devices.json");
+  const auto shared_catalog=owner.snapshot({}).first;
+  assert(unlink((ini+".devices.json").c_str())==0);
+  testing::start_usb_logging_policy(ini,machine,[shared_catalog]{return shared_catalog;});
+  read=usb_logging_api("GET","","");
+  assert(read.status==200&&nlohmann::json::parse(read.body).at("candidates").size()==1);
+  assert(!std::filesystem::exists(ini+".devices.json"));
+  stop_usb_logging();
+  testing::start_usb_logging_policy(ini,machine,[]()->nlohmann::json{throw std::runtime_error("Backend catalog unavailable");});
+  assert(usb_logging_api("GET","","").status==409);
+  assert(!std::filesystem::exists(ini+".devices.json"));
   stop_usb_logging();
   std::filesystem::remove_all(directory);
 }

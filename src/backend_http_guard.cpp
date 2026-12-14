@@ -18,13 +18,13 @@ BackendHttpGuardDecision evaluate_backend_http_request(
             !trusted_proxy_identities.empty() ||
             path == "/config" || path.starts_with("/config/") ||
             path == "/control" || path.starts_with("/control/") ||
+            path.starts_with("/api/recovery/") ||
             path == "/api/support-bundles" ||
             path.starts_with("/api/support-bundles/") ||
             path == "/api/network-safety" ||
             path.starts_with("/api/network-safety/") ||
             path == "/api/rp1-gpclk-route" ||
             path.starts_with("/api/rp1-gpclk-route/") ||
-            path == "/api/wtp" || path.starts_with("/api/wtp/") ||
             path == "/api/control/v1" || path.starts_with("/api/control/v1/");
         if (protected_candidate) {
             if (rejection_reason)
