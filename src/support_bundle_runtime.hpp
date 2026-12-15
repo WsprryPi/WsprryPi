@@ -1,5 +1,6 @@
 #pragma once
 
+#include "station_prefix.hpp"
 #include "support_bundle_job_manager.hpp"
 #include "support_bundle_startup_cleanup.hpp"
 
@@ -13,7 +14,7 @@
 // The installer provisions the collector root-owned and executable at this
 // fixed path; production runtime requests cannot override it.
 inline constexpr std::string_view kSupportBundleProductionCollectorPath =
-    "/usr/local/lib/wsprrypi/collect-support-bundle.sh";
+    WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/collect-support-bundle.sh";
 inline constexpr std::string_view kSupportBundleProductionStorageRoot =
     "/var/lib/wsprrypi/support-bundles";
 

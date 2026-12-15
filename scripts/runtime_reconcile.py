@@ -1264,7 +1264,9 @@ def main():
     elif sys.argv[1] == 'install':
         print(restore_installation(system))
     else:
-        if system.backend() != 'rp1-gpclk' or pre_rp1_board():
+        # A Type=simple backend can hold exclusive storage before its
+        # socket opens. Known pre-RP1 boards need no backend query here.
+        if pre_rp1_board() or system.backend() != 'rp1-gpclk':
             print('not-applicable')
             return
         # Type=simple starts before application config loading; wait only for

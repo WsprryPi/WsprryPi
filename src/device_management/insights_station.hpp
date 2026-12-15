@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#ifdef WSPRRYPI_PACKAGED
+#define WSPRRYPI_DEVICE_MANAGEMENT_PREFIX "/usr"
+#else
+#define WSPRRYPI_DEVICE_MANAGEMENT_PREFIX "/usr/local"
+#endif
 #include "insights_setup.hpp"
 #ifdef __linux__
 #include "rp1_provider_process.hpp"
@@ -15,7 +20,7 @@ inline Json unavailable(std::string package) {
 inline Json station(const StationRequest &request) {
     const auto &action=request.action;
 #ifdef __linux__
-    constexpr auto helper="/usr/local/lib/wsprrypi/history_install.py";
+    constexpr auto helper=WSPRRYPI_DEVICE_MANAGEMENT_PREFIX "/lib/wsprrypi/history_install.py";
     if (::access(helper,R_OK) == 0) {
         // Fixed executable and argv; never forward station stderr or raw helper output.
         std::vector<std::string> args{"/usr/bin/python3","-I",helper,"setup-"+action,request.device};
@@ -35,3 +40,5 @@ inline Json station(const StationRequest &request) {
     return unavailable("unavailable");
 }
 } // namespace wsprrypi::insights
+
+#undef WSPRRYPI_DEVICE_MANAGEMENT_PREFIX

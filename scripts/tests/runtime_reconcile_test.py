@@ -1418,6 +1418,7 @@ class Tests(unittest.TestCase):
              patch.object(recovery.os, 'geteuid', return_value=0), \
              patch.object(recovery.sys, 'argv', ['runtime_reconcile.py', 'reconcile']), \
              patch.object(Path, 'read_bytes', return_value=b'raspberrypi,4-model-b\0brcm,bcm2711\0'), \
+             patch.object(system, 'backend', side_effect=AssertionError('backend queried')), \
              patch.object(system, 'configuration', side_effect=AssertionError('route touched')), \
              patch('sys.stdout', new_callable=io.StringIO) as output:
             recovery.main()

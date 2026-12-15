@@ -1,3 +1,4 @@
+#include "station_prefix.hpp"
 #include "rp1_gpclk_route_service.hpp"
 #include "rp1_provider_process.hpp"
 #include "rp1_runtime_ownership.hpp"
@@ -74,7 +75,7 @@ void launchRuntimeRouteOperation(const std::string &operation,
       "--collect", "--unit", unit, "--property=Type=exec",
       "--property=TimeoutStartSec=60s", "--property=RuntimeMaxSec=90s", "/usr/bin/python3", "-EsB"};
   if (operation == "switch" || operation == "handback") {
-    const std::string worker = "/usr/local/lib/wsprrypi/runtime_reconcile.py";
+    const std::string worker = WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/runtime_reconcile.py";
     const auto authority = nlohmann::json::parse(runRp1ProviderProcess(
         {"/usr/bin/python3", "-EsB", worker, "switch-authority"})).get<std::string>();
     if (operation == "handback" && authority != "operator-handback")
@@ -83,7 +84,7 @@ void launchRuntimeRouteOperation(const std::string &operation,
       throw std::runtime_error("Invalid RP1 switch authority.");
     arguments.insert(arguments.end(), {worker, authority, route, digest, binding});
   } else {
-    arguments.insert(arguments.end(), {"/usr/local/lib/wsprrypi/runtime_reconcile.py",
+    arguments.insert(arguments.end(), {WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/runtime_reconcile.py",
         operation == "remove" ? "operator-remove" : "operator-recover", route});
   }
   (void)runRp1ProviderProcess(arguments, std::chrono::seconds{3}, false);
@@ -975,7 +976,7 @@ Rp1GpclkRouteService &productionRp1GpclkRouteService() {
        },
        [](const std::string &route) {
          std::vector<std::string> arguments{"/usr/bin/python3", "-I",
-             "/usr/local/lib/wsprrypi/rp1_qualification.py", "status"};
+             WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/rp1_qualification.py", "status"};
          if (!route.empty()) arguments.insert(arguments.end(), {"--route", route});
          return nlohmann::json::parse(runRp1ProviderProcess(arguments, std::chrono::seconds{10}));
        },
@@ -985,7 +986,7 @@ Rp1GpclkRouteService &productionRp1GpclkRouteService() {
        [] {
          try {
            return runRp1ProviderProcess({"/usr/bin/python3", "-EsB",
-               "/usr/local/lib/wsprrypi/runtime_reconcile.py", "verify-operator-handback"},
+               WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/runtime_reconcile.py", "verify-operator-handback"},
                std::chrono::seconds{10}) == "neutral\n";
          } catch (const std::exception &) {
            return false;
