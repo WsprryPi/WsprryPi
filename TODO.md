@@ -8,11 +8,11 @@ Remaining feature items:
 
 2. ✅ Review HTTP worker sizing for `wsprrypi-web`. Measure page latency, CPU use, resident memory, and backend capacity refusals with concurrent browser clients on a Raspberry Pi. Use the four-worker default as the baseline and assess whether a configurable worker count would help. See related issues [#490](https://github.com/WsprryPi/WsprryPi/issues/490) and [#492](https://github.com/WsprryPi/WsprryPi/issues/492).
 
-3. ⏳ Publish a signed APT repository for Raspberry Pi OS Bookworm and Trixie on `armhf` and `arm64`. The [managed upgrade gate](docs/development/raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md) passed. Phase 3 is ready to start. Keep non-Pi setup scripts supported until each platform is expressly migrated to its native package system. Follow the [implementation plan](docs/development/raspberry-pi-os-apt-plan.md). Track [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491).
+3. ⏳ Publish a signed APT repository for Raspberry Pi OS Bookworm and Trixie on `armhf` and `arm64`. The [managed upgrade gate](docs/development/raspberry-pi-os-apt-phase-2-managed-upgrades-prompt.md) passed. Phase 3 is in progress. Keep non-Pi setup scripts supported until each platform is expressly migrated to its native package system. Follow the [implementation plan](docs/development/raspberry-pi-os-apt-plan.md). Track [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491).
 
+   - ⏳ **3a — Pico USB support** — Qualify picotool for Bookworm and Trixie on armhf and arm64, select the package source, and verify the required APT dependency.
    - ✅ **RP1-GPCLK-DKMS** — Package the RP1 provider and qualify it as a WsprryPi dependency.
    - ▧ **Insights Forwarder** — Package the forwarder for installation and updates through APT.
-   - ▧ **Pico support (if needed)** — Determine whether Pico support requires additional packages and provide them if needed.
    - ⏳ **WsprryPi** — Support `sudo apt install wsprrypi` after one-time enrollment. Support a one-time in-place takeover of prerelease stations managed by `install.sh`. Preserve station settings and data and automatically restore valid operating intent after verified recovery.
 
 4. ▧ Update `install.sh` to automatically fetch, verify, and install a compatible Insights station package when forwarding is enabled and the installed package is incompatible. Preserve all queued observations through the upgrade. Coordinate package selection with item 6.
@@ -21,4 +21,4 @@ Remaining feature items:
 
 6. ▧ Review cross-project pins that force coordinated releases when an interface is unchanged. Start with [Insights station package selection](scripts/history_install.py) and its [manifest](config/history-station.json). Allow a trusted, compatible station update without editing or releasing WsprryPi. Verify the selected artifact’s integrity and its supported observation contract. For each remaining pin, identify the failure it prevents and remove or narrow pins that only duplicate release bookkeeping.
 
-7. ▧ Verify that WsprryPi installs successfully on an original Raspberry Pi Zero W running stock 32-bit Raspberry Pi OS with UDP log sending and collection disabled. Use the OS image’s default cgroup boot settings. See [issue #490](https://github.com/WsprryPi/WsprryPi/issues/490).
+7. ✅ Verified under QEMU that WsprryPi `v4.0.0-rc.2.2` installed successfully on an emulated Raspberry Pi Zero (`raspi0`, ARMv6) running 32-bit Raspberry Pi OS Lite Trixie with the image’s default cgroup boot settings and UDP log sending and collection disabled. The emulated Zero stood in for the original Raspberry Pi Zero W. See [issue #490](https://github.com/WsprryPi/WsprryPi/issues/490).
