@@ -138,6 +138,8 @@ def stage(profile):
     put(WEB / "etc/wsprrypi/apache-network-policy.conf", policy["render"]("enforced"))
     put(WEB / "etc/apache2/conf-available/wsprrypi.conf", "Include /etc/wsprrypi/apache-proxy.conf\n")
     stage_ui(commit, version)
+    put(CORE / UNITS / "wsprrypi.service.d/40-hardware.conf",
+        "[Service]\nExecStartPre=/usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py boot\n")
     put(LIB / "provision.py", Path("debian/provision.py").read_bytes(), 0o755)
     put(CORE / UNITS / "wsprrypi-log.service", Path("debian/log.service").read_bytes())
 

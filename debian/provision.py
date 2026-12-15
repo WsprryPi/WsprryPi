@@ -1,13 +1,17 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
 """Package configuration for an enrolled station. No package or driver installs."""
+import http.client
 import json
 import os
 from pathlib import Path
 import pwd
+import re
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 import application_state_install as state
 import history_install as history
@@ -83,6 +87,12 @@ def configure():
     check_picotool()
     directory(CONFIG, 0o755)
     directory(ROOT, 0o700)
+    if os.path.lexists(TRANSACTION):
+        history.safe(TRANSACTION.parent, directory=True)
+        history.safe(TRANSACTION)
+        tx = json.loads(TRANSACTION.read_bytes())
+        if tx.get('newStation') and hardware_record() is None:
+            store(ROOT/'hardware-setup.json', b'{"phase":"pending"}\n', 0o600)
     try:
         user = pwd.getpwnam('wsprrylog')
     except KeyError:
@@ -127,26 +137,176 @@ def web():
     run('/usr/sbin/apache2ctl', 'configtest')
 
 
+def store(path, data, mode):
+    # Keep unrelated settings and the old file intact until replacement.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            if os.path.lexists(path):
+                info = path.lstat()
+                if info.st_nlink != 1 or info.st_uid or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
+                    raise ValueError('unsafe setup destination: '+str(path))
+                if info.st_gid != os.fstat(f.fileno()).st_gid:
+                    os.fchown(f.fileno(), -1, info.st_gid)
+            if stat.S_IMODE(os.fstat(f.fileno()).st_mode) != mode:
+                os.fchmod(f.fileno(), mode)
+            os.fsync(f.fileno())
+            os.replace(temp, path)
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def hardware_record():
+    path = ROOT/'hardware-setup.json'
+    history.safe(ROOT, directory=True)
+    if not os.path.lexists(path):
+        # An established installation without a first-install request
+        # must never inherit new hardware defaults on an upgrade.
+        return None
+    history.safe(path)
+    if path.stat().st_mode & 0o077 or path.stat().st_nlink != 1:
+        raise ValueError('unsafe hardware progress')
+    record = json.loads(path.read_bytes())
+    if record not in ({'phase':'pending'}, {'phase':'complete'}):
+        raise ValueError('invalid hardware progress')
+    return record['phase']
+
+
+def hardware():
+    if hardware_record() != 'pending':
+        return
+    model = Path('/proc/device-tree/model').read_bytes().rstrip(b'\0')
+    # The provider checks the board, SoC and model together, even for opt-out.
+    result = subprocess.check_output(['/usr/bin/python3', '-I',
+        '/usr/libexec/rp1-gpclk-dkms/package_preflight.py', 'policy'], timeout=15, text=True)
+    if result.strip() not in ('eligible', 'inactive') or not model.startswith(b'Raspberry Pi'):
+        raise ValueError('target Pi identity unavailable')
+    boot = Path('/boot/firmware/config.txt')
+    if not os.path.lexists(boot) and not boot.parent.is_dir():
+        boot = Path('/boot/config.txt')
+    history.safe(Path('/boot'), directory=True)
+    history.safe(boot.parent, directory=True)
+    history.safe(boot)
+    files = [(boot, rb'dtparam=i2c_arm=on', b'[all]\ndtparam=i2c_arm=on')]
+    if not model.startswith((b'Raspberry Pi 5', b'Raspberry Pi Compute Module 5')):
+        files.append((Path('/etc/modprobe.d/alsa-blacklist.conf'), rb'blacklist\s+snd_bcm2835',
+                      b'blacklist snd_bcm2835'))
+    for path, pattern, line in files:
+        history.safe(path.parent, directory=True)
+        data, mode = b'', 0o644
+        if os.path.lexists(path):
+            history.safe(path)
+            if path.stat().st_nlink != 1:
+                raise ValueError('linked hardware settings')
+            mode = stat.S_IMODE(path.stat().st_mode)
+            data = path.read_bytes()
+        if any(re.fullmatch(pattern, item.split(b'#', 1)[0].strip()) for item in data.splitlines()):
+            continue
+        # Write the notice first so a crash cannot lose the reboot request.
+        for notice in (Path('/run/reboot-required'), Path('/run/reboot-required.pkgs')):
+            if os.path.lexists(notice):
+                history.safe(notice)
+        notice = Path('/run/reboot-required')
+        if not notice.exists():
+            store(notice, b'*** System restart required ***\n', 0o644)
+        pkgs = Path('/run/reboot-required.pkgs')
+        previous = pkgs.read_bytes() if pkgs.exists() else b''
+        if b'wsprrypi-core' not in previous.splitlines():
+            store(pkgs, previous + (b'\n' if previous and not previous.endswith(b'\n') else b'') + b'wsprrypi-core\n', 0o644)
+        store(path, data + b'\n# WsprryPi station setup\n' + line + b'\n', mode)
+    store(ROOT/'hardware-setup.json', b'{"phase":"complete"}\n', 0o600)
+
+
+def permitted(unit, action='start'):
+    policy = '/usr/sbin/policy-rc.d'
+    if not os.access(policy, os.X_OK):
+        return True
+    result = subprocess.run([policy, unit, action], timeout=15)
+    if result.returncode not in (0, 100, 101, 104):
+        raise ValueError('cannot establish service policy for '+unit)
+    return result.returncode != 101
+
+
+def active(unit):
+    return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
+
+
+def ready(web):
+    deadline = time.monotonic()+40
+    ports = state.read_listeners(LISTENERS)
+    endpoints = [(ports['web_port'], '/version')]
+    if web:
+        endpoints.append((80, '/wsprrypi/version'))
+    for port, path in endpoints:
+        while True:
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+            try:
+                conn.request('GET', path)
+                response = conn.getresponse()
+                if response.status == 200 and response.read():
+                    break
+            except (OSError, http.client.HTTPException):
+                pass
+            finally:
+                conn.close()
+            if time.monotonic() >= deadline:
+                raise ValueError(f'station listener unavailable on port {port} at {path}')
+            time.sleep(.5)
+
+
 def start():
     check()
-    run('/usr/bin/systemctl', 'daemon-reload')
+    offline = os.environ.get('SYSTEMD_OFFLINE') == '1'
+    if offline and Path('/run/systemd/system').exists():
+        raise ValueError('offline image has a running system manager')
+    if not offline:
+        run('/usr/bin/systemctl', 'daemon-reload')
+        hardware()
     units = ['wsprrypi-maintenance.service', 'wsprrypi.service']
     if (UNITS/WEB).exists():
         units.append(WEB)
+    started = set()
     for unit in units:
+        if offline:
+            if (Path('/etc/systemd/system')/unit).is_symlink() and (Path('/etc/systemd/system')/unit).resolve() == Path('/dev/null'):
+                continue
+            run('/usr/bin/systemctl', '--root=/', 'enable', unit)
+            continue
         status = subprocess.check_output(['systemctl', 'show', '--property=LoadState', '--value', unit], text=True).strip()
         if status == 'masked':
             continue
         if status != 'loaded':
             raise ValueError('unavailable station service: '+unit)
-        # Fresh enrollment starts after dpkg exits, outside a maintainer script.
         run('/usr/bin/systemctl', 'enable', unit)
+        if not permitted(unit):
+            if unit == units[0]:
+                # The daemon Wants maintenance even when direct start is denied.
+                store(TRANSACTION.parent/'handback/maintenance-inactive', b'1\n', 0o600)
+            continue
+        if unit == WEB and units[1] not in started:
+            continue
         run('/usr/bin/deb-systemd-invoke', 'start', unit)
-    if WEB in units:
+        if not active(unit):
+            raise ValueError('station service not active: '+unit)
+        started.add(unit)
+    proxy_active = WEB in started and active('apache2.service') and permitted('apache2.service', 'reload')
+    if proxy_active:
         run('/usr/bin/deb-systemd-invoke', 'reload', 'apache2.service')
+    if WEB in started:
+        ready(proxy_active)
+    for unit in started:
+        if not active(unit):
+            raise ValueError('station service exited during startup: '+unit)
 
 
 if __name__ == '__main__':
     if os.geteuid() or len(sys.argv) != 2:
         raise SystemExit('expected a root package operation')
-    {'check': check, 'core': configure, 'web': web, 'start': start}[sys.argv[1]]()
+    {'check': check, 'core': configure, 'web': web, 'start': start, 'boot': hardware}[sys.argv[1]]()

@@ -12,6 +12,33 @@ import runtime_reconcile as recovery
 import apt_enrollment as apt
 
 
+class ServicePolicyTest(unittest.TestCase):
+    def test_offline_mode_rejects_a_running_manager(self):
+        with patch.dict(apt.os.environ, SYSTEMD_OFFLINE='1'), patch.object(Path, 'exists', return_value=True):
+            with self.assertRaisesRegex(ValueError, 'running system manager'):
+                apt.unit_state(apt.UNITS[0])
+
+    def test_offline_mode_never_probes_builder_hardware_or_services(self):
+        with patch.dict(apt.os.environ, SYSTEMD_OFFLINE='1'), \
+                patch.object(Path, 'exists', return_value=False), \
+                patch.object(Path, 'is_file', return_value=True), \
+                patch.object(apt.os.path, 'lexists', return_value=False), \
+                patch.object(apt, 'suite_arch', return_value=('bookworm', 'armhf')), \
+                patch.object(apt.subprocess, 'run') as run:
+            self.assertEqual(apt.platform(), ('bookworm', 'armhf'))
+            self.assertFalse(apt.unit_state(apt.UNITS[0]))
+            run.assert_not_called()
+
+    def test_denial_is_distinct_from_a_broken_policy(self):
+        with patch.object(apt.os, 'access', return_value=True), patch.object(apt.subprocess, 'run') as run:
+            for code in (0, 100, 104, 101):
+                run.return_value.returncode = code
+                self.assertEqual(apt.service_permitted(apt.UNITS[1], 'stop'), code != 101)
+            run.return_value.returncode = 102
+            with self.assertRaisesRegex(ValueError, 'service policy'):
+                apt.service_permitted(apt.UNITS[1], 'start')
+
+
 class ProviderTest(unittest.TestCase):
     def test_driver_plan_rejects_pre_import_packages_before_helper(self):
         with patch.object(apt, 'verify_file'), patch.object(apt.subprocess, 'run') as run:

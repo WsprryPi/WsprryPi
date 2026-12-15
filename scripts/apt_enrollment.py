@@ -128,7 +128,27 @@ def lock():
         yield
 
 
+def offline_image():
+    if os.environ.get('SYSTEMD_OFFLINE') != '1':
+        return False
+    need(not Path('/run/systemd/system').exists(), 'offline image must not have a running system manager')
+    need(Path('/etc/rpi-issue').is_file() and not os.path.lexists('/var/lib/wsprrypi-controller-install'),
+         'Raspberry Pi OS station image required')
+    return True
+
+
+def service_permitted(unit, action):
+    policy = '/usr/sbin/policy-rc.d'
+    if not os.access(policy, os.X_OK):
+        return True
+    code = subprocess.run([policy, unit, action], timeout=15).returncode
+    need(code in (0, 100, 101, 104), f'cannot establish service policy for {unit}')
+    return code != 101
+
+
 def platform():
+    if offline_image():
+        return suite_arch()
     model = Path('/proc/device-tree/model').read_bytes().rstrip(b'\0')
     need(model.startswith(b'Raspberry Pi') and Path('/etc/rpi-issue').is_file()
          and not os.path.lexists('/var/lib/wsprrypi-controller-install'), 'Raspberry Pi OS station required')
@@ -191,7 +211,18 @@ def check_fresh_station(config, targets):
     need(config.get('web') == ('enabled' if WEB in targets else 'disabled'),
          'package profile differs from initial web selection')
     need(config.get('rp1') in ('auto','disabled'), 'initial provider policy required')
-    for path in ('/var/lib/wsprrypi/application-state', '/usr/local/etc/wsprrypi.ini',
+    config_dir = Path('/etc/wsprrypi')
+    if os.path.lexists(config_dir):
+        st = config_dir.lstat()
+        need(stat.S_ISDIR(st.st_mode) and not st.st_uid and not st.st_mode & 0o022, 'unsafe installation preferences')
+        for entry in config_dir.iterdir():
+            verify_file(entry)
+    for unit in UNITS:
+        fragment = OLD_UNITS/unit
+        need(not os.path.lexists(fragment) or (fragment.is_symlink() and os.readlink(fragment) == '/dev/null'),
+             f'foreign service ownership: {fragment}')
+    for path in ('/var/lib/wsprrypi/application-state', '/var/lib/wsprrypi/hardware-setup.json',
+                 '/var/lib/wsprrypi/listeners.json', '/usr/lib/wsprrypi/provision.py', '/usr/local/etc/wsprrypi.ini',
                  '/etc/systemd/system/wsprrypi.service.d/60-history-observation.conf',
                  '/etc/systemd/system/wsprrypi.service.d/50-web.conf',
                  '/etc/wsprrypi/apache-proxy.conf', '/etc/apache2/conf-available/wsprrypi.conf',
@@ -442,6 +473,8 @@ def adopt_services(tx):
 
 def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None):
     suite, arch = platform()
+    if offline_image():
+        need(predecessor is None and not os.path.lexists('/usr/bin/wsprrypi'), 'offline enrollment requires a fresh station')
     existing = json.loads(contents(CONFIG)) if os.path.lexists(CONFIG) else {}
     if predecessor is None:
         predecessor = existing.get('predecessor')
@@ -514,7 +547,7 @@ TimeoutStartSec=300
                      f'conflicting enrollment file {path}')
         # Activate the source last. An interrupted enrollment can repeat the same inputs.
         for path,data in files.items():
-            if path == SOURCE:
+            if path == SOURCE and not offline_image():
                 subprocess.run(['systemctl','daemon-reload'], check=True)
             if not path.exists():
                 write(path, data, 0o600 if path == CONFIG else 0o644)
@@ -535,6 +568,8 @@ def candidates(lines):
 
 
 def verify_enrollment(config):
+    if os.path.lexists(CONFIG):
+        need(not CONFIG.stat().st_mode & 0o077, 'private enrollment required')
     need(config['machine'] == Path('/etc/machine-id').read_text().strip(), 'station identity changed')
     for filename, expected in config['files'].items():
         path = Path(filename)
@@ -562,6 +597,8 @@ def authenticate(targets, config):
 
 
 def unit_state(unit, executable=Path('/usr/bin/wsprrypi')):
+    if offline_image():
+        return False
     result = subprocess.run(['systemctl','show',unit,'--property=LoadState,ActiveState,ExecStart'], capture_output=True, text=True)
     props = dict(line.split('=',1) for line in result.stdout.splitlines())
     need(result.returncode == 0 or (result.returncode == 4 and props.get('LoadState') == 'not-found'), f'cannot inspect {unit}')
@@ -1338,6 +1375,14 @@ def before(lines):
         config = json.loads(contents(CONFIG))
         authenticate(targets, config)
         validate_application_set(targets)
+        if offline_image():
+            need(CORE in targets and not config.get('predecessor') and
+                 (PENDING.exists() or not os.path.lexists('/usr/bin/wsprrypi')),
+                 'offline package transactions require a fresh station')
+        if CORE in targets and DRIVER in targets:
+            version = targets[DRIVER]['version']
+            need(all(subprocess.run(['dpkg','--compare-versions',version,op,bound]).returncode == 0
+                     for op,bound in [('ge','2.0.1-1'),('lt','3~')]), 'incompatible station provider')
         driver = driver_record()
         need(not driver or 'moduleRebootBoot' not in driver, 'station driver recovery pending after reboot')
         if DRIVER in targets and not driver and os.path.lexists('/var/lib/rp1-gpclk-dkms/provider-installation.json'):
@@ -1419,6 +1464,10 @@ def before(lines):
                 check_maintenance(unit_state(UNITS[0], executable), executable)
                 unchanged = ('predecessor' not in tx and len(lines) == len(targets) and
                              identical_application(tx['targets'], tx['active']))
+                if not unchanged and split_packages(tx['targets']):
+                    for unit in tx['active']:
+                        need(service_permitted(unit, 'stop') and service_permitted(unit, 'start'),
+                             f'host service policy prevents safe replacement of {unit}')
                 if (not unchanged and 'predecessor' not in tx and split_packages(tx['targets'])
                         and UNITS[1] in tx['active']):
                     capture_package_schedule(tx)
@@ -1493,6 +1542,7 @@ def dpkg_before():
     with lock():
         if PENDING.exists():
             tx = json.loads(contents(PENDING))
+            need(not offline_image() or tx.get('newStation'), 'offline retry requires a fresh image')
             verify_enrollment(json.loads(contents(CONFIG)))
             verify_station_hold(tx)
 
@@ -1584,6 +1634,7 @@ def finish(*, boot_only=False):
         if not pending and not RESUME.exists():
             return
         tx = json.loads(contents(PENDING if pending else RESUME_RECORD))
+        need(not offline_image() or tx.get('newStation'), 'offline completion requires a fresh image')
         if tx['phase'] != 'held':
             return
         if set(tx['configured']) != set(tx['targets']):
@@ -1627,6 +1678,8 @@ def finish(*, boot_only=False):
             subprocess.run(['/usr/bin/python3', '-EsB', '/usr/lib/wsprrypi/provision.py', 'start'], check=True)
         for unit in tx['active']:
             if not unit_state(unit):
+                if split_packages(tx['targets']):
+                    need(service_permitted(unit, 'start'), f'host service policy prevents restart of {unit}')
                 subprocess.run(['systemctl','start',unit],check=True)
             need(unit_state(unit), f'service did not become active: {unit}')
             verify_running_image(unit, Path('/usr/bin/wsprrypi'), starting=True)

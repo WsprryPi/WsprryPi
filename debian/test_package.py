@@ -25,6 +25,8 @@ class Contract(unittest.TestCase):
 
     def test_fresh_handback_after_dpkg(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(provision, 'UNITS', Path(temp)), \
+                patch.object(provision, 'hardware'), patch.object(provision, 'ready'), \
+                patch.object(provision, 'permitted', return_value=True), patch.object(provision, 'active', return_value=True), \
                 patch.object(provision, 'check'), patch.object(provision, 'run') as run, \
                 patch.object(provision.subprocess, 'check_output', return_value='loaded'):
             for web in (False, True):
@@ -41,6 +43,72 @@ class Contract(unittest.TestCase):
                 if web:
                     expected.append(('/usr/bin/deb-systemd-invoke', 'reload', 'apache2.service'))
                 self.assertEqual([c.args for c in run.call_args_list], expected)
+
+    def test_hardware_completion_only_runs_for_pending_request(self):
+        for phase in (None, 'complete'):
+            with patch.object(provision, 'hardware_record', return_value=phase), \
+                    patch.object(provision, 'store') as write, \
+                    patch.object(provision.subprocess, 'check_output') as probe:
+                provision.hardware()
+                write.assert_not_called()
+                probe.assert_not_called()
+
+    def test_hardware_interruption_and_retry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            boot = root/'boot/firmware/config.txt'
+            audio = root/'etc/modprobe.d/alsa-blacklist.conf'
+            record = root/'hardware-setup.json'
+            notice = root/'run/reboot-required.pkgs'
+            model = root/'proc/device-tree/model'
+            for path in (boot, audio, notice, model):
+                path.parent.mkdir(parents=True)
+            boot.write_bytes(b'# administrator settings\n')
+            notice.write_bytes(b'prior')
+            model.write_bytes(b'Raspberry Pi 4 Model B Rev 1.1\0')
+            record.write_bytes(b'{"phase":"pending"}')
+            record.chmod(0o600)
+            audio.symlink_to(boot)
+            def save(path, data, mode):
+                self.assertIn(root, path.parents)
+                path.write_bytes(data)
+                path.chmod(mode)
+            def safe(path, directory=False):
+                if path.is_symlink():
+                    raise ValueError('foreign link')
+            with patch.object(provision, 'ROOT', root), \
+                    patch.object(provision, 'Path', side_effect=lambda name: root/name.lstrip('/')), \
+                    patch.object(provision.history, 'safe', side_effect=safe), \
+                    patch.object(provision.subprocess, 'check_output', return_value='inactive'), \
+                    patch.object(provision, 'store', side_effect=save):
+                with self.assertRaisesRegex(ValueError, 'foreign link'):
+                    provision.hardware()
+                self.assertEqual(provision.hardware_record(), 'pending')
+                audio.unlink()
+                provision.hardware()
+                self.assertEqual(provision.hardware_record(), 'complete')
+                self.assertEqual(boot.read_text().count('dtparam=i2c_arm=on'), 1)
+                self.assertEqual(notice.read_text().splitlines(), ['prior','wsprrypi-core'])
+                audio.write_text('# local override')
+                provision.hardware()
+                self.assertEqual(audio.read_text(), '# local override')
+
+    def test_service_denial_covers_indirect_start(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(provision, 'UNITS', Path(temp)), \
+                patch.object(provision, 'check'), patch.object(provision, 'hardware'), \
+                patch.object(provision, 'store') as store, patch.object(provision, 'run') as run, \
+                patch.object(provision, 'active', return_value=True), patch.object(provision, 'ready'), \
+                patch.object(provision.subprocess, 'check_output', return_value='loaded'), \
+                patch.object(provision, 'permitted') as permitted:
+            (Path(temp)/provision.WEB).touch()
+            permitted.side_effect = lambda unit, *args: unit != 'wsprrypi-maintenance.service'
+            provision.start()
+            self.assertEqual(store.call_args.args[0].name, 'maintenance-inactive')
+            run.reset_mock()
+            permitted.side_effect = lambda unit, *args: unit != 'wsprrypi.service'
+            provision.start()
+            self.assertEqual([call.args[-1] for call in run.call_args_list if 'start' in call.args],
+                             ['wsprrypi-maintenance.service'])
 
     def test_packaged_picotool(self):
         with tempfile.TemporaryDirectory() as work, patch.object(stage, 'CORE', Path(work)), \
