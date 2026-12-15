@@ -9,12 +9,12 @@ The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decis
 | ⏳ 1 C | 3 · Fresh full and core-only installs passed in four cells | 4 · Preserve profile through takeover and web removal. 5–6 · Verify signed and public selections. |
 | ⏳ 2 A | 3 · Core-only maintenance, recovery preview, and diagnostics passed | 4 · Repeat after web removal and interrupted upgrade. |
 | ⏳ 3 A | 3 · Fresh installs passed with recommendations disabled, including shared tools | 5 · Verify closure against served bytes. |
-| ⏳ 4 D | 3 · Live configuration and deferred first boot with retry | 4 · Recover after interruption without replay or unintended activation. |
-| ⏳ 5 D | 3 · Verify permissions, authority, and conflict handling | 4 · Preserve newer intent and test purge boundaries. |
-| ⏳ 6 D | 3 · Unprivileged checkout and debug builds | 6 · Verify compatible installer dispatch. |
-| ⏳ 7 D | 3 · Compare local versions and test holds | 4 · Exercise safe return and refusal. 5–6 · Verify official channel transitions. |
+| ⏳ 4 D | 3 · Live configuration and deferred boot with retry passed in four guests | 4 · Recover after interruption without replay or unintended activation. |
+| ⏳ 5 D | 3 · Private state, stale preferences, and conflict refusals passed in four guests | 4 · Preserve newer intent and test purge boundaries. |
+| ⏳ 6 D | 3 · Unprivileged clean and edited release and debug builds passed in four cells | 6 · Verify compatible installer dispatch. |
+| ⏳ 7 D | 3 · Local ordering, concurrent allocation, and selective holds passed in four cells | 4 · Exercise safe return and refusal. 5–6 · Verify official channel transitions. |
 | ▧ 8 D | 4 · Protect package ownership in legacy tools | 5 · Test enrollment alone. 6 · Verify thin installer and script-independent maintenance. |
-| ⏳ 9 D | 3 · Inspect effective units and startup policy | 4 · Preserve service choices, foreign overrides, and unrelated failures. |
+| ⏳ 9 D | 3 · Masks, startup policy, and disabled-but-running upgrade passed in four guests | 4 · Preserve service choices, foreign overrides, and unrelated failures. |
 | ▧ 10 D amended | 4 · Remove, purge, reinstall, and separate factory reset with bundle exceptions | 5 · Repeat lifecycle on signed source. 6 · Verify published instructions. |
 | ▧ 11 D | 5 · Verify channel isolation, version order, and exact installs | 6 · Repeat against public repository. |
 | ▧ 12A D | 5 · Test [GitHub path mappings](raspberry-pi-os-apt-plan.md#hosting-and-support-boundaries), HTTPS redirects, integrity failures, cache consistency, and snapshot recovery on isolated APT clients. | 6 · Verify live mappings, quotas, $0 incremental cost, and prior and current downloads on every supported suite, architecture, and channel before public enrollment. |
@@ -30,13 +30,77 @@ Cross-cutting gates include the existing Insights coexistence matrix in Phases 3
 - ✅ All seven downloads matched retained assets. The release-profile rebuild, publication audit, automatic production bootstrap, CI source check, and working-tree UI and CLI comparison passed for both routes at 2, 4, 8, and 12 mA. With `RP1_DKMS_SOURCE` set to the fresh tag checkout, 151 focused Python tests, two package checks, and two real provider contract tests passed. A regression rejects the synthetic successor before helper execution.
 - ✅ The uncommitted Phase 3 core package requires `rp1-gpclk-dkms (>= 2.0.1-1)` and `(<< 3~)`. All 16 simulations with repacked local3 dependency fixtures across both suites, architectures, profiles, and recommendation settings accepted the RP1 bound. The initial picotool blocker was resolved in [3a](#3a-pico-usb-support). These fixtures are not rebuilt station candidates. No installation or hardware check was performed.
 - ✅ Formal published-release consumer acceptance passed on 2026-12-15 from the clean WsprryPi tree `b889a4b43706ba30ffc773cd10c58d2ec04d4d7c`. The verifier independently rebuilt the release, verified publication and all seven retained assets, matched the installer tag and commit, and confirmed both GPIO routes and the UI and CLI drive choices. The clean checkout passed 54 installer and acceptance tests and two public provider contract tests. The prior clean revision was rejected for its old pin. Evidence is at `/Users/lbussy/Release-Evidence/RP1-GPCLK-DKMS/2.0.1-1/1f2aeb64/evidence/wsprrypi-215abfcc/acceptance.json` with SHA-256 `ac651c6225a9c36494b219bcd28e68116bd04753699f1caab624a04fc699e7a4`.
-- ⏳ Phase 3 remains open. Item 3a and [fresh installation across all four platforms](#fresh-station-installation-matrix) passed. [Reinstalls and lower-version upgrades](#identical-reinstall-and-lower-version-upgrade) passed with scheduling on and off, including late operator Stop. The accepted commit covers the pin, installer regression, and integration documentation. The package implementation remains separate. No remote CI, installation, or hardware qualification is claimed for this commit.
+- ⏳ Phase 3 remains open. Item 3a and [fresh installation across all four platforms](#fresh-station-installation-matrix) passed. [Reinstalls and lower-version upgrades](#identical-reinstall-and-lower-version-upgrade) passed with scheduling on and off, including late operator Stop. The [service policy and provisioning matrix](#service-policy-and-provisioning) passed locally. The [developer package matrix](#developer-builds-and-holds) passed locally. [Installed Insights coexistence](#installed-insights-coexistence) passed for all supported cases. Clean CI package builds and final candidate verification remain open.
 
 To repeat acceptance, use the clean consumer revision above and a clean full provider clone at the tag. Supply absolute paths to the provider, downloads, retained assets, and a new external evidence directory.
 
 ```sh
 python3 -B scripts/maintainer/accept_rp1_release.py --provider-source "$PROVIDER" --candidate "$DOWNLOADS" --compare-retained "$RETAINED" --verify-publication --release-tag v2.0.1 --output "$OUTPUT"
 ```
+
+### Installed Insights coexistence
+
+✅ 2026-12-15. All eight supported scenarios passed. [Guest procedure](station-package-build.md#check-station-provisioning-in-systemd-guests) and [test assertions](../../scripts/tests/station_insights_guest_test.sh). The isolated Raspberry Pi OS Lite guests used systemd, a synthetic Pi 4 identity, no network adapter or passthrough, a signed private file feed, and the full WsprryPi web profile. The lower version was `4.0.0~rc.2.2-1+<suite>.local6`. Candidates were the edited release builds listed below in the developer matrix. Source baseline was `63069370a08d679cf9417539fdcba53b19b4a2b4` with local Phase 3 changes.
+
+| Target | WsprryPi alone and foreign override | Installed station off | Installed station on and recovery | Candidate core SHA-256 |
+| --- | --- | --- | --- | --- |
+| Bookworm armhf | PASS | Unsupported | Unsupported | `241a4bdab654550c3dedead165ae41898e1fb15a1f5565d6248bf0480af2a42a` |
+| Bookworm arm64 | PASS | PASS | PASS | `2d74776019576ec874c4e49fa74519ff972cef78781c855b2098761b7a99ed33` |
+| Trixie armhf | PASS | Unsupported | Unsupported | `e51b3a7b840505e5d5c8f22809f0d85a485bac30aedb05c8c5c61adff48ae4c7` |
+| Trixie arm64 | PASS | PASS | PASS | `3aa083124988a9b35f0b86823ba34af745d890205d80c8223587ed78feeb4b8f` |
+
+The standalone case rejects a foreign observation override before package installation and compares protected files and units before retrying. It checks the install plan, installed packages, runtime, and units for unintended Insights, PostgreSQL, or Grafana dependencies. After configuring a valid idle simulated station, the installed caller must report ready and the role missing before and after identical reinstall and upgrade. The guest overrides select the simulator and clear the hardware startup hooks that reject simulator arguments. Transmission remained off.
+
+The [station policy](../../config/history-station.json) matched the rebuilt Insights 0.1.0 archive at `785c2c44009d5d319b094e0f0d92d0a7ab2d76a9`, SHA-256 `67b96dd30350a6e4a2a6aef7faebcb7da30021919c34b94f0962cb97d7ab5428`. Both arm64 guests installed it independently with an offline wheelhouse and disposable credentials. Reinstall, upgrade, and candidate reinstall preserved device identity, local History incarnation and receipt database identity, lane positions, custom Apache configuration, runtime target, enrollment and credential hashes, worker PIDs and unit policy, and queued payloads. The installed presence and status routes, vendor unit, effective command, and live executable agreed. Explicitly disabled workers stayed stopped with no observation override. Editing the owned override blocked the enabled upgrade before unpack without changing the running daemon or protected snapshot. Restoring the original allowed retry.
+
+With the endpoint down, the installed spool validated a software capture and the forwarder reported delivery pending. Each restored loopback HTTPS receiver verified the bearer and received all six expected records once. The forwarder applied digest acknowledgments, removed the acknowledged records, and retained the checkpoint matching the installed reader's live producer head. The fixture and live producer have different incarnations. No physical transmission was used.
+
+Early fixture runs exposed incorrect simulator override ordering, a process argument separator error, and transient HTTP 409 responses. The final fixture checks the running command against systemd and retries only read-only target requests returning 409 with code `capacity`. All eight final logs matched the same fixture and enrollment scripts and completed with zero status. Eight package tests and 166 related regression tests passed. Generic-kernel automount and swap warnings and Apache hostname fallback were unrelated to the station checks.
+
+The [supported station targets](https://github.com/WsprryPi/Wsprry-Insights/blob/cb5bc33e6aa77506efdd06208f6d7b5f8cd4c16a/docs/first-station.md) are arm64. The [collector guide](https://github.com/WsprryPi/Wsprry-Insights/blob/cb5bc33e6aa77506efdd06208f6d7b5f8cd4c16a/docs/install-collector.md) specifies a dedicated Ubuntu 24.04 arm64 machine and the [installer](https://github.com/WsprryPi/Wsprry-Insights/blob/cb5bc33e6aa77506efdd06208f6d7b5f8cd4c16a/packaging/install/host.py#L274-L275) refuses colocated packaged roles. No shared collector, PostgreSQL persistence, query, Insights migration, or physical hardware result is claimed.
+
+### Developer builds and holds
+
+✅ 2026-12-15. The [developer workflow](station-package-build.md#install-or-hold-a-developer-build-in-an-isolated-station) passed in disconnected Bookworm and Trixie armhf and arm64 builders and systemd guests. The corrected builder ran against a clean, shallow checkout of `63069370a08d679cf9417539fdcba53b19b4a2b4` and a disposable edited copy with local packaging changes, a tracked README edit, and an untracked fixture. No developer checkout was replaced. Builds used UID 1000, offline pinned dependencies, and incremental object caches for matching inputs. The clean replay used a dpkg build hook to restore cache inputs after cleaning. Edited builds used `-nc` in fresh temporary copies. This is local developer qualification, not the clean CI rebuild.
+
+| Platform | Clean debug → release | Edited debug → release | Full clean / full edited / core edited |
+| --- | --- | --- | --- |
+| Bookworm armhf | 1797375292020365250 → 1797375451743034754 | 1797375287467941012 → 1797375439240995763 | PASS / PASS / PASS |
+| Bookworm arm64 | 1797373719039846883 → 1797373777043309549 | 1797373662755141843 → 1797373872966476052 | PASS / PASS / PASS |
+| Trixie armhf | 1797375382526389875 → 1797375559587143138 | 1797375372412725134 → 1797375544215927089 | PASS / PASS / PASS |
+| Trixie arm64 | 1797373719088088758 → 1797373773783206714 | 1797373668558957096 → 1797373879478559596 | PASS / PASS / PASS |
+
+The numbers are suffixes of `4.0.0~rc.2.2-1+<suite>.local`. All 16 builds produced the three version-matched packages. Manifest and artifact hashes, source identity, split debug information, GNU debug-link filename and CRC, and immediate dynamic binding passed. Input SHA-256 was `f1cdaa8490b96e721e000c2f8a5983f3f90b767acfd8583eabef9cf12a893617` (clean) and `0b21b53508be69f0e7cf2c6b8cfaf47ec91f8ea91d74dc012c9747bd2af67a27` (edited). Earlier clean pilots were excluded because the empty temporary index and generated changelog made the executable report dirty. After correction the running full-profile API agreed with the manifest on branch, commit, and dirty state for both builds in each full guest.
+
+Each builder ran `python3 -B scripts/tests/station_developer_test.py`. Thirty-two simultaneous allocations with a fixed clock and a subsequent clock rollback produced distinct increasing versions. Real `dpkg --compare-versions` checks put each pair above the base and below revision 2 and the stable release. A forced debian/rules failure published no package and left source hashes, Git status, dpkg status, and holds unchanged. The offline Trixie arm64 regression pass also passed 8 package and 166 related tests.
+
+Twelve disposable guest overlays used a private signed file feed and the actual APT hooks. Each installed debug without adding holds, then upgraded to release with explicit holds. Checks covered exact versions, debug file removal, maintenance, service state, disabled transmission, preexisting OS and application holds, a blocked upgrade, refusal of a downgrade, selective unhold, and refusal after an administrator removed and reapplied a hold. The tool held only core for headless installations and the three application packages for full installations. An intervening dpkg status change conservatively requires manual review.
+
+Debhelper reported too few files for multifile optimization, loader diversions, and an armhf `__aeabi_atexit` symbol warning. The matching versioned symbol was present in libstdc++. An exploratory emulated `ldd -r` crashed under qemu-user. The final checks instead ran each extracted binary with `LD_BIND_NOW=1` and `--export-udp-logging-worker`, then verified installed operation under systemd. Guest swap and automount limitations did not prevent the station tests. No hardware, RF, public feed, installer cutover, or official-version return was exercised.
+
+### Service policy and provisioning
+
+✅ 2026-12-15. Six scenarios passed on each of Bookworm armhf, Bookworm arm64, Trixie armhf, and Trixie arm64 (24 scenarios, 32 guest boots). The [fixture instructions](station-package-build.md#check-station-provisioning-in-systemd-guests) describe the disconnected QEMU guests, real systemd and APT/dpkg, guest-only signing, and synthetic Pi identities. Both userspaces used an arm64 guest kernel. No physical devices, Pi firmware, GPIO, driver activation, or RF were tested.
+
+| Scenario | Evidence required and observed in each cell |
+| --- | --- |
+| Full live install | The configured listener and Apache proxy responded. The custom site, unrelated reboot notices, and unrelated failed unit survived. Hardware setup completed once without an automatic reboot. |
+| Masked daemon | The daemon stayed masked and inactive, web stayed inactive, and maintenance answered. |
+| Core only with start denial | A Pi 5 fixture with explicit RP1 opt-out kept the provider inactive and the sound file unchanged. Host policy denied maintenance and the daemon ran without starting it indirectly or waiting on web. |
+| Deferred core install | On an enrolled fresh image, installation deferred hardware setup and left the daemon stopped. On boot two an unsafe sound symlink interrupted setup after the I²C edit. Correcting it and starting the unit completed pending work without duplicating directives. Boot three preserved hashes of the completion record, administrator override, and boot configuration. The fixture explicitly started the enabled unit after providing board identity. |
+| Refusals and retry | APT refused an incompatible 3.0.0-1 provider fixture. Controller, script, foreign proxy, unsafe enrollment, and busy maintenance fixtures also failed before installation. Protected file, permission, and service snapshots matched. An invalid logging account then interrupted configuration with private transaction state intact and the daemon stopped. Correcting the account and running `dpkg --configure -a` completed installation. |
+| Protected upgrade | Denied replacement, unsafe preferences, and a suspended maintenance process each blocked replacement with unchanged service PIDs, policy, and protected hashes. After repair the upgrade preserved a disabled but running daemon, administrator drop-in and settings, and the installed web profile despite stale enrollment. |
+
+The initial denial test exposed an indirect maintenance start through the daemon dependency. The package now guards that path and checks policy before protected replacement. Repeated boots exposed a test race between systemd activation and socket readiness. The final boot runs retry only the unavailable-backend response, with at most 30 attempts. Every successful station observation required transmission off. The masked case required an inactive daemon. Guest kernel automount limitations and the intentionally failed unrelated unit did not constitute station failures.
+
+Inputs were `63069370a08d679cf9417539fdcba53b19b4a2b4` plus local changes, RP1 2.0.1-1, project picotool 2.3.1, and `4.0.0~rc.2.2-1+<suite>.local7b` qualification packages. These repack local6 with updated version relationships, provisioning code, the boot drop-in, and refreshed checksums. The application executable is unchanged. The earlier local7a pilot was excluded because architecture-independent package timestamps differed. The final web and metapackage bytes match within each suite. Repeat affected checks on clean build outputs before Phase 3 closure.
+
+| Suite | Core armhf SHA-256 | Core arm64 SHA-256 | Web SHA-256 | Metapackage SHA-256 |
+| --- | --- | --- | --- | --- |
+| bookworm | `0ab7e76780e6611960ba957a680e2fc3cb06a82163af1f885c729c8b0d2ea51f` | `cb6fa9ce11712b3a17b72126aa5f3add7a831ac67851f188e2950fdd70f268f2` | `e338a2de48b86cbf18ec2a0bf59ab9f0345e7cbe8529f144fb7c8dffad964cd2` | `15bc6e9ee17cb086e8c21e5083e04c2a7d983306de677c21fedcc0a52de611f7` |
+| trixie | `186469e4f3316478ad0dbd013816b1a62846761907a9976caac70c5f2a001afd` | `37c16f9185efc859608b1c3fa355aaae1b3b85c921fa95a34a3222bb96c05ff4` | `14c8af046380868bda658bb2143c124f08ab3e3f792273ed85ca4bd6dee95978` | `cd4a0cbcaaf5a5ec1fbeccf5ea4c19f9bab5ed15325321f0948bbc0666c80ae6` |
+
+Provisioning SHA-256 `c089c0af5b2cc9a0c65cfdc2d1e90db35402c2a5abed83cf5df40880e1faded3`, enrollment SHA-256 `79a74e92e24594e2517eed7336fff25909803da91c826eb5f063d0090c499fad`. The offline Trixie arm64 builder passed 8 package tests and 166 related regressions.
 
 ### Identical reinstall and lower-version upgrade
 
