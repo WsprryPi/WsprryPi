@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -20,18 +21,38 @@ def read(*cmd, cwd=ROOT):
     return subprocess.check_output(cmd, cwd=cwd, text=True).strip()
 
 
-def allocate(root, base, suite):
-    # Reserve the number even on failure. Use one private output root per builder.
-    with (root/'.sequence').open('a+') as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        stream.seek(0)
-        number = max(time.time_ns(), int(stream.read().strip() or 0)+1)
-        stream.seek(0)
-        stream.truncate()
-        stream.write(str(number))
-        stream.flush()
-        os.fsync(stream.fileno())
-        return f'{base}+{suite}.local{number}'
+def allocate(root, base, suite, sequence_number=None):
+    # Lock the directory so replacing the counter cannot split the lock.
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        sequence = root/'.sequence'
+        last = 0
+        if os.path.lexists(sequence):
+            info = sequence.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+                raise ValueError('unsafe version counter')
+            value = sequence.read_text()
+            if not value.isascii() or not value.isdecimal():
+                raise ValueError('invalid version counter')
+            last = int(value)
+        number = max(time.time_ns(), last+1) if sequence_number is None else sequence_number
+        if number <= last:
+            raise ValueError('candidate sequence must advance')
+        version = f'{base}+{suite}.local{number}'
+        if os.path.lexists(root/version):
+            raise ValueError('local version already exists')
+        with tempfile.TemporaryDirectory(dir=root) as work:
+            temp = Path(work)/'number'
+            with temp.open('w') as stream:
+                stream.write(str(number))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, sequence)
+            os.fsync(fd)
+        return version
+    finally:
+        os.close(fd)
 
 
 def snapshot(target):
@@ -40,6 +61,10 @@ def snapshot(target):
     subprocess.run(['git','clone','--no-local','--no-checkout','--quiet',str(ROOT),str(target)], check=True)
     if read('git','rev-parse','HEAD',cwd=target) != commit:
         raise ValueError('source revision changed')
+    # Populate the disposable index without checking out or replacing files.
+    # Otherwise status reports every tracked source as deleted.
+    read('git','read-tree','HEAD',cwd=target)
+    dirty = bool(read('git','status','--porcelain','--untracked-files=all'))
     digest = hashlib.sha256()
     names = subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard'],cwd=ROOT)
     for name in sorted(set(names.rstrip(b'\0').split(b'\0'))):
@@ -52,7 +77,9 @@ def snapshot(target):
         dest.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(src,dest)
         digest.update(name+b'\0'+str(dest.stat().st_mode).encode()+b'\0'+hashlib.sha256(dest.read_bytes()).digest())
-    return dict(commit=commit, branch=branch, dirty=bool(read('git','status','--porcelain')), source=digest.hexdigest())
+    if commit != read('git','rev-parse','HEAD') or branch != read('git','branch','--show-current'):
+        raise ValueError('source revision changed while copying')
+    return dict(commit=commit, branch=branch, dirty=dirty or bool(read('git','status','--porcelain','--untracked-files=all')), source=digest.hexdigest())
 
 
 def inspect_set(directory, version, arch):
@@ -80,6 +107,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--debug', action='store_true')
+    parser.add_argument('--ci-sequence', type=int, help='Shared timestamp for clean CI matrix builds')
+    parser.add_argument('--jobs', choices=(1, 2, 3, 4), type=int, default=1)
     args = parser.parse_args()
     if not os.getuid():
         parser.error('build as an unprivileged user')
@@ -97,12 +126,22 @@ def main():
         repo = Path(work)/'source'
         record = snapshot(repo)
         base = read('dpkg-parsechangelog','-SVersion',cwd=repo)
-        version = allocate(root,base,suite)
+        if args.ci_sequence is not None and (record['dirty'] or args.debug):
+            parser.error('CI requires a clean release build')
+        version = allocate(root,base,suite,args.ci_sequence)
         log = repo/'debian/changelog'
         log.write_text(log.read_text().replace('('+base+')', '('+version+')', 1))
-        options = 'parallel=1 debug nostrip' if args.debug else 'parallel=1'
+        if not record['dirty']:
+            # Only the generated revision differs from a clean source. Keep
+            # real changelog edits visible and never alter the caller's index.
+            read('git','update-index','--assume-unchanged','debian/changelog',cwd=repo)
+        options = f'parallel={args.jobs}' + (' debug nostrip' if args.debug else '')
         subprocess.run(['dpkg-buildpackage','-us','-uc','-b'],cwd=repo,check=True,
                        env={**os.environ,'DEB_BUILD_OPTIONS':options})
+        metadata = (repo/'src/build/generated/build_metadata.hpp').read_text().splitlines()
+        for field, value in [('MAKE_COMMIT', record['commit']), ('MAKE_DIRTY', str(record['dirty']).lower())]:
+            if f'#define {field} "{value}"' not in metadata:
+                raise ValueError('packaged source identity differs from the checkout')
         record.update(version=version,suite=suite,debug=args.debug,artifacts=inspect_set(Path(work),version,arch))
         output = root/version
         with tempfile.TemporaryDirectory(dir=root) as staging:

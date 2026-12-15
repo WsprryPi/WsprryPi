@@ -1709,6 +1709,117 @@ def finish(*, boot_only=False):
         clean_retired()
 
 
+APPLICATION = (CORE, WEB, 'wsprrypi')
+HOLD_RECORD = ROOT/'developer-holds.json'
+
+
+def developer_packages(profile):
+    need(profile in ('core','full'), 'invalid developer profile')
+    return APPLICATION if profile == 'full' else (CORE,)
+
+
+def installed_application():
+    versions = {}
+    for name in APPLICATION:
+        result = subprocess.run(['dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', name],
+                                capture_output=True, text=True)
+        need(result.returncode in (0, 1), 'cannot query '+name)
+        if result.returncode == 1:
+            continue
+        status, version = result.stdout.split()
+        if status == 'installed':
+            versions[name] = version
+        else:
+            need(status in ('config-files', 'not-installed'), 'unfinished package: '+name)
+    return versions
+
+
+def developer_state():
+    config = json.loads(contents(CONFIG))
+    verify_enrollment(config)
+    need(not any(os.path.lexists(p) for p in (PENDING, RESUME, DRIVER_DRAFT)),
+         'finish package recovery first')
+    return config
+
+
+def hold_identity():
+    # dpkg does not record who set a hold. Even an unhold/re-hold of the
+    # same version must invalidate permission to release it automatically.
+    info = Path('/var/lib/dpkg/status').stat()
+    return [info.st_dev, info.st_ino, info.st_ctime_ns, file_digest(CONFIG)]
+
+
+def change_developer_holds(profile, version, release=False):
+    packages = developer_packages(profile)
+    with lock():
+        developer_state()
+        expected = dict.fromkeys(packages, version)
+        need(installed_application() == expected, 'installed application set or version changed')
+        receipt = split_receipt()
+        need(all(receipt.get(name, {}).get('version') == version for name in expected),
+             'missing local package admission receipt')
+        held = set(run('apt-mark', 'showhold').splitlines())
+        if release:
+            record = json.loads(contents(HOLD_RECORD))
+            owned = record['owned']
+            need(record['installed'] == expected and record['identity'] == hold_identity() and
+                 isinstance(owned, list) and owned and set(owned) <= set(packages) & held,
+                 'hold ownership changed, leaving holds intact')
+            subprocess.run(['apt-mark', 'unhold', *owned], check=True)
+            need(set(run('apt-mark', 'showhold').splitlines()) == held - set(owned),
+                 'unexpected hold change')
+            HOLD_RECORD.unlink()
+            sync(ROOT)
+            return
+        need(not os.path.lexists(HOLD_RECORD), 'review existing developer holds first')
+        owned = sorted(set(packages) - held)
+        if not owned:
+            return
+        # An interrupted or competing selection change must never create
+        # authority to undo an administrator's hold.
+        result = subprocess.run(['apt-mark', 'hold', *owned], check=True,
+                                env={**os.environ, 'LC_ALL':'C'}, text=True, stdout=subprocess.PIPE)
+        print(result.stdout, end='')
+        need(set(result.stdout.splitlines()) == {name+' set on hold.' for name in owned},
+             'uncertain hold ownership, review selections manually')
+        identity = hold_identity()
+        need(set(run('apt-mark', 'showhold').splitlines()) == held | set(owned)
+             and installed_application() == expected and hold_identity() == identity,
+             'hold state changed, review selections manually')
+        write(HOLD_RECORD, json_bytes(dict(installed=expected, owned=owned, identity=identity)))
+
+
+def developer_action(action, profile, version, hold=False):
+    config = developer_state()
+    suite = config['suite']
+    need(re.fullmatch(r'[0-9][a-zA-Z0-9.+:~-]*\+' + re.escape(suite) + r'\.local[0-9]+', version),
+         'expected an exact local version for '+suite)
+    if action == 'developer-install':
+        packages = developer_packages(profile)
+        installed = installed_application()
+        need(not os.path.lexists(HOLD_RECORD), 'review existing developer holds first')
+        if installed:
+            need(set(installed) == set(packages), 'preserve the installed profile')
+            held = set(run('apt-mark', 'showhold').splitlines())
+            for name, current in installed.items():
+                need(current == version or name not in held, 'administrator hold prevents replacing '+name)
+                need(subprocess.run(['dpkg','--compare-versions',version,'ge',current]).returncode == 0,
+                     'local installation cannot downgrade')
+        else:
+            need(config['web'] == ('enabled' if profile == 'full' else 'disabled'),
+                 'preserve the enrolled profile')
+        # Use normal authenticated enrollment and its transaction hooks.
+        # Never pass an override for held packages or permit removal.
+        subprocess.run(['apt-get', '-y', '--no-install-recommends', '--no-remove',
+                        '-o', 'APT::Get::allow-change-held-packages=false', 'install',
+                        *(p+'='+version for p in packages)], check=True)
+        developer_state()
+        need(installed_application() == dict.fromkeys(packages, version), 'installation incomplete')
+        if not hold:
+            return
+    change_developer_holds(profile, version, release=action == 'developer-unhold')
+
+
 def main():
     need(os.geteuid()==0,'root required')
     parser=argparse.ArgumentParser()
@@ -1722,7 +1833,15 @@ def main():
     enroll.add_argument('--rp1', choices=('auto','disabled','preserve'))
     for name in ('before','status','finish','boot-finish','dpkg-before','dpkg-finish'):
         commands.add_parser(name)
+    for action in ('developer-install', 'developer-hold', 'developer-unhold'):
+        developer = commands.add_parser(action)
+        developer.add_argument('--profile', choices=('core', 'full'), required=True)
+        developer.add_argument('--version', required=True)
+        if action == 'developer-install':
+            developer.add_argument('--hold', action='store_true')
     args=parser.parse_args()
+    if args.action.startswith('developer-'):
+        return developer_action(args.action, args.profile, args.version, getattr(args, 'hold', False))
     if args.action=='enroll':
         enrollment(args.repo,args.key,args.fingerprint,args.web,args.rp1,
                    json.loads(contents(args.rp1_predecessor_manifest)) if args.rp1_predecessor_manifest else None)
