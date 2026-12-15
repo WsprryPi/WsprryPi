@@ -35,6 +35,8 @@
 #include <sys/stat.h>
 #endif
 #endif
+#include <algorithm>
+#include <cstdlib>
 #include <charconv>
 namespace wsprrypi {
 namespace {
@@ -120,6 +122,41 @@ static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &databa
     const auto &original=tx.at("station").at("schedule");
     const auto state=database->snapshot();
     const auto managed=Json::parse(state.records.at(StateRecord::ManagedSettings));
+    // Package restarts use the same private, one-shot grant as provider
+    // maintenance, but never borrow a driver or takeover authorization.
+    bool package=false;
+#ifdef WSPRRYPI_PACKAGED
+    if(tx.contains("packageSchedule")){
+        const auto &targets=tx.at("targets");
+        require(tx.at("packageSchedule")==true && !tx.contains("driver") &&
+                !tx.contains("applicationMigration") && !tx.contains("predecessor") &&
+                !tx.contains("unchanged") && !tx.contains("newStation") &&
+                tx.at("phase")=="held" && targets.is_object() && !targets.empty() &&
+                tx.at("configured").is_array() && tx.at("unpacked").is_array() &&
+                tx.at("configured").size()==targets.size() && tx.at("unpacked").size()==targets.size());
+        for(auto it=targets.begin();it!=targets.end();++it){
+            const auto &name=it.key();
+            require((name=="wsprrypi-core" || name=="wsprrypi-web" || name=="wsprrypi") &&
+                    std::count(tx.at("configured").begin(),tx.at("configured").end(),name)==1 &&
+                    std::count(tx.at("unpacked").begin(),tx.at("unpacked").end(),name)==1);
+        }
+        const auto saved=route_maintenance_state(database);
+        const auto &backend=saved.at("backend");
+        require(backend==original.at("backend") && saved.at("route")==idle.at("route") &&
+                saved.at("transmit")==false && original.at("process")!=idle.at("process") &&
+                idle.at("process")==grant.at("process") &&
+                original.at("generation")==maintenance_suppressed_generation() &&
+                std::getenv("WSPRRYPI_UPGRADE_IDLE") && !std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") &&
+                !std::getenv("WSPRRYPI_RP1_REBOOT_IDLE"),LocalRefusal::RevisionConflict);
+        package=(backend=="gpio" && config.transmit_backend==TransmitBackendKind::GPIO) ||
+                (backend=="si5351" && config.transmit_backend==TransmitBackendKind::SI5351) ||
+                (backend=="rp1-gpclk" && config.transmit_backend==TransmitBackendKind::RP1_GPCLK) ||
+                (config.simulated_backend_override && config.transmit_backend==TransmitBackendKind::SIMULATED);
+        require(package,LocalRefusal::Busy);
+    }
+#else
+    require(!tx.contains("packageSchedule"));
+#endif
     const bool application = !tx.contains("driver") && tx.contains("applicationMigration") &&
         tx.at("applicationMigration")==true && tx.at("predecessor").is_object() &&
         tx.at("targets").is_object() && tx.at("targets").size()==1 && tx.at("targets").contains("wsprrypi") &&
@@ -129,10 +166,10 @@ static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &databa
         tx.at("installer_provider").at("settings").at("backend")=="rp1-gpclk";
     const bool driver = !tx.contains("applicationMigration") && tx.contains("driver") && tx.at("driver")==true;
     require(fields(grant,{"pid","process","configuration","settings","recurrence"}) &&
-            (driver || application) && tx.at("restoring")==true &&
+            (driver || application || package) && tx.at("restoring")==true &&
             tx.at("station").at("transmit")==true && tx.at("station").at("route")==idle.at("route") &&
             original.at("schema")=="scheduling-intent/1" && idle.at("schema")==original.at("schema") &&
-            original.at("backend")=="rp1-gpclk" && idle.at("backend")==original.at("backend") &&
+            (package || original.at("backend")=="rp1-gpclk") && idle.at("backend")==original.at("backend") &&
             idle.at("transmit")==false && idle.at("effective")==false &&
             revision(original.at("generation")) && revision(idle.at("generation")) &&
             std::stoull(original.at("generation").get<std::string>())==
@@ -152,9 +189,11 @@ static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &databa
             grant.at("recurrence")==state.record_revisions.at(StateRecord::RecurrenceAuthority),
             LocalRefusal::RevisionConflict);
     require(pi_managed_host_selected() && editing(database)=="ready" && !restore_maintenance_active() &&
-            config.use_ini && !config.transmit && config.transmit_backend==TransmitBackendKind::RP1_GPCLK &&
+            config.use_ini && !config.transmit &&
+            ((package && original.at("backend")!="rp1-gpclk") ||
+             (config.transmit_backend==TransmitBackendKind::RP1_GPCLK &&
             ((config.gpio_tx_pin==4 && idle.at("route")=="gpio4") ||
-             (config.gpio_tx_pin==20 && idle.at("route")=="gpio20")) &&
+             (config.gpio_tx_pin==20 && idle.at("route")=="gpio20")))) &&
             schedule_preparation_allowed(config) && pi_management_ready() &&
             !native_occurrence_active() && !current_test_tone_status().owned &&
             transmitter_output_inactive_confirmed(),LocalRefusal::Busy);
