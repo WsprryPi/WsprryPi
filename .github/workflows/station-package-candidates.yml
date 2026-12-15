@@ -1,13 +1,32 @@
 name: Station package candidates
 
 on:
+  push:
+    branches: [codex/apt-packaging]
+    paths:
+      - '.github/workflows/station-package-candidates.yml'
+      - 'debian/**'
+      - 'scripts/**'
+      - 'src/**'
+      - 'WsprryPi-UI/**'
+      - 'containers/**'
+      - 'config/**'
+      - 'systemd/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  sequence:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.timestamp.outputs.number }}
+    steps:
+      - id: timestamp
+        run: echo "number=$(date +%s%N)" >> "$GITHUB_OUTPUT"
   build:
+    needs: sequence
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     strategy:
@@ -26,6 +45,7 @@ jobs:
           platforms: arm
       - name: Build and inspect unsigned local packages
         env:
+          SEQUENCE: ${{ needs.sequence.outputs.number }}
           CPU: ${{ matrix.cpu }}
           SUITE: ${{ matrix.suite }}
         run: |
@@ -40,9 +60,20 @@ jobs:
             echo 'USER builder'
             echo 'WORKDIR /home/builder'
           } | docker build --platform "$platform" --tag station-candidate -
-          docker run --rm --platform "$platform" --entrypoint /bin/sh -v "$PWD:/source:ro" station-candidate -ec '
+          trap 'docker rm -f candidate >/dev/null' EXIT
+          docker run --name candidate -e SEQUENCE -e GITHUB_SHA --platform "$platform" --entrypoint /bin/sh -v "$PWD:/source:ro" station-candidate -ec '
             cp -R /source/. repo
             cd repo
-            python3 -B scripts/build_station_debs.py --output "$HOME/packages"
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            python3 -B scripts/tests/station_developer_test.py
+            python3 -B scripts/build_station_debs.py --output "$HOME/packages" --ci-sequence "$SEQUENCE" --jobs 4
             cat "$HOME"/packages/*/manifest.json
           '
+
+          docker cp candidate:/home/builder/packages ./packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: station-${{ matrix.cpu }}-${{ matrix.suite }}
+          path: packages/*/*
+          if-no-files-found: error
+          retention-days: 14
