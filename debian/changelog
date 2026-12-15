@@ -1,0 +1,5 @@
+wsprrypi (4.0.0~rc.2.2-1) UNRELEASED; urgency=medium
+
+  * Local Raspberry Pi OS packaging qualification.
+
+ -- WsprryPi Project <noreply@github.com>  Mon, 14 Dec 2026 12:00:00 +0000

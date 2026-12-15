@@ -1,0 +1,35 @@
+#!/usr/bin/make -f
+export PYTHONDONTWRITEBYTECODE=1
+export DH_VERBOSE=1
+profile := $(if $(filter debug,$(DEB_BUILD_OPTIONS)),debug,release)
+jobs := $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),2)
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	$(MAKE) -C src -j$(jobs) $(profile) SUDO= PRJ=WsprryPi WSPRRYPI_PACKAGED=1
+
+override_dh_auto_clean:
+	dh_clean
+
+override_dh_auto_test:
+	python3 debian/test_package.py
+
+override_dh_auto_install:
+	python3 debian/stage.py $(profile)
+
+# Handback is controlled by station admission, never by implicit unit starts.
+override_dh_installsystemd:
+
+override_dh_fixperms:
+	dh_fixperms
+	chmod 0755 debian/wsprrypi-core/usr/lib/wsprrypi/*.py
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym -Xrecovery-age -Xwsprrypi-log
+
+override_dh_installchangelogs:
+	dh_installchangelogs --no-trim

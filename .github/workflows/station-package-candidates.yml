@@ -1,0 +1,48 @@
+name: Station package candidates
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [bookworm, trixie]
+        cpu: [aarch64, armv6]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: matrix.cpu == 'armv6'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - name: Build and inspect unsigned local packages
+        env:
+          CPU: ${{ matrix.cpu }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          platform=linux/arm64
+          if [ "$CPU" = armv6 ]; then platform=linux/arm/v6; fi
+          recipe="containers/$CPU-$SUITE/Dockerfile"
+          grep -qx 'WORKDIR /workspace' "$recipe"
+          {
+            sed '/^WORKDIR \/workspace$/,$d' "$recipe"
+            echo 'RUN apt-get update && apt-get install -y --no-install-recommends debhelper fakeroot && useradd -m builder'
+            echo 'USER builder'
+            echo 'WORKDIR /home/builder'
+          } | docker build --platform "$platform" --tag station-candidate -
+          docker run --rm --platform "$platform" --entrypoint /bin/sh -v "$PWD:/source:ro" station-candidate -ec '
+            cp -R /source/. repo
+            cd repo
+            python3 -B scripts/build_station_debs.py --output "$HOME/packages"
+            cat "$HOME"/packages/*/manifest.json
+          '

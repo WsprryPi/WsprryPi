@@ -1,0 +1,34 @@
+# Managed by WsprryPi UDP logging
+[Unit]
+Description=Wsprry Pi diagnostic log sender and collector
+After=network.target systemd-journald.service
+ConditionControlGroupController=memory pids
+[Service]
+Type=simple
+User=wsprrylog
+Group=wsprrylog
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/wsprrypi-log --policy /var/lib/wsprrypi-logging/policy.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=5
+RuntimeDirectory=wsprrypi-log
+RuntimeDirectoryMode=0755
+UMask=0027
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=32M
+TasksMax=2
+[Install]
+WantedBy=multi-user.target

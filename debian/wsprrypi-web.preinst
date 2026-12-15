@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+case "$1" in
+install|upgrade)
+    /usr/bin/python3 -I -B - "$DPKG_MAINTSCRIPT_PACKAGE" <<'PY'
+import json, os, pathlib, stat, sys
+path = pathlib.Path('/var/lib/wsprrypi-apt/transaction.json')
+for item, kind in ((path.parent, stat.S_ISDIR), (path, stat.S_ISREG)):
+    info = item.lstat()
+    if not kind(info.st_mode) or info.st_uid or info.st_mode & 0o077:
+        raise SystemExit('Untrusted station hold')
+tx = json.loads(path.read_bytes())
+if tx['phase'] != 'held' or sys.argv[1] not in tx['targets'] or os.environ.get('DPKG_FRONTEND_LOCKED') != 'true':
+    raise SystemExit('An enrolled WsprryPi APT transaction is required')
+PY
+    ;;
+esac
+#DEBHELPER#

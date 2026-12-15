@@ -1,0 +1,7 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: WsprryPi
+Source: https://github.com/WsprryPi/WsprryPi
+
+Files: *
+Copyright: WsprryPi contributors
+License: See the upstream licenses and notices installed alongside this file.

@@ -1,0 +1,32 @@
+Source: wsprrypi
+Section: hamradio
+Priority: optional
+Maintainer: WsprryPi Project <noreply@github.com>
+Build-Depends: debhelper-compat (= 13), binutils, ca-certificates, file, git, libavahi-client-dev,
+ libgpiod-dev, libssl-dev, libsqlite3-dev, libsystemd-dev, pkg-config, python3
+Rules-Requires-Root: no
+Standards-Version: 4.6.2
+Homepage: https://github.com/WsprryPi/WsprryPi
+
+Package: wsprrypi-core
+Architecture: arm64 armhf
+Pre-Depends: python3
+Depends: ${shlibs:Depends}, ${misc:Depends}, python3, systemd, passwd, udev, age, libusb-1.0-0,
+ chrony | time-daemon, picotool (>= 2.3.0), picotool (<< 3~),
+ rp1-gpclk-dkms (>= 2.0.1-1), rp1-gpclk-dkms (<< 3~)
+Description: WsprryPi station daemon and maintenance tools
+ Station service, recovery, diagnostics, and device management for Raspberry Pi OS.
+
+Package: wsprrypi-web
+Architecture: all
+Pre-Depends: python3
+Depends: ${misc:Depends}, wsprrypi-core (= ${binary:Version}), apache2, php, libapache2-mod-php
+Description: WsprryPi station browser interface
+ Browser service and matching web assets for a WsprryPi station.
+
+Package: wsprrypi
+Architecture: all
+Depends: ${misc:Depends}, wsprrypi-core (= ${binary:Version}), wsprrypi-web (= ${binary:Version})
+Description: WsprryPi station with browser interface
+ Install the station and web interface together. Install wsprrypi-core alone
+ for a headless station.
