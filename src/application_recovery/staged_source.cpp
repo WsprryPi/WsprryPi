@@ -68,6 +68,7 @@ void duplicate(const std::filesystem::path &from,const std::filesystem::path &to
     std::uint64_t size{};{recovery_windows::Input input(from,1048576);size=static_cast<std::uint64_t>(input.observed().standard.EndOfFile.QuadPart);}copy(from,to,size,{});
 }
 #else
+void require_storage(bool value){if(!value)throw LocalCommandRefused(LocalRefusal::StorageUnavailable);}
 struct Fd {int value{-1};~Fd(){if(value>=0)::close(value);}};
 bool same(const struct stat &a,const struct stat &b){
 #ifdef __APPLE__
@@ -82,16 +83,17 @@ void copy(const std::filesystem::path &source,const std::filesystem::path &desti
     Fd input{::open(source.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)},output;
     struct stat before{},after{},named{};require(input.value>=0&&!::fstat(input.value,&before)&&S_ISREG(before.st_mode)&&before.st_uid==::geteuid()&&
         before.st_nlink==1&&(before.st_mode&0777)==0600&&before.st_size>=0&&static_cast<std::uint64_t>(before.st_size)==size);
-    output.value=::open(destination.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);require(output.value>=0);
+    output.value=::open(destination.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);require_storage(output.value>=0);
     std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(),EVP_MD_CTX_free);require(hash&&EVP_DigestInit_ex(hash.get(),EVP_sha256(),nullptr)==1);
     std::array<char,65536> buffer{};std::uint64_t total{};
     while(true){const auto count=::read(input.value,buffer.data(),buffer.size());if(count<0&&errno==EINTR)continue;require(count>=0);if(!count)break;
         total+=count;require(total<=size&&EVP_DigestUpdate(hash.get(),buffer.data(),count)==1);std::size_t offset{};
-        while(offset<static_cast<std::size_t>(count)){const auto written=::write(output.value,buffer.data()+offset,count-offset);if(written<0&&errno==EINTR)continue;require(written>0);offset+=written;}
+        while(offset<static_cast<std::size_t>(count)){const auto written=::write(output.value,buffer.data()+offset,count-offset);if(written<0&&errno==EINTR)continue;require_storage(written>0);offset+=written;}
     }
     std::array<unsigned char,32> digest{};unsigned length{};require(EVP_DigestFinal_ex(hash.get(),digest.data(),&length)==1&&length==digest.size());std::string actual;
     for(const auto byte:digest){actual+="0123456789abcdef"[byte>>4];actual+="0123456789abcdef"[byte&15];}
-    require(total==size&&(expected.empty()||actual==expected)&&!::fstat(input.value,&after)&&same(before,after)&&!::lstat(source.c_str(),&named)&&same(before,named)&&!::fsync(output.value));
+    require(total==size&&(expected.empty()||actual==expected)&&!::fstat(input.value,&after)&&same(before,after)&&!::lstat(source.c_str(),&named)&&same(before,named));
+    require_storage(!::fsync(output.value));
 }
 void duplicate(const std::filesystem::path &from,const std::filesystem::path &to){struct stat info{};require(!::lstat(from.c_str(),&info)&&info.st_size>=0&&info.st_size<=1048576);copy(from,to,info.st_size,{});}
 #endif
@@ -106,7 +108,8 @@ void source_initialization(const Json &authority,const Json &initial,const std::
     (void)parse_generation_selection(Json{{"schema","application-generation/1"},{"identity",self},{"role",name},{"generation","1"},{"initialization",initial},{"restore_job",std::string(32,'0')}}.dump(),self,role);
 }
 }
-RecoverySource validate_staged_recovery_source(const std::string &job_directory){
+RecoverySource validate_staged_recovery_source(const std::string &job_directory,RecoveryValidationStage &stage){
+    stage={"source_manifest","invalid_source"};
     const auto job=disk_path(job_directory);directory(job);directory(job/"decoded");
     const auto manifest=parse_recovery_json(read(job/"archive-manifest.json"),1048576);fields(manifest,{"schema","source","created_utc","files"});
     require(manifest["schema"]=="wsprrypi-recovery/1"&&manifest["created_utc"].is_number_unsigned()&&manifest["created_utc"]>0);
@@ -114,13 +117,17 @@ RecoverySource validate_staged_recovery_source(const std::string &job_directory)
     require(hex(metadata["identity"],32)&&(metadata["role"]=="pi"||metadata["role"]=="controller")&&metadata["storage"]=="application-state/1"&&
         (metadata["platform"]=="linux"||metadata["platform"]=="darwin"||(metadata["platform"]=="windows"&&metadata["role"]=="controller"))&&metadata["application_version"].is_string()&&metadata["application_version"].get_ref<const std::string &>().size()<=128);
     require(manifest["files"].is_array()&&manifest["files"].size()>0&&manifest["files"].size()<=1024);
+    stage={"prepare_staging","storage_unavailable"};
     const auto root=job/"validated";require(!std::filesystem::exists(root));prepare_companion_directory(text(root));
 #ifdef _WIN32
     bool snapshot_owner_initialized=false;
 #endif
     std::set<std::string> names;std::string previous;std::uint64_t total{};
-    for(const auto &file:manifest["files"]){fields(file,{"name","size","sha256"});require(file["name"].is_string()&&file["size"].is_number_unsigned()&&hex(file["sha256"],64));
+    for(const auto &file:manifest["files"]){
+        stage={"member_metadata","invalid_source"};
+        fields(file,{"name","size","sha256"});require(file["name"].is_string()&&file["size"].is_number_unsigned()&&hex(file["sha256"],64));
         const auto name=file["name"].get<std::string>();const auto size=file["size"].get<std::uint64_t>();require(name>previous&&names.insert(name).second&&size<=maximum(name));previous=name;total+=size;require(total<=2ULL*1024*1024*1024-2*1024*1024);
+        stage={"prepare_member","storage_unavailable"};
         const auto relative=std::filesystem::path(name);auto current=root;
         for(const auto &part:relative.parent_path()){current/=part;prepare_companion_directory(text(current));
 #ifdef _WIN32
@@ -132,13 +139,16 @@ RecoverySource validate_staged_recovery_source(const std::string &job_directory)
             }
 #endif
         }
+        stage={"verify_member","invalid_source"};
         copy(job/"decoded"/relative,root/relative,size,file["sha256"].get<std::string>());
     }
+    stage={"source_database","invalid_source"};
     require(names.contains("application/state.sqlite3")&&names.contains("application/authority.json"));
     const auto self=metadata["identity"].get<std::string>();const auto role=metadata["role"]=="pi"?StateRole::Pi:StateRole::Controller;
     auto database=std::make_shared<SqliteStateStore>(text(root/"application"),self,role,StateOpen::Existing);
     const auto original=database->snapshot();const auto saved=configuration_from_snapshot(original,role);
     require(original.records.contains(StateRecord::Initialization));const auto initial=strict_browser_json(original.records.at(StateRecord::Initialization));
+    stage={"source_initialization","invalid_source"};
     source_initialization(strict_browser_json(read(root/"application/authority.json")),initial,self,role);
     if(role==StateRole::Pi&&!original.records.contains(StateRecord::ManagedSettings)){
         require(original.records.contains(StateRecord::RecurrenceAuthority));const auto raw=strict_browser_json(original.records.at(StateRecord::RecurrenceAuthority));
@@ -147,28 +157,39 @@ RecoverySource validate_staged_recovery_source(const std::string &job_directory)
         require(bootstrap["schema"]=="pi-recurrence-bootstrap/1"&&initial["origin"]=="fresh"&&bootstrap["installation_id"]==initial["source_revision"].get<std::string>().substr(0,32));
         // Only this private validation copy is rebound. No active generation or
         // initialized recurrence authority can enter this branch.
+        stage={"stage_recurrence","storage_unavailable"};
         database->commit(original.revision,{{StateRecord::RecurrenceAuthority,recurrence_bootstrap_record(self,Journal::digest(database->directory()+"/configuration"),bootstrap["installation_id"].get<std::string>()).dump()}});
     }
+    stage={"source_evidence","invalid_source"};
     (void)capture_recovery_evidence(database->directory());
+    stage={"source_storage","invalid_source"};
     validate_application_storage(database);DeviceCatalog catalog(sqlite_catalog_storage(database));const auto profiles=catalog.snapshot({}).first;
+    stage={"source_pairing","invalid_source"};
     const bool pairing=names.contains("pairing/selector.json");
     for(const auto *name:{"pairing/authority.json","pairing/operations.json","pairing/peers.json"})require(names.contains(name)==pairing);
     if(pairing){
         const auto selector=parse_pi_pair_history_record(read(root/"pairing/selector.json"),self);const auto pair=root/"pair-owner";
         const auto selected=disk_path(text(pair)+".ns-"+selector["namespace_id"].get<std::string>());
+        stage={"stage_pairing","storage_unavailable"};
         prepare_companion_directory(text(pair));prepare_companion_directory(text(selected));duplicate(root/"pairing/selector.json",pair/"authority.json");
         for(const auto *name:{"authority.json","operations.json","peers.json"})duplicate(root/"pairing"/name,selected/name);
+        stage={"source_pairing","invalid_source"};
         PiPairHistory owner(text(pair),self);require(owner.available());(void)owner.snapshot();
     }
+    stage={"source_retirement","invalid_source"};
     const bool retirement=names.contains("retirement/authority.json");require(names.contains("retirement/established.json")==retirement);
     if(retirement){
+        stage={"stage_retirement","storage_unavailable"};
         const auto book=root/"retirement-owner";prepare_companion_directory(text(book));duplicate(root/"retirement/authority.json",book/"authority.json");
-        duplicate(root/"retirement/established.json",disk_path(text(book)+".established"));const auto authority=strict_browser_json(read(root/"retirement/authority.json"));
+        duplicate(root/"retirement/established.json",disk_path(text(book)+".established"));
+        stage={"source_retirement","invalid_source"};
+        const auto authority=strict_browser_json(read(root/"retirement/authority.json"));
         require(authority.contains("source_binding")&&hex(authority["source_binding"],64));
         const auto assignments=text(root/"application/configuration.assignments.json");FleetStore fleet(assignments,self);
         ControllerRetirementBook owner(text(book),assignments,self,fleet.snapshot().first.at("assignments"),{}, {},authority["source_binding"].get<std::string>());
         (void)owner.read("recovery-source-validation",fleet.snapshot().first.at("assignments"));
     }
+    stage={"source_credentials","invalid_source"};
     std::set<std::string> credential_names;
     for(const auto &row:profiles.at("profiles")){
         const auto profile=parse_device_connection_settings(row.at("settings"),true);if(profile.transport!="network"||profile.tls_ca.empty())continue;

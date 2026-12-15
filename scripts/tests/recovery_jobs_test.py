@@ -16,7 +16,7 @@ from unittest.mock import call, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 from application_recovery import archive
 from application_recovery.durable import publish_record, read_record
-from application_recovery.jobs import BackendUnavailable, RecoveryBusy, RecoveryJobs, backend_command
+from application_recovery.jobs import BackendRefused, BackendUnavailable, RecoveryBusy, RecoveryJobs, backend_command
 from application_recovery.state_owner import OwnerBusy, OwnerUnavailable
 
 NATIVE_LIFECYCLE = 'launchd' if sys.platform == 'darwin' else 'systemd'
@@ -191,6 +191,67 @@ class RecoveryJobsTest(unittest.TestCase):
                            {'schema': 'recovery-validation-result/1', 'job_id': job['job_id'], 'backend_boot': 'b' * 32,
                             'state': 'failed', 'error': 'busy', 'preview_digest': None}, None)
         return job
+
+    def check_validation_failure(self, proof_changes, expected):
+        job = self.retry_job(proof=False)
+        job_id = job['job_id']
+        self.owner.save(dict(job, state='validating', error=None, purpose='move'))
+        proof = dict(schema='recovery-validation-result/1', job_id=job_id, backend_boot=job['backend']['boot'],
+                     state='failed', error='busy', preview_digest=None)
+        proof.update(proof_changes)
+
+        def lose_reply(action, selected):
+            publish_record(self.owner.directory / selected / 'validation-result.json', proof, None)
+            raise BackendUnavailable('Lost reply after publication')
+
+        backend = dict(job['backend'], identity=job['identity'], role=job['role'])
+        with (patch.object(archive, 'validate_archive', return_value={}),
+              patch.object(self.owner, 'observe', return_value=backend),
+              patch.object(self.owner, 'backend', side_effect=lose_reply) as validate):
+            self.owner.validate(job_id, b'fixture', 'move')
+            validate.assert_called_once_with('validate', job_id)
+        saved = self.owner.read(job_id)
+        self.assertEqual((saved['state'], saved['error']), ('failed', expected))
+        self.assertIsNone(saved['preview'])
+        self.assertIsNone(saved['confirmation_sha256'])
+
+    def test_validation_proof_failure_mapping_without_replay(self):
+        for error in ('invalid_source', 'busy', 'validation_failed', 'storage_unavailable', 'destination_recovery_required'):
+            with self.subTest(error=error):
+                expected = error if error in ('storage_unavailable', 'destination_recovery_required') else 'validation_failed'
+                self.check_validation_failure({'error': error}, expected)
+
+    def test_mismatched_busy_proof_is_not_replayed(self):
+        self.check_validation_failure({'backend_boot': 'c' * 32}, 'validation_failed')
+
+    def test_staging_io_failure_does_not_blame_archive(self):
+        job = self.retry_job(proof=False)
+        with patch.object(archive, 'validate_archive', side_effect=OSError('private staging path')), \
+                patch.object(self.owner, 'backend') as backend:
+            self.owner.validate(job['job_id'], b'fixture', 'move')
+            backend.assert_not_called()
+        self.assertEqual(self.owner.read(job['job_id'])['error'], 'storage_unavailable')
+
+    def test_validation_storage_refusal_is_not_replayed(self):
+        job = self.retry_job(proof=False)
+        with (patch.object(archive, 'validate_archive', return_value={}),
+              patch.object(self.owner, 'backend', side_effect=BackendRefused('storage_unavailable')) as backend):
+            self.owner.validate(job['job_id'], b'fixture', 'move')
+            backend.assert_called_once_with('observe')
+        self.assertEqual(self.owner.read(job['job_id'])['error'], 'storage_unavailable')
+
+    def test_validation_proof_must_be_closed_consistent_and_bound(self):
+        job = self.retry_job(proof=False)
+        path = self.owner.directory / job['job_id'] / 'validation-result.json'
+        proof = dict(schema='recovery-validation-result/1', job_id=job['job_id'], backend_boot=job['backend']['boot'],
+                     state='failed', error='busy', preview_digest=None)
+        for change in ({'job_id': 'f' * 32}, {'backend_boot': 'a' * 32}, {'extra': True}, {'error': 'unknown'},
+                       {'state': 'pending'}, {'preview_digest': 'a' * 64}, {'state': 'ready', 'preview_digest': 'a' * 64},
+                       {'state': 'ready', 'preview_digest': 'x', 'error': None}):
+            with self.subTest(change=change):
+                publish_record(path, dict(proof, **change), read_record(path)[1])
+                with self.assertRaises(archive.RecoveryError):
+                    self.owner.validation_proof(job)
 
     def test_retry_cleanup_does_not_block_commands_and_old_preview_stays_fenced(self):
         job = self.retry_job()
