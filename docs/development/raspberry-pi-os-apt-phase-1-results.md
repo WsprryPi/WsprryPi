@@ -1,5 +1,23 @@
 # Phase 1 — APT transaction order and station ownership
 
+### 3b SD card moves and clones
+
+✅ 2026-12-15. The local ARM64 candidate uses the board serial separately from the installation identity. On a changed board, Setup offers a protected confirmation with Transmit off and Enable on Boot set to Never. No transmission or RF test is authorized. The physical sequence uses one Trixie 64-bit card and the script installer with a local binary, independent of APT delivery.
+
+| Step | Test | Result |
+| --- | --- | --- |
+| 1 | Install and configure on Pi 4 | ✅ Pi 4B Rev 1.1. The installed executable and web scripts matched the candidate. The recorded board matched the hardware serial. GPIO4, Transmit off, Enable on Boot Never. |
+| 2 | Reboot Pi 4 | ✅ New boot ID, same board and settings, ready without a board warning, no scheduling or transmission. |
+| 3 | Move to Pi 5 | ✅ Pi 5B Rev 1.1, same root filesystem, different board, Pi 4 marker retained. Setup proposed RP1 without rewriting GPIO4. Both an ordinary save and confirmation with the provider missing returned HTTP 400. |
+| 4 | Confirm compatible Pi 5 output | ✅ Reinstalled the same candidate on the Pi 5 to provision RP1 2.0.1-1. The hold survived installation. Chrome’s Confirm board and save recorded the Pi 5, and Setup returned to ready with RP1 GPIO4 inhibited, Transmit off, and Enable on Boot Never. |
+| 5 | Return to Pi 4 | ✅ Original Pi 4 serial and card, new boot, confirmed marker still Pi 5. The stored configuration and recovery draft matched the Pi 5 hash. Chrome showed the saved RP1 backend as unavailable and offered GPIO and Si5351. Left unconfirmed with transmission off. |
+
+The return boot also exposed a failed ancillary unit. The installed Pi 5 reconciliation worker rejected the provider binding on the Pi 4. The local correction skips automatic route reconciliation on known pre-RP1 SoCs. All 69 runtime reconciliation tests passed. Running the corrected worker directly on the returned Pi 4 produced `not-applicable` with no configuration change. On 2026-12-15 the startup installer deployed the corrected worker (SHA-256 `cbd5a761c55706ba36f7b378d8834700fcad479e4f40cfa88cdb4aad52c53878`) and verified its ownership receipt. On wspr4 Pi 4 boot `cc6ae2b5-d7bb-4aea-954a-ac1db56aa43e`, `wsprrypi-rp1-reconcile.service` logged `not-applicable` and exited 0 with no failed units. No RP1 module or device node was present. The saved settings and recovery draft matched the Pi 5 configuration hash below. Setup remained editable in board-change recovery, with the Pi 5 marker preserved, Transmit off, and Enable on Boot Never. No RF or electrical behavior was tested.
+
+Before Pi 5 confirmation, the only draft change was the proposed backend. After confirmation, the sorted stored configuration SHA-256 was `84213f1af34d9872c4035bd1d444b52e58217ca99d2b24c3e8aac11e881d9415`. Comparing both SQLite snapshots showed only the approved backend change and equivalent JSON numbers such as `0.0` serialized as `0`.
+
+The Pi 4 candidate on top of `215abfcc` had executable SHA-256 `4b841da03eb6647a36dbbbbda41f9649fadc551bf5ff31f54fe56cd2dca0985f`. The sorted recovery draft SHA-256 was `2462d1ed7bf8867182a4926dc7be48b3235a68be583bc364288e88276afceb4f` both before and after reboot. ARM64 policy checks covered matching, different, unavailable, and malformed serials, missing hardware, and unsupported outputs. Managed host, runtime, simulated main, and Chromium Setup tests passed. Desktop and mobile board review renders were inspected.
+
 ## Phase 2A replacement station qualification
 
 The published-release acceptance record at `/private/tmp/pi2a.kzabf3/verified1/acceptance.json` identifies WsprryPi `05c46b338f9266964fd31c94cf999176666cd57f` and RP1-GPCLK-DKMS `8a724016587a3ecccf038ee26067c01c15c8473f`. Publication verification passed. All seven asset hashes were checked again against the retained release. The separate [Phase 2A](raspberry-pi-os-apt-phase-2a-prompt.md) provider lifecycle evidence in `/private/tmp/rp1-step1.YQQRCY` covers 69 obligations in 25 scenarios and 16 platform runs. The results below apply to the same application revision with local fixture changes. Phase 3 remains held pending independence and retirement.

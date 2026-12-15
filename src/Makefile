@@ -2329,7 +2329,11 @@ pi-managed-host-runtime-test: $(BIN_DIR)/pi_managed_host_runtime_test
 $(BIN_DIR)/pi_managed_host_test: tests/pi_managed_host_test.cpp $(SEMANTICS_TEST_DEPS)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests $^ -o $@ $(LDFLAGS)
-pi-managed-host-test: $(BIN_DIR)/pi_managed_host_test
+$(BIN_DIR)/pi_board_guard_test: tests/pi_board_guard_test.cpp pi_board_guard.hpp
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -I. $< -o $@
+pi-managed-host-test: $(BIN_DIR)/pi_managed_host_test $(BIN_DIR)/pi_board_guard_test
+	$(Q)$(BIN_DIR)/pi_board_guard_test
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/pi_managed_host_test"
 
 $(BIN_DIR)/pi_managed_startup_test: tests/pi_managed_startup_test.cpp $(SEMANTICS_TEST_DEPS)

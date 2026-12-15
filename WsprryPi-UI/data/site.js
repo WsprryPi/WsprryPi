@@ -1776,7 +1776,7 @@ function populateConfig(callback = null) {
             if (recoveryHeaders) {
                 invalidateLegacyDriveIdentity();
                 window.ConfigurationRecovery.accept(configJson, recoveryHeaders.get("X-WsprryPi-Onboard-Output"),
-                    recoveryHeaders.get("X-WsprryPi-Si5351-Build"), recoveryState);
+                    recoveryHeaders.get("X-WsprryPi-Si5351-Build"), recoveryState, recoveryHeaders.get("X-WsprryPi-Board"));
                 backendCurrentlyConnected = true;
                 backendConnectedOnce = true;
                 clearPendingPopulateConfigRetry();clearConfigLoadFailureState();syncConnectionAlert();pageLoaded();

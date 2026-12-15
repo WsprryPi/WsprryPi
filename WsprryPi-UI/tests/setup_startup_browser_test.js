@@ -18,6 +18,7 @@ async function main() {
         Platform: {"Raspberry Pi Generation": 4, "GPIO Clock Transmission Supported": true}};
     let php, proxy, browser, client, failure, holdConfig = true;
     let readinessUnavailable = false, holdSession = false, releaseSession;
+    let boardReview, boardHeader;
     let recoveryOutput, submittedRecovery, releaseRecovery, si5351Support = "yes";
     let holdRecovery = false, readinessState, nextOrdinaryConfig, ambiguousBody, reconciledConfig;
     let maintenance = false, configStatus = 200, holdRuntime = false;
@@ -128,6 +129,7 @@ async function main() {
                 return reply();
             }
             if (route.endsWith("/host/configuration-recovery") && req.method === "GET" && recoveryOutput) {
+                if (boardReview) res.setHeader("X-WsprryPi-Board", boardReview);
                 res.setHeader("X-WsprryPi-Onboard-Output", recoveryOutput);
                 if (si5351Support) res.setHeader("X-WsprryPi-Si5351-Build", si5351Support);
                 const observed = config;
@@ -146,6 +148,7 @@ async function main() {
                 req.on("data", chunk => {body += chunk;});
                 req.on("end", () => {
                     const request = JSON.parse(body);
+                    boardHeader = req.headers["x-wsprrypi-confirm-board"];
                     submittedRecovery = request.configuration;
                     if (["gpio","rp1-unconfirmed"].includes(recoveryOutput) && config.validation === "initialization") {
                         if (recoveryOutput === "rp1-unconfirmed") {
@@ -823,6 +826,33 @@ async function main() {
                 assert(await run(backendField + ".disabled && document.getElementById('configurationRecoverySave').disabled"));
             }
         }
+        config = structuredClone(base);
+        config.draft = structuredClone(cases.find(c => c.name === "P209 complete recovery save").value.configuration);
+        config.writable = true;config.validation = "invalid";config.defaulted_fields = [];
+        config.draft.Operation.Transmit = true;
+        config.draft.Operation["Transmit Backend"] = "gpio";
+        boardReview = "changed";recoveryOutput = "gpio";readinessState = undefined;
+        submittedRecovery = undefined;
+        await client.send("Page.navigate",{url:origin + "/index.php?page=config"});
+        await until("document.getElementById('configurationRecoverySave')?.textContent === 'Confirm board and save'", "Board review");
+        assert(await run("document.querySelector('#configurationRecoveryNotice h2').textContent.includes('Different Raspberry Pi')"));
+        assert.equal(submittedRecovery, undefined);
+        if (process.env.WSPRRYPI_SETUP_SCREENSHOTS) {
+            for (const [size,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
+                await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:size==="mobile"});
+                await run("window.scrollTo(0,0)");
+                await client.settleRendering();
+                assert(await run("document.documentElement.scrollWidth <= innerWidth"));
+                const shot=await client.send("Page.captureScreenshot",{format:"png"});
+                fs.writeFileSync(path.join(process.env.WSPRRYPI_SETUP_SCREENSHOTS,size+"-board.png"),shot.data,"base64");
+            }
+        }
+        await run("document.getElementById('configurationRecoverySave').click()");
+        await h.waitFor(() => !!submittedRecovery,"Explicit board confirmation");
+        assert.equal(boardHeader,"yes");
+        assert.equal(submittedRecovery.Operation.Transmit,false);
+        assert.equal(submittedRecovery.Operation["Enable on Boot"],"Never");
+        boardReview = undefined;
         // An invalid native value can be the only unsaved input. A ready
         // observation must not reload the page and silently erase it.
         config = structuredClone(base);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pi_managed_host.hpp"
+#include "pi_board_guard.hpp"
 #include "arg_parser.hpp"
 #include "local_output/runtime.hpp"
 #include "config_handler.hpp"
@@ -87,6 +88,15 @@ int main(){
         }
         check(!host.consume_configuration_signal(),"Recovery signal begins clear");
         const auto before=get_public_config_snapshot();const auto request=save(view(host),config_handler_serialization::saved_configuration_from_internal_json(valid));
+        const auto unchanged=bytes(ini);
+        board::state=board::State::Changed;
+        check(host.recovery(request,true).status==400 && !host.consume_configuration_signal() &&
+            !host.retry_saved_configuration() && bytes(ini)==unchanged,
+            "Ordinary recovery cannot accept a changed Pi");
+        board::state=board::State::Unavailable;
+        check(host.recovery(request,true,true).status==400 && bytes(ini)==unchanged,
+            "Explicit confirmation cannot override an unavailable board identity");
+        board::state=board::State::Normal;
         const auto response=host.recovery(request,true);check(response.status==200&&get_public_config_snapshot()==before&&!pi_management_ready(),
             "Explicit recovery save persists without activating runtime or output");
         check(host.consume_configuration_signal()&&!host.consume_configuration_signal(),"Accepted recovery signals one saved readback without polling");

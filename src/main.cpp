@@ -1,3 +1,4 @@
+#include "pi_board_guard.hpp"
 #include "udp_worker_image.hpp"
 /**
  * @file main.cpp
@@ -491,6 +492,9 @@ static int application_main(int argc, char *argv[])
         {
             if(wsprrypi::application_database_selected())
                 managed_host=wsprrypi::prepare_pi_managed_host(wsprrypi::application_database());
+            if (managed_host && !simulated_backend)
+                wsprrypi::board::start(wsprrypi::application_database()->directory(),
+                    pi_saved_settings_generation(), managed_host->began_initial_setup());
             if(!parse_command_line(argc, argv, &history_observation))
                 print_usage("Failure parsing command line.", EXIT_FAILURE);
             if(managed_host)managed_host->parsed();

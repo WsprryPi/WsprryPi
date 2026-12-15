@@ -196,6 +196,7 @@
         let text = value.saved_text;try {const parsed = JSON.parse(text);text = typeof parsed === 'string' ? parsed : JSON.stringify(parsed);} catch (_) {}
         return element('p','form-text text-break','Saved value: ' + text);
     }
+    let boardReview = false;
     let installing = false, initialEpoch, initialDocument, discarding = false;
     function initialOwner() {
         return installing && initialDocument?.binding && root.ControllerMode?.transmitter && root.ControllerMode.verificationEpoch === initialEpoch &&
@@ -252,6 +253,8 @@
         if (fields) fields.querySelectorAll('input,select,textarea,button').forEach(item => {
             if (item.tagName === 'INPUT' || item.tagName === 'TEXTAREA') {item.readOnly = !writable;item.disabled = false;}
             else item.disabled = !writable;
+            if (boardReview && item.dataset.recoverySection === 'Operation' &&
+                ['Transmit','Enable on Boot'].includes(item.dataset.recoveryKey)) item.disabled = true;
         });
         if (installing) lockOrdinaryControls();
         node('configurationRecoveryPanel')?.setAttribute('aria-busy',String(busy));
@@ -359,7 +362,7 @@
         }
         for (const [section,values] of Object.entries(client.draft)) {
             const group = element('details','py-3 border-bottom'), title = element('summary','h5 mb-0',section), fields = element('div','mt-3');
-            group.open = Object.values(values).some(unknown);group.append(title,fields);container.append(group);
+            group.open = (boardReview && section === 'Operation') || Object.values(values).some(unknown);group.append(title,fields);container.append(group);
             for (const [key,value] of Object.entries(values)) {
                 const rule = control.controllerPiConfigurationField(section,key);
                 if (!rule) throw new Error('unavailable_configuration_shape');
@@ -454,7 +457,7 @@
             const epoch = initialEpoch;
             const stillAuthorized = installing ? () => initialOwner() && initialEpoch === epoch && !blocked &&
                 (action === 'retry' || initialDocument.writable && !ready && !root.NativeStationSetup.invalid) : undefined;
-            const result = action === 'retry' ? await client.retry(stillAuthorized) : action ? await client.action(action) : await client.save(stillAuthorized);
+            const result = action === 'retry' ? await client.retry(stillAuthorized) : action ? await client.action(action) : await client.save(stillAuthorized, boardReview);
             if (result.state === 'committed') {feedback('Settings saved. Checking normal startup…');await pollReady();}
             else if (['refused','rejected'].includes(result.state)) feedback('Settings were not saved. Review the draft and correct the settings.');
             else feedback('The save result is unconfirmed. Check the saved result before another action.');
@@ -463,7 +466,7 @@
             // An ambiguous or dispatched operation stays with the recovery client.
             if (installing && error.code === 'authority_pending' && !client.operation && client.dirty)
                 resumeInitialAutosave = true;
-            const messages = {candidate_invalid:'Some settings are still invalid. Correct the draft, use Repair, or restore defaults.',
+            const messages = {candidate_invalid:boardReview ? 'Check that the selected output is available on this Pi and review the saved settings.' : 'Some settings are still invalid. Correct the draft, use Repair, or restore defaults.',
                 revision_conflict:'Saved settings changed. Your draft is retained; reload only when you are ready to discard it.',
                 authority_pending:'Settings cannot be changed while startup history or output is unverified.',
                 boot_changed:'The device restarted. Your draft is retained; reload to review its current settings.'};
@@ -478,7 +481,7 @@
             if (resumeInitialAutosave && initialEditable() && !root.NativeStationSetup.invalid) scheduleInitialAutosave();
         }
     }
-    function accept(value, onboardState, si5351Support, recoveryState) {
+    function accept(value, onboardState, si5351Support, recoveryState, boardState) {
         if (!control.validControllerDocument(value,'configuration-recovery')) return false;
         const oldOnboard = onboard, oldSi5351 = si5351Built;
         const wasInstalling = installing, wasWritable = initialDocument?.writable;
@@ -487,6 +490,12 @@
                 (value.validation !== initialDocument.validation || value.revision !== initialDocument.revision || value.capability_revision !== initialDocument.capability_revision ||
                     Object.keys(initialDocument.binding || {}).some(key => initialDocument.binding[key] !== value.binding?.[key])))
                 throw new Error('draft_changed');
+            boardReview = ['changed','unconfirmed','unavailable'].includes(boardState) && value.writable;
+            if (boardReview) {
+                value = structuredClone(value);
+                value.draft.Operation.Transmit = false;
+                value.draft.Operation['Enable on Boot'] = 'Never';
+            }
             client.accept(value);
         } catch (_) {
             blocked = true;buttons();
@@ -569,7 +578,25 @@
             ['rp1-missing','rp1-inhibited','rp1-unconfirmed'].includes(onboard)));
         buttons();
         root.PicoFirmwareSafety?.render?.();
-        if (value.validation === 'migration_required') {
+        if (boardReview) {
+            const unavailable = boardState === 'unavailable';
+            const title = unavailable ? 'Raspberry Pi identity unavailable' :
+                boardState === 'changed' ? 'Different Raspberry Pi detected' : 'Confirm this Raspberry Pi';
+            if (notice?.querySelector('h2')) notice.querySelector('h2').textContent = title;
+            if (node('configPageTitle')) node('configPageTitle').textContent = 'Review transmitter settings';
+            if (node('configurationRecoveryTitle')) node('configurationRecoveryTitle').textContent = 'Check the output and wiring';
+            if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent =
+                unavailable ? 'Transmission is blocked. Check the board model and hardware serial, then restart WsprryPi.' :
+                'Transmission is blocked until you confirm this board. Review the transmitter and GPIO settings before saving.';
+            if (node('configurationRecoveryStartupHint')) node('configurationRecoveryStartupHint').textContent =
+                'Saving keeps Transmit off and sets Enable on Boot to Never. You can enable transmission separately later.';
+            for (const id of ['configurationRecoveryRepair','configurationRecoveryRepairHint','configurationRecoveryResetSection'])
+                if (node(id)) node(id).hidden = true;
+            for (const id of ['configurationRecoverySave','configurationRecoverySaveBottom']) {
+                if (node(id)) {node(id).textContent = 'Confirm board and save';node(id).hidden = unavailable;}
+            }
+            if (onboard === 'rp1-missing') feedback('Install the RP1 provider before confirming GPIO output, or select an attached Si5351.');
+        } else if (value.validation === 'migration_required') {
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Startup could not verify the saved state. Keep Transmit off and use the recovery status to identify the affected record.';
         } else if (outputHeld) {
             for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail'])

@@ -28,7 +28,7 @@ public:
     void activate(PiManagedStartup::ConfigurationGate);
     void hold_output();
     PiHostReadiness state();
-    PicoHttpResponse recovery(const BrowserRequest &,bool authorized);
+    PicoHttpResponse recovery(const BrowserRequest &,bool authorized, bool confirm_board=false);
     PicoHttpResponse management(const BrowserRequest &,bool authorized);
     PicoHttpResponse management(const BrowserRequest &,const PiPairPrincipal &,PiPairHistory &,std::string *readback_revision=nullptr);
     PicoHttpResponse management(const BrowserRequest &,const LocalBrowserPrincipal &,PiPairHistory * = nullptr);
