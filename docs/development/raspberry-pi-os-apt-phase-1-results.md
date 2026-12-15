@@ -17,7 +17,7 @@ The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decis
 | ⏳ 9 D | 3 · Inspect effective units and startup policy | 4 · Preserve service choices, foreign overrides, and unrelated failures. |
 | ▧ 10 D amended | 4 · Remove, purge, reinstall, and separate factory reset with bundle exceptions | 5 · Repeat lifecycle on signed source. 6 · Verify published instructions. |
 | ▧ 11 D | 5 · Verify channel isolation, version order, and exact installs | 6 · Repeat against public repository. |
-| ▧ 12A D | 5 · Exercise candidate snapshot switch and recovery | 6 · Verify production R2 endpoint and client downloads. |
+| ▧ 12A D | 5 · Test [GitHub path mappings](raspberry-pi-os-apt-plan.md#hosting-and-support-boundaries), HTTPS redirects, integrity failures, cache consistency, and snapshot recovery on isolated APT clients. | 6 · Verify live mappings, quotas, $0 incremental cost, and prior and current downloads on every supported suite, architecture, and channel before public enrollment. |
 | ▧ 12B C + D | 5 · Rehearse signing, custody, and emergency procedure with test material | 6 · Verify authorized production custody and signing evidence. |
 | ▧ 12C D | 5 · Bootstrap, rotate, revoke, and repair isolated clients | 6 · Verify independent trust sources, public keyring, and expiry monitoring. |
 
