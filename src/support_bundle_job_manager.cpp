@@ -7,6 +7,7 @@
 #include "json.hpp"
 #include <fcntl.h>
 #include <spawn.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include "support_bundle_result_validator.hpp"
