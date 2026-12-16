@@ -71,6 +71,44 @@ void register_job_mutation_routes(
     RequestGuard guard,
     SupportBundleIntakeProductionProvider intake_provider)
 {
+    server.Post(R"(/api/support-bundles/([a-f0-9]{32})/submit)",
+        [&manager, guard, intake_provider](const httplib::Request &request, httplib::Response &response) {
+            if (!guard(request, response)) return;
+            const auto origin = request.get_header_value("Origin");
+            const auto host = request.get_header_value("Host");
+            if (request.get_header_value_count("Origin") != 1 ||
+                (origin != "http://" + host && origin != "https://" + host)) {
+                set_private_json(response, 403, {{"error", "forbidden"}});
+                return;
+            }
+            if (request.body.size() > 128 || !is_json_content_type(request) ||
+                request.get_header_value_count("Content-Type") != 1) {
+                set_private_json(response, 400, {{"error", "invalid_request"}});
+                return;
+            }
+            unsigned fields = 0;
+            const auto body = nlohmann::json::parse(request.body,
+                [&fields](int, nlohmann::json::parse_event_t event, nlohmann::json &) {
+                    if (event == nlohmann::json::parse_event_t::key) ++fields;
+                    return true;
+                }, false);
+            if (fields != 2 ||
+                !body.is_object() || body.size() != 2 || !body.contains("consent") ||
+                body["consent"] != true || !body.contains("generation") ||
+                !body["generation"].is_number_unsigned() || body["generation"] == 0) {
+                set_private_json(response, 400, {{"error", "invalid_request"}});
+                return;
+            }
+            const auto generation = body["generation"].get<std::uint64_t>();
+            const bool started = manager.submit(request.matches[1].str(), [intake_provider, generation] {
+                auto policy = intake_provider();
+                return active_intake_authorizes_encryption(policy) && policy.direct_issue_upload &&
+                       policy.generation == generation ? policy.expires_at : std::string{};
+            });
+            if (started) set_private_json(response, 202, {{"transfer", "sending"}});
+            else set_private_json(response, 409, {{"error", "submission_unavailable"}});
+        });
+
     server.Post(
         "/api/support-bundles",
         [&manager, guard](

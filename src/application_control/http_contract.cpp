@@ -50,7 +50,7 @@ std::optional<BrowserHttpOperation> browser_http_operation(std::string_view meth
         const auto action=tail.substr(32);
         if((action.empty()&&(read||method=="DELETE"))||
             ((action=="/download"||action=="/encrypted"||action=="/receipt"||action=="/handoff")&&read)||
-            ((action=="/finalize"||action=="/encrypt"||action=="/upload-reported-complete")&&method=="POST"))
+            ((action=="/finalize"||action=="/encrypt"||action=="/submit"||action=="/upload-reported-complete")&&method=="POST"))
             return BrowserHttpOperation{"support.request",read?32768u:8192u};
     }
     return {};

@@ -23,6 +23,7 @@ if args.support_inbox and args.output_dir.resolve().is_relative_to(repo.resolve(
 if not re.fullmatch(r"https://[a-z0-9.-]+", args.origin) or not re.fullmatch(r"[1-9][0-9]{0,9}", args.issue):
     parser.error("Expected an HTTPS hostname and a positive issue number")
 files = {
+    "support_upload.py": repo / "scripts/support_upload.py",
     "__main__.py": here / "client.py",
     "collector.sh": repo / "scripts/collect-support-bundle.sh",
     "key.json": repo / "config/support-bundle-intake/wsprrypi-bundle-2026-01.public.json",

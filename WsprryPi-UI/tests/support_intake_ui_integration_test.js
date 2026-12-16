@@ -147,14 +147,9 @@ async function browserTest(direct = false) {
         user_message: "Private intake is operating normally."
     });
     const directConfig = { ...await intakeResponse.json(), expires_at: "2099-01-01T00:00:00Z", direct_issue_upload: true };
-    const sha = async bytes => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
-    const cipher = new Blob([new Uint8Array(4194304), "X"]);
-    const sidecar = new Blob([JSON.stringify({ schema_version: 1, project_id: "wsprrypi",
-        case_id: "A7K3-M9QF-X2DP", bundle_encryption_key_id: directConfig.bundle_key_id,
-        issue_url: "https://github.com/WsprryPi/WsprryPi/issues/414",
-        upload_state: "encrypted_artifact_downloaded", encrypted_size: cipher.size,
-        encrypted_sha256: hex(await sha(await cipher.arrayBuffer())) })]);
+    const cipher = new Blob(["fixture"]);
+    const sidecar = new Blob(["receipt"]);
+    if (direct) ok(!window.isSecureContext && !window.crypto.subtle, "ordinary LAN HTTP");
     if (direct) intakeResponse = response(directConfig);
     let readableDownload = response({});
     let uploadReportResponse = response({ workflow_state: "upload_reported_complete" });
@@ -297,45 +292,39 @@ async function browserTest(direct = false) {
         field("downloadSupportReceiptButton").click();
         await wait(() => !consent.disabled, "receipt ready");
         const sent = [];
-        const prefix = "https://content.dropboxapi.com/apitul/";
-        let bad = true;
+        const prefix = "/api/support-bundles/job-32";
+        let polls = 0;
         window.fetch = async (url, options) => {
+            if (url === "/api/control/v1/status") return response({});
             sent.push(url);
-            equal(options.credentials, "omit", "credentials excluded");
+            equal(options.mode, "same-origin", "local requests only");
             equal(options.redirect, "error", "redirects refused");
-            if (url === "https://support.wsprrypi.net/v1/issues/414/uploads")
-                return Response.json({ bundle: prefix + "bundle", receipt: bad ? "https://evil.invalid" : prefix + "receipt" });
-            const blob = url === prefix + "bundle" ? cipher : sidecar;
-            equal(hex(await sha(await options.body.arrayBuffer())), hex(await sha(await blob.arrayBuffer())), "unchanged bytes");
-            if (direct === "mismatch" && blob === sidecar) return Response.json({"content-hash":"0".repeat(64)});
-            return Response.json({ "content-hash": blob === cipher ? "9003a63bc35be0960b839b3fa5295e5ee676943708f4cc39bf8e26ec7cea2c32" : hex(await sha(await sha(await blob.arrayBuffer()))) });
+            if (url === prefix + "/submit") {
+                equal(options.method, "POST", "explicit submit");
+                equal(options.body, JSON.stringify({consent:true, generation:directConfig.generation}), "closed body");
+                if (direct === "lost") throw new TypeError("Response lost");
+                return Response.json({transfer:"sending"}, {status:202});
+            }
+            equal(url, prefix, "only local status");
+            return Response.json({id:direct === "stale" ? "job-33" : "job-32", case_id:"A7K3-M9QF-X2DP",
+                transfer: polls++ === 0 ? "sending" : direct === "success" ? "delivered" : "uncertain"});
         };
-        function submit() {
-            consent.click();
-            send.click();
-            send.click();
-        }
         send.click();
         equal(sent.length, 0, "explicit consent required");
-        intakeResponse = response({ ...directConfig, generation: 123 });
-        submit();
-        await wait(() => status.textContent.includes("No files sent"), "policy change");
-        equal(sent.length, 0, "generation change blocked");
-        intakeResponse = response(directConfig);
-        submit();
-        await wait(() => status.textContent.includes("No files sent"), "invalid second destination");
-        equal(sent.length, 1, "both links checked before upload");
-        bad = false;
-        submit();
-        if (direct === "mismatch") {
+        consent.click();
+        send.click();
+        send.click();
+        if (direct !== "success") {
             await wait(() => status.textContent.includes("Transfer unconfirmed"), "mismatched receipt");
             ok(field("supportGithubContinuationPanel").classList.contains("d-none"), "no false success");
         } else {
             await wait(() => status.textContent.includes("Maintainer review is pending"), "direct receipt");
         }
-        equal(sent.length, 4, "single send");
-        equal(sent.slice(-2).join(","), prefix + "bundle," + prefix + "receipt", "direct destinations");
-        ok(send.disabled && !document.body.textContent.includes(prefix), "no replay or exposed links");
+        const expected = [prefix + "/submit"];
+        if (direct !== "lost") expected.push(prefix);
+        if (direct !== "lost" && direct !== "stale") expected.push(prefix);
+        equal(sent.join(","), expected.join(","), "single send and status only");
+        ok(send.disabled, "no replay");
         field("supportDirectPanel").scrollIntoView({block:"center"});
         return { direct: true };
     }
@@ -697,10 +686,10 @@ async function main() {
         await waitForPhp(php, `http://127.0.0.1:${phpPort}/index.php?page=maintenance`, "Maintenance fixture", 12000);
         ({browser: chromium, client, page} = await launchBrowser({executable: chromiumBinary(), args: [
             "--headless", "--no-sandbox", "--disable-gpu",
-            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+            "--host-resolver-rules=MAP wspr-test.local 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
             ], profile: profileDir, timeoutMs: 12000}));
-        for (const direct of [false, "mismatch", "success"]) {
-            await client.send("Page.navigate", {url: `http://127.0.0.1:${phpPort}/index.php?page=maintenance`});
+        for (const direct of [false, "lost", "stale", "mismatch", "success"]) {
+            await client.send("Page.navigate", {url: `http://wspr-test.local:${phpPort}/index.php?page=maintenance`});
             await client.send("Page.bringToFront");
             await waitFor(async () => {
                 const result = await client.send("Runtime.evaluate", {

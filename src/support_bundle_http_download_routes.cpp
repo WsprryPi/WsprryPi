@@ -63,7 +63,10 @@ void register_download_routes(
                 return;
             }
             set_artifact_download(
-                response, std::move(opened.file), "application/json");
+                response, std::move(opened.file), "application/json",
+                [&manager, id](bool success, std::uint64_t size) {
+                    if (success) manager.receipt_downloaded(id, size);
+                });
         });
 
     server.Get(

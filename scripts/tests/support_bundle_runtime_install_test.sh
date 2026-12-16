@@ -80,12 +80,23 @@ support_bundle_runtime_provision install "$REPOSITORY_ROOT" "$stage" debug
 fixture="$TEST_ROOT/fixture"
 mkdir -p "$fixture/scripts"
 printf '#!/usr/bin/env bash\necho upgraded\n' >"$fixture/scripts/collect-support-bundle.sh"
+cmp "$REPOSITORY_ROOT/scripts/support_upload.py" "$(dirname "$collector")/support_upload.py"
+printf '# upgraded\n' > "$fixture/scripts/support_upload.py"
 chmod 0755 "$fixture/scripts/collect-support-bundle.sh"
+mv "$fixture/scripts/support_upload.py" "$fixture/scripts/upload.saved"
+if support_bundle_runtime_provision install "$fixture" "$stage" debug; then
+    echo "Missing uploader source accepted" >&2
+    exit 1
+fi
+cmp "$REPOSITORY_ROOT/scripts/support_upload.py" "$(dirname "$collector")/support_upload.py"
+mv "$fixture/scripts/upload.saved" "$fixture/scripts/support_upload.py"
 support_bundle_runtime_provision install "$fixture" "$stage" debug
 cmp -s "$fixture/scripts/collect-support-bundle.sh" "$collector"
 [[ -f "$storage/existing-bundle.tar.gz" ]]
 
+cmp "$fixture/scripts/support_upload.py" "$(dirname "$collector")/support_upload.py"
 support_bundle_runtime_provision uninstall "$REPOSITORY_ROOT" "$stage" debug
+[[ ! -e "$(dirname "$collector")/support_upload.py" ]]
 [[ ! -e "$collector" && -f "$storage/existing-bundle.tar.gz" ]]
 assert_recorded "Remove support-bundle collector"
 [[ ! -e "$stage/var/www/usr/local/lib/wsprrypi/collect-support-bundle.sh" ]]

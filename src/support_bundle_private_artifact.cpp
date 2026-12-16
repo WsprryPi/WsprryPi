@@ -461,5 +461,5 @@ SupportBundleReceiptResult write_support_bundle_receipt(
         unlink(output.c_str());
         return {SupportBundleReceiptFailure::publish_failed, {}, {}};
     }
-    return {SupportBundleReceiptFailure::none, output, basename};
+    return {SupportBundleReceiptFailure::none, output, basename, contents};
 }

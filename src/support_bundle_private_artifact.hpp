@@ -173,6 +173,7 @@ struct SupportBundleReceiptResult {
     SupportBundleReceiptFailure failure = SupportBundleReceiptFailure::invalid_receipt;
     std::filesystem::path path;
     std::string basename;
+    std::string contents{};
     [[nodiscard]] bool written() const noexcept {
         return failure == SupportBundleReceiptFailure::none;
     }

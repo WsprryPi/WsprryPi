@@ -63,7 +63,7 @@ def stage_helpers():
     private = {"/usr/local/lib/wsprrypi": "/usr/lib/wsprrypi"}
     for name in ("rp1_gpclk_dkms_install.py", "application_state_install.py", "precompiled_binary.py",
                  "picotool_install.py", "route_application.py", "rp1_qualification.py",
-                 "runtime_reconcile.py", "collect-support-bundle.sh", "history_install.py",
+                 "runtime_reconcile.py", "collect-support-bundle.sh", "support_upload.py", "history_install.py",
                  "udp_log_control.py"):
         changes = {}
         if name in ("rp1_qualification.py", "runtime_reconcile.py", "collect-support-bundle.sh",
