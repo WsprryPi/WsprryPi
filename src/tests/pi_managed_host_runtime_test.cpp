@@ -43,6 +43,34 @@ void fixture(const std::string &ini){
     {std::ofstream output(ini);output<<"[Security]\nPrivileged Network Safety = enforced\n";}
     check(!chmod(ini.c_str(),0600),"Private runtime fixture");iniFile.set_filename(ini);iniFile.set_raw_passthrough_keys({{"Security","Privileged Network Safety"}});json_to_ini();
 }
+// Queue the full readiness burst before accept runs. The actual-main test
+// also requires all eight HTTP replies on the first attempt.
+void check_readiness_backlog(){
+    // No accept thread owns this socket. Release it with its queue intact.
+    struct Listener final:httplib::Server {
+        ~Listener(){if(svr_sock_>=0)close(svr_sock_.exchange(-1));}
+    } listener;
+    const int port=listener.bind_to_any_port("127.0.0.1");
+    check(port>0,"Readiness queue listener");
+    struct Peer { int fd=socket(AF_INET,SOCK_STREAM,0); ~Peer(){if(fd>=0)close(fd);} };
+    std::array<Peer,8> peers;
+    sockaddr_in address{};
+    address.sin_family=AF_INET;
+    address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    address.sin_port=htons(port);
+    for(const auto &peer:peers){
+        const int fd=peer.fd;
+        check(fd>=0&&!fcntl(fd,F_SETFL,O_NONBLOCK),"Readiness queue socket");
+        if(!connect(fd,reinterpret_cast<sockaddr *>(&address),sizeof(address)))continue;
+        check(errno==EINPROGRESS,"Readiness queue connect");
+        pollfd event{fd,POLLOUT,0};
+        int error=0;
+        socklen_t size=sizeof(error);
+        check(poll(&event,1,2000)>0&&(event.revents&POLLOUT)&&
+              !getsockopt(fd,SOL_SOCKET,SO_ERROR,&error,&size)&&!error,
+              "HTTP listener must queue eight simultaneous readiness connections");
+    }
+}
 int free_port(int excluded=0){
     for(int port=38000;port<39000;++port){
         if(port==excluded)continue;
@@ -160,6 +188,7 @@ void gateway(const nlohmann::json &valid,int port){
 int main(int argc,char **argv){
  try{
     if(argc==1){
+        check_readiness_backlog();
         for(const auto *mode:{"--valid","--idle-rp1","--unavailable-path","--invalid-http"}){
             const auto child=fork();check(child>=0,"Fork isolated process-owned fixture");
             if(!child){execl(argv[0],argv[0],mode,nullptr);_exit(127);}int status{};
