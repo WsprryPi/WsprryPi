@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#ifdef WSPRRYPI_PACKAGED
+#define WSPRRYPI_APPLICATION_RECOVERY_PREFIX "/usr"
+#else
+#define WSPRRYPI_APPLICATION_RECOVERY_PREFIX "/usr/local"
+#endif
 #include <string>
 #include <vector>
 #include <optional>
@@ -17,12 +22,12 @@ struct RecoveryPaths {
     std::string runtime{"/run/wsprrypi-maintenance"};
     std::string backend_runtime{"/run/wsprrypi"};
     std::string python{"/usr/bin/python3"};
-    std::string worker{"/usr/local/lib/wsprrypi/recovery/worker.py"};
-    std::string age{"/usr/local/lib/wsprrypi/recovery-age"};
+    std::string worker{WSPRRYPI_APPLICATION_RECOVERY_PREFIX "/lib/wsprrypi/recovery/worker.py"};
+    std::string age{WSPRRYPI_APPLICATION_RECOVERY_PREFIX "/lib/wsprrypi/recovery-age"};
     std::string application_root{"/var/lib/wsprrypi/application-state"};
     std::string software_worker_fault_phase{}; // Typed crash fixture, never production CLI/env.
     std::vector<std::string> software_backend_command{}; // Typed software fixtures only.
-    std::vector<std::string> backend_command{"/usr/local/bin/wsprrypi"};
+    std::vector<std::string> backend_command{WSPRRYPI_APPLICATION_RECOVERY_PREFIX "/bin/wsprrypi"};
     std::optional<RecoveryBackendOwner> backend_owner;
 #ifdef _WIN32
     std::string native_library;
@@ -36,3 +41,5 @@ namespace testing {
 void set_recovery_paths(RecoveryPaths);
 }
 }
+
+#undef WSPRRYPI_APPLICATION_RECOVERY_PREFIX

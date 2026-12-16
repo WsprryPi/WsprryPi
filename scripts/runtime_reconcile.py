@@ -1191,6 +1191,20 @@ def reconcile(system):
         return 'reconciled-idle'
 
 
+def pre_rp1_board():
+    # A moved card retains the Pi 5 startup unit and its saved RP1 backend.
+    # Skip only known earlier SoCs. Missing or conflicting evidence must
+    # never turn a provider verification error into success.
+    try:
+        raw = Path('/proc/device-tree/compatible').read_bytes()
+    except OSError:
+        return False
+    entries = raw.split(b'\0')
+    chips = [item for item in entries if item.startswith(b'brcm,')]
+    return (entries[-1] == b'' and len(chips) == 1 and
+            chips[0] in (b'brcm,bcm2711', b'brcm,bcm2837', b'brcm,bcm2836', b'brcm,bcm2835'))
+
+
 def main():
     require(os.geteuid() == 0, 'root required')
     if len(sys.argv) == 3 and sys.argv[1] == 'select-si5351':
@@ -1250,7 +1264,9 @@ def main():
     elif sys.argv[1] == 'install':
         print(restore_installation(system))
     else:
-        if system.backend() != 'rp1-gpclk':
+        # A Type=simple backend can hold exclusive storage before its
+        # socket opens. Known pre-RP1 boards need no backend query here.
+        if pre_rp1_board() or system.backend() != 'rp1-gpclk':
             print('not-applicable')
             return
         # Type=simple starts before application config loading; wait only for

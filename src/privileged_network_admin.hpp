@@ -11,7 +11,11 @@
 struct PrivilegedNetworkAdminPaths {
     std::string ini_file;
     std::string apache_policy_file =
+#ifdef WSPRRYPI_PACKAGED
+        "/etc/wsprrypi/apache-network-policy.conf";
+#else
         "/usr/local/etc/wsprrypi-apache-network-policy.conf";
+#endif
     std::string apache_control = "/usr/sbin/apache2ctl";
     std::string system_control = "/usr/bin/systemctl";
 };

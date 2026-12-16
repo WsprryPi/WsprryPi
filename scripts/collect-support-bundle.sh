@@ -484,7 +484,9 @@ collect_install_logs() {
     candidates+=("${sudo_home}/${INSTALL_LOG_NAME}")
   fi
 
-  candidates+=("${HOME}/${INSTALL_LOG_NAME}")
+  if [[ -n "${HOME:-}" ]]; then
+    candidates+=("${HOME}/${INSTALL_LOG_NAME}")
+  fi
   candidates+=("/root/${INSTALL_LOG_NAME}")
   candidates+=("/var/log/${INSTALL_LOG_NAME}")
   candidates+=("/var/log/wsprrypi/${INSTALL_LOG_NAME}")
@@ -735,12 +737,13 @@ detect_project_path() {
     return
   fi
 
+  local home="${HOME:-/nonexistent}"
   for candidate in \
     "$PWD" \
-    "$HOME/WsprryPi" \
-    "$HOME/Wsprry_Pi" \
-    "$HOME/GitHub/WsprryPi" \
-    "$HOME/GitHub/Wsprry_Pi" \
+    "$home/WsprryPi" \
+    "$home/Wsprry_Pi" \
+    "$home/GitHub/WsprryPi" \
+    "$home/GitHub/Wsprry_Pi" \
     "/opt/WsprryPi" \
     "/opt/wsprrypi" \
     "/usr/local/src/WsprryPi" \

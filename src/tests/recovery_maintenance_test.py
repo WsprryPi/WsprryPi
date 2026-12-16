@@ -11,6 +11,7 @@ import socket
 import signal
 import stat
 import shutil
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,55 @@ from software_backend_admission import backend_admission
 from browser_session_backend_test import Connection
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from application_recovery import archive, evidence
+from application_recovery.durable import publish_record, read_record
+from application_recovery.jobs import backend_command
+
+
+def check_validation_failures(original, prefix, runtime, log):
+    # Use isolated copies of the admitted inputs. Never alter the worker's
+    # actual job or introduce a production fault switch.
+    config = {'backend_command': prefix, 'backend_runtime': str(runtime)}
+    admission, _ = read_record(original / 'validation-admission.json')
+    saved, _ = read_record(original / 'job.json')
+    for operation, expected in (('verify_member', 'invalid_source'),
+                                ('prepare_staging', 'storage_unavailable'),
+                                ('publish_settings', 'storage_unavailable')):
+        for attempt in range(5):
+            job_id = secrets.token_hex(16)
+            job = original.parent / job_id
+            job.mkdir(mode=0o700)
+            try:
+                publish_record(job / 'job.json', dict(saved, job_id=job_id, state='validating', preview=None), None)
+                publish_record(job / 'validation-admission.json', dict(admission, job_id=job_id), None)
+                shutil.copy2(original / 'archive-manifest.json', job / 'archive-manifest.json')
+                shutil.copytree(original / 'decoded', job / 'decoded')
+                if operation == 'verify_member':
+                    (job / 'decoded/application/state.sqlite3').write_bytes(b'')
+                elif operation == 'prepare_staging':
+                    (job / 'validated').mkdir(mode=0o700)
+                else:
+                    publish_record(job / 'proposed-settings.json', {'private': 'collision-marker'}, None)
+                offset = log.stat().st_size
+                backend_command(config, 'validate', job_id)
+                proof, _ = read_record(job / 'validation-result.json')
+                assert proof == dict(schema='recovery-validation-result/1', job_id=job_id,
+                                     backend_boot=admission['backend_boot'], state='failed',
+                                     preview_digest=None, error=proof['error']), proof
+                assert not (job / 'preview.json').exists()
+                if proof['error'] == 'busy':
+                    assert attempt < 4
+                    time.sleep(.05)
+                    continue
+                assert proof['error'] == expected, proof
+                lines = log.read_bytes()[offset:].decode().splitlines()
+                assert [line for line in lines if 'Recovery validation failed' in line] == [
+                    f'Recovery validation failed operation={operation} error={expected}'], lines
+                if operation == 'publish_settings':
+                    assert read_record(job / 'proposed-settings.json')[0] == {'private': 'collision-marker'}
+                break
+            finally:
+                shutil.rmtree(job)
+
 
 
 def run(fixture, helper, fault_phase=None):
@@ -326,10 +376,15 @@ def run(fixture, helper, fault_phase=None):
                     observed = wait_state(('preview', 'failed'))
                     if observed['state'] == 'preview':
                         return observed
-                    proof = json.loads(proof_path.read_text()) if proof_path.exists() else None
+                    proof, _ = read_record(proof_path)
                     assert observed['error'] == 'validation_failed' and proof is not None, (observed, proof)
-                    assert proof['schema'] == 'recovery-validation-result/1' and proof['job_id'] == selected_id \
-                        and proof['state'] == 'failed' and proof['error'] == 'busy', (observed, proof)
+                    saved, _ = read_record(proof_path.parent / 'job.json')
+                    assert saved['confirmation_sha256'] is None and saved['job_id'] == selected_id
+                    assert saved['state'] == 'failed' and saved['error'] == 'validation_failed'
+                    assert archive.ID.fullmatch(saved['backend']['boot'])
+                    assert proof == dict(schema='recovery-validation-result/1', job_id=selected_id,
+                                         backend_boot=saved['backend']['boot'], state='failed',
+                                         preview_digest=None, error='busy'), (observed, proof)
                     assert attempt < 4, (observed, proof)
                     time.sleep(.05)
             def validate_cli():
@@ -351,6 +406,9 @@ def run(fixture, helper, fault_phase=None):
             preview = observed['preview']
             assert (state / 'authority.json').read_bytes() == before
             private_job = Path(str(ledger) + '.maintenance/jobs/' + restore['job_id'])
+            if moving and not controller:
+                check_validation_failures(private_job, prefix, runtime, root / 'destination-backend.log')
+                assert (state / 'authority.json').read_bytes() == before
             candidate_evidence = root / 'inactive-evidence-check'
             candidate_evidence.mkdir(mode=0o700)
             retained = evidence.retain_source(candidate_evidence, private_job / 'validated', private_job / 'source-records',

@@ -1,3 +1,4 @@
+#include "pi_board_guard.hpp"
 #include "application_recovery/restore_hold.hpp"
 // SPDX-License-Identifier: MIT
 #include "pi_managed_host.hpp"
@@ -74,6 +75,7 @@ void PiManagedHost::restore_recovery_listener_ports(){
     config.web_port=web;config.socket_port=static_cast<uint16_t>(socket);
 }
 bool PiManagedHost::retry_saved_configuration(){
+    if (board::held()) return false;
     try{
     {
         std::unique_lock tone(test_tone_lifecycle_mutex(),std::try_to_lock);
@@ -115,8 +117,18 @@ void PiManagedHost::hold_output(){
     pi_selector::domain().startup_output_recovery.store(pi_selector::uses_i2c() && !pi_selector::hardware_error().empty());
     set_state(PiHostReadiness::OutputRecovery);
 }
-PicoHttpResponse PiManagedHost::recovery(const BrowserRequest &request,bool authorized){
+PicoHttpResponse PiManagedHost::recovery(const BrowserRequest &request,bool authorized, bool confirm_board){
+    // Keep confirmation and its boot/revision-bound save in the same order.
+    static std::mutex mutations;
+    std::unique_lock lock(mutations,std::defer_lock);
+    if (request.method!="GET") lock.lock();
+    const bool confirming = request.method!="GET" && board::held();
+    if (confirming && (!authorized || !confirm_board || request.method!="PUT" ||
+        board::state==board::State::Unavailable))
+        return controller_target_error(400,"candidate_invalid");
     auto response=recovery_.handle(request,authorized);
+    if (confirming && response.status==200 && !board::confirm())
+        return controller_target_error(503,"authority_pending");
     if(request.method!="GET"&&response.status>=200&&response.status<300&&state()==PiHostReadiness::ConfigurationRecovery) {
         recovery_.refresh_readiness();
         signal_saved_configuration();

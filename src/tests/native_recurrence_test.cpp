@@ -460,7 +460,8 @@ bool real_wspr(bool reject){
     assert(accept_native_occurrence(plan,[&]{commit_execution_request(request,when,[plan]{return native_launch_current(plan);},native_execution_callback(plan));}));
     {std::lock_guard lock(config_update_mutex());if(reject)f.snapshot.intent_revision=std::string(64,'f');}
     transmitter_start_async();
-    {std::unique_lock lock(mutex);assert(cv.wait_for(lock,std::chrono::seconds(4),[&]{return done;}));}
+    // Allow three seconds for staging and three for terminal cleanup, as in scheduled_override.
+    {std::unique_lock lock(mutex);assert(cv.wait_for(lock,std::chrono::seconds(6),[&]{return done;}));}
     transmitter_stop_and_join();transmitter_set_callbacks({});
     const bool late=!reject&&!started&&terminal_current&&terminal=="Prepared occurrence is no longer current."&&
         terminal_utc>=when&&!ScheduledLaunch{when,{}}.current(terminal_utc);

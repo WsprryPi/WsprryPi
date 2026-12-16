@@ -16,8 +16,10 @@
 #include "device_management/browser_api.hpp"
 #include "device_management/fleet_runtime.hpp"
 #include "device_management/pi_pair_owner.hpp"
+#include <cstdio>
 #include <filesystem>
 #include <mutex>
+#include <string_view>
 #include <system_error>
 #ifdef _WIN32
 #include "windows_file_io.hpp"
@@ -89,20 +91,30 @@ Json recovery_validation_request(const Json &request,const std::string &boot){
         const auto proof=strict_browser_json(existing->bytes);fields(proof,{"schema","job_id","backend_boot","state","preview_digest","error"});
         require(proof["schema"]=="recovery-validation-result/1"&&proof["job_id"]==id&&proof["backend_boot"]==boot&&
             ((proof["state"]=="ready"&&hex(proof["preview_digest"],64)&&proof["error"].is_null())||
-            (proof["state"]=="failed"&&proof["preview_digest"].is_null()&&(proof["error"]=="busy"||proof["error"]=="invalid_source"||proof["error"]=="destination_recovery_required"))));
+            (proof["state"]=="failed"&&proof["preview_digest"].is_null()&&(proof["error"]=="busy"||proof["error"]=="invalid_source"||proof["error"]=="storage_unavailable"||
+            proof["error"]=="validation_failed"||proof["error"]=="destination_recovery_required"))));
         return {{"job_id",id},{"state",proof["state"]}};
     }
     Json proof{{"schema","recovery-validation-result/1"},{"job_id",id},{"backend_boot",boot},{"state","failed"},{"preview_digest",nullptr},{"error",nullptr}};
+    RecoveryValidationStage stage{"manifest","invalid_source"};
     try{
         const auto raw_manifest=Journal::read_private_record(text(job/"archive-manifest.json"));require(raw_manifest&&Journal::digest(raw_manifest->bytes)==admission["manifest_sha256"].get<std::string>());
-        const auto source=validate_staged_recovery_source(text(job));const bool move=admission["purpose"]=="move";
+        const auto source=validate_staged_recovery_source(text(job),stage);const bool move=admission["purpose"]=="move";
+        stage={"source_binding","invalid_source"};
         require(source.settings.role==database->role()&&(move||source.manifest["source"]["identity"]==database->identity()));
+        stage={"configuration_lock","validation_failed",true};
         std::unique_lock configuration(config_update_mutex(),std::try_to_lock);if(!configuration.owns_lock())throw LocalCommandRefused(LocalRefusal::Busy);
-        const auto [proposed,changes]=preview_recovery_settings(source.settings,database->snapshot(),move);
+        stage={"destination_snapshot","storage_unavailable"};
+        const auto destination=database->snapshot();
+        stage={"settings_preview","validation_failed"};
+        const auto [proposed,changes]=preview_recovery_settings(source.settings,destination,move);
+        stage={"configuration_check","validation_failed"};
         if(database->role()==StateRole::Pi)require(prepare_saved_recovery_configuration(proposed).valid);
         if(database->role()==StateRole::Pi&&source.state.records.contains(StateRecord::ManagedSettings)){
+            stage={"source_schedule","invalid_source"};
             const auto source_settings=parse_recovery_json(source.state.records.at(StateRecord::ManagedSettings),1048576,32);
             if(source_settings.at("scheduling").at("solar").at("enabled")==true){
+                stage={"destination_schedule","storage_unavailable"};
                 const auto state=database->snapshot();require(state.records.contains(StateRecord::RecurrenceAuthority));
                 const auto authority=parse_recovery_json(state.records.at(StateRecord::RecurrenceAuthority),1048576,32);
                 const auto status=authority.value("state",Json(nullptr));
@@ -110,11 +122,18 @@ Json recovery_validation_request(const Json &request,const std::string &boot){
                 if(status!="native"&&status!="staged"&&!first_setup)throw LocalCommandRefused(LocalRefusal::SetupRequired);
             }
         }
-        const auto context=recovery_destination_context(database);const auto listeners=web_service_bootstrap(database,boot);
+        stage={"destination_context","storage_unavailable",true};
+        const auto context=recovery_destination_context(database);
+        stage={"listeners","validation_failed"};
+        const auto listeners=web_service_bootstrap(database,boot);
+        stage={"retained_settings","validation_failed"};
         const auto retained=move?recovery_configuration_changes(proposed,source.settings):Json::array();
+        stage={"destination_catalog","storage_unavailable"};
         const auto current_catalog=application_catalog().snapshot({});
+        stage={"definitions","validation_failed"};
         auto definitions=Json::array();for(const auto &row:source.profiles.at("profiles"))definitions.push_back({{"id",row.at("id")},{"name",row.at("name")},
             {"destination_status",recovery_definition_resolution(row,current_catalog.first.at("profiles"),move)}});
+        stage={"stage_records","storage_unavailable"};
         const auto records=job/"source-records";prepare_companion_directory(text(records));auto record_files=Json::array();
         const std::map<StateRecord,std::string> record_names{{StateRecord::Configuration,"configuration"},{StateRecord::ManagedSettings,"managed-settings"},
             {StateRecord::Operations,"operations"},{StateRecord::Catalog,"catalog"},{StateRecord::RecurrenceAuthority,"recurrence-authority"},
@@ -122,10 +141,14 @@ Json recovery_validation_request(const Json &request,const std::string &boot){
         for(const auto &[kind,bytes]:source.state.records){const auto name="state-"+record_names.at(kind)+".json";
             (void)Journal::publish_private_record(text(records/name),{},bytes);record_files.push_back({{"name",name},{"size",bytes.size()},{"sha256",Journal::digest(bytes)}});
         }
+        stage={"publish_index","storage_unavailable"};
         (void)Journal::publish_private_record(text(records/"index.json"),{},Json{{"schema","recovery-source-records/1"},
             {"identity",source.manifest["source"]["identity"]},{"role",source.manifest["source"]["role"]},{"files",record_files}}.dump());
+        stage={"encode_settings","validation_failed"};
         const auto settings=encode_persistent_configuration(proposed.configuration,proposed.private_settings,proposed.role);
+        stage={"publish_settings","storage_unavailable"};
         (void)Journal::publish_private_record(text(job/"proposed-settings.json"),{},settings);
+        stage={"build_preview","validation_failed"};
         auto existing_definitions=Json::array();for(const auto &row:current_catalog.first.at("profiles"))
             existing_definitions.push_back({{"id",row.at("id")},{"name",row.at("name")}});
         Json preview{{"fleet_policy","merge_preserving_destination_authority"},{"destination_fleet_definitions",existing_definitions},
@@ -137,10 +160,42 @@ Json recovery_validation_request(const Json &request,const std::string &boot){
                 {"restored_web_port",proposed.configuration["Operation"]["Web Port"]},{"restored_socket_port",proposed.configuration["Operation"]["Socket Port"]}}},
             {"local_output_held",true},{"remote_authority_held",true},{"remote_jobs_adopted",false}};
         preview["digest"]=Journal::digest(preview.dump());require(preview.dump().size()<=65536);
+        stage={"publish_preview","storage_unavailable"};
         (void)Journal::publish_private_record(text(job/"preview.json"),{},preview.dump());proof["state"]="ready";proof["preview_digest"]=preview["digest"];
-    }catch(const LocalCommandRefused &error){proof["error"]=error.reason()==LocalRefusal::Busy?"busy":error.reason()==LocalRefusal::SetupRequired?"destination_recovery_required":"invalid_source";}
-    catch(...){proof["error"]="invalid_source";}
-    const auto after=Journal::read_private_record(text(job/"validation-admission.json"));require(after&&after->signature==admitted->signature&&after->bytes==admitted->bytes);
-    (void)Journal::publish_private_record(result_path,{},proof.dump());return {{"job_id",id},{"state",proof["state"]}};
+    }catch(const LocalCommandRefused &error){
+        // Only an explicit pre-effect refusal permits a busy retry.
+        switch(error.reason()){
+        case LocalRefusal::Busy: proof["error"]=stage.busy_admission?"busy":"validation_failed";break;
+        case LocalRefusal::SetupRequired: proof["error"]="destination_recovery_required";break;
+        case LocalRefusal::StorageUnavailable: proof["error"]="storage_unavailable";break;
+        case LocalRefusal::InvalidRequest: proof["error"]=stage.failure;break;
+        default: proof["error"]="validation_failed";break;
+        }
+    }catch(const Json::exception &){
+        proof["error"]=stage.failure;
+    }catch(...){
+        // A source parser can also fail internally. Only a definite rejection
+        // is evidence against the archive. Preserve known storage boundaries.
+        proof["error"]=std::string_view(stage.failure)=="storage_unavailable"?"storage_unavailable":"validation_failed";
+    }
+    if(!proof["error"].is_null()){
+        proof["state"]="failed";
+        proof["preview_digest"]=nullptr;
+        std::fprintf(stderr,"Recovery validation failed operation=%s error=%s\n",
+                     stage.operation,proof["error"].get_ref<const std::string &>().c_str());
+    }
+    // A failed proof write has an unknown outcome. Never publish a second
+    // proof or turn it into a busy refusal.
+    stage={"recheck_admission","validation_failed"};
+    try{
+        const auto after=Journal::read_private_record(text(job/"validation-admission.json"));
+        require(after&&after->signature==admitted->signature&&after->bytes==admitted->bytes);
+        stage={"publish_result","storage_unavailable"};
+        (void)Journal::publish_private_record(result_path,{},proof.dump());
+    }catch(...){
+        std::fprintf(stderr,"Recovery validation failed operation=%s error=%s\n",stage.operation,stage.failure);
+        throw;
+    }
+    return {{"job_id",id},{"state",proof["state"]}};
 }
 }

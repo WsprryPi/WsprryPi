@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+    /usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py core
+fi
+#DEBHELPER#

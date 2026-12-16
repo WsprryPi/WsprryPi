@@ -167,7 +167,7 @@ run_collector() {
 run_collector_isolated() {
   local output="$1" mocks="$2" i2c_log="$3"
   shift 3
-  ( cd / && I2C_CALL_LOG="$i2c_log" TMPDIR="$TEST_ROOT/tmp" PATH="$mocks" /usr/bin/bash "$COLLECTOR" --output-dir "$output" "$@" )
+  ( cd / && unset HOME && I2C_CALL_LOG="$i2c_log" TMPDIR="$TEST_ROOT/tmp" PATH="$mocks" /usr/bin/bash "$COLLECTOR" --output-dir "$output" "$@" )
 }
 
 mkdir -p "$TEST_ROOT/tmp" "$TEST_ROOT/out" "$TEST_ROOT/mocks"

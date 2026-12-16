@@ -112,6 +112,7 @@
                 }
                 const response = await request(path, {method:captured.method,
                     headers:{'Content-Type':'application/json','X-WsprryPico-Request':'1','X-WsprryPi-CSRF':csrf,
+                        ...(captured.confirmBoard ? {'X-WsprryPi-Confirm-Board':'yes'} : {}),
                         'If-Match':'"' + captured.request.expected_revision + '"'},body:captured.body});
                 const receipt = await document(response,'target-operation');
                 if (receipt.operation_id !== captured.request.operation_id || !same(receipt.binding,captured.request.binding))
@@ -221,9 +222,9 @@
                     value && typeof value === 'object' && own(value,'state')) throw new RecoveryError('candidate_invalid');
                 draft = clone(changed.draft); edited = !same(draft,current.draft); ++revision;
             },
-            async save(stillAuthorized) {
+            async save(stillAuthorized, confirmBoard = false) {
                 if (pending || sending) throw new RecoveryError('operation_pending');
-                const value = command(); pending = {request:value,body:JSON.stringify(value),method:'PUT',state:'pending',draftRevision:revision};
+                const value = command(); pending = {request:value,confirmBoard,body:JSON.stringify(value),method:'PUT',state:'pending',draftRevision:revision};
                 return dispatch(stillAuthorized);
             },
             async action(action) {

@@ -216,7 +216,10 @@ def resource_controllers_available(root=Path('/')):
 
 def provision(action,ini,application,root=Path('/'),run=execute):
     physical=lambda path:root/path.lstrip('/')
-    unit=physical('/etc/systemd/system/'+SERVICE)
+    packaged = Path(__file__).absolute() == Path('/usr/lib/wsprrypi/udp_log_control.py')
+    if packaged and action != 'configure':
+        raise ValueError('The package owns the logging service')
+    unit=physical(('/usr/lib/systemd/system/' if packaged else '/etc/systemd/system/')+SERVICE)
     sock=physical('/etc/systemd/system/'+SOCKET)
     binary=physical('/usr/local/bin/wsprrypi-log')
     helper=physical('/usr/local/lib/wsprrypi/udp_log_control.py')

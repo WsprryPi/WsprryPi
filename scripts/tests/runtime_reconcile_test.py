@@ -1412,6 +1412,24 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(recovery.installer.ContractError): recovery.reconcile(system)
                 self.assertFalse(any(name.endswith('-ensure') for name, unused in system.calls))
 
+    def test_return_to_pi4_skips_saved_rp1_route_before_provider_access(self):
+        system = System()
+        with patch.object(recovery, 'Linux', return_value=system), \
+             patch.object(recovery.os, 'geteuid', return_value=0), \
+             patch.object(recovery.sys, 'argv', ['runtime_reconcile.py', 'reconcile']), \
+             patch.object(Path, 'read_bytes', return_value=b'raspberrypi,4-model-b\0brcm,bcm2711\0'), \
+             patch.object(system, 'backend', side_effect=AssertionError('backend queried')), \
+             patch.object(system, 'configuration', side_effect=AssertionError('route touched')), \
+             patch('sys.stdout', new_callable=io.StringIO) as output:
+            recovery.main()
+            self.assertEqual(output.getvalue().strip(), 'not-applicable')
+        self.assertFalse(system.calls)
+        for raw in (b'brcm,bcm2712\0', b'brcm,bcm2711\0brcm,bcm2712\0', b'brcm,bcm2711', b''):
+            with patch.object(Path, 'read_bytes', return_value=raw):
+                self.assertFalse(recovery.pre_rp1_board())
+        with patch.object(Path, 'read_bytes', side_effect=FileNotFoundError):
+            self.assertFalse(recovery.pre_rp1_board())
+
     def test_alternate_backend_and_same_boot_neutral_do_not_select_route(self):
         system = System(); system.config['backend'] = 'si5351'
         self.assertEqual(recovery.reconcile(system), 'not-applicable')

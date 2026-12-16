@@ -3,6 +3,7 @@
  * @brief Registers transmission-control HTTP routes.
  */
 
+#include "pi_board_guard.hpp"
 #include "web_server_routes.hpp"
 
 #include "httplib.hpp"
@@ -286,7 +287,14 @@ void register_control(
             else if(request.path=="/api/control/v1/host/retirements")
                 result=wsprrypi::fleet_api(request.method,request.body,request.get_header_value("If-Match"),"retirements");
             else if(request.path=="/api/control/v1/host/readiness"||request.path=="/api/control/v1/host/configuration-recovery")
-                result=wsprrypi::pi_managed_host_recovery(*browser_request,true);
+            {
+                const auto host=wsprrypi::pi_managed_host();
+                if (host && request.method=="PUT" && wsprrypi::board::held()) {
+                    const bool confirmed=request.get_header_value_count("X-WsprryPi-Confirm-Board")==1 &&
+                        request.get_header_value("X-WsprryPi-Confirm-Board")=="yes";
+                    result=host->recovery(*browser_request,true,confirmed);
+                } else result=wsprrypi::pi_managed_host_recovery(*browser_request,true);
+            }
             else if(wsprrypi::pi_managed_host_target_path(request.path)){
                 if(!request.get_header_value("X-WsprryPi-Profile-ID").empty()||!request.get_header_value("X-WsprryPi-Target-Context").empty()||
                     !request.get_header_value("X-WsprryPi-Operation-ID").empty())result=failure(400,"invalid_shape");
@@ -437,6 +445,8 @@ void register_control(
         response.set_header("X-Content-Type-Options", "nosniff");
         if (request.method=="GET" && request.path=="/api/control/v1/host/configuration-recovery" && result.status==200) {
             response.set_header("X-WsprryPi-Onboard-Output",recovery_onboard_output());
+            if (wsprrypi::board::held())
+                response.set_header("X-WsprryPi-Board",wsprrypi::board::status());
             response.set_header("X-WsprryPi-Si5351-Build",transmit_backend_is_compiled(TransmitBackendKind::SI5351)?"yes":"no");
         }
         if (!result.etag.empty()) response.set_header("ETag", result.etag);

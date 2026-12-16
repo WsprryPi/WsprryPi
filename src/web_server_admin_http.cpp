@@ -3,6 +3,7 @@
  * @brief Builds privileged-administration responses without HTTP transport templates.
  */
 
+#include "station_prefix.hpp"
 #include "web_server_admin_http.hpp"
 
 #include "json.hpp"
@@ -138,7 +139,7 @@ RouteResponse apply_rp1_gpclk_route(
         if (handback && request == nlohmann::json{{"operation","select-si5351"}}) {
             try {
                 wsprrypi::runRp1ProviderProcess({"/usr/bin/python3", "-EsB",
-                    "/usr/local/lib/wsprrypi/runtime_reconcile.py", "select-si5351", std::to_string(::getpid())},
+                    WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/runtime_reconcile.py", "select-si5351", std::to_string(::getpid())},
                     std::chrono::seconds{20}, false);
             } catch (const std::runtime_error &) {
                 return {409, R"({"ok":false,"message":"The station could not select Si5351. Check the station log and try again."})",

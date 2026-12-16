@@ -581,12 +581,20 @@ class RecoveryJobs:
                 archive.closed(proof, ('schema', 'job_id', 'backend_boot', 'state', 'preview_digest', 'error'))
                 archive.require(proof['schema'] == 'recovery-validation-result/1' and proof['job_id'] == job['job_id']
                                 and proof['backend_boot'] == job['backend']['boot'])
+                if proof['state'] == 'ready':
+                    archive.require(proof['error'] is None and type(proof['preview_digest']) is str
+                                    and archive.HASH.fullmatch(proof['preview_digest']))
+                else:
+                    archive.require(proof['state'] == 'failed' and proof['preview_digest'] is None
+                                    and proof['error'] in ('busy', 'invalid_source', 'storage_unavailable',
+                                                           'destination_recovery_required', 'validation_failed'))
                 return proof
             if not process_alive(job['backend']['pid']):
                 raise BackendUnavailable('Validation owner stopped before publication')
             time.sleep(0.1)
 
     def validate(self, job_id, phrase, purpose, reset_backend=None):
+        failure = 'storage_unavailable'
         try:
             if reset_backend is not None:
                 self.cleanup_validation(job_id, reset_backend)
@@ -597,8 +605,10 @@ class RecoveryJobs:
             decoded = directory / 'decoded'
             make_private_directory(decoded)
             job = self.read(job_id)
+            failure = 'archive_invalid'
             manifest = archive.validate_archive(self.config['age'], directory / 'upload.age', decoded, phrase, job['archive']['stamp'])
             evidence.inspect(decoded / 'application/evidence')
+            failure = 'storage_unavailable'
             publish_record(directory / 'archive-manifest.json', manifest, None)
             job = self.read(job_id)
             backend = self.observe()
@@ -607,6 +617,7 @@ class RecoveryJobs:
                            'backend_boot': backend['boot'], 'identity': backend['identity'], 'role': backend['role'],
                            'purpose': purpose, 'archive_sha256': job['archive']['sha256'],
                            'manifest_sha256': hashlib.sha256(canonical(manifest)).hexdigest()}, None)
+            failure = 'validation_failed'
             try:
                 self.backend('validate', job_id)
             except BackendUnavailable:
@@ -614,7 +625,8 @@ class RecoveryJobs:
                 pass
             proof = self.validation_proof(job)
             if proof['state'] != 'ready':
-                self.fail(job_id, 'destination_recovery_required' if proof['error'] == 'destination_recovery_required' else 'validation_failed')
+                error = proof['error']
+                self.fail(job_id, error if error in ('destination_recovery_required', 'storage_unavailable') else 'validation_failed')
                 return
             preview, _ = read_record(directory / 'preview.json')
             archive.require(type(preview) is dict and preview.get('schema') == 'recovery-preview/1'
@@ -623,12 +635,16 @@ class RecoveryJobs:
                             and preview.get('purpose') == purpose and preview.get('digest') == proof['preview_digest'])
             with self.lock:
                 self.save(dict(self.read(job_id), state='preview', backend=backend, purpose=purpose, preview=preview))
-        except (RecoveryBusy, BackendRefused):
+        except BackendRefused as refusal:
+            self.fail(job_id, 'storage_unavailable' if refusal.code == 'storage_unavailable' else 'validation_failed')
+        except RecoveryBusy:
             self.fail(job_id, 'validation_failed')
         except (BackendUnavailable, OwnerUnavailable):
             self.fail(job_id, 'backend_unavailable')
+        except OSError:
+            self.fail(job_id, 'storage_unavailable')
         except BaseException:
-            self.fail(job_id, 'archive_invalid')
+            self.fail(job_id, failure)
         finally:
             phrase = b''
             with self.lock:

@@ -26,6 +26,7 @@
  * SOFTWARE.
  */
 
+#include "pi_board_guard.hpp"
 #include "pi_output_control.hpp"
 #include "local_output/runtime.hpp"
 #include "output_runtime_bridge.hpp"
@@ -1732,6 +1733,10 @@ namespace
                     }
                 config_ini_draft_observer(draft);
             }
+            // Preserve the actual saved draft for Setup, but never adopt or
+            // automatically migrate its onboard backend on an unconfirmed Pi.
+            if (observe_saved_draft && wsprrypi::board::held())
+                throw std::invalid_argument("Confirm this Raspberry Pi in Setup before transmitter startup.");
             config_handler_deserialization::deserialize_json_to_runtime_config(candidate_json,candidate_config);
             validate_saved_onboard_backend(candidate_config.transmit_backend);
             validate_selector_input(saved.private_settings.band_selector,candidate_json,candidate_config);
@@ -3096,6 +3101,21 @@ void persist_recovery_configuration(const nlohmann::json &configuration,
     const auto bytes=serialize_config_ini_projection_for_management(internal);
     if(bytes.size()>1048576)throw std::runtime_error("Recovery after-image exceeds INI capacity");
     const auto candidate=prepare_ini_after_image(config.ini_filename,bytes);
+    if (wsprrypi::board::held()) {
+        const auto &settings=candidate.normalized_config;
+        const auto &operation=configuration.at("Operation");
+        const auto backend=operation.at("Transmit Backend").get<std::string>();
+        if (settings.transmit || operation.at("Transmit")!=false || operation.at("Enable on Boot")!="Never")
+            throw std::invalid_argument("Board confirmation requires transmission off.");
+        bool present=transmit_backend_is_compiled(settings.transmit_backend);
+        if (present && backend=="si5351")
+            present=discover_si5351_addresses(settings.si5351_i2c_bus,settings.si5351_reference_hz,
+                settings.si5351_i2c_address,settings.si5351_adapter_identity).contains(settings.si5351_i2c_address);
+        if (present && backend=="rp1-gpclk")
+            present=wsprrypi::board::provider_present();
+        if (!wsprrypi::board::compatible(pi_saved_settings_generation(),backend,settings.gpio_tx_pin,present))
+            throw std::invalid_argument("The selected transmitter is unavailable on this Raspberry Pi.");
+    }
     // The transaction owner compares the normalized complete candidate to the
     // authorized request and checks its fixed-file recovery precondition.
     config_stock_coordinator(candidate.normalized_json,bytes);

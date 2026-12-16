@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "station_prefix.hpp"
 #include "pi_recovery_runtime.hpp"
 #include "pi_managed_host_runtime.hpp"
 #include "application_storage/application_state.hpp"
@@ -28,7 +29,7 @@ void restore_initial_rp1_route(const ArgParserConfig &saved){
     // survive that stop in its own unit. An idempotent result returns here.
     runRp1ProviderProcess({"/usr/bin/systemd-run", "--wait", "--collect", "--quiet",
         "--property=Type=exec", "--property=RuntimeMaxSec=180s", "/usr/bin/python3",
-        "/usr/local/lib/wsprrypi/runtime_reconcile.py", "initial-setup",
+        WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/runtime_reconcile.py", "initial-setup",
         std::to_string(::getpid()), "gpio" + std::to_string(saved.gpio_tx_pin)},
         std::chrono::seconds{190}, false, &exiting_wspr);
 #else

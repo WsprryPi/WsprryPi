@@ -11,6 +11,7 @@ import sys
 import types
 
 ROOT = Path('/usr/local/lib/wsprrypi/pico-usb')
+PICOTOOL = None  # Debian staging selects the package-owned executable.
 CACHE = Path('/var/cache/wsprrypi/pico-usb')
 STATE = Path('/var/lib/wsprrypi/pico-usb')
 
@@ -58,6 +59,10 @@ def invoke(manifest,payload,arguments):
                   'installer_contract':1,'installer_source':manifest['source'],'ok':False,'operation':'erase',
                   'recovery_required':False,
                   'error':'The retained USB installer lacks full erase. Check for an installer update before erasing.'}
+    if PICOTOOL is not None:
+        if any(arg.split('=', 1)[0] in ('--picotool', '--download-picotool') for arg in arguments):
+            raise ValueError('The packaged USB installer uses the system picotool package')
+        arguments = [*arguments, '--picotool=' + PICOTOOL]
     with contextlib.redirect_stdout(io.StringIO()) as output:
         code = module.main(arguments,schema_bytes=payload[f"release-manifest-{manifest['firmware_manifest_schema']}.schema.json"])
     result = json.loads(output.getvalue())

@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: MIT
+#ifdef WSPRRYPI_PACKAGED
+#define WSPRRYPI_UDP_LOGGING_PREFIX "/usr"
+#else
+#define WSPRRYPI_UDP_LOGGING_PREFIX "/usr/local"
+#endif
 #include "udp_logging/host.hpp"
 #include "logging.hpp"
 #include "udp_logging/contract.hpp"
@@ -32,7 +37,7 @@ bool apply_service(const std::string &ini) {
   if (pid == 0) {
     ::setpgid(0, 0);
     ::execl("/usr/bin/python3", "python3",
-            "/usr/local/lib/wsprrypi/udp_log_control.py", "configure", "--state-namespace",
+            WSPRRYPI_UDP_LOGGING_PREFIX "/lib/wsprrypi/udp_log_control.py", "configure", "--state-namespace",
             ini.c_str(), static_cast<char *>(nullptr));
     ::_exit(127);
   }
@@ -65,7 +70,7 @@ PicoHttpResponse udp_logging_installation() {
   std::string policy = "unavailable", service = "inactive", worker = "missing";
 #ifndef _WIN32
   struct stat info{};
-  if (::lstat("/usr/local/bin/wsprrypi-log", &info) == 0)
+  if (::lstat(WSPRRYPI_UDP_LOGGING_PREFIX "/bin/wsprrypi-log", &info) == 0)
     worker = S_ISREG(info.st_mode) && info.st_uid == 0 &&
                      !(info.st_mode & 0022) && (info.st_mode & 0100)
                  ? "installed"
@@ -284,8 +289,8 @@ PicoHttpResponse udp_logging_api(const std::string &method,
       }
       if (outbound["enabled"].get<bool>() || collector["enabled"].get<bool>()) {
         for (const auto *file :
-             {"/usr/local/bin/wsprrypi-log",
-              "/usr/local/lib/wsprrypi/udp_log_control.py"}) {
+             {WSPRRYPI_UDP_LOGGING_PREFIX "/bin/wsprrypi-log",
+              WSPRRYPI_UDP_LOGGING_PREFIX "/lib/wsprrypi/udp_log_control.py"}) {
           struct stat info{};
           udp::require(lstat(file, &info) == 0 && S_ISREG(info.st_mode) &&
                            info.st_uid == 0 && !(info.st_mode & 0022),
@@ -372,3 +377,5 @@ PicoHttpResponse udp_logging_api(const std::string &method,
 #endif
 }
 } // namespace wsprrypi
+
+#undef WSPRRYPI_UDP_LOGGING_PREFIX

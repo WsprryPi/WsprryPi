@@ -18,7 +18,8 @@ import time
 STATE = Path('/var/lib/wsprrypi/application-state')
 BINARY = Path('/usr/local/bin/wsprrypi')
 PACKAGE_BINARY = Path('/usr/bin/wsprrypi')
-if not os.path.lexists(BINARY) and os.path.lexists(PACKAGE_BINARY):
+PACKAGED = Path(__file__).absolute() == Path('/usr/lib/wsprrypi/route_application.py')
+if PACKAGED or (not os.path.lexists(BINARY) and os.path.lexists(PACKAGE_BINARY)):
     BINARY = PACKAGE_BINARY
 CONTRACT = 'wsprrypi-route-application-v1'
 
@@ -38,11 +39,12 @@ def trusted(path):
         if len(data) > 64 * 1024 * 1024:
             raise ValueError('file too large')
         if path == PACKAGE_BINARY:
-            status = subprocess.check_output(['dpkg-query','-W','-f=${Status}','wsprrypi'],text=True)
+            package = 'wsprrypi-core' if PACKAGED else 'wsprrypi'
+            status = subprocess.check_output(['dpkg-query','-W','-f=${Status}',package],text=True)
             owner = subprocess.check_output(['dpkg-query','-S',str(path)],text=True).strip()
-            sums = subprocess.check_output(['dpkg-query','--control-show','wsprrypi','md5sums'],text=True)
+            sums = subprocess.check_output(['dpkg-query','--control-show',package,'md5sums'],text=True)
             expected = [line.split()[0] for line in sums.splitlines() if line.split(maxsplit=1)[-1] == 'usr/bin/wsprrypi']
-            if status != 'install ok installed' or owner != 'wsprrypi: /usr/bin/wsprrypi' or expected != [hashlib.md5(data).hexdigest()]:
+            if status != 'install ok installed' or owner != package + ': /usr/bin/wsprrypi' or expected != [hashlib.md5(data).hexdigest()]:
                 raise ValueError('installed package executable differs from its owner')
         return data, info
     finally:

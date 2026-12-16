@@ -17,12 +17,16 @@ from urllib.parse import urlsplit
 import ipaddress
 
 SERVICE = "wsprrypi.service"
+PACKAGED = False  # Selected at build time, never from host file presence.
+EXECUTABLE = "/usr/bin/wsprrypi" if PACKAGED else "/usr/local/bin/wsprrypi"
+FRAGMENT = Path("/usr/lib/systemd/system" if PACKAGED else "/etc/systemd/system") / SERVICE
 DROP = Path("/etc/systemd/system/wsprrypi.service.d/60-history-observation.conf")
 STATE = Path("/etc/wsprry-history")
 RECORD = STATE / "backend-activation.json"
 CACHE = Path("/var/cache/wsprry-history")
 FLAG = "--history-observation"
-POLICY = Path(__file__).resolve().parents[1] / "config/history-station.json"
+POLICY = (Path(__file__).resolve().with_name("history-station.json") if PACKAGED else
+          Path(__file__).resolve().parents[1] / "config/history-station.json")
 
 
 def output(*args):
@@ -54,7 +58,7 @@ def arguments(command):
     if re.search(r"[\\$%\n\r\x00]", command):
         raise ValueError("review backend ExecStart expansion before enabling observation")
     argv = shlex.split(command)
-    if not argv or argv[0] != "/usr/local/bin/wsprrypi" or "-J" not in argv:
+    if not argv or argv[0] != EXECUTABLE or "-J" not in argv:
         raise ValueError("expected the installed transmitter backend command")
     if any(v.startswith(FLAG) and v != FLAG for v in argv) or argv.count(FLAG) > 1:
         raise ValueError("invalid observation argument in backend command")
@@ -97,7 +101,7 @@ def loaded_arguments():
 
 def loaded_observation():
     argv = loaded_arguments()
-    return FLAG in argv if argv and argv[0] == "/usr/local/bin/wsprrypi" else None
+    return FLAG in argv if argv and argv[0] == EXECUTABLE else None
 
 
 def check_active(argv, running):
@@ -161,7 +165,32 @@ def check_producer_support(executable):
         raise ValueError("installed backend lacks the required observation capability")
 
 
+def check_packaged_observation():
+    """Refuse a foreign observation override before station control or replacement."""
+    presence = package_presence()
+    if presence == "unknown":
+        raise ValueError("ambiguous Insights installation")
+    override = Path("/etc/systemd/system") / SERVICE
+    if os.path.lexists(override) and not (override.is_symlink() and os.readlink(override) == "/dev/null"):
+        raise ValueError("administrator backend unit requires review")
+    if os.path.lexists(DROP):
+        if presence != "installed":
+            raise ValueError("observation override without station receipt")
+        safe(STATE, directory=True)
+        safe(RECORD)
+        safe(DROP.parent, directory=True)
+        safe(DROP)
+        record = json.loads(RECORD.read_text())
+        if not isinstance(record, dict) or DROP.read_text() not in (record.get("drop"), record.get("prior_drop")):
+            raise ValueError("unrecognized observation override")
+        commands = re.findall(r"(?m)^ExecStart=(.+)$", DROP.read_text())
+        if len(commands) != 1 or FLAG not in arguments(commands[0]):
+            raise ValueError("unrecognized observation command")
+
+
 def install(choice, base, *, runtime=False, check_only=False):
+    if PACKAGED and not runtime:
+        raise ValueError("Insights installation is independent of the station package")
     installed = os.path.lexists(STATE / "station-install.json")
     explicit = choice != "preserve"
     supplied = bool(os.environ.get("HISTORY_STATION_ARTIFACT"))
@@ -186,7 +215,7 @@ def install(choice, base, *, runtime=False, check_only=False):
         if managed and DROP.read_text() not in (managed, previous.get("prior_drop")):
             raise ValueError(f"administrator modified {DROP}")
     preserve_base = False
-    fragment = Path("/etc/systemd/system") / SERVICE
+    fragment = FRAGMENT
     if os.path.lexists(fragment):
         safe(fragment)
         text = fragment.read_text()
@@ -199,7 +228,7 @@ def install(choice, base, *, runtime=False, check_only=False):
         rendered = "" if runtime else template.replace("%DAEMON_NAME%", "wsprrypi").replace("%SYSLOG_IDENTIFIER%", "wsprrypi").replace("%EXEC_START%", old)
         standard = re.sub(r"(?m)^# Created for WsprryPi version .*", "", rendered) == re.sub(
             r"(?m)^# Created for WsprryPi version .*", "", text)
-        stock = ["/usr/local/bin/wsprrypi", "-J", "--state-directory", "/var/lib/wsprrypi/application-state"]
+        stock = [EXECUTABLE, "-J", "--state-directory", "/var/lib/wsprrypi/application-state"]
         preserve_base = not standard or old_args not in (stock, stock + ["--no-web"]) or (
             "--no-web" in old_args and "--no-web" not in arguments(base))
         if preserve_base or runtime:
@@ -244,7 +273,6 @@ def install(choice, base, *, runtime=False, check_only=False):
 STATION_PYTHON = Path("/opt/wsprry-history/bin/python")
 STATION_MODULE = "wsprry_history.station_control"
 SETUP_LOCK = Path("/run/wsprrypi-history-install.lock")
-FRAGMENT = Path("/etc/systemd/system") / SERVICE
 
 
 def collector_address(address):
@@ -367,7 +395,7 @@ def producer_state():
     active = None
     if pid:
         args = Path(f"/proc/{pid}/cmdline").read_bytes().rstrip(b"\0").split(b"\0")
-        if args and args[0] == b"/usr/local/bin/wsprrypi":
+        if args and args[0] == os.fsencode(EXECUTABLE):
             active = os.fsencode(FLAG) in args
     return active, loaded_observation()
 
@@ -460,7 +488,11 @@ def setup(action, device, collector=None, revision=None, ticket=None):
         result = None
         if action == "disable":
             # An administrator-owned producer option cannot prevent the station from stopping delivery.
+            if PACKAGED and package_presence() != "installed":
+                raise ValueError("unable to verify Insights station")
             station_command("disable")
+        if PACKAGED:
+            check_packaged_observation()
         safe(FRAGMENT)
         command, = re.findall(r"(?m)^ExecStart=(.+)$", FRAGMENT.read_text())
         if action == "enable":
