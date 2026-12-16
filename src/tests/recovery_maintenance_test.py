@@ -221,16 +221,25 @@ def run(fixture, helper, fault_phase=None):
             return uploaded
 
         def wait_services():
-            # A ready backend does not imply that the independent maintenance
-            # broker has started. Probe both through read-only production routes
-            # before issuing either session mutation; never replay a mutation.
+            # /version is available before the Pi and controller owners finish
+            # startup. Wait for this process to admit recovery before creating
+            # sessions or jobs. Only the read-only probes may be retried.
             deadline = time.monotonic() + 25
             while True:
                 assert all(item.poll() is None for item in (backend, maintenance, web)), [path.read_text() for path in root.glob('*.log')]
                 try:
                     status, _, _ = request('GET', '/version')
                     if status == 200 and request('GET', '/api/recovery/jobs', admitted=False)[0] == 403:
-                        return
+                        connection = Connection(runtime, 'control')
+                        try:
+                            observed = connection.request('recovery.observe', {})
+                        finally:
+                            connection.close()
+                        if observed['ok']:
+                            owner = observed['value']
+                            assert owner['pid'] == backend.pid and owner['role'] == role, owner['pid']
+                            if owner['ready'] is True:
+                                return
                 except OSError:
                     pass
                 assert time.monotonic() < deadline, [path.read_text() for path in root.glob('*.log')]
