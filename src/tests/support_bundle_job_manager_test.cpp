@@ -1,5 +1,9 @@
 #include "support_bundle_job_manager.hpp"
 #include <atomic>
+#include <openssl/evp.h>
+#include <iterator>
+#include <system_error>
+#include <string_view>
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
@@ -13,6 +17,12 @@
 #include <unistd.h>
 
 struct SupportBundleJobManagerTestAccess {
+    static void fail_launch(SupportBundleJobManager &manager, std::string &error) {
+        assert(!manager.create_with_launcher({}, error, [](std::function<void()>) -> std::thread {
+            throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+        }));
+        assert(error == "worker_launch_failed");
+    }
     static std::chrono::steady_clock::time_point next_deadline(SupportBundleJobManager &manager) {
         std::lock_guard lock(manager.mutex_);
         assert(manager.expirations_.size() == 1);
@@ -565,6 +575,154 @@ int main(int argc, char **argv) {
     assert(finalized.delete_download(finalized_job->id).status ==
            SupportBundleDownloadDeletionStatus::removed);
     finalized.shutdown();
+
+    // Keep earlier evidence in place across issue, anonymous, and different issue jobs.
+    auto sequential_executor = make_private_executor();
+    const auto sequential_root = root / "sequential";
+    assert(std::filesystem::create_directory(sequential_root));
+    assert(chmod(sequential_root.c_str(), 0700) == 0);
+    constexpr std::string_view job_ids = "abcdef0123456789";
+    size_t next_id = 0;
+    SupportBundleJobManager sequential(
+        sequential_executor, [&] { return id(job_ids.at(next_id++)); },
+        sequential_root, remove_support_bundle_job_directory, std::chrono::hours(1),
+        std::chrono::milliseconds(20),
+        [&] { return std::optional<std::string>(sequential_executor->case_id); });
+    auto other_issue = issue_context;
+    other_issue.issue_url = "https://github.com/WsprryPi/WsprryPi/issues/415";
+    std::chrono::steady_clock::time_point first_deadline;
+    std::string previous_id;
+    std::filesystem::path first_cipher, first_receipt;
+    const auto read_bytes = [](const std::filesystem::path &path) {
+        std::ifstream input(path, std::ios::binary);
+        assert(input);
+        return std::string(std::istreambuf_iterator<char>(input), {});
+    };
+    const auto digest = [](const std::string &bytes) {
+        unsigned char hash[32];
+        assert(EVP_Digest(bytes.data(), bytes.size(), hash, nullptr, EVP_sha256(), nullptr) == 1);
+        std::string hex;
+        for (auto byte : hash) {
+            hex += "0123456789abcdef"[byte >> 4];
+            hex += "0123456789abcdef"[byte & 15];
+        }
+        return hex;
+    };
+    const SupportBundleContext contexts[] = {
+        issue_context, lifecycle_context, issue_context, other_issue, lifecycle_context, issue_context};
+    for (size_t i = 0; i < std::size(contexts); ++i) {
+        const auto &context = contexts[i];
+        const std::string case_id = std::string("7K3M-9QFX-2DP") + "ABCDEF"[i];
+        const auto candidate = "candidate:" + case_id;
+        const auto expected = "encrypted:" + candidate;
+        sequential_executor->digest = digest(candidate);
+        sequential_executor->reset();
+        sequential_executor->case_id = case_id;
+        const auto job = sequential.create({false, SupportBundlePrivateRequest{context}}, error);
+        assert(job && job->case_id == case_id);
+        sequential_executor->wait_entered();
+        const auto competing_create = [&](const SupportBundleContext &competing) {
+            std::string reason;
+            assert(!sequential.create({false, SupportBundlePrivateRequest{competing}}, reason));
+            assert(reason == "job_active");
+        };
+        std::thread contender(competing_create, other_issue);
+        competing_create(lifecycle_context);
+        contender.join();
+        if (!previous_id.empty()) {
+            assert(sequential.mark_encrypted_downloaded(previous_id, expected.size()) ==
+                   SupportBundleCandidateDownloadStatus::malformed_or_unknown_id);
+            assert(!sequential.lookup(previous_id));
+        }
+        sequential_executor->release();
+        wait_terminal(sequential, job->id);
+        assert(sequential.encrypted_reference(job->id).status ==
+               SupportBundleDownloadReferenceStatus::not_ready);
+        assert(sequential.receipt_reference(job->id).status ==
+               SupportBundleDownloadReferenceStatus::not_ready);
+        const auto directory = sequential_root / job->id;
+        const auto path = directory / "WsprryPi-support-test.tar.gz";
+        { std::ofstream output(path); output << candidate; }
+        assert(chmod(path.c_str(), 0600) == 0);
+        assert(sequential.mark_candidate_downloaded(job->id, candidate.size()) ==
+               SupportBundleCandidateDownloadStatus::marked);
+        assert(sequential.finalize_candidate(job->id).status ==
+               SupportBundleFinalizationStatus::finalized);
+        const auto encrypt = [&](const std::filesystem::path &program) {
+            return sequential.encrypt_candidate(job->id, "wsprrypi-bundle-2026-01",
+                                                "age1test-recipient", program).status;
+        };
+        assert(encrypt(root / "missing-age") == SupportBundleEncryptionStatus::encryption_failed);
+        assert(sequential.encrypted_reference(job->id).status ==
+               SupportBundleDownloadReferenceStatus::not_ready);
+        assert(encrypt(fake_age) == SupportBundleEncryptionStatus::encrypted);
+        assert(encrypt(fake_age) == SupportBundleEncryptionStatus::already_encrypted);
+        auto rejected = issue_context;
+        rejected.issue_url = "invalid";
+        assert(!sequential.create({false, SupportBundlePrivateRequest{rejected}}, error));
+        assert(error == "invalid_support_context");
+        if (i == 0) {
+            first_deadline = SupportBundleJobManagerTestAccess::next_deadline(sequential);
+            const auto occupied = sequential_root / id(job_ids.at(next_id));
+            assert(std::filesystem::create_directory(occupied));
+            assert(!sequential.create({}, error) && error == "job_setup_failed");
+            assert(std::filesystem::is_directory(occupied));
+        }
+        const auto failed_directory = sequential_root / id(job_ids.at(next_id));
+        SupportBundleJobManagerTestAccess::fail_launch(sequential, error);
+        assert(!std::filesystem::exists(failed_directory));
+        const auto cipher = sequential.encrypted_reference(job->id);
+        assert(cipher.archive_path.parent_path() == directory);
+        assert(read_bytes(cipher.archive_path) == expected);
+        assert(cipher.expected_sha256 == digest(expected));
+        assert(sequential.receipt_reference(job->id).status ==
+               SupportBundleDownloadReferenceStatus::not_ready);
+        const auto receipt_path = directory / ("wsprrypi-support-" + case_id + "-" +
+                                               job->id + ".receipt.json");
+        previous_id = job->id;
+        if (i == 4) {
+            std::ofstream(receipt_path) << "collision";
+            assert(sequential.mark_encrypted_downloaded(job->id, expected.size()) ==
+                   SupportBundleCandidateDownloadStatus::unavailable);
+            assert(sequential.receipt_reference(job->id).status ==
+                   SupportBundleDownloadReferenceStatus::not_ready);
+            assert(sequential.mark_upload_page_opened(job->id) ==
+                   SupportBundleUploadTransitionStatus::unavailable);
+            assert(read_bytes(receipt_path) == "collision");
+            assert(sequential.delete_download(job->id).status ==
+                   SupportBundleDownloadDeletionStatus::removed);
+            continue;
+        }
+        assert(sequential.mark_encrypted_downloaded(job->id, expected.size()) ==
+               SupportBundleCandidateDownloadStatus::marked);
+        assert(sequential.receipt_reference(job->id).archive_path == receipt_path);
+        const auto receipt = nlohmann::json::parse(read_bytes(receipt_path));
+        assert(receipt.at("case_id") == case_id && receipt.at("artifact_id") == job->id);
+        assert(receipt.at("archive_sha256") == digest(candidate));
+        assert(receipt.at("encrypted_sha256") == digest(expected));
+        assert(receipt.at("encrypted_filename") == cipher.archive_basename);
+        if (context.kind == SupportBundleContextKind::existing_github_issue)
+            assert(receipt.at("issue_url") == context.issue_url);
+        else assert(receipt.at("issue_url").is_null());
+        assert(sequential.mark_upload_page_opened(job->id) ==
+               SupportBundleUploadTransitionStatus::transitioned);
+        assert(sequential.report_upload_complete(job->id) ==
+               SupportBundleUploadTransitionStatus::transitioned);
+        if (i == 0) {
+            first_cipher = cipher.archive_path;
+            first_receipt = receipt_path;
+        }
+        assert(read_bytes(first_cipher) == "encrypted:candidate:7K3M-9QFX-2DPA");
+        assert(nlohmann::json::parse(read_bytes(first_receipt)).at("artifact_id") == id('a'));
+    }
+    SupportBundleJobManagerTestAccess::fail_launch(sequential, error);
+    assert(sequential.lookup(previous_id)->private_lifecycle ==
+           SupportBundlePrivateLifecycle::upload_reported_complete);
+    assert(SupportBundleJobManagerTestAccess::expire_at(sequential, first_deadline));
+    assert(!std::filesystem::exists(first_cipher) && !std::filesystem::exists(first_receipt));
+    assert(sequential.receipt_reference(previous_id).status ==
+           SupportBundleDownloadReferenceStatus::available);
+    sequential.shutdown();
 
     auto private_expiry_executor = make_private_executor();
     SupportBundleJobManager private_expiry(

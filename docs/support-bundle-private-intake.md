@@ -77,6 +77,10 @@ The v1 manifest deliberately contains no installation identifier, encryption key
 
 ## Local Creation, Review, and Finalization
 
+Each admitted job owns its support context, review state, finalized archive, encrypted file, receipt, and upload state. A rejected request, including a failure to start collection, leaves the current job unchanged. A new job cannot use a previous job’s downloads or consent. A request without a GitHub issue produces a receipt with a null `issue_url`.
+
+Starting a new collection does not delete retained files. Expiration of an earlier job removes only its own files. A late download callback for an earlier job cannot authorize the current job’s next step.
+
 Bundle generation SHALL produce:
 
 1. A readable local archive for the user.

@@ -159,6 +159,9 @@ public:
     static bool valid_id(const std::string &id);
 private:
     friend struct SupportBundleJobManagerTestAccess;
+    using WorkerLauncher = std::thread (*)(std::function<void()>);
+    std::optional<SupportBundleJobSnapshot> create_with_launcher(
+        SupportBundleJobRequest request, std::string &error, WorkerLauncher launch);
     void run(std::string id, bool probe_i2c, std::filesystem::path job_directory,
              std::string expected_case_id,
              std::optional<SupportBundleContext> support_context);
