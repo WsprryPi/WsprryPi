@@ -38,7 +38,7 @@ Automatic provider installation on supported Pi 5/CM5 systems is independent of 
 
 `RP1_GPCLK_DKMS_SOURCE` accepts exactly:
 
-- `auto` (default) selects [v2.0.1](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.1) at commit `1f2aeb641279888ab06733db0eb8b017d10ebc14`. CI reads the same installer pin from the selected WsprryPi revision.
+- `auto` (default) selects [v2.0.2](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.2) at commit `45c1bba8d545a9596d5b72a75178cc8580b14908`. CI reads the same installer pin from the selected WsprryPi revision.
 - `release`: select the latest eligible published release, including prereleases;
 - `release:TAG`: select an exact published release, including prereleases;
 - `devel`: resolve upstream `origin/devel` once to a full commit;
