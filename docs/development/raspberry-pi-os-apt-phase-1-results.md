@@ -2,7 +2,7 @@
 
 ## Packaging acceptance tracker
 
-The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decisions) settle policy. Each row tracks outstanding evidence. Phase 3 is in progress. See [local qualification](#phase-3-local-package-qualification). The [phase status](raspberry-pi-os-apt-plan.md#phase-status) tracks execution separately. Append results here with exact inputs, commands, outcomes, limitations, and evidence links. Preserve earlier results for their original inputs.
+The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decisions) settle policy. Each row tracks outstanding evidence. Phase 3 is complete. Phase 4 has not started. See [local qualification](#phase-3-local-package-qualification). The [phase status](raspberry-pi-os-apt-plan.md#phase-status) tracks execution separately. Append results here with exact inputs, commands, outcomes, limitations, and evidence links. Preserve earlier results for their original inputs.
 
 | Decision | First qualification | Required follow-through |
 | --- | --- | --- |
@@ -25,18 +25,39 @@ Cross-cutting gates include the existing Insights coexistence matrix in Phases 3
 
 ## Phase 3 local package qualification
 
-⏳ 2026-12-15. Local WsprryPi commit `215abfcc00727a3c96818e4b1d3e98969f964676` on `codex/apt-packaging` selects [RP1 v2.0.1](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.1) at `1f2aeb641279888ab06733db0eb8b017d10ebc14`, tree `a8bde106d5b6a30a806b4d80b422d305c2e9cc89`. CI reads the same installer pin. The published `rp1-gpclk-dkms_2.0.1-1_all.deb` SHA-256 is `b37a7de3a03251f9e84e2cf17879c4368416eeb998b3bb2816f03597fac67e1f`. Keep it separate from the Phase 2A synthetic successor with the same Debian version.
+✅ 2026-12-15. WsprryPi commit `215abfcc00727a3c96818e4b1d3e98969f964676` on `codex/apt-packaging` selects [RP1 v2.0.1](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.1) at `1f2aeb641279888ab06733db0eb8b017d10ebc14`, tree `a8bde106d5b6a30a806b4d80b422d305c2e9cc89`. CI reads the same installer pin. The published `rp1-gpclk-dkms_2.0.1-1_all.deb` SHA-256 is `b37a7de3a03251f9e84e2cf17879c4368416eeb998b3bb2816f03597fac67e1f`. Keep it separate from the Phase 2A synthetic successor with the same Debian version.
 
 - ✅ All seven downloads matched retained assets. The release-profile rebuild, publication audit, automatic production bootstrap, CI source check, and working-tree UI and CLI comparison passed for both routes at 2, 4, 8, and 12 mA. With `RP1_DKMS_SOURCE` set to the fresh tag checkout, 151 focused Python tests, two package checks, and two real provider contract tests passed. A regression rejects the synthetic successor before helper execution.
-- ✅ The uncommitted Phase 3 core package requires `rp1-gpclk-dkms (>= 2.0.1-1)` and `(<< 3~)`. All 16 simulations with repacked local3 dependency fixtures across both suites, architectures, profiles, and recommendation settings accepted the RP1 bound. The initial picotool blocker was resolved in [3a](#3a-pico-usb-support). These fixtures are not rebuilt station candidates. No installation or hardware check was performed.
+- ✅ The Phase 3 core package requires `rp1-gpclk-dkms (>= 2.0.1-1)` and `(<< 3~)`. All 16 simulations with repacked local3 dependency fixtures across both suites, architectures, profiles, and recommendation settings accepted the RP1 bound. The initial picotool blocker was resolved in [3a](#3a-pico-usb-support). These fixtures are not rebuilt station candidates. No installation or hardware check was performed.
 - ✅ Formal published-release consumer acceptance passed on 2026-12-15 from the clean WsprryPi tree `b889a4b43706ba30ffc773cd10c58d2ec04d4d7c`. The verifier independently rebuilt the release, verified publication and all seven retained assets, matched the installer tag and commit, and confirmed both GPIO routes and the UI and CLI drive choices. The clean checkout passed 54 installer and acceptance tests and two public provider contract tests. The prior clean revision was rejected for its old pin. Evidence is at `/Users/lbussy/Release-Evidence/RP1-GPCLK-DKMS/2.0.1-1/1f2aeb64/evidence/wsprrypi-215abfcc/acceptance.json` with SHA-256 `ac651c6225a9c36494b219bcd28e68116bd04753699f1caab624a04fc699e7a4`.
-- ⏳ Phase 3 remains open. Item 3a and [fresh installation across all four platforms](#fresh-station-installation-matrix) passed. [Reinstalls and lower-version upgrades](#identical-reinstall-and-lower-version-upgrade) passed with scheduling on and off, including late operator Stop. The [service policy and provisioning matrix](#service-policy-and-provisioning) passed locally. The [developer package matrix](#developer-builds-and-holds) passed locally. [Installed Insights coexistence](#installed-insights-coexistence) passed for all supported cases. Clean CI package builds and final candidate verification remain open.
+- ✅ Phase 3 complete. Item 3a and [fresh installation across all four platforms](#fresh-station-installation-matrix) passed. [Reinstalls and lower-version upgrades](#identical-reinstall-and-lower-version-upgrade) passed with scheduling on and off, including late operator Stop. The [service policy and provisioning matrix](#service-policy-and-provisioning) passed locally. The [developer package matrix](#developer-builds-and-holds) passed locally. [Installed Insights coexistence](#installed-insights-coexistence) passed for all supported cases. [Clean CI builds and final verification](#candidate-verification) passed.
 
 To repeat acceptance, use the clean consumer revision above and a clean full provider clone at the tag. Supply absolute paths to the provider, downloads, retained assets, and a new external evidence directory.
 
 ```sh
 python3 -B scripts/maintainer/accept_rp1_release.py --provider-source "$PROVIDER" --candidate "$DOWNLOADS" --compare-retained "$RETAINED" --verify-publication --release-tag v2.0.1 --output "$OUTPUT"
 ```
+
+### Candidate verification
+
+✅ 2026-12-15. [Station candidates](https://github.com/WsprryPi/WsprryPi/actions/runs/49675559406) passed all five jobs on clean commit `4ec7a2c255d72545f3a66d04a2a33117a6c96259`, source digest `394c14999ee0d16bf7cc657c1296ef411b20d755b39e440ea24eb496ea505aa2`. [Non-hardware CI](https://github.com/WsprryPi/WsprryPi/actions/runs/49675559597) passed all 29 jobs on attempt 2. The initial macOS backup returned `storage_unavailable` before interruption. Ten focused runs and the full local `make recovery-integration-after-portable-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=` matrix passed with hardware disabled. Only the failed job was rerun. The cause was not established. No assertion or recovery behavior changed.
+
+Use the unsigned `4.0.0~rc.2.2-1+<suite>.local1797377848376495630` set below for Phase 4. Download with `gh run download 49675559406 --pattern 'station-*' --dir "$OUTPUT"` within the 14-day retention window. Local verification files are temporary under `/private/tmp/phase3-ci-49675559406`. Each builder ran `python3 -B scripts/tests/station_developer_test.py` and `python3 -B scripts/build_station_debs.py --output "$HOME/packages" --ci-sequence 1797377848376495630 --jobs 4`. All 12 package downloads matched their manifests, including identical architecture-independent packages within each suite. Checks covered package relationships, ownership, permissions, ELF architecture, loaders, and installed library resolution.
+
+| Suite | Package | Architecture | SHA-256 |
+| --- | --- | --- | --- |
+| bookworm | wsprrypi | all | `c3ee2a72cd53eaa532e42c259dedefe6bb00af1e489f662904e610ce7bab06a4` |
+| bookworm | wsprrypi-core | arm64 | `639e1fd04f8823f07a2542cc0c29340c6d7b4bdebc87748356e27c878030d4f7` |
+| bookworm | wsprrypi-core | armhf | `48caacc99eeaee6fb9f9ab295fd6a6a1c56eef73e0d4fcb9d486c8850b4f0ff3` |
+| bookworm | wsprrypi-web | all | `04d408dc45134d23ee98af7eae35a0c85b9b15938390ef2810b0b50dc24701d3` |
+| trixie | wsprrypi | all | `cbad7c0db3285e87d4318a42dacad93d0e5b0aa5a6161b2fed1ef02bd813fa70` |
+| trixie | wsprrypi-core | arm64 | `c4ce176d68f24e31010b286c77f996c340ffaed2b256c21db1ca68213947bc4f` |
+| trixie | wsprrypi-core | armhf | `cdf740fd1ee2628f342089d24134fca1d038d6921488584c258f81cf7c47097d` |
+| trixie | wsprrypi-web | all | `1cb802ace9078d2a6adc57a725fbbc26b609da553238ae1195b0ed11d56b100e` |
+
+All 16 isolated systemd guests passed with the published RP1 2.0.1-1 above and project picotool 2.3.1. Each cell tested both core-only and full installation with recommendations off, followed by identical reinstall or upgrade from `local6`. The downloaded candidates preserved operator state and disabled scheduling. Checks covered running executable identity, maintenance access, full-profile Apache and readiness, core-only web absence, transaction cleanup, and boot state. The first Trixie arm64 check incorrectly rejected a retained first-install reboot notice. All four cases passed again with a check for unchanged boot files and boot identity and no additional notice. Scheduling-on, policy, and Insights evidence below used local builds. These simulated guests did not exercise physical hardware, RF, migration, or a public APT feed.
+
+**Build policy follow-up.** Use [local builds](station-package-build.md#choose-where-to-build) for routine changes. Reserve the full four-platform CI build for candidate verification. Matching packaging branch pushes currently trigger it automatically. Revisit that trigger when on-demand dispatch is available on the default branch.
 
 ### Installed Insights coexistence
 

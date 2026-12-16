@@ -2,6 +2,10 @@
 
 These unsigned packages are for isolated qualification. The [acceptance tracker](raspberry-pi-os-apt-phase-1-results.md#phase-3-local-package-qualification) records dependency checks and remaining station tests. Keep the existing station installer and controller workflows in use.
 
+## Choose where to build
+
+Use local builders for routine iteration. Reserve the full GitHub matrix for clean candidate verification and test the downloaded artifacts in isolated guests. The [candidate workflow](../../.github/workflows/station-package-candidates.yml) currently runs automatically on matching pushes to `codex/apt-packaging`. Batch changes before pushing. The armhf builds use ARMv6 emulation on GitHub ARM64 runners. Local caches can save setup time, but equivalent clean builds have not been timed side by side.
+
 ## Build a local candidate
 
 Use an unprivileged user in the matching Bookworm or Trixie builder. Start with the build stage of the repository's `containers/aarch64-<suite>` or `containers/armv6-<suite>` recipe and install debhelper 13 and fakeroot alongside the normal build dependencies. Use Raspbian armhf for ARMv6. The build needs access to the pinned application build inputs including the private recovery toolchain. Inspect untracked files first. Use a private output directory outside the checkout.

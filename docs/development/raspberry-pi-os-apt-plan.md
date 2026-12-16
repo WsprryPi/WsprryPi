@@ -100,7 +100,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
    - ✅ [2A.5.3 retirement](raspberry-pi-os-apt-phase-1-results.md#2a53-retirement). On 2026-12-14, GitHub confirmed deletion of repository ID 1447332749. The retained provider is ID 1334244961.
    - ✅ [2A.5.4 post-deletion verification](raspberry-pi-os-apt-phase-1-results.md#2a54-post-deletion-verification). Clean-clone acceptance, installer and harness checks, release verification, documentation, and both isolated ARM64 recovery reruns passed on 2026-12-14.
 
-3. ⏳ Decisions 1–7 and 9. [Local package qualification in progress](raspberry-pi-os-apt-phase-1-results.md#phase-3-local-package-qualification). Build WsprryPi packages and port provisioning · [Implementation prompt](raspberry-pi-os-apt-phase-3-prompt.md)
+3. ✅ Decisions 1–7 and 9. [Qualified package candidates](raspberry-pi-os-apt-phase-1-results.md#candidate-verification). Build WsprryPi packages and port provisioning · [Implementation prompt](raspberry-pi-os-apt-phase-3-prompt.md)
 4. ▧ Decisions 1–10. Qualify prerelease takeover and APT-owned recovery · [Implementation prompt](raspberry-pi-os-apt-phase-4-prompt.md)
 5. ▧ Decisions 7–8 and 11–12C. Qualify the signed candidate repository · [Implementation prompt](raspberry-pi-os-apt-phase-5-prompt.md)
 6. ▧ Decisions 6–12C and public package acceptance. Cut over Raspberry Pi OS station instructions · [Implementation prompt](raspberry-pi-os-apt-phase-6-prompt.md)
