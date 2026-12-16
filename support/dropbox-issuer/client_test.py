@@ -14,6 +14,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import support_upload
 import client
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +23,61 @@ REPO = HERE.parents[1]
 
 
 class IntakeTest(unittest.TestCase):
+    def test_direct_package_and_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            command = subprocess.check_output([sys.executable, str(HERE / "build.py"),
+                "https://packages.invalid", "490", "--support-inbox", "--output-dir", tmp], text=True)
+            package, = root.glob("*.pyz")
+            self.assertIn("https://packages.invalid/" + package.name, command)
+            self.assertIn(client.hashes(package)[0], command)
+            self.assertIn(client.DIRECT_ORIGIN + " 490", command)
+            with zipfile.ZipFile(package) as z:
+                self.assertEqual(z.read("support-inbox"), b"v1")
+                self.assertEqual(z.read("support_upload.py"), (REPO / "scripts/support_upload.py").read_bytes())
+                self.assertEqual(z.read("__main__.py"), (HERE / "client.py").read_bytes())
+            self.assertEqual(subprocess.check_output([sys.executable, str(HERE / "build.py"),
+                "https://packages.invalid", "490", "--support-inbox", "--output-dir", tmp], text=True), command)
+            bundle, receipt = root / "bundle", root / "receipt"
+            bundle.write_bytes(b"x" * client.MAX_ENCRYPTED)
+            receipt.write_bytes(b"synthetic")
+            bundle.chmod(0o600)
+            receipt.chmod(0o600)
+            expected = client.hashes(bundle)
+            links = {k: "https://content.dropboxapi.com/apitul/" + k for k in ("bundle", "receipt")}
+            def send():
+                client.upload_pair(client.DIRECT_ORIGIN, "490", bundle, receipt, expected, b"synthetic")
+            with patch.object(support_upload, "post", side_effect=[links, {"content-hash": expected[1]},
+                    {"content-hash": client.hashes(receipt)[1]}]) as post:
+                send()
+                self.assertEqual(post.call_args_list[0].args, (client.DIRECT_ORIGIN + "/v1/issues/490/uploads",))
+            for invalid in [dict(links, extra="bad"), dict(links, receipt=links["bundle"]),
+                            dict(links, receipt="https://content.dropboxapi.com/apitul/../other"), dict(links, receipt="https://other.invalid/apitul/x")]:
+                with patch.object(support_upload, "post", return_value=invalid) as post, self.assertRaises(ValueError):
+                    send()
+                self.assertEqual(post.call_count, 1)
+            receipt.write_bytes(b"tampered!")
+            with patch.object(support_upload, "post", side_effect=AssertionError()), self.assertRaises(ValueError):
+                send()
+            receipt.write_bytes(b"synthetic")
+            with bundle.open("ab") as stream:
+                stream.write(b"x")
+            with patch.object(support_upload, "post", side_effect=AssertionError()), self.assertRaises(client.AllowanceUnavailable):
+                send()
+
+    def test_isolated_zip_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.check_output([sys.executable, str(HERE / "build.py"),
+                "https://packages.invalid", "490", "--support-inbox", "--output-dir", tmp])
+            app, = root.glob("*.pyz")
+            # Isolated Python must use the packaged transport even next to a broken copy.
+            (root / "support_upload.py").write_text("raise AssertionError()")
+            result = subprocess.run([sys.executable, "-I", str(app), "invalid", "490"],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertIn("Expected an HTTPS Worker origin", result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+
     def test_collect_encrypt_and_inspect_without_installation(self):
         # Exercise the production collector, age, HTTP request bodies, and maintainer
         # inspector. Only credentials, Dropbox, and the terminal answer are fixtures.
@@ -61,7 +118,7 @@ class IntakeTest(unittest.TestCase):
                     if self.path == "/v1/issues/490/uploads":
                         self.server.test.assertEqual(data, b"")
                         status = issuer_status
-                        reply = {k: "https://content.dropboxapi.com/apitul/" + k for k in ("bundle", "receipt")}
+                        reply = {k: "https://content.dropboxapi.com/apitul/1/" + k for k in ("bundle", "receipt")}
                     else:
                         self.server.test.assertEqual(self.headers["Content-Type"], "application/octet-stream")
                         name = self.path.split("/")[-1]
@@ -83,12 +140,12 @@ class IntakeTest(unittest.TestCase):
                 server.test = self
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 def local_connection(host, timeout):
-                    self.assertIn(host, ("issuer.test", "content.dropboxapi.com"))
+                    self.assertIn(host, ("issuer.test", "content.dropboxapi.com", "support.wsprrypi.net"))
                     return http.client.HTTPConnection(*server.server_address, timeout=timeout)
                 with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", return_value=True), \
                         patch.object(http.client, "HTTPSConnection", side_effect=local_connection):
                     client.main("https://issuer.test", "490")
-                expected = ["/v1/issues/490/uploads", "/apitul/bundle", "/apitul/receipt"]
+                expected = ["/v1/issues/490/uploads", "/apitul/1/bundle", "/apitul/1/receipt"]
                 self.assertEqual(calls, expected * 2)
                 for attempts in received.values():
                     self.assertEqual(len(attempts), 2)
@@ -120,9 +177,15 @@ class IntakeTest(unittest.TestCase):
                         client.main("https://issuer.test", "490")
                     self.assertEqual(calls, expected)
                     self.assertNotIn("Dropbox accepted", output.getvalue())
+                calls.clear()
+                with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", side_effect=[True]), \
+                        patch.object(http.client, "HTTPSConnection", side_effect=local_connection), \
+                        self.assertRaisesRegex(client.AllowanceUnavailable, "unconfirmed"):
+                    client.main(client.DIRECT_ORIGIN, "490")
+                self.assertEqual(calls, expected)
                 server.shutdown()
             with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", return_value=False), \
-                    patch.object(client, "post", side_effect=AssertionError("Unexpected network request")):
+                    patch.object(support_upload, "post", side_effect=AssertionError("Unexpected network request")):
                 client.main("https://issuer.test", "490")
             retained = outputs[-1]
             self.assertEqual(len(list(retained.glob("*.tar.gz"))), 1)

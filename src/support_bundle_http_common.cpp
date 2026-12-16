@@ -160,6 +160,13 @@ nlohmann::json snapshot_json(const SupportBundleJobSnapshot &snapshot)
         output["workflow_state"] =
             private_state_name(snapshot.private_lifecycle);
     }
+    switch (snapshot.transfer) {
+    case SupportTransfer::idle: break;
+    case SupportTransfer::sending: output["transfer"] = "sending"; break;
+    case SupportTransfer::delivered: output["transfer"] = "delivered"; break;
+    case SupportTransfer::unavailable: output["transfer"] = "unavailable"; break;
+    case SupportTransfer::uncertain: output["transfer"] = "uncertain"; break;
+    }
     return output;
 }
 

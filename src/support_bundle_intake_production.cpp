@@ -23,6 +23,7 @@ bool manifest_empty(const SupportBundleIntakeManifest &manifest) {
            manifest.expires_at.empty() && manifest.status.empty() &&
            manifest.minimum_client_protocol == 0 &&
            manifest.minimum_upload_version.empty() && !manifest.request_url &&
+           !manifest.direct_issue_upload &&
            manifest.release_url.empty() && !manifest.user_message &&
            manifest.bundle_encryption_key_id.empty() &&
            manifest.manifest_sha256.empty() && manifest.signing_key_id.empty();
@@ -52,10 +53,11 @@ SupportBundleIntakeProductionResult translate(
             result.signing_key_id = manifest.signing_key_id;
             result.bundle_key_id = manifest.bundle_encryption_key_id;
             result.request_url = manifest.request_url;
+            result.direct_issue_upload = manifest.direct_issue_upload;
             result.user_message = manifest.user_message;
             return result;
         }
-        if (manifest.status == "disabled" && !manifest.request_url) {
+        if (manifest.status == "disabled" && !manifest.request_url && !manifest.direct_issue_upload) {
             SupportBundleIntakeProductionResult result;
             result.status = SupportBundleIntakeProductionStatus::disabled;
             result.generation = manifest.generation;

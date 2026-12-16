@@ -1,6 +1,5 @@
 """Private WsprryPi support intake for a terminal on a Raspberry Pi."""
 import datetime
-import hashlib
 import http.client
 import json
 import os
@@ -12,53 +11,9 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
-MAX_ARCHIVE = 64 * 1024 * 1024
-BLOCK = 4 * 1024 * 1024
-
-
-def hashes(path):
-    """Return ordinary SHA-256 and Dropbox's hash of 4 MiB block hashes."""
-    normal, dropbox = hashlib.sha256(), hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(BLOCK):
-            normal.update(chunk)
-            dropbox.update(hashlib.sha256(chunk).digest())
-    return normal.hexdigest(), dropbox.hexdigest()
-
-
-class AllowanceUnavailable(Exception):
-    """The issuer cannot grant this issue another upload attempt."""
-
-
-def post(url, path=None):
-    dest = urlsplit(url)
-    if dest.scheme != "https" or dest.username or dest.password or dest.fragment:
-        raise ValueError("Invalid HTTPS destination")
-    if path and (dest.netloc != "content.dropboxapi.com" or not dest.path.startswith("/apitul/")):
-        raise ValueError("Unexpected Dropbox destination")
-    conn = http.client.HTTPSConnection(dest.hostname, timeout=90)
-    target = dest.path + ("?" + dest.query if dest.query else "")
-    try:
-        if path:
-            with path.open("rb") as body:
-                conn.request("POST", target, body, {"Content-Type": "application/octet-stream",
-                                                    "Content-Length": str(path.stat().st_size)})
-        else:
-            conn.request("POST", target, b"")
-        result = conn.getresponse()
-        if path is None and result.status in (403, 429):
-            reason = "closed or expired" if result.status == 403 else "exhausted"
-            raise AllowanceUnavailable(f"Upload allowance {reason}. Ask the maintainer in the issue for another attempt. Local files are retained.")
-        if result.status != 200:
-            raise ValueError(f"{dest.hostname} returned HTTP {result.status}")
-        data = result.read(16385)
-        if len(data) > 16384:
-            raise ValueError("Oversized response")
-        return json.loads(data)
-    finally:
-        conn.close()
+from support_upload import (AllowanceUnavailable, DIRECT_ORIGIN, MAX_ARCHIVE,
+                            MAX_ENCRYPTED, hashes, upload_pair)
 
 
 def packaged_age(work):
@@ -92,6 +47,8 @@ def main(origin, issue):
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work = Path(tmp)
         with zipfile.ZipFile(sys.argv[0]) as app:
+            if "support-inbox" in app.namelist() and origin != DIRECT_ORIGIN:
+                raise ValueError("Wrong Support Inbox issuer")
             key = json.loads(app.read("key.json"))
             collector = work / "collector.sh"
             collector.write_bytes(app.read("collector.sh"))
@@ -126,26 +83,26 @@ def main(origin, issue):
             raise ValueError("Archive changed after review")
         cipher_sha, cipher_dropbox = hashes(encrypted)
         receipt = out / (name + ".receipt.json")
-        receipt.write_text(json.dumps(dict(
+        expected_receipt = (json.dumps(dict(
             schema_version=1, project_id="wsprrypi", case_id=case, artifact_id=artifact,
             created_at_utc=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             archive_filename=archive.name, archive_size=archive_size, archive_sha256=digest,
             encrypted_filename=name, encrypted_size=encrypted.stat().st_size, encrypted_sha256=cipher_sha,
             bundle_encryption_key_id=key["key_id"], issue_url=issue_url,
             upload_state="encrypted_artifact_downloaded",
-        )) + "\n")
+        )) + "\n").encode()
+        receipt.write_bytes(expected_receipt)
         while True:
             try:
-                links = post(f"{origin}/v1/issues/{issue}/uploads")
-                for label, path, expected in (("bundle", encrypted, cipher_dropbox), ("receipt", receipt, hashes(receipt)[1])):
-                    if post(links[label], path).get("content-hash") != expected:
-                        raise ValueError("Dropbox content hash mismatch")
+                upload_pair(origin, issue, encrypted, receipt, (cipher_sha, cipher_dropbox), expected_receipt)
                 break
             except (OSError, http.client.HTTPException, KeyError, ValueError) as error:
+                if origin == DIRECT_ORIGIN:
+                    raise AllowanceUnavailable("Upload unconfirmed. Keep both files and ask the maintainer to check before retrying.") from None
                 print(f"Upload incomplete: {error}. Local files are retained.", file=sys.stderr)
                 if not confirm("Request fresh links and retry the same files?"):
                     raise SystemExit(1)
-    print(f"Dropbox accepted the encrypted bundle and receipt. Both content hashes matched. Post only case ID {case} in issue #{issue}.")
+    print(f"Dropbox accepted the encrypted bundle and receipt. Both content hashes matched. Maintainer review is pending. Post only case ID {case} in issue #{issue}.")
 
 
 if __name__ == "__main__":

@@ -140,7 +140,8 @@
 #endif
 
 #ifndef CPPHTTPLIB_LISTEN_BACKLOG
-#define CPPHTTPLIB_LISTEN_BACKLOG 5
+// Allow the eight concurrent management reads to arrive before accept runs.
+#define CPPHTTPLIB_LISTEN_BACKLOG 8
 #endif
 
 /*

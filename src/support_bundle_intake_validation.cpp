@@ -339,7 +339,7 @@ SupportBundleIntakeValidationResult validate_support_bundle_intake(
     const auto parsed = parse_strict(request.manifest_bytes);
     const std::set<std::string> allowed = {
         "schema_version", "project_id", "generation", "published_at", "expires_at", "status",
-        "minimum_client_protocol", "minimum_upload_version", "request_url", "release_url",
+        "minimum_client_protocol", "minimum_upload_version", "request_url", "release_url", "issue_upload_origin",
         "user_message", "bundle_encryption_key_id"};
     const std::set<std::string> required = {
         "schema_version", "project_id", "generation", "published_at", "expires_at", "status",
@@ -372,6 +372,13 @@ SupportBundleIntakeValidationResult validate_support_bundle_intake(
         if (!get_exact(parsed.value, "user_message", message) || message.size() > 1024)
             return failed(SupportBundleIntakeFailure::invalid_manifest);
         manifest.user_message = std::move(message);
+    }
+    if (parsed.value.contains("issue_upload_origin")) {
+        std::string origin;
+        if (manifest.status != "active" || !get_exact(parsed.value, "issue_upload_origin", origin) ||
+            origin != "https://support.wsprrypi.net")
+            return failed(SupportBundleIntakeFailure::invalid_manifest);
+        manifest.direct_issue_upload = true;
     }
     if (parsed.value.contains("request_url")) {
         std::string url;

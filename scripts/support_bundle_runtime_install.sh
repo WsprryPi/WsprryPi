@@ -21,8 +21,13 @@ support_bundle_runtime_provision() {
     storage="${staging_root}/var/lib/wsprrypi/support-bundles"
     source="${repository_root}/scripts/collect-support-bundle.sh"
 
+    local uploader="$collector_parent/support_upload.py" upload_source="$repository_root/scripts/support_upload.py"
     case "$action" in
     install)
+        if [[ ! -f "$upload_source" || -L "$upload_source" || -L "$uploader" || -d "$uploader" ]]; then
+            logE "Support upload helper source or destination is unsafe."
+            return 1
+        fi
         if [[ ! -f "$source" || -L "$source" ]]; then
             logE "Support-bundle collector source is unavailable."
             return 1
@@ -90,6 +95,16 @@ support_bundle_runtime_provision() {
             logE "Failed to install support-bundle collector."
             return 1
         fi
+        temporary="$collector_parent/.support_upload.py.dry-run"
+        if [[ "$DRY_RUN" != "true" ]]; then
+            temporary=$(mktemp "$collector_parent/.support_upload.py.XXXXXX") || return 1
+        fi
+        if ! exec_command "Install support uploader" install -m 0644 "$upload_source" "$temporary" "$debug" ||
+            ! exec_command "Set support uploader ownership" chown "$owner" "$temporary" "$debug" ||
+            ! exec_command "Publish support uploader" mv -f "$temporary" "$uploader" "$debug"; then
+            exec_command "Remove incomplete support uploader" rm -f "$temporary" "$debug" || true
+            return 1
+        fi
         ;;
     uninstall)
         if [[ -L "$collector" ]]; then
@@ -102,6 +117,7 @@ support_bundle_runtime_provision() {
         fi
         debug_print "Removing support-bundle collector." "$debug"
         exec_command "Remove support-bundle collector" rm -f "$collector" "$debug" || return 1
+        exec_command "Remove support uploader" rm -f "$uploader" "$debug" || return 1
         # Preserve storage: it can contain administrator-collected diagnostics.
         ;;
     *)

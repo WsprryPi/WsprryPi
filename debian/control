@@ -11,7 +11,7 @@ Homepage: https://github.com/WsprryPi/WsprryPi
 Package: wsprrypi-core
 Architecture: arm64 armhf
 Pre-Depends: python3
-Depends: ${shlibs:Depends}, ${misc:Depends}, python3, systemd, passwd, udev, age, libusb-1.0-0,
+Depends: ${shlibs:Depends}, ${misc:Depends}, python3, systemd, passwd, udev, age, ca-certificates, libusb-1.0-0,
  chrony | time-daemon, picotool (>= 2.3.0), picotool (<< 3~),
  rp1-gpclk-dkms (>= 2.0.1-1), rp1-gpclk-dkms (<< 3~)
 Description: WsprryPi station daemon and maintenance tools

@@ -25,6 +25,7 @@ struct SupportBundleIntakeProductionResult {
     std::optional<std::string> request_url;
     std::string release_url;
     std::optional<std::string> user_message;
+    bool direct_issue_upload = false;
 };
 
 SupportBundleIntakeProductionResult resolve_support_bundle_intake_production();

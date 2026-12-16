@@ -111,7 +111,7 @@ async function networkSafetyBehavior() {
     return "Rendered network safety phrase, single-flight, failure preservation and active-state distinction passed";
 }
 
-async function browserTest() {
+async function browserTest(direct = false) {
     const fail = (message) => { throw new Error(message); };
     const ok = (condition, message) => { if (!condition) fail(message); };
     const equal = (actual, expected, message) => {
@@ -146,6 +146,11 @@ async function browserTest() {
         request_url: "https://www.dropbox.com/request/secret-capability",
         user_message: "Private intake is operating normally."
     });
+    const directConfig = { ...await intakeResponse.json(), expires_at: "2099-01-01T00:00:00Z", direct_issue_upload: true };
+    const cipher = new Blob(["fixture"]);
+    const sidecar = new Blob(["receipt"]);
+    if (direct) ok(!window.isSecureContext && !window.crypto.subtle, "ordinary LAN HTTP");
+    if (direct) intakeResponse = response(directConfig);
     let readableDownload = response({});
     let uploadReportResponse = response({ workflow_state: "upload_reported_complete" });
     window.fetchWithEndpointFallback = async (endpoint, options = {}) => {
@@ -174,10 +179,10 @@ async function browserTest() {
             return response({ workflow_state: "encrypted" });
         }
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/encrypted")) {
-            return response({});
+            return { ...response({}), blob: async () => cipher };
         }
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/receipt")) {
-            return response({});
+            return { ...response({}), blob: async () => sidecar };
         }
         if (endpoint.name === "support bundles" &&
             endpoint.proxyUrl.endsWith("/upload-reported-complete")) {
@@ -278,6 +283,51 @@ async function browserTest() {
     field("downloadEncryptedSupportBundleButton").click();
     await wait(() => !field("downloadSupportReceiptButton").classList.contains("d-none"),
         "receipt after encrypted download");
+    if (direct) {
+        const consent = field("supportDirectConsent");
+        const send = field("sendSupportPair");
+        const status = field("supportDirectStatus");
+        ok(consent.disabled && send.disabled, "receipt required");
+        ok(!field("openSupportDropboxButton").hasAttribute("href"), "no stale handoff");
+        field("downloadSupportReceiptButton").click();
+        await wait(() => !consent.disabled, "receipt ready");
+        const sent = [];
+        const prefix = "/api/support-bundles/job-32";
+        let polls = 0;
+        window.fetch = async (url, options) => {
+            if (url === "/api/control/v1/status") return response({});
+            sent.push(url);
+            equal(options.mode, "same-origin", "local requests only");
+            equal(options.redirect, "error", "redirects refused");
+            if (url === prefix + "/submit") {
+                equal(options.method, "POST", "explicit submit");
+                equal(options.body, JSON.stringify({consent:true, generation:directConfig.generation}), "closed body");
+                if (direct === "lost") throw new TypeError("Response lost");
+                return Response.json({transfer:"sending"}, {status:202});
+            }
+            equal(url, prefix, "only local status");
+            return Response.json({id:direct === "stale" ? "job-33" : "job-32", case_id:"A7K3-M9QF-X2DP",
+                transfer: polls++ === 0 ? "sending" : direct === "success" ? "delivered" : "uncertain"});
+        };
+        send.click();
+        equal(sent.length, 0, "explicit consent required");
+        consent.click();
+        send.click();
+        send.click();
+        if (direct !== "success") {
+            await wait(() => status.textContent.includes("Transfer unconfirmed"), "mismatched receipt");
+            ok(field("supportGithubContinuationPanel").classList.contains("d-none"), "no false success");
+        } else {
+            await wait(() => status.textContent.includes("Maintainer review is pending"), "direct receipt");
+        }
+        const expected = [prefix + "/submit"];
+        if (direct !== "lost") expected.push(prefix);
+        if (direct !== "lost" && direct !== "stale") expected.push(prefix);
+        equal(sent.join(","), expected.join(","), "single send and status only");
+        ok(send.disabled, "no replay");
+        field("supportDirectPanel").scrollIntoView({block:"center"});
+        return { direct: true };
+    }
     ok(!field("supportDropboxHandoffPanel").classList.contains("d-none"),
         "completed encrypted download reveals Dropbox disclosure");
     equal(field("openSupportDropboxButton").getAttribute("href"),
@@ -636,51 +686,67 @@ async function main() {
         await waitForPhp(php, `http://127.0.0.1:${phpPort}/index.php?page=maintenance`, "Maintenance fixture", 12000);
         ({browser: chromium, client, page} = await launchBrowser({executable: chromiumBinary(), args: [
             "--headless", "--no-sandbox", "--disable-gpu",
+            "--host-resolver-rules=MAP wspr-test.local 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
             ], profile: profileDir, timeoutMs: 12000}));
-        await client.send("Page.navigate", {url: `http://127.0.0.1:${phpPort}/index.php?page=maintenance`});
-        await client.send("Page.bringToFront");
-        await waitFor(async () => {
+        for (const direct of [false, "lost", "stale", "mismatch", "success"]) {
+            await client.send("Page.navigate", {url: `http://wspr-test.local:${phpPort}/index.php?page=maintenance`});
+            await client.send("Page.bringToFront");
+            await waitFor(async () => {
+                const result = await client.send("Runtime.evaluate", {
+                    expression: "document.hasFocus()",
+                    returnByValue: true,
+                });
+                return result.result.value === true;
+            }, "Maintenance page to receive browser focus");
+            await waitFor(async () => {
+                const result = await client.send("Runtime.evaluate", {
+                    expression: "document.readyState === 'complete' && typeof SUPPORT_INTAKE_ENDPOINT === 'object' && window.PicoFirmwareSafety?.locked === false",
+                    returnByValue: true,
+                });
+                return result.result.value === true;
+            }, "Maintenance scripts and idle host firmware status");
+            await dismissUiRefreshPrompt(client);
+            console.log(await client.evaluate(`(${networkSafetyBehavior.toString()})()`));
             const result = await client.send("Runtime.evaluate", {
-                expression: "document.hasFocus()",
-                returnByValue: true,
+                expression: `(${browserTest.toString()})(${JSON.stringify(direct)})`, awaitPromise: true, returnByValue: true,
             });
-            return result.result.value === true;
-        }, "Maintenance page to receive browser focus");
-        await waitFor(async () => {
-            const result = await client.send("Runtime.evaluate", {
-                expression: "document.readyState === 'complete' && typeof SUPPORT_INTAKE_ENDPOINT === 'object' && window.PicoFirmwareSafety?.locked === false",
-                returnByValue: true,
-            });
-            return result.result.value === true;
-        }, "Maintenance scripts and idle host firmware status");
-        await dismissUiRefreshPrompt(client);
-        console.log(await client.evaluate(`(${networkSafetyBehavior.toString()})()`));
-        const result = await client.send("Runtime.evaluate", {
-            expression: `(${browserTest.toString()})()`, awaitPromise: true, returnByValue: true,
-        });
-        if (result.exceptionDetails) {
-            const detail = result.exceptionDetails.exception && result.exceptionDetails.exception.description;
-            throw new Error(detail || result.exceptionDetails.text || "Browser test failed");
-        }
-        assert.deepEqual(result.result.value, { scenarios: 21, intakeCalls: 8, assertions: "passed" });
-        if (process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR) {
-            fs.mkdirSync(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR, { recursive: true });
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-active-desktop.png"), 1440, 1100, "active");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-handoff-mobile.png"), 390, 844, "active");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-upload-reported-desktop.png"), 1440, 1100, "reported");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-upload-reported-mobile.png"), 390, 844, "reported");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-upload-reported-dark-desktop.png"), 1440, 1100, "reported", "dark");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-upgrade-desktop.png"), 1440, 1100, "upgrade");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-loading-mobile.png"), 390, 844, "loading");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-unavailable-mobile.png"), 390, 844, "unavailable");
+            if (result.exceptionDetails) {
+                const detail = result.exceptionDetails.exception && result.exceptionDetails.exception.description;
+                throw new Error(detail || result.exceptionDetails.text || "Browser test failed");
+            }
+            if (direct) {
+                assert.deepEqual(result.result.value, {direct:true});
+                const dir = process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR;
+                if (dir) {
+                    for (const width of [1440, 390]) {
+                        await client.send("Emulation.setDeviceMetricsOverride", {width, height:844, deviceScaleFactor:1, mobile:width<600});
+                        await client.evaluate('document.getElementById("supportDirectPanel").scrollIntoView({block:"center",behavior:"instant"})');
+                        const image = await client.send("Page.captureScreenshot", {format:"png"});
+                        fs.writeFileSync(path.join(dir, direct + "-" + width + ".png"), Buffer.from(image.data, "base64"));
+                    }
+                }
+                continue;
+            }
+            assert.deepEqual(result.result.value, { scenarios: 21, intakeCalls: 8, assertions: "passed" });
+            if (process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR) {
+                fs.mkdirSync(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR, { recursive: true });
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-active-desktop.png"), 1440, 1100, "active");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-handoff-mobile.png"), 390, 844, "active");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-upload-reported-desktop.png"), 1440, 1100, "reported");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-upload-reported-mobile.png"), 390, 844, "reported");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-upload-reported-dark-desktop.png"), 1440, 1100, "reported", "dark");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-upgrade-desktop.png"), 1440, 1100, "upgrade");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-loading-mobile.png"), 390, 844, "loading");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-unavailable-mobile.png"), 390, 844, "unavailable");
+            }
         }
         console.log("support_intake_ui_integration_test passed");
     } catch (error) {

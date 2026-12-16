@@ -4,6 +4,7 @@
 #include "support_bundle_private_artifact.hpp"
 
 #include <functional>
+#include <atomic>
 #include <filesystem>
 #include <chrono>
 #include <condition_variable>
@@ -31,6 +32,7 @@ struct SupportBundleJobRequest {
     bool probe_i2c = false;
     std::optional<SupportBundlePrivateRequest> private_request;
 };
+enum class SupportTransfer { idle, sending, delivered, unavailable, uncertain };
 struct SupportBundleJobSnapshot {
     std::string id;
     SupportBundleJobState state = SupportBundleJobState::queued;
@@ -41,6 +43,8 @@ struct SupportBundleJobSnapshot {
     bool download_available = false;
     std::string case_id;
     SupportBundlePrivateLifecycle private_lifecycle = SupportBundlePrivateLifecycle::none;
+    SupportTransfer transfer = SupportTransfer::idle;
+    bool receipt_downloaded = false;
 };
 enum class SupportBundleDownloadReferenceStatus {
     available,
@@ -155,10 +159,15 @@ public:
     SupportBundleUploadTransitionStatus mark_upload_page_opened(const std::string &id);
     SupportBundleUploadTransitionStatus report_upload_complete(const std::string &id);
     SupportBundleDownloadDeletionResult delete_download(const std::string &id);
+    void receipt_downloaded(const std::string &id, std::uint64_t size);
+    bool submit(const std::string &id, std::function<std::string()> authorize);
     void shutdown();
     static bool valid_id(const std::string &id);
 private:
     friend struct SupportBundleJobManagerTestAccess;
+    using WorkerLauncher = std::thread (*)(std::function<void()>);
+    std::optional<SupportBundleJobSnapshot> create_with_launcher(
+        SupportBundleJobRequest request, std::string &error, WorkerLauncher launch);
     void run(std::string id, bool probe_i2c, std::filesystem::path job_directory,
              std::string expected_case_id,
              std::optional<SupportBundleContext> support_context);
@@ -197,5 +206,5 @@ private:
     std::vector<ExpirationEntry> expirations_;
     std::condition_variable expiration_cv_;
     std::thread expiration_worker_;
-    bool shutting_down_ = false;
+    std::atomic_bool shutting_down_{false};
 };

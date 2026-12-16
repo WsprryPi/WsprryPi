@@ -1,5 +1,9 @@
 wsprrypi (4.0.0~rc.2.2-1) UNRELEASED; urgency=medium
 
   * Local Raspberry Pi OS packaging qualification.
+  * Send approved issue diagnostics from the Pi over HTTPS using the same
+    uploader for the LAN console and standalone SSH package.
+  * Isolate encrypted support bundles and receipts by case and preserve the
+    current issue association when a new collection request fails.
 
  -- WsprryPi Project <noreply@github.com>  Mon, 14 Dec 2026 12:00:00 +0000

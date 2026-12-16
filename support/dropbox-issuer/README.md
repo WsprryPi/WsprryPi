@@ -2,6 +2,24 @@
 
 A maintainer can post one command in a WsprryPi issue. The operator runs it from an interactive SSH terminal on each affected Pi. The command checks the downloaded program against the SHA-256 printed in the issue and runs the collector with sudo so it can read installation logs and private configuration metadata. WsprryPi can be stopped, missing, or partially installed. Each run gets a fresh case ID. The Pi retains its readable archive in a private directory under `/var/tmp`.
 
+## Support Inbox controlled beta
+
+This is an offline integration. Leave the current issuer in place. Deployment instructions elsewhere in this guide apply to the original issuer. Do not publish a package, change a signed manifest, enable issues, or activate the new Worker during this check.
+
+From this directory on the maintainer Mac, build a local example for issue 123 with a deliberately invalid download host.
+
+```sh
+python3 build.py https://packages.invalid 123 --support-inbox --output-dir "$(mktemp -d /private/tmp/wsprrypi-package.XXXXXXXX)"
+```
+
+The printed command pins the package digest. The package host is independent of the fixed upload issuer at `https://support.wsprrypi.net`. Before distributing a command in a separately authorized rollout, verify the published bytes with `--verify-hosted` on the actual HTTPS package host. Confirm the issue allowance and expiry. For browsers, coordinate the [signed opt-in](../../docs/support-bundle-private-intake.md#controlled-issue-uploads) with the matching Pi backend and UI. The LAN browser contacts its Pi only. Both Pi clients use HTTPS without an Origin header. No new browser origin registration is required. An absent Origin does not authenticate a reporter.
+
+The package includes the same `scripts/support_upload.py` used by the browser backend. It has no dependency on the installed helper or a running service. Rebuild and verify the package whenever the module changes. Keep existing pinned downloads intact.
+
+Review the local archive before approving delivery. The issuer receives the issue number and returns two private links. The client sends the encrypted archive and v1 receipt directly to Dropbox. Never share links or receipt contents in an issue. A confirmed transfer still needs maintainer inspection. If either upload is uncertain, retain both local files, report the case ID privately, and have the maintainer reconcile the pair before any retry. Use local export during outages. Anonymous browser reporting retains the manual File Request.
+
+Expect matching `<issue>-<uuid>.tar.gz.age` and `<issue>-<uuid>.receipt.json` names under App Folder API path `/Incoming/`. Keep qualification files separate under `/_Qualification/Incoming/`. Inspect both files using the existing maintainer procedure. Client size checks and issue quotas cannot enforce stored bytes against a modified client. Keep public intake disabled.
+
 ## Send a support command for a GitHub issue
 
 Use this procedure with the deployed Worker whenever a reporter needs to send diagnostics. On the maintainer Mac, open Terminal and substitute the reporter’s actual WsprryPi issue number for the example number.

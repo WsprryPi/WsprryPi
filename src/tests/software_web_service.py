@@ -54,5 +54,6 @@ def wait_for_pairing_transport(request, port, device_id, headers=None):
             assert window["open"] is False, body
             return
         assert status == 503, (status, body)
-        assert time.monotonic() < deadline, "Native management listener readiness"
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Native management listener readiness timed out (HTTP {status}, {body[:512]!r})")
         time.sleep(.03)

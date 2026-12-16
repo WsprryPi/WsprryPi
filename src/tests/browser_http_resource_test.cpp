@@ -29,6 +29,10 @@ int main(){try{
         browser_http_operation("POST","/api/pair/v1/hello")->maximum_body==4096&&
         browser_http_operation("POST","/api/control/v1/targets")->maximum_body==32768,"Bounds follow existing persistence, pair and browser contracts");
     check(!browser_http_operation("GET","/api/support-bundles/../../etc/passwd"),"Artifact route cannot select a filesystem path");
+    const std::string submit="/api/support-bundles/"+std::string(32,'a')+"/submit";
+    check(browser_http_operation("POST",submit)->name=="support.request" &&
+          !browser_http_operation("GET",submit) && !browser_http_operation("DELETE",submit) &&
+          !browser_http_operation("POST",submit+"/extra"),"Submission is a closed job-specific POST");
     const std::string recovery="/api/recovery/jobs/"+std::string(32,'a');
     check(browser_http_operation("GET",recovery+"/download")->maximum_resource==2ULL*1024*1024*1024&&
         browser_http_operation("POST",recovery+"/chunk")->maximum_body==128*1024&&

@@ -4,7 +4,7 @@ Maintainer operations are documented in the [Support Bundle Intake Maintainer Ru
 
 ## Purpose
 
-This contract defines how a user can generate a support bundle locally, inspect it, associate it with useful support context, encrypt it for the maintainer, and upload it through a private Dropbox File Request.
+This contract defines how a user can generate a support bundle locally, inspect it, associate it with useful support context, encrypt it for the maintainer, and deliver it through a private Dropbox File Request or the controlled issue workflow.
 
 Bundles may contain identifying or operational information such as email addresses, amateur-radio callsigns, Maidenhead locators, hostnames, configuration, and private-network addresses. They are not intended to contain passwords, authentication tokens, private keys, or other secrets.
 
@@ -76,6 +76,10 @@ files, with relative path, size, and SHA-256
 The v1 manifest deliberately contains no installation identifier, encryption key, recipient, fingerprint, or upload destination. Those values are not needed to inspect the readable archive and some are selected only after finalization. Collection errors, omissions, and partial results SHALL be recorded.
 
 ## Local Creation, Review, and Finalization
+
+Each admitted job owns its support context, review state, finalized archive, encrypted file, receipt, and upload state. A rejected request, including a failure to start collection, leaves the current job unchanged. A new job cannot use a previous job’s downloads or consent. A request without a GitHub issue produces a receipt with a null `issue_url`.
+
+Starting a new collection does not delete retained files. Expiration of an earlier job removes only its own files. A late download callback for an earlier job cannot authorize the current job’s next step.
 
 Bundle generation SHALL produce:
 
@@ -179,9 +183,21 @@ If the user cannot or chooses not to use GitHub, the application SHALL require a
 
 Dropbox's required name and email fields SHALL NOT replace support context inside the encrypted bundle because their owner-side availability may depend on Dropbox plan or interface behavior.
 
+## Controlled issue uploads
+
+The signed browser manifest can opt in with `--direct-issue-upload`. Only an active manifest may include `issue_upload_origin`, and its only allowed value is `https://support.wsprrypi.net`. The validated API exposes `direct_issue_upload` as true for that selection. Older strict validators can reject the added field. Coordinate compatible clients before publishing any changed manifest. Disabling removes the option.
+
+Use **Maintenance** on a trusted LAN. The ordinary HTTP console needs no workstation certificates or browser security exceptions. HTTP does not protect this local hop. A network attacker could change the interface or consent and read downloads, including the unencrypted archive. The Pi needs outbound HTTPS and a working system trust store for delivery. Local export remains available offline.
+
+For an enabled existing issue, create and download the readable candidate, inspect it, and approve encryption. Download the encrypted bundle and receipt. Check the issue number and case ID, give separate consent, and select the send button once. Keep both files. The Pi requests two temporary links and sends the already approved encrypted file followed by the receipt. The Pi checks both Dropbox content hashes. Confirmed delivery still requires maintainer review. Anonymous reports continue to use the signed manual File Request.
+
+Closing the page does not cancel a submitted job. If the page loses contact, the Pi restarts, or the result is uncertain, retain both downloads and give the maintainer the case ID privately. Ask for reconciliation before another attempt. Do not switch to manual delivery or start a replacement case to retry an uncertain transfer. The Pi does not restore or replay an interrupted submission after restart. Existing local expiration and startup cleanup still apply.
+
+The same-origin command is `POST /api/support-bundles/{job-id}/submit` with JSON `{"consent":true,"generation":32}`, using the generation returned by the current signed policy. A 202 response reserves one attempt. Poll the job with GET for `transfer` values `sending`, `unavailable`, `uncertain`, or `delivered`. GET never starts a transfer. The job owner blocks replacement, deletion, manual handoff, and expiry while sending. The backend resolves the signed policy again before issuance. The browser cannot select paths, keys, commands, or destinations. The uploader verifies the original receipt bytes, job identities, file sizes, and SHA-256 digests before requesting links. It sends an empty POST without Origin to the fixed issuer. Only the helper sees the two upload URLs. The encrypted file limit is 25 MiB and the receipt limit is 16 KiB.
+
 ## Standalone SSH intake
 
-The standalone Pi client supports existing GitHub issues through a separately deployed link issuer. A digest-pinned download includes the collector and encryption recipient. The operator reviews the archive and approves direct Dropbox delivery of the ciphertext and receipt. The issuer enforces issue expiration and quotas. Its configuration controls this route independently of the signed browser File Request manifest. See [Direct support uploads from a Pi](../support/dropbox-issuer/README.md) for setup, closure, and inspection. The File Request and signed route requirements below describe the application browser workflow.
+The standalone Pi client supports existing GitHub issues through a separately deployed link issuer. A digest-pinned download includes the collector and encryption recipient. The operator reviews the archive and approves direct Dropbox delivery of the ciphertext and receipt. The issuer enforces issue expiration and quotas. Its configuration controls this route independently of the signed browser File Request manifest. See [Direct support uploads from a Pi](../support/dropbox-issuer/README.md) for setup, closure, and inspection. The File Request requirements below apply only to manual reporting.
 
 ## Dynamic Support Intake Configuration
 
@@ -207,6 +223,7 @@ expires_at
 minimum_upload_version
 minimum_client_protocol
 request_url, when active
+issue_upload_origin, optional only when active
 release_url
 status
 user_message, nullable
@@ -260,6 +277,8 @@ The tool SHOULD validate URLs, read the current generation, set timestamps and m
 The manifest SHALL expire. An initial policy MAY use 90-day validity and a reminder 14 days before expiration. Renewal increments the generation and creates a new signature without requiring URL rotation. Expiration blocks upload but not local bundle creation.
 
 ## Dropbox Upload and Privacy Disclosure
+
+The following File Request instructions apply to manual reporting.
 
 WsprryPi SHALL use a Dropbox File Request directed to its private `Incoming` directory. It SHALL accept signed-out uploads without exposing the destination, previous submissions, or maintainer email address. It SHOULD notify the maintainer and be closed and replaced if abused.
 

@@ -4,6 +4,8 @@ This runbook is the durable operational companion to the [private intake contrac
 
 For SSH collection after a failed installation, see [Send a support command for a GitHub issue](../support/dropbox-issuer/README.md#send-a-support-command-for-a-github-issue). By default, SSH issue allowances accept the encrypted bundle and its receipt in the same `Support Bundle Intake/WsprryPi/Incoming` folder as the browser File Request. Use the same inspection procedure for either received pair.
 
+For the separate [Support Inbox controlled beta](../support/dropbox-issuer/README.md#support-inbox-controlled-beta), keep the existing issuer and production inventory unchanged until cutover is authorized.
+
 ## Production Inventory
 
 | Purpose | Key ID | Algorithm | SHA-256 fingerprint |

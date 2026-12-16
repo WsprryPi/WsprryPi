@@ -54,10 +54,10 @@ class LifecycleTest(unittest.TestCase):
     def write_metadata(self, raw_public: bytes) -> None:
         write_key_metadata(self.signing, self.bundle, raw_public)
 
-    def prepare_initial(self) -> None:
+    def prepare_initial(self, direct=False) -> None:
         preparation.prepare(openssl=self.openssl, private_key=self.private,
             signing_metadata_path=self.signing, bundle_metadata_path=self.bundle,
-            staging_directory=self.staging, generation=1,
+            staging_directory=self.staging, generation=1, direct_issue_upload=direct,
             published_at="2099-01-01T01:00:00Z", expires_at="2099-04-01T01:00:00Z",
             status="active", minimum_client_protocol=1, minimum_upload_version="1.3.0",
             request_url="https://www.dropbox.com/request/initial-test",
@@ -76,6 +76,18 @@ class LifecycleTest(unittest.TestCase):
                           user_message=None)
             values.update(changes)
         return lifecycle.manage(**values)
+
+    def test_direct_renewal_and_disable(self):
+        self.staging = self.root / "direct"
+        self.staging.mkdir(mode=0o700)
+        self.prepare_initial(direct=True)
+        self.manage("renew", True)
+        renewed = lifecycle.authenticate_current(self.staging, self.openssl, self.signing)
+        self.assertEqual(renewed.value["issue_upload_origin"], "https://support.wsprrypi.net")
+        self.manage("disable", True, published_at="2099-03-01T01:00:00Z",
+                    expires_at="2099-08-01T01:00:00Z", user_message="Closed")
+        disabled = lifecycle.authenticate_current(self.staging, self.openssl, self.signing)
+        self.assertNotIn("issue_upload_origin", disabled.value)
 
     def test_inspect_authenticates_without_private_and_discloses_no_routing(self) -> None:
         before = (self.staging / "generation-1/intake.json").read_bytes()
@@ -204,7 +216,7 @@ class LifecycleTest(unittest.TestCase):
         der = subprocess.run([str(executable), "pkey", "-in", str(self.private), "-pubout", "-outform", "DER"],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
         self.write_metadata(der[len(preparation.ED25519_SPKI_PREFIX):])
-        self.openssl = executable; self.prepare_initial()
+        self.openssl = executable; self.prepare_initial(direct=True)
         predecessor = (self.staging / "generation-1/intake.json").read_bytes()
         result = self.manage("rotate", True, request_url="https://www.dropbox.com/request/real-fixture")
         self.assertEqual(result.status, lifecycle.LifecycleStatus.committed)

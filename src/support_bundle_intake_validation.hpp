@@ -63,6 +63,7 @@ struct SupportBundleIntakeManifest {
     std::string bundle_encryption_key_id;
     std::string manifest_sha256;
     std::string signing_key_id;
+    bool direct_issue_upload = false;
 };
 
 struct SupportBundleIntakeValidationResult {

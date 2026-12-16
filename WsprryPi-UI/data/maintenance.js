@@ -608,20 +608,101 @@ function initLocalMaintenance() {
         return { kind, problem_description: problemDescription, contact };
     }
 
+    const directPanel = document.getElementById("supportDirectPanel");
+    const directConsent = document.getElementById("supportDirectConsent");
+    const directButton = document.getElementById("sendSupportPair");
+    const directStatus = document.getElementById("supportDirectStatus");
+    let directPolicy = null;
+    let directPair = {};
+    let directSending = false;
+    let directFinished = false;
+
+    function updateDirectActions() {
+        const ready = directPolicy && supportEncryptedDownloaded && directPair.encrypted && directPair.receipt;
+        directPanel.classList.toggle("d-none", !directPolicy || !supportEncryptedDownloaded);
+        directConsent.disabled = !ready || directSending || directFinished || supportIntakeInFlight || supportBundleDeleteInFlight;
+        directButton.disabled = directConsent.disabled || !directConsent.checked;
+        directButton.parentElement.classList.toggle("d-none", directFinished);
+        directConsent.parentElement.classList.toggle("d-none", directFinished);
+        if (directPolicy) {
+            supportDropboxHandoffPanel.classList.add("d-none");
+            openSupportDropboxButton.removeAttribute("href");
+        }
+    }
+
+    async function sendSupportPair() {
+        if (!directPolicy || !directConsent.checked || directButton.disabled || directSending || directFinished) return;
+        const job = supportBundleJobId;
+        const url = supportBundleEndpoint("/" + encodeURIComponent(job)).proxyUrl;
+        const current = () => !supportBundlePageUnloading && job === supportBundleJobId;
+        const options = { mode: "same-origin", redirect: "error", cache: "no-store" };
+        directSending = true;
+        supportIntakeMessage.textContent = "Private support for issue #" + supportExistingIssueNumber;
+        supportBundleStatus.textContent = "Reviewed bundle finalized.";
+        setSupportBundleActions();
+        supportEncryptionMessage.textContent = "Keep both downloaded files.";
+        directStatus.textContent = "The Pi is checking the files and upload permission…";
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 210000);
+        options.signal = controller.signal;
+        try {
+            // A lost POST response must never cause a second reservation.
+            const response = await fetch(url + "/submit", {
+                ...options, method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ consent: true, generation: directPolicy.generation })
+            });
+            if (response.status !== 202) throw new Error();
+            while (current() && !controller.signal.aborted) {
+                const poll = await fetch(url, options);
+                if (!poll.ok) throw new Error();
+                const result = await poll.json();
+                if (!current()) return;
+                if (result.id !== job || result.case_id !== supportBundleCaseId.textContent) throw new Error();
+                if (result.transfer === "delivered") {
+                    directStatus.textContent = "Dropbox received both files. Both hashes matched. Maintainer review is pending.";
+                    showSupportGithubContinuation();
+                    return;
+                }
+                if (result.transfer === "unavailable") {
+                    directStatus.textContent = "No files sent. Keep both downloads and ask the maintainer to check upload availability.";
+                    return;
+                }
+                if (result.transfer !== "sending") throw new Error();
+                directStatus.textContent = "Submission in progress on the Pi. Closing this page will not cancel it.";
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            throw new Error();
+        } catch {
+            if (current()) directStatus.textContent =
+                "Transfer unconfirmed. Keep both downloads and ask the maintainer to check your case before retrying.";
+        } finally {
+            clearTimeout(timeout);
+            if (current()) {
+                directFinished = true;
+                directSending = false;
+                directConsent.checked = false;
+                directPair = {};
+                document.getElementById("supportDirectTitle").textContent = "Transfer status";
+                setSupportBundleActions();
+            }
+        }
+    }
+
     function setSupportBundleActions() {
+        updateDirectActions();
         const hasReadyDownload = supportBundleJobId !== "" &&
             downloadSupportBundleButton.dataset.available === "true";
-        createSupportBundleButton.disabled = supportBundleCreateInFlight ||
+        createSupportBundleButton.disabled = directSending || supportBundleCreateInFlight ||
             supportBundleDownloadInFlight || supportBundleDeleteInFlight ||
             supportBundleFinalizeInFlight ||
             (supportBundleJobId !== "" && supportBundlePollTimer !== null);
         downloadSupportBundleButton.disabled = !hasReadyDownload || supportBundleDownloadInFlight;
-        deleteSupportBundleButton.disabled = supportBundleJobId === "" || supportBundleDeleteInFlight;
+        deleteSupportBundleButton.disabled = supportBundleJobId === "" || supportBundleDeleteInFlight || directSending;
         finalizeSupportBundleButton.disabled = !supportBundleDownloaded ||
             !supportBundleReviewed.checked || supportBundleFinalizeInFlight || supportBundleFinalized;
-        checkSupportIntakeButton.disabled = !supportBundleFinalized || supportIntakeInFlight;
+        checkSupportIntakeButton.disabled = !supportBundleFinalized || supportIntakeInFlight || directSending || directFinished;
         encryptSupportBundleButton.disabled = !supportEncryptionConsent.checked || supportEncryptionInFlight;
-        const handoffEnabled = supportIntakeActive && supportEncryptedDownloaded &&
+        const handoffEnabled = !directPolicy && supportIntakeActive && supportEncryptedDownloaded &&
             supportDropboxHandoffConsent.checked;
         openSupportDropboxButton.classList.toggle("disabled", !handoffEnabled);
         openSupportDropboxButton.setAttribute("aria-disabled", handoffEnabled ? "false" : "true");
@@ -631,6 +712,13 @@ function initLocalMaintenance() {
     }
 
     function clearSupportIntakeState() {
+        directPolicy = null;
+        directPair = {};
+        directFinished = false;
+        directConsent.checked = false;
+        directStatus.textContent = "";
+        document.getElementById("supportDirectTitle").textContent = "Send both files for review";
+        directPanel.classList.add("d-none");
         supportIntakeInFlight = false;
         supportIntakePanel.classList.add("d-none");
         supportIntakeMessage.textContent = "Check whether this version can use the current private support channel.";
@@ -798,14 +886,16 @@ function initLocalMaintenance() {
         if (value.status === "active") {
             const required = ["status", "generation", "expires_at", "minimum_upload_version",
                 "signing_key_id", "bundle_key_id", "request_url"];
-            if (!hasExactKeys(value, required, optional) ||
+            if (!hasExactKeys(value, required, [...optional, "direct_issue_upload"]) ||
+                (Object.hasOwn(value, "direct_issue_upload") && value.direct_issue_upload !== true) ||
                 !Number.isSafeInteger(value.generation) || value.generation < 1 ||
                 !validIntakeExpiry(value.expires_at) ||
                 !validIntakeVersion(value.minimum_upload_version) ||
                 !validIntakeKeyId(value.signing_key_id, "intake") ||
                 !validIntakeKeyId(value.bundle_key_id, "bundle") ||
                 !validIntakeUrl(value.request_url, "request")) return null;
-            return { status: value.status, expiresAt: value.expires_at, userMessage: value.user_message || "" };
+            return { status: value.status, expiresAt: value.expires_at, userMessage: value.user_message || "",
+                direct: value.direct_issue_upload === true, generation: value.generation, key: value.bundle_key_id };
         }
         if (value.status === "disabled") {
             const required = ["status", "generation", "expires_at", "signing_key_id", "bundle_key_id"];
@@ -831,6 +921,10 @@ function initLocalMaintenance() {
     }
 
     function showSupportIntakeResult(result) {
+        directPolicy = result.direct && supportExistingIssueNumber ? result : null;
+        directConsent.checked = false;
+        directStatus.textContent = directPair.receipt && directPair.encrypted ? "Both downloads are ready." :
+            "Download the encrypted bundle and receipt before sending both files.";
         supportIntakeSignedMessage.textContent = result.userMessage || "";
         supportIntakeSignedMessage.classList.toggle("d-none", !result.userMessage);
         supportIntakeUpgradeLink.removeAttribute("href");
@@ -899,6 +993,8 @@ function initLocalMaintenance() {
     }
 
     async function downloadPrivateArtifact(kind, button, filename) {
+        if (directSending) return;
+        const downloadJob = supportBundleJobId;
         button.disabled = true;
         try {
             const response = await fetchWithEndpointFallback(
@@ -906,8 +1002,16 @@ function initLocalMaintenance() {
                 { method: "GET", cache: "no-store" });
             if (!response.ok) throw new Error("download failed");
             const blob = await response.blob();
+            if (downloadJob !== supportBundleJobId || supportBundlePageUnloading) return;
             if (!blob.size) throw new Error("empty download");
             invokeBrowserDownload(blob, safePrivateArtifactFilename(response.headers.get("Content-Disposition"), filename));
+            if (directPolicy && !directSending && !directFinished) {
+                directPair[kind] = true;
+                directConsent.checked = false;
+                directStatus.textContent = directPair.receipt && directPair.encrypted ? "Both downloads are ready." :
+                    directPair.encrypted ? "Download the receipt before sending both files." : "Download the encrypted bundle again.";
+            }
+            if (directFinished || directSending) return;
             if (kind === "encrypted") {
                 supportEncryptedDownloaded = true;
                 openSupportDropboxButton.href =
@@ -920,7 +1024,7 @@ function initLocalMaintenance() {
             }
         } catch {
             supportEncryptionMessage.textContent = "Download did not complete. Your files remain on the Pi; try again.";
-        } finally { button.disabled = false; }
+        } finally { button.disabled = false; updateDirectActions(); }
     }
 
     function safePrivateArtifactFilename(disposition, fallback) {
@@ -932,6 +1036,8 @@ function initLocalMaintenance() {
 
     async function checkSupportIntake() {
         if (!supportBundleFinalized || supportIntakeInFlight) return;
+        if (directSending || directFinished) return;
+        const checkedJob = supportBundleJobId;
         supportIntakeInFlight = true;
         supportIntakeMessage.textContent = "Checking private upload availability…";
         supportIntakeSignedMessage.classList.add("d-none");
@@ -947,9 +1053,9 @@ function initLocalMaintenance() {
             if ((!response.ok && !(response.status === 503 && result?.status === "unavailable")) || !result) {
                 throw new Error("invalid intake response");
             }
-            showSupportIntakeResult(result);
+            if (checkedJob === supportBundleJobId) showSupportIntakeResult(result);
         } catch {
-            showSupportIntakeResult({ status: "unavailable" });
+            if (checkedJob === supportBundleJobId) showSupportIntakeResult({ status: "unavailable" });
         } finally {
             supportIntakeInFlight = false;
             setSupportBundleActions();
@@ -1161,7 +1267,7 @@ function initLocalMaintenance() {
     }
 
     async function deleteSupportBundle(jobId) {
-        if (supportBundleDeleteInFlight || jobId !== supportBundleJobId) {
+        if (directSending || supportBundleDeleteInFlight || jobId !== supportBundleJobId) {
             return false;
         }
         supportBundleDeleteInFlight = true;
@@ -1285,9 +1391,11 @@ function initLocalMaintenance() {
     finalizeSupportBundleButton.addEventListener("click", finalizeSupportBundle);
     checkSupportIntakeButton.addEventListener("click", checkSupportIntake);
     supportEncryptionConsent.addEventListener("change", setSupportBundleActions);
+    directConsent.addEventListener("change", updateDirectActions);
+    directButton.addEventListener("click", sendSupportPair);
     supportDropboxHandoffConsent.addEventListener("change", setSupportBundleActions);
     openSupportDropboxButton.addEventListener("click", (event) => {
-        if (!supportIntakeActive || !supportEncryptedDownloaded ||
+        if (directPolicy || !supportIntakeActive || !supportEncryptedDownloaded ||
             !supportDropboxHandoffConsent.checked) {
             event.preventDefault();
             return;
