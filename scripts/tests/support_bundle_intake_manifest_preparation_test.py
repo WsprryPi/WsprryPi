@@ -102,6 +102,10 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(result.signature_path.stat().st_mode), 0o600)
         self.assertNotIn("test private key", result.signature_path.read_text())
 
+    def test_direct_opt_in(self) -> None:
+        result = self.prepare(direct_issue_upload=True)
+        self.assertEqual(json.loads(result.manifest_path.read_text())["issue_upload_origin"], "https://support.wsprrypi.net")
+
     def test_disabled_omits_request_and_active_requires_it(self) -> None:
         result = self.prepare(status="disabled", request_url=None, user_message="Temporarily unavailable")
         self.assertNotIn("request_url", json.loads(result.manifest_path.read_text()))
@@ -236,7 +240,7 @@ class PreparationTest(unittest.TestCase):
         metadata["public_key"]["value"] = base64.urlsafe_b64encode(raw).decode().rstrip("=")
         metadata["fingerprint"]["value"] = hashlib.sha256(raw).hexdigest()
         self.signing.write_text(json.dumps(metadata) + "\n", encoding="utf-8")
-        result = self.prepare(executable)
+        result = self.prepare(executable, direct_issue_upload=True)
         envelope = json.loads(result.signature_path.read_text())
         signature = base64.urlsafe_b64decode(envelope["signature"] + "==")
         signature_path = self.root / "signature.bin"; signature_path.write_bytes(signature)

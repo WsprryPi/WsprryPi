@@ -391,6 +391,20 @@ require __DIR__ . '/../card_header.php';
                                     <button id="downloadSupportReceiptButton" type="button" class="btn btn-outline-secondary d-none">Download receipt</button>
                                 </div>
                             </section>
+                            <section id="supportDirectPanel" class="maintenance-support-intake d-none" aria-labelledby="supportDirectTitle">
+                                <div>
+                                    <h3 id="supportDirectTitle" class="h6 mb-1">Send both files for review</h3>
+                                    <p class="mb-0">The support service receives your issue number. Dropbox receives the encrypted bundle and a readable receipt with the case ID, issue link, filenames, sizes, and hashes. Filenames may include your hostname.</p>
+                                </div>
+                                <p id="supportDirectStatus" class="mb-0" role="status"></p>
+                                <div class="form-check">
+                                    <input id="supportDirectConsent" class="form-check-input" type="checkbox" disabled>
+                                    <label class="form-check-label" for="supportDirectConsent">I reviewed the bundle and agree to send both files to Dropbox.</label>
+                                </div>
+                                <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
+                                    <button id="sendSupportPair" type="button" class="btn btn-primary" disabled>Send both files</button>
+                                </div>
+                            </section>
                             <section id="supportDropboxHandoffPanel" class="maintenance-support-intake d-none" aria-labelledby="supportDropboxHandoffTitle">
                                 <div>
                                     <h3 id="supportDropboxHandoffTitle" class="h6 mb-1">Continue to private Dropbox upload</h3>

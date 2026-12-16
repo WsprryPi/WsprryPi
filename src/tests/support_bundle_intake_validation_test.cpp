@@ -128,6 +128,15 @@ void test_valid_active_and_disabled() {
     assert(result.manifest.request_url == "https://www.dropbox.com/request/TestOpaque_123");
     assert(result.manifest.signing_key_id == fixture.pinned.key_id);
     assert(result.manifest.manifest_sha256.size() == 64);
+    assert(!result.manifest.direct_issue_upload);
+    auto direct = valid_manifest();
+    direct["issue_upload_origin"] = "https://support.wsprrypi.net";
+    auto enabled = validate_support_bundle_intake(request_for(fixture, direct.dump()));
+    assert(enabled.valid() && enabled.manifest.direct_issue_upload);
+    for (const auto &bad : {json(true), json(1), json("https://support.wsprrypi.net.invalid"), json(nullptr)}) {
+        direct["issue_upload_origin"] = bad;
+        assert(!validate_support_bundle_intake(request_for(fixture, direct.dump())).valid());
+    }
 
     auto disabled = valid_manifest();
     disabled["status"] = "disabled";
@@ -135,6 +144,8 @@ void test_valid_active_and_disabled() {
     disabled["user_message"] = "Uploads are temporarily unavailable.";
     result = validate_support_bundle_intake(request_for(fixture, disabled.dump()));
     assert(result.valid() && !result.manifest.request_url && result.manifest.user_message);
+    disabled["issue_upload_origin"] = "https://support.wsprrypi.net";
+    assert(!validate_support_bundle_intake(request_for(fixture, disabled.dump())).valid());
 }
 
 void test_minimum_upload_version_gate() {

@@ -21,6 +21,38 @@ REPO = HERE.parents[1]
 
 
 class IntakeTest(unittest.TestCase):
+    def test_direct_package_and_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            command = subprocess.check_output([sys.executable, str(HERE / "build.py"),
+                "https://packages.invalid", "490", "--support-inbox", "--output-dir", tmp], text=True)
+            package, = root.glob("*.pyz")
+            self.assertIn("https://packages.invalid/" + package.name, command)
+            self.assertIn(client.hashes(package)[0], command)
+            self.assertIn(client.DIRECT_ORIGIN + " 490", command)
+            with zipfile.ZipFile(package) as z:
+                self.assertEqual(z.read("support-inbox"), b"v1")
+                self.assertEqual(z.read("__main__.py"), (HERE / "client.py").read_bytes())
+            bundle, receipt = root / "bundle", root / "receipt"
+            bundle.write_bytes(b"x" * client.MAX_ENCRYPTED)
+            receipt.write_bytes(b"synthetic")
+            expected = client.hashes(bundle)[1]
+            links = {k: "https://content.dropboxapi.com/apitul/" + k for k in ("bundle", "receipt")}
+            def send():
+                client.upload_pair(client.DIRECT_ORIGIN, "490", bundle, receipt, expected)
+            with patch.object(client, "post", side_effect=[links, {"content-hash": expected},
+                    {"content-hash": client.hashes(receipt)[1]}]) as post:
+                send()
+                self.assertEqual(post.call_args_list[0].args, (client.DIRECT_ORIGIN + "/v1/issues/490/uploads",))
+            for invalid in [dict(links, receipt=links["bundle"]), dict(links, receipt="https://other.invalid/apitul/x")]:
+                with patch.object(client, "post", return_value=invalid) as post, self.assertRaises(ValueError):
+                    send()
+                self.assertEqual(post.call_count, 1)
+            with bundle.open("ab") as stream:
+                stream.write(b"x")
+            with patch.object(client, "post", side_effect=AssertionError()), self.assertRaises(client.AllowanceUnavailable):
+                send()
+
     def test_collect_encrypt_and_inspect_without_installation(self):
         # Exercise the production collector, age, HTTP request bodies, and maintainer
         # inspector. Only credentials, Dropbox, and the terminal answer are fixtures.
@@ -83,7 +115,7 @@ class IntakeTest(unittest.TestCase):
                 server.test = self
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 def local_connection(host, timeout):
-                    self.assertIn(host, ("issuer.test", "content.dropboxapi.com"))
+                    self.assertIn(host, ("issuer.test", "content.dropboxapi.com", "support.wsprrypi.net"))
                     return http.client.HTTPConnection(*server.server_address, timeout=timeout)
                 with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", return_value=True), \
                         patch.object(http.client, "HTTPSConnection", side_effect=local_connection):
@@ -120,6 +152,12 @@ class IntakeTest(unittest.TestCase):
                         client.main("https://issuer.test", "490")
                     self.assertEqual(calls, expected)
                     self.assertNotIn("Dropbox accepted", output.getvalue())
+                calls.clear()
+                with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", side_effect=[True]), \
+                        patch.object(http.client, "HTTPSConnection", side_effect=local_connection), \
+                        self.assertRaisesRegex(client.AllowanceUnavailable, "unconfirmed"):
+                    client.main(client.DIRECT_ORIGIN, "490")
+                self.assertEqual(calls, expected)
                 server.shutdown()
             with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", return_value=False), \
                     patch.object(client, "post", side_effect=AssertionError("Unexpected network request")):

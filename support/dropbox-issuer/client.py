@@ -14,6 +14,8 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+DIRECT_ORIGIN = "https://support.wsprrypi.net"
+MAX_ENCRYPTED = 25 * 1024 * 1024
 MAX_ARCHIVE = 64 * 1024 * 1024
 BLOCK = 4 * 1024 * 1024
 
@@ -30,6 +32,27 @@ def hashes(path):
 
 class AllowanceUnavailable(Exception):
     """The issuer cannot grant this issue another upload attempt."""
+
+
+def valid_link(url):
+    return isinstance(url, str) and re.fullmatch(
+        r"https://content[.]dropboxapi[.]com/apitul/[^\s#\\]+", url) is not None
+
+
+def upload_pair(origin, issue, encrypted, receipt, cipher_dropbox):
+    if origin == DIRECT_ORIGIN and not 0 < encrypted.stat().st_size <= MAX_ENCRYPTED:
+        raise AllowanceUnavailable("Encrypted bundle exceeds 25 MiB or is empty. Keep the local files.")
+    if not 0 < receipt.stat().st_size <= 16384:
+        raise AllowanceUnavailable("Invalid receipt size. Keep the local files.")
+    links = post(f"{origin}/v1/issues/{issue}/uploads")
+    if (not isinstance(links, dict) or set(links) != {"bundle", "receipt"}
+            or not all(valid_link(link) for link in links.values())
+            or links["bundle"] == links["receipt"]):
+        raise ValueError("Invalid upload links")
+    for label, path, expected in (("bundle", encrypted, cipher_dropbox), ("receipt", receipt, hashes(receipt)[1])):
+        result = post(links[label], path)
+        if not isinstance(result, dict) or result.get("content-hash") != expected:
+            raise ValueError("Dropbox content hash mismatch")
 
 
 def post(url, path=None):
@@ -92,6 +115,8 @@ def main(origin, issue):
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work = Path(tmp)
         with zipfile.ZipFile(sys.argv[0]) as app:
+            if "support-inbox" in app.namelist() and origin != DIRECT_ORIGIN:
+                raise ValueError("Wrong Support Inbox issuer")
             key = json.loads(app.read("key.json"))
             collector = work / "collector.sh"
             collector.write_bytes(app.read("collector.sh"))
@@ -136,16 +161,15 @@ def main(origin, issue):
         )) + "\n")
         while True:
             try:
-                links = post(f"{origin}/v1/issues/{issue}/uploads")
-                for label, path, expected in (("bundle", encrypted, cipher_dropbox), ("receipt", receipt, hashes(receipt)[1])):
-                    if post(links[label], path).get("content-hash") != expected:
-                        raise ValueError("Dropbox content hash mismatch")
+                upload_pair(origin, issue, encrypted, receipt, cipher_dropbox)
                 break
             except (OSError, http.client.HTTPException, KeyError, ValueError) as error:
+                if origin == DIRECT_ORIGIN:
+                    raise AllowanceUnavailable("Upload unconfirmed. Keep both files and ask the maintainer to check before retrying.") from None
                 print(f"Upload incomplete: {error}. Local files are retained.", file=sys.stderr)
                 if not confirm("Request fresh links and retry the same files?"):
                     raise SystemExit(1)
-    print(f"Dropbox accepted the encrypted bundle and receipt. Both content hashes matched. Post only case ID {case} in issue #{issue}.")
+    print(f"Dropbox accepted the encrypted bundle and receipt. Both content hashes matched. Maintainer review is pending. Post only case ID {case} in issue #{issue}.")
 
 
 if __name__ == "__main__":

@@ -111,7 +111,7 @@ async function networkSafetyBehavior() {
     return "Rendered network safety phrase, single-flight, failure preservation and active-state distinction passed";
 }
 
-async function browserTest() {
+async function browserTest(direct = false) {
     const fail = (message) => { throw new Error(message); };
     const ok = (condition, message) => { if (!condition) fail(message); };
     const equal = (actual, expected, message) => {
@@ -146,6 +146,16 @@ async function browserTest() {
         request_url: "https://www.dropbox.com/request/secret-capability",
         user_message: "Private intake is operating normally."
     });
+    const directConfig = { ...await intakeResponse.json(), expires_at: "2099-01-01T00:00:00Z", direct_issue_upload: true };
+    const sha = async bytes => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+    const cipher = new Blob([new Uint8Array(4194304), "X"]);
+    const sidecar = new Blob([JSON.stringify({ schema_version: 1, project_id: "wsprrypi",
+        case_id: "A7K3-M9QF-X2DP", bundle_encryption_key_id: directConfig.bundle_key_id,
+        issue_url: "https://github.com/WsprryPi/WsprryPi/issues/414",
+        upload_state: "encrypted_artifact_downloaded", encrypted_size: cipher.size,
+        encrypted_sha256: hex(await sha(await cipher.arrayBuffer())) })]);
+    if (direct) intakeResponse = response(directConfig);
     let readableDownload = response({});
     let uploadReportResponse = response({ workflow_state: "upload_reported_complete" });
     window.fetchWithEndpointFallback = async (endpoint, options = {}) => {
@@ -174,10 +184,10 @@ async function browserTest() {
             return response({ workflow_state: "encrypted" });
         }
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/encrypted")) {
-            return response({});
+            return { ...response({}), blob: async () => cipher };
         }
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/receipt")) {
-            return response({});
+            return { ...response({}), blob: async () => sidecar };
         }
         if (endpoint.name === "support bundles" &&
             endpoint.proxyUrl.endsWith("/upload-reported-complete")) {
@@ -278,6 +288,57 @@ async function browserTest() {
     field("downloadEncryptedSupportBundleButton").click();
     await wait(() => !field("downloadSupportReceiptButton").classList.contains("d-none"),
         "receipt after encrypted download");
+    if (direct) {
+        const consent = field("supportDirectConsent");
+        const send = field("sendSupportPair");
+        const status = field("supportDirectStatus");
+        ok(consent.disabled && send.disabled, "receipt required");
+        ok(!field("openSupportDropboxButton").hasAttribute("href"), "no stale handoff");
+        field("downloadSupportReceiptButton").click();
+        await wait(() => !consent.disabled, "receipt ready");
+        const sent = [];
+        const prefix = "https://content.dropboxapi.com/apitul/";
+        let bad = true;
+        window.fetch = async (url, options) => {
+            sent.push(url);
+            equal(options.credentials, "omit", "credentials excluded");
+            equal(options.redirect, "error", "redirects refused");
+            if (url === "https://support.wsprrypi.net/v1/issues/414/uploads")
+                return Response.json({ bundle: prefix + "bundle", receipt: bad ? "https://evil.invalid" : prefix + "receipt" });
+            const blob = url === prefix + "bundle" ? cipher : sidecar;
+            equal(hex(await sha(await options.body.arrayBuffer())), hex(await sha(await blob.arrayBuffer())), "unchanged bytes");
+            if (direct === "mismatch" && blob === sidecar) return Response.json({"content-hash":"0".repeat(64)});
+            return Response.json({ "content-hash": blob === cipher ? "9003a63bc35be0960b839b3fa5295e5ee676943708f4cc39bf8e26ec7cea2c32" : hex(await sha(await sha(await blob.arrayBuffer()))) });
+        };
+        function submit() {
+            consent.click();
+            send.click();
+            send.click();
+        }
+        send.click();
+        equal(sent.length, 0, "explicit consent required");
+        intakeResponse = response({ ...directConfig, generation: 123 });
+        submit();
+        await wait(() => status.textContent.includes("No files sent"), "policy change");
+        equal(sent.length, 0, "generation change blocked");
+        intakeResponse = response(directConfig);
+        submit();
+        await wait(() => status.textContent.includes("No files sent"), "invalid second destination");
+        equal(sent.length, 1, "both links checked before upload");
+        bad = false;
+        submit();
+        if (direct === "mismatch") {
+            await wait(() => status.textContent.includes("Transfer unconfirmed"), "mismatched receipt");
+            ok(field("supportGithubContinuationPanel").classList.contains("d-none"), "no false success");
+        } else {
+            await wait(() => status.textContent.includes("Maintainer review is pending"), "direct receipt");
+        }
+        equal(sent.length, 4, "single send");
+        equal(sent.slice(-2).join(","), prefix + "bundle," + prefix + "receipt", "direct destinations");
+        ok(send.disabled && !document.body.textContent.includes(prefix), "no replay or exposed links");
+        field("supportDirectPanel").scrollIntoView({block:"center"});
+        return { direct: true };
+    }
     ok(!field("supportDropboxHandoffPanel").classList.contains("d-none"),
         "completed encrypted download reveals Dropbox disclosure");
     equal(field("openSupportDropboxButton").getAttribute("href"),
@@ -636,51 +697,67 @@ async function main() {
         await waitForPhp(php, `http://127.0.0.1:${phpPort}/index.php?page=maintenance`, "Maintenance fixture", 12000);
         ({browser: chromium, client, page} = await launchBrowser({executable: chromiumBinary(), args: [
             "--headless", "--no-sandbox", "--disable-gpu",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
             ], profile: profileDir, timeoutMs: 12000}));
-        await client.send("Page.navigate", {url: `http://127.0.0.1:${phpPort}/index.php?page=maintenance`});
-        await client.send("Page.bringToFront");
-        await waitFor(async () => {
+        for (const direct of [false, "mismatch", "success"]) {
+            await client.send("Page.navigate", {url: `http://127.0.0.1:${phpPort}/index.php?page=maintenance`});
+            await client.send("Page.bringToFront");
+            await waitFor(async () => {
+                const result = await client.send("Runtime.evaluate", {
+                    expression: "document.hasFocus()",
+                    returnByValue: true,
+                });
+                return result.result.value === true;
+            }, "Maintenance page to receive browser focus");
+            await waitFor(async () => {
+                const result = await client.send("Runtime.evaluate", {
+                    expression: "document.readyState === 'complete' && typeof SUPPORT_INTAKE_ENDPOINT === 'object' && window.PicoFirmwareSafety?.locked === false",
+                    returnByValue: true,
+                });
+                return result.result.value === true;
+            }, "Maintenance scripts and idle host firmware status");
+            await dismissUiRefreshPrompt(client);
+            console.log(await client.evaluate(`(${networkSafetyBehavior.toString()})()`));
             const result = await client.send("Runtime.evaluate", {
-                expression: "document.hasFocus()",
-                returnByValue: true,
+                expression: `(${browserTest.toString()})(${JSON.stringify(direct)})`, awaitPromise: true, returnByValue: true,
             });
-            return result.result.value === true;
-        }, "Maintenance page to receive browser focus");
-        await waitFor(async () => {
-            const result = await client.send("Runtime.evaluate", {
-                expression: "document.readyState === 'complete' && typeof SUPPORT_INTAKE_ENDPOINT === 'object' && window.PicoFirmwareSafety?.locked === false",
-                returnByValue: true,
-            });
-            return result.result.value === true;
-        }, "Maintenance scripts and idle host firmware status");
-        await dismissUiRefreshPrompt(client);
-        console.log(await client.evaluate(`(${networkSafetyBehavior.toString()})()`));
-        const result = await client.send("Runtime.evaluate", {
-            expression: `(${browserTest.toString()})()`, awaitPromise: true, returnByValue: true,
-        });
-        if (result.exceptionDetails) {
-            const detail = result.exceptionDetails.exception && result.exceptionDetails.exception.description;
-            throw new Error(detail || result.exceptionDetails.text || "Browser test failed");
-        }
-        assert.deepEqual(result.result.value, { scenarios: 21, intakeCalls: 8, assertions: "passed" });
-        if (process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR) {
-            fs.mkdirSync(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR, { recursive: true });
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-active-desktop.png"), 1440, 1100, "active");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-handoff-mobile.png"), 390, 844, "active");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-upload-reported-desktop.png"), 1440, 1100, "reported");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-upload-reported-mobile.png"), 390, 844, "reported");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-upload-reported-dark-desktop.png"), 1440, 1100, "reported", "dark");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-upgrade-desktop.png"), 1440, 1100, "upgrade");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-loading-mobile.png"), 390, 844, "loading");
-            await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                "support-intake-unavailable-mobile.png"), 390, 844, "unavailable");
+            if (result.exceptionDetails) {
+                const detail = result.exceptionDetails.exception && result.exceptionDetails.exception.description;
+                throw new Error(detail || result.exceptionDetails.text || "Browser test failed");
+            }
+            if (direct) {
+                assert.deepEqual(result.result.value, {direct:true});
+                const dir = process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR;
+                if (dir) {
+                    for (const width of [1440, 390]) {
+                        await client.send("Emulation.setDeviceMetricsOverride", {width, height:844, deviceScaleFactor:1, mobile:width<600});
+                        await client.evaluate('document.getElementById("supportDirectPanel").scrollIntoView({block:"center",behavior:"instant"})');
+                        const image = await client.send("Page.captureScreenshot", {format:"png"});
+                        fs.writeFileSync(path.join(dir, direct + "-" + width + ".png"), Buffer.from(image.data, "base64"));
+                    }
+                }
+                continue;
+            }
+            assert.deepEqual(result.result.value, { scenarios: 21, intakeCalls: 8, assertions: "passed" });
+            if (process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR) {
+                fs.mkdirSync(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR, { recursive: true });
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-active-desktop.png"), 1440, 1100, "active");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-handoff-mobile.png"), 390, 844, "active");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-upload-reported-desktop.png"), 1440, 1100, "reported");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-upload-reported-mobile.png"), 390, 844, "reported");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-upload-reported-dark-desktop.png"), 1440, 1100, "reported", "dark");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-upgrade-desktop.png"), 1440, 1100, "upgrade");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-loading-mobile.png"), 390, 844, "loading");
+                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
+                    "support-intake-unavailable-mobile.png"), 390, 844, "unavailable");
+            }
         }
         console.log("support_intake_ui_integration_test passed");
     } catch (error) {

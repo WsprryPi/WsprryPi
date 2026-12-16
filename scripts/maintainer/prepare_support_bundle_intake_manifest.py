@@ -228,6 +228,9 @@ def valid_release_url(value: str) -> bool:
         return False
 
 
+DIRECT_ISSUE_ORIGIN = "https://support.wsprrypi.net"
+
+
 def valid_request_url(value: str) -> bool:
     try:
         parsed = urlsplit(value)
@@ -241,7 +244,7 @@ def valid_request_url(value: str) -> bool:
 def build_manifest(*, generation: int, published_at: str, expires_at: str, status: str,
                    minimum_client_protocol: int, minimum_upload_version: str,
                    request_url: str | None, release_url: str, user_message: str | None,
-                   bundle_key_id: str) -> bytes:
+                   bundle_key_id: str, direct_issue_upload: bool = False) -> bytes:
     if not isinstance(generation, int) or isinstance(generation, bool) or generation <= 0:
         raise PreparationError("generation must be a positive integer")
     if (not isinstance(minimum_client_protocol, int) or isinstance(minimum_client_protocol, bool)
@@ -273,6 +276,10 @@ def build_manifest(*, generation: int, published_at: str, expires_at: str, statu
         "minimum_client_protocol": minimum_client_protocol,
         "minimum_upload_version": minimum_upload_version,
     }
+    if type(direct_issue_upload) is not bool or (direct_issue_upload and status != "active"):
+        raise PreparationError("direct issue upload requires an active manifest")
+    if direct_issue_upload:
+        value["issue_upload_origin"] = DIRECT_ISSUE_ORIGIN
     if request_url is not None:
         value["request_url"] = request_url
     value.update({"release_url": release_url, "user_message": user_message,
@@ -304,6 +311,7 @@ def prepare(*, openssl: Path, private_key: Path, signing_metadata_path: Path,
             published_at: str, expires_at: str, status: str,
             minimum_client_protocol: int, minimum_upload_version: str,
             request_url: str | None, release_url: str, user_message: str | None,
+            direct_issue_upload: bool = False,
             _root_sync: Callable[[Path], None] = sync_directory) -> PreparationResult:
     openssl = require_openssl(openssl)
     private_key = require_file(private_key, "private signing key", 0o400)
@@ -323,7 +331,8 @@ def prepare(*, openssl: Path, private_key: Path, signing_metadata_path: Path,
                               minimum_client_protocol=minimum_client_protocol,
                               minimum_upload_version=minimum_upload_version,
                               request_url=request_url, release_url=release_url,
-                              user_message=user_message, bundle_key_id=bundle_key_id)
+                              user_message=user_message, bundle_key_id=bundle_key_id,
+                              direct_issue_upload=direct_issue_upload)
     final_directory = staging_directory / f"generation-{generation}"
     partial_directory = staging_directory / f".generation-{generation}.partial"
     for candidate in (final_directory, partial_directory):
@@ -414,6 +423,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--minimum-client-protocol", type=int, default=1)
     parser.add_argument("--minimum-upload-version", required=True)
     parser.add_argument("--request-url")
+    parser.add_argument("--direct-issue-upload", action="store_true",
+                        help="Opt in to Support Inbox for existing issues on compatible clients")
     parser.add_argument("--release-url", required=True)
     parser.add_argument("--user-message")
     return parser.parse_args(argv)
@@ -431,7 +442,7 @@ def main(argv: list[str]) -> int:
                          minimum_client_protocol=arguments.minimum_client_protocol,
                          minimum_upload_version=arguments.minimum_upload_version,
                          request_url=arguments.request_url, release_url=arguments.release_url,
-                         user_message=arguments.user_message)
+                         user_message=arguments.user_message, direct_issue_upload=arguments.direct_issue_upload)
     except (OSError, subprocess.SubprocessError, PreparationError) as error:
         print(f"manifest preparation failed: {error}", file=sys.stderr)
         return 1

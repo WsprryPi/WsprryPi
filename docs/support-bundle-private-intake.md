@@ -4,7 +4,7 @@ Maintainer operations are documented in the [Support Bundle Intake Maintainer Ru
 
 ## Purpose
 
-This contract defines how a user can generate a support bundle locally, inspect it, associate it with useful support context, encrypt it for the maintainer, and upload it through a private Dropbox File Request.
+This contract defines how a user can generate a support bundle locally, inspect it, associate it with useful support context, encrypt it for the maintainer, and deliver it through a private Dropbox File Request or the controlled issue workflow.
 
 Bundles may contain identifying or operational information such as email addresses, amateur-radio callsigns, Maidenhead locators, hostnames, configuration, and private-network addresses. They are not intended to contain passwords, authentication tokens, private keys, or other secrets.
 
@@ -179,6 +179,12 @@ If the user cannot or chooses not to use GitHub, the application SHALL require a
 
 Dropbox's required name and email fields SHALL NOT replace support context inside the encrypted bundle because their owner-side availability may depend on Dropbox plan or interface behavior.
 
+## Controlled issue uploads
+
+The signed browser manifest can opt in with `--direct-issue-upload`. Only an active manifest may include `issue_upload_origin`, and its only allowed value is `https://support.wsprrypi.net`. The validated API exposes `direct_issue_upload` as true for that selection. Older strict validators can reject the added field. Coordinate compatible clients before publishing any changed manifest. Disabling removes the option.
+
+For an existing issue on an approved HTTPS origin, review the bundle, save the encrypted file and receipt, and explicitly confirm sending. Keep both files until the maintainer confirms receipt. Anonymous reports and browsers without the required cryptographic or timeout APIs keep the signed File Request path. File Request requirements below apply to that manual path. See [controlled beta instructions](../support/dropbox-issuer/README.md#support-inbox-controlled-beta).
+
 ## Standalone SSH intake
 
 The standalone Pi client supports existing GitHub issues through a separately deployed link issuer. A digest-pinned download includes the collector and encryption recipient. The operator reviews the archive and approves direct Dropbox delivery of the ciphertext and receipt. The issuer enforces issue expiration and quotas. Its configuration controls this route independently of the signed browser File Request manifest. See [Direct support uploads from a Pi](../support/dropbox-issuer/README.md) for setup, closure, and inspection. The File Request and signed route requirements below describe the application browser workflow.
@@ -207,6 +213,7 @@ expires_at
 minimum_upload_version
 minimum_client_protocol
 request_url, when active
+issue_upload_origin, optional only when active
 release_url
 status
 user_message, nullable

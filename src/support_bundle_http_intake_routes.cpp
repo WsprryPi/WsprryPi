@@ -39,6 +39,10 @@ void set_intake_result(
     httplib::Response &response,
     const SupportBundleIntakeProductionResult &result)
 {
+    if (result.direct_issue_upload && result.status != SupportBundleIntakeProductionStatus::active) {
+        set_intake_unavailable(response);
+        return;
+    }
     nlohmann::json body;
     switch (result.status) {
     case SupportBundleIntakeProductionStatus::active:
@@ -58,6 +62,8 @@ void set_intake_result(
             {"signing_key_id", result.signing_key_id},
             {"bundle_key_id", result.bundle_key_id},
             {"request_url", *result.request_url}};
+        if (result.direct_issue_upload)
+            body["direct_issue_upload"] = true;
         break;
     case SupportBundleIntakeProductionStatus::disabled:
         if (result.generation == 0 || result.expires_at.empty() ||

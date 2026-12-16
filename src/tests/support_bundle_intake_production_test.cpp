@@ -72,6 +72,10 @@ void test_active_is_exact_and_provider_called_once() {
     assert(result.signing_key_id == "wsprrypi-intake-2099-01");
     assert(result.bundle_key_id == "wsprrypi-bundle-2099-01");
     assert(result.request_url == kRequestUrl && result.release_url.empty());
+    assert(!result.direct_issue_upload);
+    auto opted_in = active_runtime();
+    opted_in.controller.manifest.direct_issue_upload = true;
+    assert(resolve(opted_in, calls).direct_issue_upload);
     assert(result.user_message == "Signed guidance.");
 }
 

@@ -325,6 +325,10 @@ int main(int argc, char **argv) {
     const auto encrypt_unknown = require_response(client.Post(
         "/api/support-bundles/" + unknown_private_id + "/encrypt", headers));
     assert(encrypt_unknown.status == 404 && intake_calls == 3);
+    intake_result.direct_issue_upload = true;
+    const auto direct_body = response_json(require_response(client.Get("/api/support-intake", headers)));
+    assert(direct_body.at("direct_issue_upload") == true);
+    intake_result.direct_issue_upload = false;
     assert(encrypt_unknown.get_header_value("Cache-Control") == "no-store");
     assert_restrictive(encrypt_unknown);
 
@@ -368,7 +372,7 @@ int main(int argc, char **argv) {
     intake_throw = false;
 
     const int calls_before_rejection = intake_calls;
-    assert(calls_before_rejection == 7);
+    assert(calls_before_rejection == 8);
     const httplib::Headers foreign_intake{
         {"Host", "127.0.0.1:" + std::to_string(port)},
         {"Origin", "https://example.invalid"}};

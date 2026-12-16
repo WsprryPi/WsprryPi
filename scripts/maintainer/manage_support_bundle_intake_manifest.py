@@ -133,6 +133,10 @@ def authenticate_generation(directory: Path, openssl: Path,
               "status", "minimum_client_protocol", "minimum_upload_version", "release_url",
               "user_message", "bundle_encryption_key_id"}
     if value.get("status") == "active":
+        if "issue_upload_origin" in value:
+            if value["issue_upload_origin"] != preparation.DIRECT_ISSUE_ORIGIN:
+                raise LifecycleError("invalid direct upload policy")
+            common.add("issue_upload_origin")
         preparation.exact_keys(value, common | {"request_url"})
         request_url = value["request_url"]
     elif value.get("status") == "disabled":
@@ -149,6 +153,7 @@ def authenticate_generation(directory: Path, openssl: Path,
         expires_at=value["expires_at"], status=value["status"],
         minimum_client_protocol=value["minimum_client_protocol"],
         minimum_upload_version=value["minimum_upload_version"], request_url=request_url,
+        direct_issue_upload="issue_upload_origin" in value,
         release_url=value["release_url"], user_message=value["user_message"],
         bundle_key_id=value["bundle_encryption_key_id"])
     if reconstructed != manifest_bytes:
@@ -218,6 +223,7 @@ def manage(*, operation: str, approve: bool, openssl: Path, staging_root: Path,
                 raise LifecycleError("disable requires a nonempty user message")
             value["status"] = "disabled"
             value.pop("request_url", None)
+            value.pop("issue_upload_origin", None)
             value["user_message"] = user_message
         else:
             if request_url is not None or minimum_upload_version is not None or user_message is not None:
@@ -227,6 +233,7 @@ def manage(*, operation: str, approve: bool, openssl: Path, staging_root: Path,
             expires_at=value["expires_at"], status=value["status"],
             minimum_client_protocol=value["minimum_client_protocol"],
             minimum_upload_version=value["minimum_upload_version"],
+            direct_issue_upload="issue_upload_origin" in value,
             request_url=value.get("request_url"), release_url=value["release_url"],
             user_message=value["user_message"], bundle_key_id=value["bundle_encryption_key_id"])
         if not approve:
@@ -245,6 +252,7 @@ def manage(*, operation: str, approve: bool, openssl: Path, staging_root: Path,
             expires_at=value["expires_at"], status=value["status"],
             minimum_client_protocol=value["minimum_client_protocol"],
             minimum_upload_version=value["minimum_upload_version"],
+            direct_issue_upload="issue_upload_origin" in value,
             request_url=value.get("request_url"), release_url=value["release_url"],
             user_message=value["user_message"])
         lifecycle_status = (LifecycleStatus.committed if prepared.status is preparation.PreparationStatus.committed
