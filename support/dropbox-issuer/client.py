@@ -1,6 +1,5 @@
 """Private WsprryPi support intake for a terminal on a Raspberry Pi."""
 import datetime
-import hashlib
 import http.client
 import json
 import os
@@ -12,76 +11,9 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
-DIRECT_ORIGIN = "https://support.wsprrypi.net"
-MAX_ENCRYPTED = 25 * 1024 * 1024
-MAX_ARCHIVE = 64 * 1024 * 1024
-BLOCK = 4 * 1024 * 1024
-
-
-def hashes(path):
-    """Return ordinary SHA-256 and Dropbox's hash of 4 MiB block hashes."""
-    normal, dropbox = hashlib.sha256(), hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(BLOCK):
-            normal.update(chunk)
-            dropbox.update(hashlib.sha256(chunk).digest())
-    return normal.hexdigest(), dropbox.hexdigest()
-
-
-class AllowanceUnavailable(Exception):
-    """The issuer cannot grant this issue another upload attempt."""
-
-
-def valid_link(url):
-    return isinstance(url, str) and re.fullmatch(
-        r"https://content[.]dropboxapi[.]com/apitul/[^\s#\\]+", url) is not None
-
-
-def upload_pair(origin, issue, encrypted, receipt, cipher_dropbox):
-    if origin == DIRECT_ORIGIN and not 0 < encrypted.stat().st_size <= MAX_ENCRYPTED:
-        raise AllowanceUnavailable("Encrypted bundle exceeds 25 MiB or is empty. Keep the local files.")
-    if not 0 < receipt.stat().st_size <= 16384:
-        raise AllowanceUnavailable("Invalid receipt size. Keep the local files.")
-    links = post(f"{origin}/v1/issues/{issue}/uploads")
-    if (not isinstance(links, dict) or set(links) != {"bundle", "receipt"}
-            or not all(valid_link(link) for link in links.values())
-            or links["bundle"] == links["receipt"]):
-        raise ValueError("Invalid upload links")
-    for label, path, expected in (("bundle", encrypted, cipher_dropbox), ("receipt", receipt, hashes(receipt)[1])):
-        result = post(links[label], path)
-        if not isinstance(result, dict) or result.get("content-hash") != expected:
-            raise ValueError("Dropbox content hash mismatch")
-
-
-def post(url, path=None):
-    dest = urlsplit(url)
-    if dest.scheme != "https" or dest.username or dest.password or dest.fragment:
-        raise ValueError("Invalid HTTPS destination")
-    if path and (dest.netloc != "content.dropboxapi.com" or not dest.path.startswith("/apitul/")):
-        raise ValueError("Unexpected Dropbox destination")
-    conn = http.client.HTTPSConnection(dest.hostname, timeout=90)
-    target = dest.path + ("?" + dest.query if dest.query else "")
-    try:
-        if path:
-            with path.open("rb") as body:
-                conn.request("POST", target, body, {"Content-Type": "application/octet-stream",
-                                                    "Content-Length": str(path.stat().st_size)})
-        else:
-            conn.request("POST", target, b"")
-        result = conn.getresponse()
-        if path is None and result.status in (403, 429):
-            reason = "closed or expired" if result.status == 403 else "exhausted"
-            raise AllowanceUnavailable(f"Upload allowance {reason}. Ask the maintainer in the issue for another attempt. Local files are retained.")
-        if result.status != 200:
-            raise ValueError(f"{dest.hostname} returned HTTP {result.status}")
-        data = result.read(16385)
-        if len(data) > 16384:
-            raise ValueError("Oversized response")
-        return json.loads(data)
-    finally:
-        conn.close()
+from support_upload import (AllowanceUnavailable, DIRECT_ORIGIN, MAX_ARCHIVE,
+                            MAX_ENCRYPTED, hashes, upload_pair)
 
 
 def packaged_age(work):
@@ -151,17 +83,18 @@ def main(origin, issue):
             raise ValueError("Archive changed after review")
         cipher_sha, cipher_dropbox = hashes(encrypted)
         receipt = out / (name + ".receipt.json")
-        receipt.write_text(json.dumps(dict(
+        expected_receipt = (json.dumps(dict(
             schema_version=1, project_id="wsprrypi", case_id=case, artifact_id=artifact,
             created_at_utc=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             archive_filename=archive.name, archive_size=archive_size, archive_sha256=digest,
             encrypted_filename=name, encrypted_size=encrypted.stat().st_size, encrypted_sha256=cipher_sha,
             bundle_encryption_key_id=key["key_id"], issue_url=issue_url,
             upload_state="encrypted_artifact_downloaded",
-        )) + "\n")
+        )) + "\n").encode()
+        receipt.write_bytes(expected_receipt)
         while True:
             try:
-                upload_pair(origin, issue, encrypted, receipt, cipher_dropbox)
+                upload_pair(origin, issue, encrypted, receipt, (cipher_sha, cipher_dropbox), expected_receipt)
                 break
             except (OSError, http.client.HTTPException, KeyError, ValueError) as error:
                 if origin == DIRECT_ORIGIN:

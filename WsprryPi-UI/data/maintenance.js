@@ -630,105 +630,61 @@ function initLocalMaintenance() {
         }
     }
 
-    const hexDigest = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
-
-    async function dropboxDigest(blob) {
-        const block = 4194304;
-        const digests = new Uint8Array(32 * Math.ceil(blob.size / block));
-        for (let offset = 0; offset < blob.size; offset += block) {
-            const part = await blob.slice(offset, offset + block).arrayBuffer();
-            digests.set(new Uint8Array(await crypto.subtle.digest("SHA-256", part)), offset / block * 32);
-        }
-        return hexDigest(await crypto.subtle.digest("SHA-256", digests));
-    }
-
-    async function postDirect(url, body) {
-        const response = await fetch(url, {
-            method: "POST", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
-            cache: "no-store", signal: AbortSignal.timeout(90000),
-            ...(body ? { body, headers: { "Content-Type": "application/octet-stream" } } : {})
-        });
-        if (response.status !== 200) throw new Error();
-        const reader = response.body.getReader();
-        const bytes = new Uint8Array(16384);
-        let size = 0;
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (size + value.length > bytes.length) {
-                await reader.cancel();
-                throw new Error();
-            }
-            bytes.set(value, size);
-            size += value.length;
-        }
-        return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)));
-    }
-
     async function sendSupportPair() {
         if (!directPolicy || !directConsent.checked || directButton.disabled || directSending || directFinished) return;
-        const policy = directPolicy;
         const job = supportBundleJobId;
-        const issue = supportExistingIssueNumber;
-        const { encrypted, receipt } = directPair;
-        const current = () => !supportBundlePageUnloading && job === supportBundleJobId &&
-            directPolicy === policy && Date.parse(policy.expiresAt) > Date.now();
+        const url = supportBundleEndpoint("/" + encodeURIComponent(job)).proxyUrl;
+        const current = () => !supportBundlePageUnloading && job === supportBundleJobId;
+        const options = { mode: "same-origin", redirect: "error", cache: "no-store" };
         directSending = true;
-        supportIntakeMessage.textContent = "Checking the current issue upload policy…";
-        supportEncryptionMessage.textContent = "Keep both downloaded files.";
+        supportIntakeMessage.textContent = "Private support for issue #" + supportExistingIssueNumber;
         supportBundleStatus.textContent = "Reviewed bundle finalized.";
         setSupportBundleActions();
-        directStatus.textContent = "Checking the downloaded files and upload permission…";
-        let dispatched = false;
+        supportEncryptionMessage.textContent = "Keep both downloaded files.";
+        directStatus.textContent = "The Pi is checking the files and upload permission…";
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 210000);
+        options.signal = controller.signal;
         try {
-            if (!current() || !/^[1-9][0-9]{0,9}$/.test(issue) || !encrypted || !receipt ||
-                encrypted.size > 25 * 1048576 || receipt.size > 16384) throw new Error();
-            const meta = JSON.parse(await receipt.text());
-            if (meta.schema_version !== 1 || meta.project_id !== "wsprrypi" ||
-                meta.case_id !== supportBundleCaseId.textContent ||
-                meta.issue_url !== "https://github.com/WsprryPi/WsprryPi/issues/" + issue ||
-                meta.bundle_encryption_key_id !== policy.key ||
-                meta.upload_state !== "encrypted_artifact_downloaded" ||
-                meta.encrypted_size !== encrypted.size ||
-                meta.encrypted_sha256 !== hexDigest(await crypto.subtle.digest("SHA-256", await encrypted.arrayBuffer()))) {
-                throw new Error();
+            // A lost POST response must never cause a second reservation.
+            const response = await fetch(url + "/submit", {
+                ...options, method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ consent: true, generation: directPolicy.generation })
+            });
+            if (response.status !== 202) throw new Error();
+            while (current() && !controller.signal.aborted) {
+                const poll = await fetch(url, options);
+                if (!poll.ok) throw new Error();
+                const result = await poll.json();
+                if (!current()) return;
+                if (result.id !== job || result.case_id !== supportBundleCaseId.textContent) throw new Error();
+                if (result.transfer === "delivered") {
+                    directStatus.textContent = "Dropbox received both files. Both hashes matched. Maintainer review is pending.";
+                    showSupportGithubContinuation();
+                    return;
+                }
+                if (result.transfer === "unavailable") {
+                    directStatus.textContent = "No files sent. Keep both downloads and ask the maintainer to check upload availability.";
+                    return;
+                }
+                if (result.transfer !== "sending") throw new Error();
+                directStatus.textContent = "Submission in progress on the Pi. Closing this page will not cancel it.";
+                await new Promise(resolve => setTimeout(resolve, 1000));
             }
-            const bundleHash = await dropboxDigest(encrypted);
-            const receiptHash = await dropboxDigest(receipt);
-            const response = await fetchWithEndpointFallback(SUPPORT_INTAKE_ENDPOINT, { method: "GET", cache: "no-store" });
-            const fresh = response.ok && parseSupportIntakeResponse(await response.json());
-            if (!current() || !fresh?.direct || fresh.generation !== policy.generation ||
-                fresh.key !== policy.key || fresh.expiresAt !== policy.expiresAt) throw new Error();
-            const links = await postDirect("https://support.wsprrypi.net/v1/issues/" + issue + "/uploads");
-            if (!hasExactKeys(links, ["bundle", "receipt"]) || links.bundle === links.receipt ||
-                ![links.bundle, links.receipt].every(link => typeof link === "string" &&
-                    /^https:\/\/content\.dropboxapi\.com\/apitul\/[^\s#\\]+$/.test(link) &&
-                    new URL(link).pathname.startsWith("/apitul/"))) throw new Error();
-            for (const [name, bytes, digest] of [["bundle", encrypted, bundleHash], ["receipt", receipt, receiptHash]]) {
-                if (!current()) throw new Error();
-                directStatus.textContent = "Sending the " + name + " to Dropbox…";
-                dispatched = true;
-                if ((await postDirect(links[name], bytes))["content-hash"] !== digest) throw new Error();
-            }
-            if (job !== supportBundleJobId) return;
-            directFinished = true;
-            directStatus.textContent = "Dropbox received both files. Both hashes matched. Maintainer review is pending.";
-            showSupportGithubContinuation();
+            throw new Error();
         } catch {
-            if (job !== supportBundleJobId) return;
-            directFinished = dispatched;
-            directStatus.textContent = dispatched ?
-                "Transfer unconfirmed. Dropbox may have received files. Keep both downloads and ask the maintainer to check your case before retrying." :
-                "No files sent. Keep both downloads. Check upload availability and the issue allowance before trying again.";
+            if (current()) directStatus.textContent =
+                "Transfer unconfirmed. Keep both downloads and ask the maintainer to check your case before retrying.";
         } finally {
-            supportIntakeMessage.textContent = "Private support for issue #" + issue;
-            if (directFinished) {
+            clearTimeout(timeout);
+            if (current()) {
+                directFinished = true;
+                directSending = false;
+                directConsent.checked = false;
                 directPair = {};
                 document.getElementById("supportDirectTitle").textContent = "Transfer status";
+                setSupportBundleActions();
             }
-            directSending = false;
-            directConsent.checked = false;
-            setSupportBundleActions();
         }
     }
 
@@ -736,7 +692,7 @@ function initLocalMaintenance() {
         updateDirectActions();
         const hasReadyDownload = supportBundleJobId !== "" &&
             downloadSupportBundleButton.dataset.available === "true";
-        createSupportBundleButton.disabled = supportBundleCreateInFlight ||
+        createSupportBundleButton.disabled = directSending || supportBundleCreateInFlight ||
             supportBundleDownloadInFlight || supportBundleDeleteInFlight ||
             supportBundleFinalizeInFlight ||
             (supportBundleJobId !== "" && supportBundlePollTimer !== null);
@@ -965,8 +921,7 @@ function initLocalMaintenance() {
     }
 
     function showSupportIntakeResult(result) {
-        directPolicy = result.direct && supportExistingIssueNumber && window.crypto?.subtle &&
-            typeof AbortSignal.timeout === "function" ? result : null;
+        directPolicy = result.direct && supportExistingIssueNumber ? result : null;
         directConsent.checked = false;
         directStatus.textContent = directPair.receipt && directPair.encrypted ? "Both downloads are ready." :
             "Download the encrypted bundle and receipt before sending both files.";
@@ -1051,7 +1006,7 @@ function initLocalMaintenance() {
             if (!blob.size) throw new Error("empty download");
             invokeBrowserDownload(blob, safePrivateArtifactFilename(response.headers.get("Content-Disposition"), filename));
             if (directPolicy && !directSending && !directFinished) {
-                directPair[kind] = blob;
+                directPair[kind] = true;
                 directConsent.checked = false;
                 directStatus.textContent = directPair.receipt && directPair.encrypted ? "Both downloads are ready." :
                     directPair.encrypted ? "Download the receipt before sending both files." : "Download the encrypted bundle again.";

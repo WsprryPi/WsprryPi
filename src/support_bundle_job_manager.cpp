@@ -2,6 +2,13 @@
 #include "support_bundle_job_manager.hpp"
 
 #include <ctime>
+#include "station_prefix.hpp"
+#include "support_bundle_encryption_production.hpp"
+#include "json.hpp"
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include "support_bundle_result_validator.hpp"
 #include <algorithm>
 #include <cctype>
@@ -71,7 +78,7 @@ std::optional<SupportBundleJobSnapshot> SupportBundleJobManager::create_with_lau
     error.clear();
     if (shutting_down_) { error = "shutting_down"; return std::nullopt; }
     if (!storage_ready_) { error = "storage_unavailable"; return std::nullopt; }
-    if (job_ && (job_->state == SupportBundleJobState::queued || job_->state == SupportBundleJobState::running)) { error = "job_active"; return std::nullopt; }
+    if (job_ && (job_->transfer == SupportTransfer::sending || job_->state == SupportBundleJobState::queued || job_->state == SupportBundleJobState::running)) { error = "job_active"; return std::nullopt; }
     std::string case_id;
     if (request.private_request) {
         if (!valid_support_bundle_context(request.private_request->context)) {
@@ -164,7 +171,8 @@ SupportBundleDownloadDeletionResult SupportBundleJobManager::delete_download(
     if (!valid_id(id) || !job_ || job_->id != id) {
         return {SupportBundleDownloadDeletionStatus::malformed_or_unknown_id};
     }
-    if (job_->state == SupportBundleJobState::queued || job_->state == SupportBundleJobState::running) {
+    if (job_->transfer == SupportTransfer::sending ||
+        job_->state == SupportBundleJobState::queued || job_->state == SupportBundleJobState::running) {
         return {SupportBundleDownloadDeletionStatus::not_terminal};
     }
     if (job_->state != SupportBundleJobState::succeeded) {
@@ -430,6 +438,8 @@ SupportBundleUploadTransitionStatus SupportBundleJobManager::mark_upload_page_op
     std::lock_guard lock(mutex_);
     if (!valid_id(id) || !job_ || job_->id != id)
         return SupportBundleUploadTransitionStatus::malformed_or_unknown_id;
+    if (job_->transfer != SupportTransfer::idle)
+        return SupportBundleUploadTransitionStatus::unavailable;
     if (job_->private_lifecycle == SupportBundlePrivateLifecycle::upload_page_opened ||
         job_->private_lifecycle == SupportBundlePrivateLifecycle::upload_reported_complete)
         return SupportBundleUploadTransitionStatus::already_transitioned;
@@ -508,6 +518,10 @@ bool SupportBundleJobManager::expire_next_locked(std::chrono::steady_clock::time
             return left.deadline < right.deadline;
         });
     if (now < earliest->deadline) return false;
+    if (job_ && job_->id == earliest->id && job_->transfer == SupportTransfer::sending) {
+        earliest->deadline = now + retention_;
+        return true;
+    }
     const ExpirationEntry entry = *earliest;
     SupportBundleJobDirectoryRemovalResult cleanup_result;
     try {
@@ -537,6 +551,99 @@ void SupportBundleJobManager::remove_unsuccessful_job_directory(
         // Cleanup details are intentionally not exposed through job status.
     }
 }
+namespace {
+SupportTransfer run_upload(const std::string &input, const std::atomic_bool &stopping) {
+    constexpr char helper[] = WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/support_upload.py";
+    struct stat info{};
+    if (input.size() > 32768 || lstat(helper, &info) || !S_ISREG(info.st_mode) ||
+        info.st_uid != 0 || (info.st_mode & 0022) || stopping)
+        return SupportTransfer::unavailable;
+
+    // Queue a bounded private control message before launch. No command line
+    // arguments, inherited environment or provider output carry case data.
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return SupportTransfer::unavailable;
+    const auto sent = send(pair[0], input.data(), input.size(), MSG_DONTWAIT);
+    close(pair[0]);
+    posix_spawn_file_actions_t actions;
+    if (sent != static_cast<ssize_t>(input.size()) || posix_spawn_file_actions_init(&actions)) {
+        close(pair[1]);
+        return SupportTransfer::unavailable;
+    }
+    char python[] = "/usr/bin/python3", isolated[] = "-I", no_site[] = "-S";
+    char *args[] = {python, isolated, no_site, const_cast<char *>(helper), nullptr};
+    char *env[] = {nullptr};
+    pid_t pid{};
+    const bool failed = posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO) ||
+        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0) ||
+        posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO) ||
+#if defined(__linux__)
+        posix_spawn_file_actions_addclosefrom_np(&actions, 3) ||
+#endif
+        stopping || posix_spawn(&pid, python, &actions, nullptr, args, env);
+    posix_spawn_file_actions_destroy(&actions);
+    close(pair[1]);
+    if (failed) return SupportTransfer::unavailable;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(185);
+    int status{};
+    for (;;) {
+        auto result = waitpid(pid, &status, WNOHANG);
+        if (result == pid) break;
+        if (result < 0 && errno != EINTR) return SupportTransfer::uncertain;
+        if (stopping || std::chrono::steady_clock::now() >= deadline) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            return SupportTransfer::uncertain;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 10) return SupportTransfer::delivered;
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 2) return SupportTransfer::unavailable;
+    return SupportTransfer::uncertain;
+}
+}
+
+void SupportBundleJobManager::receipt_downloaded(const std::string &id, std::uint64_t size) {
+    std::lock_guard lock(mutex_);
+    if (job_ && job_->id == id && receipt_artifact_ && receipt_artifact_->contents.size() == size)
+        job_->receipt_downloaded = true;
+}
+
+bool SupportBundleJobManager::submit(const std::string &id, std::function<std::string()> authorize) {
+    std::lock_guard lock(mutex_);
+    if (shutting_down_ || !job_ || job_->id != id || job_->transfer != SupportTransfer::idle ||
+        job_->private_lifecycle != SupportBundlePrivateLifecycle::encrypted_downloaded ||
+        !job_->receipt_downloaded || !issue_url_ || !finalized_bundle_ || !receipt_artifact_ ||
+        !encrypted_artifact_ || encrypted_artifact_->key_id != kSupportBundleProductionKeyId)
+        return false;
+    try {
+        nlohmann::json message = {{"directory", job_directory_.string()}, {"case", job_->case_id},
+            {"job", id}, {"issue", *issue_url_}, {"key", encrypted_artifact_->key_id},
+            {"receipt", receipt_artifact_->contents}};
+        if (worker_.joinable()) worker_.join();
+        job_->transfer = SupportTransfer::sending;
+        worker_ = std::thread([this, id, authorize = std::move(authorize),
+                               message = std::move(message)]() mutable {
+            auto outcome = SupportTransfer::unavailable;
+            try {
+                const auto expires = authorize();
+                if (!expires.empty()) {
+                    message["expires"] = expires;
+                    outcome = run_upload(message.dump(), shutting_down_);
+                }
+            } catch (...) {
+                outcome = SupportTransfer::uncertain;
+            }
+            std::lock_guard completed(mutex_);
+            if (job_ && job_->id == id) job_->transfer = outcome;
+        });
+    } catch (...) {
+        job_->transfer = SupportTransfer::idle;
+        return false;
+    }
+    return true;
+}
+
 void SupportBundleJobManager::shutdown() {
     { std::lock_guard lock(mutex_); shutting_down_ = true; }
     expiration_cv_.notify_all();

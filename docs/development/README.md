@@ -72,6 +72,20 @@ make -C src -j4 BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= support-bundle-job-man
 
 The Support Inbox Phase 8.1 regression retains a completed issue case while a second case without GitHub downloads a different archive. The loopback routes must withhold the second encrypted file and receipt until their own prerequisites pass. Check the returned bytes, hashes, case and artifact IDs, issue association, and manual redirect. The manager tests also cover competing requests, failed admission, late completion, deletion, and expiration. The browser uses simulated upload responses. These tests neither send diagnostics nor authorize intake activation.
 
+### Shared support uploader
+
+Install the matched backend, Maintenance assets, and root-owned `support_upload.py` beside the collector under `/usr/local/lib/wsprrypi` for the source installer or `/usr/lib/wsprrypi` for the station package. The backend invokes `/usr/bin/python3 -I -S` with a private input channel. Python 3 with SSL, the system CA trust store, and the existing age dependency are required. The existing Apache support proxy covers submission. No new service or listener is required. The [standalone package](../../support/dropbox-issuer/README.md#support-inbox-controlled-beta) includes its own copy of the same source.
+
+Run the case isolation tests above. In a fresh disposable Debian build container with networking disabled, only synthetic data, the candidate at `/work`, the compiled HTTP test, and Debian age installed, run the following from `/work`. The offline fixture requires an empty helper destination and writes a test double there only inside that container.
+
+```sh
+bash scripts/tests/support_bundle_runtime_install_test.sh
+python3 -B support/dropbox-issuer/client_test.py
+python3 -B scripts/tests/support_upload_offline.py
+```
+
+Verify one local POST from a non-secure LAN test origin, status-only polling, no external browser requests for direct submission, and a manual redirect for anonymous reports. Require both provider hashes for success. Test loss of the response, denial, stale policy, interrupted delivery, and modified files without consuming real allowances. Preserve both operator downloads for reconciliation.
+
 ## Maintained contracts and tools
 
 - [Native execution plans](../execution-plans.md), [Pico management](../pico-management.md), [scheduling](../device-scheduling.md), [status/recovery](../configuration-output-recovery.md), [USB management](../pico-usb-management.md) and [network transport](../pico-network-management.md).

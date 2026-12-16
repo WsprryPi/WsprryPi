@@ -253,7 +253,7 @@ int main(int argc, char **argv) {
     const auto executor = std::make_shared<FakeExecutor>();
     const auto provider_calls = std::make_shared<int>(0);
     const auto fail_cleanup = std::make_shared<std::atomic<bool>>(false);
-    int intake_calls = 0;
+    std::atomic<int> intake_calls{0};
     bool intake_throw = false;
     SupportBundleIntakeProductionResult intake_result;
     int id_index = 0;
@@ -627,6 +627,20 @@ int main(int argc, char **argv) {
         private_id, std::string(kSupportBundleProductionKeyId),
         std::string(kSupportBundleProductionAgeRecipient), fake_age);
     assert(encrypted.status == SupportBundleEncryptionStatus::encrypted);
+    const auto submit_path = "/api/support-bundles/" + private_id + "/submit";
+    const std::string consent = R"({"consent":true,"generation":32})";
+    auto submit = [&] {
+        return require_response(client.Post(submit_path, headers, consent, "application/json"));
+    };
+    assert(submit().status == 409);
+    assert(require_response(client.Post(submit_path, foreign_origin, consent, "application/json")).status == 403);
+    assert(require_response(client.Post(submit_path, consent, "application/json")).status == 403);
+    for (const auto *bad : {"{}", R"({"consent":false,"generation":32})",
+            R"({"consent":false,"consent":true,"generation":32})",
+            R"({"consent":true,"generation":32,"url":"https://invalid.test"})",
+            R"({"consent":true,"generation":"32"})"}) {
+        assert(require_response(client.Post(submit_path, headers, bad, "application/json")).status == 400);
+    }
     const auto encrypted_download = require_response(client.Get(
         "/api/support-bundles/" + private_id + "/encrypted", headers));
     assert(encrypted_download.status == 200 && !encrypted_download.body.empty());
@@ -649,6 +663,49 @@ int main(int argc, char **argv) {
     intake_result.signing_key_id = "wsprrypi-intake-2026-01";
     intake_result.bundle_key_id = "wsprrypi-bundle-2026-01";
     intake_result.request_url = "https://www.dropbox.com/request/fresh-capability_9";
+    assert(submit().status == 409); // No receipt download yet.
+    if (argc == 2 && std::string(argv[1]) == "--offline-upload") {
+        assert(fs::exists("/tmp/wsprrypi-isolated-upload-fixture"));
+        // Only in the isolated fixture with a local provider double.
+        intake_result.direct_issue_upload = true;
+        intake_result.expires_at = "2099-01-01T00:00:00Z";
+        intake_result.generation = 32;
+        assert(require_response(client.Get("/api/support-bundles/" + private_id + "/receipt", headers)).status == 200);
+        for (int i = 0; i < 200 && !manager.lookup(private_id)->receipt_downloaded; ++i)
+            std::this_thread::sleep_for(5ms);
+        assert(manager.lookup(private_id)->receipt_downloaded);
+        std::cout << "READY " << port << " " << private_id << std::endl;
+        std::string command;
+        assert(std::getline(std::cin, command));
+        if (command == "stale") {
+            intake_result.generation++;
+            command = "unavailable";
+        }
+        if (command != "browser") {
+            assert(submit().status == 202);
+            assert(submit().status == 409);
+            if (command == "cancel") {
+                for (int i = 0; i < 200 && !fs::exists("/tmp/wsprrypi-upload-started"); ++i)
+                    std::this_thread::sleep_for(5ms);
+                assert(fs::exists("/tmp/wsprrypi-upload-started"));
+                assert(get_download(client, headers, private_id).status == 200);
+                assert(delete_bundle(client, headers, private_id).status == 409);
+                assert(require_response(client.Post("/api/support-bundles", headers, "{}", "application/json")).status == 409);
+                manager.shutdown();
+                command = "uncertain";
+            }
+            for (int i = 0; i < 500 && manager.lookup(private_id)->transfer == SupportTransfer::sending; ++i)
+                std::this_thread::sleep_for(10ms);
+            const auto state = response_json(get_status(client, headers, private_id));
+            assert(state.at("transfer") == command);
+        }
+        assert(submit().status == 409);
+        server.stop();
+        server_thread.join();
+        manager.shutdown();
+        fs::remove_all(storage_root);
+        return 0;
+    }
     const int successful_handoff_start = intake_calls;
     const std::string handoff_path =
         "/api/support-bundles/" + private_id + "/handoff";
@@ -758,6 +815,8 @@ int main(int argc, char **argv) {
     assert(redirect.status == 302 && redirect.get_header_value("Location") == *manual_intake.request_url);
     assert(require_response(client.Post(base + "/upload-reported-complete", headers)).status == 200);
     assert(fs::exists(retained_receipt.archive_path));
+    assert(submit().status == 409);
+    assert(require_response(client.Post(base + "/submit", headers, consent, "application/json")).status == 409);
     assert(delete_bundle(client, headers, anonymous_id).status == 204);
 
     executor->reset();

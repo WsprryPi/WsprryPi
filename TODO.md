@@ -27,4 +27,6 @@ Remaining feature items:
 
 8. ✅ [Fixed on `codex/apt-packaging`](https://github.com/WsprryPi/WsprryPi/commit/c3e09397da3f8e1a516585000cf6a2befc30ee31) — [macOS recovery validation](https://github.com/WsprryPi/WsprryPi/actions/runs/49579990291) distinguishes damaged backups from storage failures, logs the failed operation, and retries only confirmed busy refusals.
 
-9. ⏳ [Support bundle case isolation](docs/development/README.md#support-bundle-case-isolation) — Integrate the repair into `devel` and return the merged revision and validation results to Support Inbox. Keep intake closed pending Phase 8.1 verification of consecutive cases and manual handoff.
+9. ✅ [Support bundle case isolation](docs/development/README.md#support-bundle-case-isolation) — [Merged into devel](https://github.com/WsprryPi/WsprryPi/commit/322a631a0bcfaca9a832651fe9d43bdc36c1dc24).
+
+10. ⏳ [Pi-side diagnostic submission](docs/support-bundle-private-intake.md#controlled-issue-uploads) — Review and integrate the shared browser and SSH transport. Keep intake closed pending separate Support Inbox qualification of consecutive cases, interrupted transfers, and anonymous handoff.
