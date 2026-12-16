@@ -91,10 +91,10 @@ class Tests(unittest.TestCase):
                 os.chdir(before)
 
     def test_published_installer_and_ci_default(self):
-        self.assertEqual(client.default_release(), ('v2.0.2', '45c1bba8d545a9596d5b72a75178cc8580b14908'))
+        self.assertEqual(client.default_release(), ('v2.0.3', '4120fa3509ecf6cd048f02c3075384f18a7dc3ea'))
 
     def test_auto_rejects_phase_2a_fixture_under_pinned_tag_before_execution(self):
-        release = dict(tag_name='v2.0.2', draft=False, prerelease=False, published_at='2026-12-16',
+        release = dict(tag_name='v2.0.3', draft=False, prerelease=False, published_at='2026-12-16',
                        assets=[{'name': name} for name in ('SHA256SUMS', 'rp1-gpclk-dkms-installation-manifest-v1.json')])
         authority = dict(id=client.REPOSITORY_ID, full_name=client.REPOSITORY)
         fixture = '17012b0f530ae19b316456257f9fa881c066bab5'
