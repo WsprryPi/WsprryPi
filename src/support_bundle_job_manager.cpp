@@ -60,13 +60,17 @@ SupportBundleJobManager::SupportBundleJobManager(std::shared_ptr<SupportBundleJo
 SupportBundleJobManager::~SupportBundleJobManager() { shutdown(); }
 bool SupportBundleJobManager::valid_id(const std::string &id) { return id.size() == 32 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'; }); }
 std::optional<SupportBundleJobSnapshot> SupportBundleJobManager::create(SupportBundleJobRequest request, std::string &error) {
+    return create_with_launcher(std::move(request), error, [](std::function<void()> work) {
+        return std::thread(std::move(work));
+    });
+}
+
+std::optional<SupportBundleJobSnapshot> SupportBundleJobManager::create_with_launcher(
+    SupportBundleJobRequest request, std::string &error, WorkerLauncher launch) {
     std::lock_guard lock(mutex_);
     error.clear();
     if (shutting_down_) { error = "shutting_down"; return std::nullopt; }
     if (!storage_ready_) { error = "storage_unavailable"; return std::nullopt; }
-    issue_url_.reset();
-    if (request.private_request && request.private_request->context.kind == SupportBundleContextKind::existing_github_issue)
-        issue_url_ = request.private_request->context.issue_url;
     if (job_ && (job_->state == SupportBundleJobState::queued || job_->state == SupportBundleJobState::running)) { error = "job_active"; return std::nullopt; }
     std::string case_id;
     if (request.private_request) {
@@ -85,40 +89,49 @@ std::optional<SupportBundleJobSnapshot> SupportBundleJobManager::create(SupportB
     std::string id;
     try { id = ids_(); } catch (...) { error = "id_generation_failed"; return std::nullopt; }
     if (!valid_id(id)) { error = "invalid_job_id"; return std::nullopt; }
-    const auto directory = storage_root_ / id;
+    auto directory = storage_root_ / id;
+    auto context = request.private_request
+                       ? std::optional(std::move(request.private_request->context))
+                       : std::nullopt;
+    std::optional<std::string> issue_url;
+    if (context && context->kind == SupportBundleContextKind::existing_github_issue)
+        issue_url = context->issue_url;
+    SupportBundleJobSnapshot next{id, SupportBundleJobState::queued, request.probe_i2c,
+                                  "", "", "", false, case_id,
+                                  context ? SupportBundlePrivateLifecycle::collecting
+                                          : SupportBundlePrivateLifecycle::none};
+    auto admitted = next;
     struct stat existing{}; if (lstat(directory.c_str(), &existing) == 0 || mkdir(directory.c_str(), 0700) != 0) { error = "job_setup_failed"; return std::nullopt; }
     if (lstat(directory.c_str(), &existing) != 0 || !S_ISDIR(existing.st_mode) || S_ISLNK(existing.st_mode) || (existing.st_mode & 0777) != 0700) {
         remove_unsuccessful_job_directory(id, directory);
         error = "job_setup_failed";
         return std::nullopt;
     }
-    if (worker_.joinable()) worker_.join();
-    job_ = SupportBundleJobSnapshot{id, SupportBundleJobState::queued, request.probe_i2c,
-                                    "", "", "", false, case_id,
-                                    request.private_request
-                                        ? SupportBundlePrivateLifecycle::collecting
-                                        : SupportBundlePrivateLifecycle::none};
-    job_directory_ = directory;
+    // run() takes mutex_ first. Publish only after launch succeeds, while the
+    // worker and all observers are still excluded from the new state.
+    try {
+        if (worker_.joinable()) worker_.join();
+        worker_ = launch([this, id, probe = request.probe_i2c, directory, case_id,
+                          context = std::move(context)]() mutable {
+            run(std::move(id), probe, std::move(directory), std::move(case_id), std::move(context));
+        });
+    } catch (...) {
+        remove_unsuccessful_job_directory(id, directory);
+        error = "worker_launch_failed";
+        return std::nullopt;
+    }
+    job_ = std::move(next);
+    job_directory_ = std::move(directory);
+    issue_url_ = std::move(issue_url);
     validated_archive_filename_.clear();
     validated_checksum_filename_.clear();
     validated_sha256_.clear();
     downloaded_archive_size_.reset();
     download_removed_ = false;
     finalized_bundle_.reset();
-    const auto support_context = request.private_request
-                                     ? std::optional(request.private_request->context)
-                                     : std::nullopt;
-    try { worker_ = std::thread(&SupportBundleJobManager::run, this, id,
-                                request.probe_i2c, directory, case_id,
-                                support_context); }
-    catch (const std::system_error &) {
-        job_.reset();
-        job_directory_.clear();
-        remove_unsuccessful_job_directory(id, directory);
-        error = "worker_launch_failed";
-        return std::nullopt;
-    }
-    return job_;
+    encrypted_artifact_.reset();
+    receipt_artifact_.reset();
+    return admitted;
 }
 std::optional<SupportBundleJobSnapshot> SupportBundleJobManager::lookup(const std::string &id) const { std::lock_guard lock(mutex_); if (!valid_id(id) || !job_ || job_->id != id) return std::nullopt; return job_; }
 SupportBundleDownloadReference SupportBundleJobManager::download_reference(const std::string &id) const {

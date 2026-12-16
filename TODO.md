@@ -26,3 +26,5 @@ Remaining feature items:
 7. ✅ Verified under QEMU that WsprryPi `v4.0.0-rc.2.2` installed successfully on an emulated Raspberry Pi Zero (`raspi0`, ARMv6) running 32-bit Raspberry Pi OS Lite Trixie with the image’s default cgroup boot settings and UDP log sending and collection disabled. The emulated Zero stood in for the original Raspberry Pi Zero W. See [issue #490](https://github.com/WsprryPi/WsprryPi/issues/490).
 
 8. ✅ [Fixed on `codex/apt-packaging`](https://github.com/WsprryPi/WsprryPi/commit/c3e09397da3f8e1a516585000cf6a2befc30ee31) — [macOS recovery validation](https://github.com/WsprryPi/WsprryPi/actions/runs/49579990291) distinguishes damaged backups from storage failures, logs the failed operation, and retries only confirmed busy refusals.
+
+9. ⏳ [Support bundle case isolation](docs/development/README.md#support-bundle-case-isolation) — Integrate the repair into `devel` and return the merged revision and validation results to Support Inbox. Keep intake closed pending Phase 8.1 verification of consecutive cases and manual handoff.

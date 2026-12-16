@@ -58,8 +58,10 @@ public:
         }
 
         const bool probe = context.probe_i2c;
-        constexpr const char *digest =
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        const bool second_case = context.case_id == "7K3M-9QFX-2DPB";
+        const char *digest = second_case
+            ? "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34"
+            : "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         const fs::path archive = context.job_directory / "WsprryPi-support-test.tar.gz";
         const fs::path checksum = archive.string() + ".sha256";
         nlohmann::json result = {
@@ -80,7 +82,7 @@ public:
             result["manifest_included"] = true;
         }
         if (mode_ != Mode::missing_archive) {
-            std::ofstream(archive) << (mode_ == Mode::corrupt_archive ? "def" : "abc");
+            std::ofstream(archive) << ((mode_ == Mode::corrupt_archive || second_case) ? "def" : "abc");
             assert(chmod(archive.c_str(), 0600) == 0);
         }
         if (mode_ == Mode::unsafe_sidecar) {
@@ -256,7 +258,7 @@ int main(int argc, char **argv) {
     SupportBundleIntakeProductionResult intake_result;
     int id_index = 0;
     SupportBundleJobManager manager(
-        executor, [&] { return job_id(std::string_view("abcdef0123456789")[id_index++]); }, storage_root,
+        executor, [&] { return job_id(std::string_view("abcdef0123456789").at(id_index++)); }, storage_root,
         [fail_cleanup](const fs::path &root, const std::string &id) {
             if (fail_cleanup->load()) {
                 return SupportBundleJobDirectoryRemovalResult{
@@ -265,7 +267,9 @@ int main(int argc, char **argv) {
             return remove_support_bundle_job_directory(root, id);
         }, SupportBundleJobManager::kProductionRetention,
         SupportBundleJobManager::kProductionRetryDelay,
-        [] { return std::optional<std::string>("7K3M-9QFX-2DPA"); });
+        [n = 0]() mutable {
+            return std::optional<std::string>(std::string("7K3M-9QFX-2DP") + std::string_view("ABC").at(n++));
+        });
     httplib::Server server;
     server.set_default_headers({{"Access-Control-Allow-Origin", "*"},
                                 {"Access-Control-Allow-Methods", "GET, POST"},
@@ -678,6 +682,7 @@ int main(int argc, char **argv) {
     assert(response_json(get_status(client, headers, private_id))["workflow_state"] ==
            "upload_reported_complete");
 
+    const auto manual_intake = intake_result;
     intake_result.request_url = "https://www.dropbox.com/request/leak-me?unsafe=1";
     const auto malformed_handoff = require_response(client.Get(handoff_path, headers));
     assert(malformed_handoff.status == 409 && !malformed_handoff.has_header("Location"));
@@ -697,7 +702,13 @@ int main(int argc, char **argv) {
     assert(failed_handoff.status == 503 && !failed_handoff.has_header("Location"));
     assert(failed_handoff.get_header_value("Referrer-Policy") == "no-referrer");
     intake_throw = false;
-    assert(delete_bundle(client, headers, private_id).status == 204);
+    const auto issue_receipt = require_response(client.Get(
+        "/api/support-bundles/" + private_id + "/receipt", headers));
+    assert(issue_receipt.status == 200 && nlohmann::json::parse(issue_receipt.body) == receipt_json);
+    assert(encrypted_download.body == "encrypted:abc");
+    assert(receipt_json.at("issue_url") == "https://github.com/WsprryPi/WsprryPi/issues/414");
+    assert(receipt_json.at("artifact_id") == private_id);
+    assert(receipt_json.at("encrypted_sha256") == "de8c85db3911087fa46022a3cd6bc721db1ea43bac03b6e5fd65b25df0db5539");
 
     executor->reset();
     const std::string no_github_description = "intermittent schedule failure";
@@ -705,6 +716,51 @@ int main(int argc, char **argv) {
     const std::string no_github_body =
         "{\"support_context\":{\"kind\":\"no_github\",\"problem_description\":\"" +
         no_github_description + "\",\"contact\":\"" + no_github_contact + "\"}}";
+    // Leave the completed issue case on disk while serving the next case.
+    intake_result = manual_intake;
+    const auto anonymous = require_response(client.Post(
+        "/api/support-bundles", headers, no_github_body, "application/json"));
+    assert(anonymous.status == 202);
+    const std::string anonymous_id = response_json(anonymous).at("id");
+    const auto base = "/api/support-bundles/" + anonymous_id;
+    executor->wait_entered();
+    executor->release(FakeExecutor::Mode::success);
+    wait_for_state(client, headers, anonymous_id, "succeeded");
+    for (const auto *suffix : {"/encrypted", "/receipt"}) {
+        const auto unavailable = require_response(client.Get(base + suffix, headers));
+        assert(unavailable.status == 409 && response_json(unavailable)["error"] == "not_ready");
+    }
+    const auto unapproved = require_response(client.Post(base + "/encrypt", headers));
+    assert(unapproved.status == 409 && response_json(unapproved)["error"] == "not_finalized");
+    assert(get_download(client, headers, anonymous_id).body == "def");
+    wait_for_workflow_state(client, headers, anonymous_id, "candidate_downloaded");
+    assert(finalize_bundle(client, headers, anonymous_id).status == 200);
+    assert(manager.encrypt_candidate(anonymous_id, std::string(kSupportBundleProductionKeyId),
+                                     std::string(kSupportBundleProductionAgeRecipient), fake_age).status ==
+           SupportBundleEncryptionStatus::encrypted);
+    const auto repeated = require_response(client.Post(base + "/encrypt", headers));
+    assert(repeated.status == 200 && response_json(repeated)["workflow_state"] == "encrypted");
+    assert(require_response(client.Get(base + "/receipt", headers)).status == 409);
+    const auto early_handoff = require_response(client.Get(base + "/handoff", headers));
+    assert(early_handoff.status == 409 &&
+           response_json(early_handoff)["error"] == "encrypted_download_required");
+    const auto current = require_response(client.Get(base + "/encrypted", headers));
+    assert(current.status == 200 && current.body == "encrypted:def");
+    wait_for_workflow_state(client, headers, anonymous_id, "encrypted_downloaded");
+    const auto sidecar = require_response(client.Get(base + "/receipt", headers));
+    assert(sidecar.status == 200);
+    const auto parsed = nlohmann::json::parse(sidecar.body);
+    assert(parsed.at("case_id") == "7K3M-9QFX-2DPB" && parsed.at("artifact_id") == anonymous_id);
+    assert(parsed.at("issue_url").is_null());
+    assert(parsed.at("archive_sha256") == "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34");
+    assert(parsed.at("encrypted_sha256") == "981229bf3b72a713c890237cb83906ebf3068fc3016e114a227cc56c147bebb2");
+    const auto redirect = require_response(client.Get(base + "/handoff", headers));
+    assert(redirect.status == 302 && redirect.get_header_value("Location") == *manual_intake.request_url);
+    assert(require_response(client.Post(base + "/upload-reported-complete", headers)).status == 200);
+    assert(fs::exists(retained_receipt.archive_path));
+    assert(delete_bundle(client, headers, anonymous_id).status == 204);
+
+    executor->reset();
     const auto no_github_created = require_response(client.Post(
         "/api/support-bundles", headers, no_github_body, "application/json"));
     assert(no_github_created.status == 202);

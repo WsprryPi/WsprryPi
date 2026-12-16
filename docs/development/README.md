@@ -61,6 +61,17 @@ The TLS observer regression uses fresh loopback certificates, concurrent local s
 
 Both production network and USB pairs exercise all four GPIO drive strengths and a byte-identical Pi management producer from revision `411883266bfe4bcbf845b3b8f1caabd74851c23e`, before drive-field support. The checked fixture's hash and provenance are verified before execution. Engineering TLS and USB accept its complete-station Save while preserving the separate drive setting. Consumer-Radio refuses its profile-owned station writes without changing Pico journal bytes, generation, or cursor and preserves drive during valid unrelated saves. Invalid strengths must fail without mutation. The USB CI invocation sets `WSPRRYPI_GPIO_DRIVE_REQUIRED=1`, so missing drive support cannot silently bypass these cases. These checks establish software interoperability, not physical pad current or RF output. Installed-journal resume checks and hardware probes remain explicit opt-in tools.
 
+### Support bundle case isolation
+
+Run these regressions from the repository root on Linux with `age`, `age-keygen`, and the browser test dependencies installed. The [private intake contract](../support-bundle-private-intake.md#local-creation-review-and-finalization) defines the job boundary.
+
+```sh
+make -C src -j4 BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= support-bundle-job-manager-test support-bundle-http-test support-bundle-private-artifact-test support-bundle-age-roundtrip-test ci-support-lifecycle-test
+(cd WsprryPi-UI && node tests/support_bundle_ui_test.js && node tests/support_intake_ui_harness_test.js && node tests/support_intake_ui_integration_test.js)
+```
+
+The Support Inbox Phase 8.1 regression retains a completed issue case while a second case without GitHub downloads a different archive. The loopback routes must withhold the second encrypted file and receipt until their own prerequisites pass. Check the returned bytes, hashes, case and artifact IDs, issue association, and manual redirect. The manager tests also cover competing requests, failed admission, late completion, deletion, and expiration. The browser uses simulated upload responses. These tests neither send diagnostics nor authorize intake activation.
+
 ## Maintained contracts and tools
 
 - [Native execution plans](../execution-plans.md), [Pico management](../pico-management.md), [scheduling](../device-scheduling.md), [status/recovery](../configuration-output-recovery.md), [USB management](../pico-usb-management.md) and [network transport](../pico-network-management.md).
