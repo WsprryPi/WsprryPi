@@ -4,7 +4,7 @@ After one-time repository enrollment, a Raspberry Pi OS station operator must be
 
 **One-time Beta/RC takeover.** Keep the existing station and its data in place. Before disruptive replacement, WsprryPi durably records current intent, stops transmission, prevents premature rekey, and asks the RP1 provider to quiesce and release the managed driver through its owning lifecycle. Verify release before letting APT take ownership of attributable software files. Restore the latest valid route and prior scheduling intent automatically after verified handback, including interrupted migration. Preserve deliberate suspension independently of Enable on Boot. A definitive route failure leaves transmission off and Setup editable. Manual correction requires explicit reenablement. Stations without an active RP1 backend retain their own backend and opt-out policy.
 
-**Published RC.2.2 migration.** Direct enrollment must refuse a predecessor without the persistent takeover inhibit before replacing software. First update the script installation in place to a reviewed build that implements the inhibit, with matching companions. Verify ownership and preserved state again before package takeover. The local bridge fixture is qualification evidence only. Public instructions require a specific published intermediate build and validation of the complete installer path.
+**Published RC.2.2 migration.** Direct enrollment must refuse a predecessor without the persistent takeover inhibit before replacing software. First update the script installation in place to a reviewed build that implements the inhibit, with matching companions. Verify ownership and preserved state again before package takeover. Use the pinned [RC.2.3 script installer](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.3) for this step. The [published intermediate qualification](raspberry-pi-os-apt-phase-1-results.md#published-intermediate-and-phase-4-closure) covers full and headless installation on Trixie arm64 and executable retrieval on all four platforms. Public APT enrollment remains pending.
 
 **Platform scope.** Every non-Pi installation keeps its existing setup script for installation, updates, and recovery until that platform is expressly migrated to its own native package system in separate work. This includes controller-only installations on Debian-family hosts. Keep those scripts and their release instructions available after the Pi cutover. Scope package-ownership checks to package-managed Pi stations. If shared installer code changes, exercise the affected non-Pi setup and update regressions, including controller-only dispatch.
 
@@ -57,7 +57,7 @@ Support-only proposals reserve 200 MiB for WsprryPi, 250 MiB for QRSSMac without
 
 ## Phase status
 
-✅ Decisions 1–11 and 12A–12C approved for planning. [Acceptance tracker](raspberry-pi-os-apt-phase-1-results.md#packaging-acceptance-tracker) · Implementation and qualification remain open for all 14 decisions.
+✅ Decisions 1–11 and 12A–12C approved for planning. [Acceptance tracker](raspberry-pi-os-apt-phase-1-results.md#packaging-acceptance-tracker) · Phases 1–4 are complete. Signed repository and public delivery checks remain in Phases 5–6.
 
 Status: ▧ not started · ⏳ in progress · ✅ complete.
 
@@ -103,7 +103,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
    - ✅ [2A.5.4 post-deletion verification](raspberry-pi-os-apt-phase-1-results.md#2a54-post-deletion-verification). Clean-clone acceptance, installer and harness checks, release verification, documentation, and both isolated ARM64 recovery reruns passed on 2026-12-14.
 
 3. ✅ Decisions 1–7 and 9. [Qualified package candidates](raspberry-pi-os-apt-phase-1-results.md#candidate-verification). Build WsprryPi packages and port provisioning · [Implementation prompt](raspberry-pi-os-apt-phase-3-prompt.md)
-4. ⏳ [Local results](raspberry-pi-os-apt-phase-1-results.md#phase-4-local-lifecycle-qualification) · Decisions 1–10. Qualify prerelease takeover and APT-owned recovery · [Implementation prompt](raspberry-pi-os-apt-phase-4-prompt.md)
+4. ✅ [Qualification results](raspberry-pi-os-apt-phase-1-results.md#phase-4-local-lifecycle-qualification) · Decisions 1–10. Qualify prerelease takeover and APT-owned recovery · [Implementation prompt](raspberry-pi-os-apt-phase-4-prompt.md)
 5. ▧ Decisions 7–8 and 11–12C. Qualify the signed candidate repository · [Implementation prompt](raspberry-pi-os-apt-phase-5-prompt.md)
 6. ▧ Decisions 6–12C and public package acceptance. Cut over Raspberry Pi OS station instructions · [Implementation prompt](raspberry-pi-os-apt-phase-6-prompt.md)
 
