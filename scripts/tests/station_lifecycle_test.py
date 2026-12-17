@@ -15,6 +15,63 @@ import apt_enrollment as apt
 import station_factory_reset as reset
 
 
+class PreRP1Takeover(unittest.TestCase):
+    def setUp(self):
+        self.model = self.enterContext(patch.object(Path, 'read_bytes', return_value=b'raspberrypi,4-model-b\0brcm,bcm2711\0'))
+        self.policy = self.enterContext(patch.object(apt, 'inactive_provider', return_value=True))
+        self.exists = self.enterContext(patch.object(os.path, 'lexists', side_effect=lambda p:p == apt.OLD_BINARY))
+        self.enterContext(patch.object(Path, 'glob', return_value=[]))
+        self.settings = dict(transmit=False, backend='gpio', route='gpio4')
+        self.reader = self.enterContext(patch.object(apt.runpy, 'run_path', return_value={'state':lambda: self.settings}))
+        config = dict(files={str(apt.STATE_READER):hashlib.sha256(b'reader').hexdigest()})
+        self.data = self.enterContext(patch.object(apt, 'contents', side_effect=lambda p:
+            json.dumps(config).encode() if p == apt.CONFIG else b'reader'))
+
+    def test_inactive_only(self):
+        self.assertEqual(apt.legacy_board_state('auto')['settings'], self.settings)
+        self.policy.return_value = False
+        with self.assertRaises(ValueError):
+            apt.legacy_board_state('disabled')
+
+    def test_after_unpack_verify_core_reader_before_use(self):
+        self.exists.side_effect = None
+        self.exists.return_value = False
+        reader = Path('/usr/lib/wsprrypi/route_application.py')
+        with patch.object(apt, 'run', return_value='sums'), patch.object(apt, 'verify_application_member') as verify:
+            verify.side_effect = ValueError('changed')
+            with self.assertRaises(ValueError):
+                apt.legacy_board_state('auto')
+            self.reader.assert_not_called()
+            verify.side_effect = None
+            apt.legacy_board_state('auto')
+            verify.assert_called_with(reader, 'sums', apt.CORE)
+            self.reader.assert_called_once_with(str(reader))
+
+    def test_missing_pi5_worker_is_not_a_legacy_board(self):
+        for raw in (b'', b'raspberrypi,5-model-b\0brcm,bcm2712\0', b'brcm,bcm2712\0brcm,bcm2711\0'):
+            self.model.return_value = raw
+            with self.assertRaises(ValueError):
+                apt.legacy_board_state('disabled')
+        self.reader.assert_not_called()
+
+    def test_partial_install_and_changed_reader(self):
+        self.exists.side_effect = None
+        self.exists.return_value = True
+        with self.assertRaises(ValueError):
+            apt.legacy_board_state('auto')
+        self.exists.return_value = False
+        self.data.side_effect = lambda p: b'{"files":{}}'
+        with self.assertRaises(ValueError):
+            apt.legacy_board_state('auto')
+        self.reader.assert_not_called()
+
+    def test_reject_enabled_or_rp1(self):
+        for backend,tx in [('gpio',True),('rp1-gpclk',False)]:
+            self.settings.update(backend=backend,transmit=tx)
+            with self.assertRaises(ValueError):
+                apt.legacy_board_state('disabled')
+
+
 class ObservationHandoff(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

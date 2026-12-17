@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import stat
 import shutil
 import subprocess
@@ -272,6 +273,36 @@ def installer_driver_version(record):
     return version
 
 
+# The public installer omits the RP1 startup worker on pre-RP1 boards.
+# Enroll the read-only state probe separately, never as a service or driver.
+STATE_READER = TOOL.with_name('station_reader.py')
+
+
+def legacy_board_state(policy):
+    compatible = Path('/proc/device-tree/compatible').read_bytes().split(b'\0')
+    need(compatible[-2:-1] in ([b'brcm,bcm2835'], [b'brcm,bcm2836'], [b'brcm,bcm2837'], [b'brcm,bcm2711'])
+         and not any(b'2712' in value for value in compatible), 'expected pre-RP1 board')
+    need(policy in ('auto', 'disabled') and inactive_provider(), 'expected inactive RP1 provider')
+    need(not any(os.path.lexists(path) for path in (
+        Path('/etc/rp1-gpclk-dkms/runtime-controller.json'),
+        Path('/var/lib/rp1-gpclk-dkms/apt-handoff.json'),
+        Path('/var/lib/wsprrypi/rp1-runtime-reconcile.json'),
+        RUNTIME/'rp1_gpclk_dkms_install.py', RUNTIME/'runtime_reconcile.py', RUNTIME/'route_application.py'))
+        and not any(Path('/var/lib/wsprrypi').glob('rp1-apt-*.json')), 'unexpected RP1 state')
+    enrolled = json.loads(contents(CONFIG))
+    need(enrolled['files'].get(str(STATE_READER)) == hashlib.sha256(contents(STATE_READER)).hexdigest(),
+         'unverified station reader')
+    reader = STATE_READER
+    if not os.path.lexists(OLD_BINARY):
+        # After unpack only the core-owned helper knows the split package owner.
+        reader = Path('/usr/lib/wsprrypi/route_application.py')
+        verify_application_member(reader, run('dpkg-query','--control-show',CORE,'md5sums'), CORE)
+    state = runpy.run_path(str(reader))['state']()
+    need(state['transmit'] is False and state['backend'] in ('gpio','si5351'),
+         'pre-RP1 takeover requires disabled scheduling and compatible output')
+    return dict(legacy_board=True, policy=policy, settings=state)
+
+
 def installer_provider_state(policy, *, scheduled=False):
     # Application-first migration must not manufacture a provider handback.
     # Recheck the same idle station under the route lock before and after dpkg.
@@ -326,6 +357,9 @@ def confirm_selection_under_lock(tx):
         fcntl.flock(fd, fcntl.LOCK_EX)
         if 'installer_provider' in tx:
             previous = tx['installer_provider']
+            if previous.get('legacy_board') is True:
+                need(legacy_board_state(previous['policy']) == previous, 'pre-RP1 station changed')
+                return
             scheduled = tx.get('applicationMigration') is True
             need(installer_provider_state(previous['policy'], scheduled=scheduled) == previous, 'installer provider changed')
             if scheduled and tx['phase'] == 'checking':
@@ -659,6 +693,9 @@ def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None):
         if predecessor is not None or str(COORDINATOR) in existing.get('files', {}):
             files[COORDINATOR] = coordinator_source.read_bytes()
             worker = str(RUNTIME/'runtime_reconcile.py')
+            if predecessor and worker not in predecessor:
+                reader = STATE_READER if entry == TOOL else entry.with_name('route_application.py')
+                files[STATE_READER] = reader.read_bytes()
             if predecessor and worker in predecessor and not takeover_complete(predecessor):
                 need(hashlib.sha256(files[COORDINATOR]).hexdigest() == predecessor[worker],
                      'enrollment coordinator differs from reviewed script update')
@@ -1760,15 +1797,19 @@ def before(lines):
                     completed_route = verify_predecessor(legacy)
                 else:
                     verify_script_station(legacy)
-                    coordinator, system = driver_runtime()
-                    with system.lock(wait=True):
-                        system.verify_takeover_installation()
-                        scheduled = system.configuration()['transmit'] is True
-                        installer_provider = installer_provider_state(config['rp1'], scheduled=scheduled)
-                        if scheduled:
-                            station = coordinator.capture_driver_intent(system, installer_provider['settings'])
-                            need(station['schedule'] and station['schedule']['effective'] is True,
-                                 'missing effective installer schedule')
+                    if str(RUNTIME/'runtime_reconcile.py') not in legacy:
+                        scheduled = False
+                        installer_provider = legacy_board_state(config['rp1'])
+                    else:
+                        coordinator, system = driver_runtime()
+                        with system.lock(wait=True):
+                            system.verify_takeover_installation()
+                            scheduled = system.configuration()['transmit'] is True
+                            installer_provider = installer_provider_state(config['rp1'], scheduled=scheduled)
+                            if scheduled:
+                                station = coordinator.capture_driver_intent(system, installer_provider['settings'])
+                                need(station['schedule'] and station['schedule']['effective'] is True,
+                                     'missing effective installer schedule')
                     completed_route = None
                 if completed_route is not None or (installer_provider and installer_provider.get('route')):
                     require_active_driver_policy(config)
