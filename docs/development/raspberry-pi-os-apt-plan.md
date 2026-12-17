@@ -61,7 +61,7 @@ Support-only proposals reserve 200 MiB for WsprryPi, 250 MiB for QRSSMac without
 
 Status: ▧ not started · ⏳ in progress · ✅ complete.
 
-1. ✅ Establish original ownership and transaction order (historical evidence) · [Implementation prompt](raspberry-pi-os-apt-phase-1-prompt.md) · [Results](raspberry-pi-os-apt-phase-1-results.md) · [Native provider handoff, interruption, and retry verified in ARM64 guests](raspberry-pi-os-apt-phase-1-results.md#native-provider-package-handoff)
+1. ✅ Establish original ownership and transaction order (historical evidence) · [Results](raspberry-pi-os-apt-phase-1-results.md) · [Native provider handoff, interruption, and retry verified in ARM64 guests](raspberry-pi-os-apt-phase-1-results.md#native-provider-package-handoff)
    - ✅ [General enrollment and independent maintenance exclusion](raspberry-pi-os-apt-phase-1-results.md#general-enrollment-and-independent-maintenance) passed for fresh installation, application-only and passive-provider combined upgrades, interruption, reboot, retry, reinstall, and failed service handback in ARM64 guests.
    - ✅ [Populated station takeover](raspberry-pi-os-apt-phase-1-results.md#populated-station-takeover) passed in the Trixie arm64 systemd guest. Direct dpkg retry after reboot restored package-owned services, retained station data, and held the old route inactive until explicit selection. A subsequent reinstall preserved the new choice.
    - ✅ [Adversarial reassessment of both checkouts](raspberry-pi-os-apt-phase-1-results.md#adversarial-reassessment) passed. The populated station withheld handback on changed unit bytes or active RP1 readback. Provider retirement and acceptance rejected changed predecessor files and wrong-kernel modules.
