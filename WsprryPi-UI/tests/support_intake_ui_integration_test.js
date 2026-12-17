@@ -1,6 +1,6 @@
 "use strict";
 
-const { waitForPhp, createBrowserProfile, freePort, waitFor: sharedWaitFor, launchBrowser, finishFixture, spawnFixtureChild, waitForSpawn } = require("./browser_harness.js");
+const { reloadDocument, waitForPhp, createBrowserProfile, freePort, waitFor: sharedWaitFor, launchBrowser, finishFixture, spawnFixtureChild, waitForSpawn } = require("./browser_harness.js");
 const waitFor = (check, description, timeoutMs = 12000) => sharedWaitFor(check, description, timeoutMs);
 
 const assert = require("node:assert/strict");
@@ -238,7 +238,8 @@ async function browserTest(direct = false) {
     field("deleteSupportBundleButton").dispatchEvent(new Event("click"));
     await wait(() => field("supportBundleStatus").dataset.state === "deleted", "old job reset");
     releaseStale(new Blob(["stale complete bytes"]));
-    await wait(() => field("supportBundleStatus").textContent.includes("did not complete"), "stale download refusal");
+    await staleBody;
+    equal(field("supportBundleStatus").dataset.state, "deleted", "late body leaves deletion intact");
     equal(downloadNames.length, 0, "old job bytes never reach browser download");
     ok(field("supportBundleReviewConsent").classList.contains("d-none"), "stale body cannot approve a replacement workflow");
     field("createSupportBundleButton").click();
@@ -252,8 +253,7 @@ async function browserTest(direct = false) {
     equal(calls.filter((call) => call.name === "support intake").length, 0,
         "download must not resolve intake");
     readableDownload = response({});
-    field("supportBundleReviewed").checked = true;
-    field("supportBundleReviewed").dispatchEvent(new Event("change", { bubbles: true }));
+    field("supportBundleReviewed").click();
     await wait(() => field("finalizeSupportBundleButton").disabled === false, "finalize action enabled");
     field("finalizeSupportBundleButton").click();
     equal(calls.at(-1).url, "/api/support-bundles/job-32/finalize", "review uses the exact bound finalize endpoint");
@@ -275,8 +275,7 @@ async function browserTest(direct = false) {
         "active signed message must render as text");
     ok(!field("supportEncryptionPanel").classList.contains("d-none"),
         "active intake must reveal local encryption consent");
-    field("supportEncryptionConsent").checked = true;
-    field("supportEncryptionConsent").dispatchEvent(new Event("change", { bubbles: true }));
+    field("supportEncryptionConsent").click();
     field("encryptSupportBundleButton").click();
     await wait(() => !field("downloadEncryptedSupportBundleButton").classList.contains("d-none"),
         "encrypted download action");
@@ -330,16 +329,15 @@ async function browserTest(direct = false) {
     }
     ok(!field("supportDropboxHandoffPanel").classList.contains("d-none"),
         "completed encrypted download reveals Dropbox disclosure");
-    equal(field("openSupportDropboxButton").getAttribute("href"),
-        "/api/support-bundles/job-32/handoff",
-        "handoff link exposes only the local fresh resolver");
     ok(field("openSupportDropboxButton").classList.contains("disabled"),
         "handoff starts disabled without consent");
     const blockedHandoff = new MouseEvent("click", { bubbles: true, cancelable: true });
     equal(field("openSupportDropboxButton").dispatchEvent(blockedHandoff), false,
         "handoff click is blocked before consent");
-    field("supportDropboxHandoffConsent").checked = true;
-    field("supportDropboxHandoffConsent").dispatchEvent(new Event("change", { bubbles: true }));
+    field("supportDropboxHandoffConsent").click();
+    equal(field("openSupportDropboxButton").getAttribute("href"),
+        "/api/support-bundles/job-32/handoff",
+        "handoff link exposes only the local fresh resolver");
     ok(!field("openSupportDropboxButton").classList.contains("disabled"),
         "explicit disclosure consent enables handoff");
     field("openSupportDropboxButton").addEventListener("click", (event) => event.preventDefault(),
@@ -350,8 +348,7 @@ async function browserTest(direct = false) {
         "handoff request reveals a distinct completion-report step");
     ok(field("reportSupportUploadButton").disabled,
         "upload report requires a separate explicit assertion");
-    field("supportUploadReportedComplete").checked = true;
-    field("supportUploadReportedComplete").dispatchEvent(new Event("change", { bubbles: true }));
+    field("supportUploadReportedComplete").click();
     uploadReportResponse = response({ error: "temporary" }, 503);
     field("reportSupportUploadButton").click();
     await wait(() => field("supportUploadReportMessage").textContent.includes("not recorded"),
@@ -499,30 +496,26 @@ async function browserTest(direct = false) {
         field("downloadSupportBundleButton").click();
         await wait(() => !field("supportBundleReviewConsent").classList.contains("d-none"),
             `${kind} review consent`);
-        field("supportBundleReviewed").checked = true;
-        field("supportBundleReviewed").dispatchEvent(new Event("change", { bubbles: true }));
+        field("supportBundleReviewed").click();
         field("finalizeSupportBundleButton").click();
         await wait(() => !field("supportIntakePanel").classList.contains("d-none"),
             `${kind} finalized`);
         field("checkSupportIntakeButton").click();
         await wait(() => !field("supportEncryptionPanel").classList.contains("d-none"),
             `${kind} intake active`);
-        field("supportEncryptionConsent").checked = true;
-        field("supportEncryptionConsent").dispatchEvent(new Event("change", { bubbles: true }));
+        field("supportEncryptionConsent").click();
         field("encryptSupportBundleButton").click();
         await wait(() => !field("downloadEncryptedSupportBundleButton").classList.contains("d-none"),
             `${kind} encrypted`);
         field("downloadEncryptedSupportBundleButton").click();
         await wait(() => !field("supportDropboxHandoffPanel").classList.contains("d-none"),
             `${kind} handoff`);
-        field("supportDropboxHandoffConsent").checked = true;
-        field("supportDropboxHandoffConsent").dispatchEvent(new Event("change", { bubbles: true }));
+        field("supportDropboxHandoffConsent").click();
         field("openSupportDropboxButton").addEventListener("click", (event) => event.preventDefault(),
             { once: true });
         field("openSupportDropboxButton").dispatchEvent(
             new MouseEvent("click", { bubbles: true, cancelable: true }));
-        field("supportUploadReportedComplete").checked = true;
-        field("supportUploadReportedComplete").dispatchEvent(new Event("change", { bubbles: true }));
+        field("supportUploadReportedComplete").click();
         field("reportSupportUploadButton").click();
         await wait(() => !field("supportGithubContinuationPanel").classList.contains("d-none"),
             `${kind} continuation`);
@@ -618,6 +611,7 @@ async function capture(client, outputPath, width, height, state, theme = "light"
                 document.getElementById("encryptSupportBundleButton").disabled = false;
                 document.getElementById("supportDropboxHandoffPanel").classList.remove("d-none");
                 document.getElementById("supportDropboxHandoffConsent").checked = true;
+                document.getElementById("supportDropboxHandoffConsent").disabled = false;
                 const handoff = document.getElementById("openSupportDropboxButton");
                 handoff.classList.remove("disabled");
                 handoff.setAttribute("aria-disabled", "false");
@@ -688,6 +682,59 @@ async function main() {
             "--headless", "--no-sandbox", "--disable-gpu",
             "--host-resolver-rules=MAP wspr-test.local 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
             ], profile: profileDir, timeoutMs: 12000}));
+        const {consentScenario} = require("./support_consent_browser.js");
+        // Restore before the application runs as well as after initialization.
+        const {identifier} = await client.send("Page.addScriptToEvaluateOnNewDocument", {
+            source: `document.addEventListener("DOMContentLoaded", () => {
+                document.getElementById("supportBundleReviewed").checked = true;
+                for (const id of ["finalizeSupportBundleButton", "encryptSupportBundleButton", "sendSupportPair", "reportSupportUploadButton"]) {
+                    document.getElementById(id).disabled = false;
+                }
+            }, {once: true});`
+        });
+        await client.send("Page.navigate", {url: `http://wspr-test.local:${phpPort}/index.php?page=maintenance`});
+        await client.send("Page.bringToFront");
+        const cases = [[414, "approved"], [0, "manual"], [415, "encrypted"], [416, "submitted"], [416, "review"]];
+        for (const [index, scenario] of cases.entries()) {
+            if (index) await reloadDocument(client);
+            await waitFor(() => client.evaluate("document.readyState === 'complete' && window.PicoFirmwareSafety?.locked === false"), "Maintenance ready");
+            await dismissUiRefreshPrompt(client);
+            await client.evaluate(`(${consentScenario})(${index}, ...${JSON.stringify(scenario)})`);
+            console.log("Consent isolation passed", ...scenario);
+        }
+        await client.send("Page.removeScriptToEvaluateOnNewDocument", {identifier});
+        const dir = process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR;
+        if (dir) {
+            fs.mkdirSync(dir, {recursive: true});
+            for (const width of [1440, 390]) {
+                await client.send("Emulation.setDeviceMetricsOverride", {width, height: 844, deviceScaleFactor: 1, mobile: width < 600});
+                await client.evaluate('document.getElementById("supportBundleReviewConsent").scrollIntoView({block:"center", behavior:"instant"})');
+                await client.settleRendering();
+                const image = await client.send("Page.captureScreenshot", {format: "png"});
+                fs.writeFileSync(path.join(dir, "review-" + width + ".png"), Buffer.from(image.data, "base64"));
+            }
+            await client.send("Emulation.clearDeviceMetricsOverride");
+        }
+        await client.evaluate('document.getElementById("supportBundleReviewed").focus()');
+        for (const type of ["keyDown", "keyUp"]) {
+            await client.send("Input.dispatchKeyEvent", {type, key: " ", code: "Space", windowsVirtualKeyCode: 32});
+        }
+        assert.equal(await client.evaluate('!document.getElementById("finalizeSupportBundleButton").disabled'), true);
+        const previous = (await client.send("Page.getFrameTree")).frameTree.frame.loaderId;
+        // Pairing reloads the whole document on persisted pageshow. Inspect synchronously before navigation.
+        assert.equal(await client.evaluate(`(() => {
+            const review = document.getElementById("supportBundleReviewed");
+            const approve = document.getElementById("finalizeSupportBundleButton");
+            if (!review.checked || approve.disabled) return false;
+            window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+            review.checked = true;
+            approve.disabled = false;
+            window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+            return !review.checked && approve.disabled;
+        })()`), true);
+        await waitFor(async () => (await client.send("Page.getFrameTree")).frameTree.frame.loaderId !== previous,
+            "persisted return replaces Maintenance");
+        await waitFor(() => client.evaluate("document.readyState === 'complete' && window.PicoFirmwareSafety?.locked === false && !document.getElementById('supportBundleCaseId').textContent"), "post-cache reload");
         for (const direct of [false, "lost", "stale", "mismatch", "success"]) {
             await client.send("Page.navigate", {url: `http://wspr-test.local:${phpPort}/index.php?page=maintenance`});
             await client.send("Page.bringToFront");

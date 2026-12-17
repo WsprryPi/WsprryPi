@@ -72,6 +72,10 @@ make -C src -j4 BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= support-bundle-job-man
 
 The Support Inbox Phase 8.1 regression retains a completed issue case while a second case without GitHub downloads a different archive. The loopback routes must withhold the second encrypted file and receipt until their own prerequisites pass. Check the returned bytes, hashes, case and artifact IDs, issue association, and manual redirect. The manager tests also cover competing requests, failed admission, late completion, deletion, and expiration. The browser uses simulated upload responses. These tests neither send diagnostics nor authorize intake activation.
 
+### Browser consent isolation
+
+Support Inbox Phase 8.1.7 tracks a browser-only correction after [operational qualification](https://github.com/WsprryPi/WsprryPi/issues/494). Review the [browser regression](../../WsprryPi-UI/README.md#support-consent-regression) against the integrated revision before returning the result to Support Inbox. Activation requires a separate decision.
+
 ### Shared support uploader
 
 Install the matched backend, Maintenance assets, and root-owned `support_upload.py` beside the collector under `/usr/local/lib/wsprrypi` for the source installer or `/usr/lib/wsprrypi` for the station package. The backend invokes `/usr/bin/python3 -I -S` with a private input channel. Python 3 with SSL, the system CA trust store, and the existing age dependency are required. The existing Apache support proxy covers submission. No new service or listener is required. The [standalone package](../../support/dropbox-issuer/README.md#support-inbox-controlled-beta) includes its own copy of the same source.

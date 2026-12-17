@@ -92,6 +92,12 @@ Readiness inherits the enclosing monotonic stage deadline. Every HTTP request, C
 
 `node --test tests/browser_harness_test.js` runs real loopback socket/process fault cases, including fragmented messages, stalled responses, missing replies, child exit, partial discovery, missing pages, cancellation, occupied PHP ports, and cleanup denial. Each case has a separate 30-second deadlock watchdog. Software fixture results do not qualify hardware, installed services, physical USB, or RF output.
 
+## Support consent regression
+
+After installing the development dependencies, run `node tests/support_bundle_ui_test.js`, `node tests/support_intake_ui_harness_test.js`, and `node tests/support_intake_ui_integration_test.js` from this directory. The Chromium integration test uses an ordinary HTTP origin, synthetic archives, and local provider doubles. It reloads Maintenance between jobs, injects stale form state, simulates persisted page transitions, and checks both action availability and attempted requests. Set `WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR` to a private scratch directory for desktop and mobile captures.
+
+For native Firefox verification, serve `php -S 127.0.0.1:8080 -t data tests/browser_fixture_router.php` locally. Map a test hostname to loopback in a disposable Firefox profile and open `http://wspr.test:8080/index.php?page=maintenance`. In the page console, load the function declaration from `tests/support_consent_browser.js` without its CommonJS export. Run `await consentScenario(0, 414, "approved", false)`. Reload, inspect the restored checkboxes before any interaction, load the declaration again, and run `await consentScenario(1, 0, "manual", false)`. Repeat with `(2, 415, "encrypted", false)`, `(3, 416, "submitted", false)`, and `(4, 416, "review", false)`, reloading between calls. The final argument disables injected lifecycle events and pre-collection form restoration. Verify that approval stays disabled after each new download until review is acknowledged. Repeat with a cache-bypassing reload and history navigation. Close the profile and stop the fixture afterward.
+
 ## Shared Setup production browser fixtures
 
 `setup-targets.js` selects an editing context independently of the local transmitter backend. Native fields must finish loading before they are writable. Retained local drafts require explicit resume; Pico forms remain outside native autosave. `pico-target-editors.js` keeps scoped DOM drafts and captured target handles.
