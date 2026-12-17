@@ -346,7 +346,7 @@ require __DIR__ . '/../card_header.php';
                                     <li>Delete and recollect if anything should not be shared.</li>
                                 </ol>
                                 <div id="supportBundleReviewConsent" class="form-check d-none">
-                                    <input id="supportBundleReviewed" class="form-check-input" type="checkbox">
+                                    <input id="supportBundleReviewed" autocomplete="off" class="form-check-input" type="checkbox">
                                     <label class="form-check-label" for="supportBundleReviewed">I reviewed this candidate and approve these exact bytes for encryption.</label>
                                 </div>
                             </section>
@@ -382,11 +382,11 @@ require __DIR__ . '/../card_header.php';
                                     </p>
                                 </div>
                                 <div class="form-check">
-                                    <input id="supportEncryptionConsent" class="form-check-input" type="checkbox">
+                                    <input id="supportEncryptionConsent" autocomplete="off" class="form-check-input" type="checkbox">
                                     <label class="form-check-label" for="supportEncryptionConsent">Encrypt the exact candidate I reviewed for the WsprryPi maintainer.</label>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <button id="encryptSupportBundleButton" type="button" class="btn btn-primary" disabled>Encrypt reviewed candidate</button>
+                                    <button id="encryptSupportBundleButton" autocomplete="off" type="button" class="btn btn-primary" disabled>Encrypt reviewed candidate</button>
                                     <button id="downloadEncryptedSupportBundleButton" type="button" class="btn btn-outline-primary d-none">Download encrypted bundle</button>
                                     <button id="downloadSupportReceiptButton" type="button" class="btn btn-outline-secondary d-none">Download receipt</button>
                                 </div>
@@ -398,11 +398,11 @@ require __DIR__ . '/../card_header.php';
                                 </div>
                                 <p id="supportDirectStatus" class="mb-0" role="status"></p>
                                 <div class="form-check">
-                                    <input id="supportDirectConsent" class="form-check-input" type="checkbox" disabled>
+                                    <input id="supportDirectConsent" autocomplete="off" class="form-check-input" type="checkbox" disabled>
                                     <label class="form-check-label" for="supportDirectConsent">I reviewed the bundle and agree to send both files to Dropbox.</label>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <button id="sendSupportPair" type="button" class="btn btn-primary" disabled>Send both files</button>
+                                    <button id="sendSupportPair" autocomplete="off" type="button" class="btn btn-primary" disabled>Send both files</button>
                                 </div>
                             </section>
                             <section id="supportDropboxHandoffPanel" class="maintenance-support-intake d-none" aria-labelledby="supportDropboxHandoffTitle">
@@ -416,7 +416,7 @@ require __DIR__ . '/../card_header.php';
                                     <li>On the Dropbox page, select the downloaded <code>.age</code> file. Opening the page does not confirm an upload.</li>
                                 </ul>
                                 <div class="form-check">
-                                    <input id="supportDropboxHandoffConsent" class="form-check-input" type="checkbox">
+                                    <input id="supportDropboxHandoffConsent" autocomplete="off" class="form-check-input" type="checkbox">
                                     <label class="form-check-label" for="supportDropboxHandoffConsent">I understand what Dropbox and the maintainer can receive and want to open the private upload page.</label>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
@@ -429,11 +429,11 @@ require __DIR__ . '/../card_header.php';
                                     <p id="supportUploadReportMessage" class="mb-0" role="status" aria-live="polite" aria-atomic="true">The Dropbox page was requested. Opening it is not upload success or maintainer confirmation.</p>
                                 </div>
                                 <div class="form-check">
-                                    <input id="supportUploadReportedComplete" class="form-check-input" type="checkbox">
+                                    <input id="supportUploadReportedComplete" autocomplete="off" class="form-check-input" type="checkbox">
                                     <label class="form-check-label" for="supportUploadReportedComplete">Dropbox displayed “Finished uploading” after I selected and submitted the downloaded <code>.age</code> file.</label>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <button id="reportSupportUploadButton" type="button" class="btn btn-primary" disabled>Record my upload report</button>
+                                    <button id="reportSupportUploadButton" autocomplete="off" type="button" class="btn btn-primary" disabled>Record my upload report</button>
                                 </div>
                             </section>
                             <section id="supportGithubContinuationPanel" class="maintenance-support-intake d-none" aria-labelledby="supportGithubContinuationTitle">
@@ -465,7 +465,7 @@ require __DIR__ . '/../card_header.php';
                                 <button id="downloadSupportBundleButton" type="button" class="btn btn-outline-primary d-none" disabled>
                                     Download readable candidate
                                 </button>
-                                <button id="finalizeSupportBundleButton" type="button" class="btn btn-primary d-none" disabled>
+                                <button id="finalizeSupportBundleButton" autocomplete="off" type="button" class="btn btn-primary d-none" disabled>
                                     Approve reviewed candidate
                                 </button>
                                 <button id="deleteSupportBundleButton" type="button" class="btn btn-outline-danger d-none" disabled>

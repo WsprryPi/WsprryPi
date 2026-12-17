@@ -61,7 +61,7 @@ includes(script, "await response.blob();", "download must receive the complete a
 includes(script, "if (!response.ok)", "non-OK downloads must be rejected before cleanup");
 includes(script, "if (blob.size === 0", "incomplete downloads must not be treated as complete");
 includes(script, "supportBundleDownloaded = true", "complete download must unlock local review");
-includes(script, "supportBundleReviewed.disabled = false", "deleting a finalized candidate must reset review consent for the next workflow");
+includes(script, "revoke(supportBundleReviewed)", "reset must revoke approval for the next workflow");
 includes(script, "setDownloadAvailability(downloadWasAvailable)", "failed deletion must not invent download availability while collection is active");
 includes(script, "/finalize`", "review approval must call the finalize endpoint");
 includes(script, "URL.revokeObjectURL(objectUrl)", "download object URLs must be revoked");
@@ -82,7 +82,7 @@ includes(script, "clearSupportIntakeState();", "workflow reset must clear intake
 assert.ok(!script.includes("requestUrl"), "Dropbox request capability must not be retained in UI state");
 includes(script, "`${SUPPORT_BUNDLES_ENDPOINT.proxyUrl}/${encodeURIComponent(supportBundleJobId)}/handoff`", "handoff must bind the downloaded artifact to the fresh local resolver");
 includes(script, "supportEncryptedDownloaded = true", "handoff must wait for completed ciphertext download");
-includes(script, "supportDropboxHandoffConsent.checked", "handoff navigation must be consent gated");
+includes(script, "approved(supportDropboxHandoffConsent)", "handoff navigation must be consent gated");
 assert.ok(!script.includes("secret-capability"), "Dropbox capability must never be embedded in UI code");
 includes(script, "/upload-reported-complete`", "user completion assertion must use the guarded report endpoint");
 includes(script, "You reported that Dropbox displayed upload success", "completion copy must identify the user as its source");

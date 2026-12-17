@@ -79,6 +79,8 @@ The v1 manifest deliberately contains no installation identifier, encryption key
 
 Each admitted job owns its support context, review state, finalized archive, encrypted file, receipt, and upload state. A rejected request, including a failure to start collection, leaves the current job unchanged. A new job cannot use a previous job’s downloads or consent. A request without a GitHub issue produces a receipt with a null `issue_url`.
 
+The browser MUST require a completed download of the current readable archive and an explicit review acknowledgment before approval. Downloading the same unchanged archive again during the active job preserves that acknowledgment. Collection, approval, encryption, direct submission, manual handoff, and reporting upload completion each require their own action. Restored checkboxes and enabled buttons grant no permission. A page reload or history restoration clears browser consent, even for the same issue.
+
 Starting a new collection does not delete retained files. Expiration of an earlier job removes only its own files. A late download callback for an earlier job cannot authorize the current job’s next step.
 
 Bundle generation SHALL produce:
