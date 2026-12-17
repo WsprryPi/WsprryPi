@@ -137,8 +137,10 @@ def authenticate_generation(directory: Path, openssl: Path,
             if value["issue_upload_origin"] != preparation.DIRECT_ISSUE_ORIGIN:
                 raise LifecycleError("invalid direct upload policy")
             common.add("issue_upload_origin")
-        preparation.exact_keys(value, common | {"request_url"})
-        request_url = value["request_url"]
+        if value.get("minimum_client_protocol") == 1:
+            common.add("request_url")
+        preparation.exact_keys(value, common)
+        request_url = value.get("request_url")
     elif value.get("status") == "disabled":
         preparation.exact_keys(value, common)
         request_url = None
@@ -208,10 +210,15 @@ def manage(*, operation: str, approve: bool, openssl: Path, staging_root: Path,
         value["published_at"] = published_at
         value["expires_at"] = expires_at
         if operation == "rotate":
-            if request_url is None:
-                raise LifecycleError("rotate requires a replacement URL")
-            value["status"] = "active"
-            value["request_url"] = request_url
+            if request_url is not None:
+                raise LifecycleError("rotation uses only the pinned issuer")
+            if value["minimum_client_protocol"] != 2 and minimum_upload_version is None:
+                raise LifecycleError("select an explicit upload version when switching to protocol 2")
+            if value["status"] == "disabled":
+                value["user_message"] = None
+            value.pop("request_url", None)
+            value.update(status="active", minimum_client_protocol=2,
+                         issue_upload_origin=preparation.DIRECT_ISSUE_ORIGIN)
             if minimum_upload_version is not None:
                 value["minimum_upload_version"] = minimum_upload_version
             if user_message is not None:
@@ -222,12 +229,15 @@ def manage(*, operation: str, approve: bool, openssl: Path, staging_root: Path,
             if not user_message:
                 raise LifecycleError("disable requires a nonempty user message")
             value["status"] = "disabled"
+            value["minimum_client_protocol"] = 1
             value.pop("request_url", None)
             value.pop("issue_upload_origin", None)
             value["user_message"] = user_message
         else:
             if request_url is not None or minimum_upload_version is not None or user_message is not None:
                 raise LifecycleError("renew does not accept policy changes")
+        if value["status"] == "active" and value["minimum_client_protocol"] != 2:
+            raise LifecycleError("rotate historical intake before renewal")
         candidate = preparation.build_manifest(
             generation=value["generation"], published_at=value["published_at"],
             expires_at=value["expires_at"], status=value["status"],

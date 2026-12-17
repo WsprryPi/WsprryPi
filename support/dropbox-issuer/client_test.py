@@ -23,6 +23,11 @@ REPO = HERE.parents[1]
 
 
 class IntakeTest(unittest.TestCase):
+    def test_invalid_pin_and_cancellation(self):
+        for value in ("", "１２３４５６", "12345", "1234567", "12 345", "123456\\n"):
+            with patch.object(client.getpass, "getpass", return_value=value), self.assertRaises(client.AllowanceUnavailable):
+                client.read_pin()
+
     def test_direct_package_and_upload(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -33,7 +38,7 @@ class IntakeTest(unittest.TestCase):
             self.assertIn(client.hashes(package)[0], command)
             self.assertIn(client.DIRECT_ORIGIN + " 490", command)
             with zipfile.ZipFile(package) as z:
-                self.assertEqual(z.read("support-inbox"), b"v1")
+                self.assertEqual(z.read("support-inbox"), b"v2")
                 self.assertEqual(z.read("support_upload.py"), (REPO / "scripts/support_upload.py").read_bytes())
                 self.assertEqual(z.read("__main__.py"), (HERE / "client.py").read_bytes())
             self.assertEqual(subprocess.check_output([sys.executable, str(HERE / "build.py"),
@@ -75,7 +80,7 @@ class IntakeTest(unittest.TestCase):
             (root / "support_upload.py").write_text("raise AssertionError()")
             result = subprocess.run([sys.executable, "-I", str(app), "invalid", "490"],
                                     cwd=root, capture_output=True, text=True)
-            self.assertIn("Expected an HTTPS Worker origin", result.stderr)
+            self.assertIn("Support collection or transfer failed", result.stderr)
             self.assertNotEqual(result.returncode, 0)
 
     def test_collect_encrypt_and_inspect_without_installation(self):
@@ -166,27 +171,30 @@ class IntakeTest(unittest.TestCase):
                 with patch.object(sys, "argv", [str(app)]), patch.object(http.client, "HTTPSConnection", side_effect=local_connection):
                     for issuer_status in (403, 429):
                         calls.clear()
-                        with patch.object(client, "confirm", side_effect=[True]), self.assertRaises(client.AllowanceUnavailable):
+                        with patch.object(client, "confirm", side_effect=[True, True]), self.assertRaises(client.AllowanceUnavailable):
                             client.main("https://issuer.test", "490")
                         self.assertEqual(calls, expected[:1])
                     calls.clear()
                     issuer_status = 200
                     mismatch = True
                     output = io.StringIO()
-                    with patch.object(client, "confirm", side_effect=[True, False]), contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+                    with patch.object(client, "confirm", side_effect=[True, True, False]), contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
                         client.main("https://issuer.test", "490")
                     self.assertEqual(calls, expected)
                     self.assertNotIn("Dropbox accepted", output.getvalue())
                 calls.clear()
-                with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", side_effect=[True]), \
+                with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", side_effect=[True, True]), \
                         patch.object(http.client, "HTTPSConnection", side_effect=local_connection), \
                         self.assertRaisesRegex(client.AllowanceUnavailable, "unconfirmed"):
-                    client.main(client.DIRECT_ORIGIN, "490")
+                    with zipfile.ZipFile(app, "a") as archive:
+                        archive.writestr("support-inbox", b"v2")
+                    with patch.object(client, "check_policy", return_value=("digest", "wsprrypi-bundle-2026-01", recipient)):
+                        client.main(client.DIRECT_ORIGIN, "490")
                 self.assertEqual(calls, expected)
                 server.shutdown()
             with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", return_value=False), \
                     patch.object(support_upload, "post", side_effect=AssertionError("Unexpected network request")):
-                client.main("https://issuer.test", "490")
+                client.main(client.DIRECT_ORIGIN, "490")
             retained = outputs[-1]
             self.assertEqual(len(list(retained.glob("*.tar.gz"))), 1)
             self.assertFalse(list(retained.glob("*.age")))

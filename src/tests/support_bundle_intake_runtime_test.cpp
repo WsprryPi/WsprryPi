@@ -75,7 +75,7 @@ void test_fixed_contract_and_request_construction() {
     assert(fs::path(kSupportBundleIntakeProductionStateRoot).is_absolute());
     assert(kSupportBundleIntakeProductionStateRoot ==
            std::string_view("/var/lib/wsprrypi/support-bundles"));
-    assert(kSupportBundleIntakeClientProtocol == 1);
+    assert(kSupportBundleIntakeClientProtocol == 2);
     int calls = 0;
     SupportBundleIntakeControllerResult controller;
     controller.failure = SupportBundleIntakeControllerFailure::none;

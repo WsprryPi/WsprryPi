@@ -305,13 +305,13 @@ int main(int argc, char **argv) {
     intake_result.minimum_upload_version = "1.2.3";
     intake_result.signing_key_id = "wsprrypi-intake-2026-01";
     intake_result.bundle_key_id = "wsprrypi-bundle-2026-01";
-    intake_result.request_url = "https://www.dropbox.com/request/test-capability";
+    intake_result.direct_issue_upload = true;
     intake_result.user_message = "Support intake is available.";
     const auto active_intake = require_response(client.Get("/api/support-intake", headers));
     const auto active_body = response_json(active_intake);
-    assert(active_intake.status == 200 && active_body.size() == 8);
+    assert(active_intake.status == 200 && active_body.size() == 9);
     assert(active_body["status"] == "active" && active_body["generation"] == 7);
-    assert(active_body["request_url"] == *intake_result.request_url);
+    assert(active_body["client_protocol"] == 2 && !active_body.contains("request_url"));
     assert(active_body["user_message"] == *intake_result.user_message);
     assert(!active_body.contains("release_url") && !active_body.contains("diagnostic"));
     assert(intake_calls == 2);
@@ -662,7 +662,7 @@ int main(int argc, char **argv) {
     intake_result.minimum_upload_version = "1.2.3";
     intake_result.signing_key_id = "wsprrypi-intake-2026-01";
     intake_result.bundle_key_id = "wsprrypi-bundle-2026-01";
-    intake_result.request_url = "https://www.dropbox.com/request/fresh-capability_9";
+    intake_result.direct_issue_upload = true;
     assert(submit().status == 409); // No receipt download yet.
     if (argc == 2 && std::string(argv[1]) == "--offline-upload") {
         assert(fs::exists("/tmp/wsprrypi-isolated-upload-fixture"));
@@ -710,14 +710,14 @@ int main(int argc, char **argv) {
     const std::string handoff_path =
         "/api/support-bundles/" + private_id + "/handoff";
     const auto handoff = require_response(client.Get(handoff_path, headers));
-    assert(handoff.status == 302 && intake_calls == successful_handoff_start + 1);
-    assert(handoff.get_header_value("Location") == *intake_result.request_url);
+    assert(handoff.status == 409 && intake_calls == successful_handoff_start);
+    assert(!handoff.has_header("Location"));
     assert(handoff.get_header_value("Cache-Control") == "no-store");
     assert(handoff.get_header_value("X-Content-Type-Options") == "nosniff");
     assert(handoff.get_header_value("Referrer-Policy") == "no-referrer");
     assert_restrictive(handoff);
     assert(response_json(get_status(client, headers, private_id))["workflow_state"] ==
-           "upload_page_opened");
+           "encrypted_downloaded");
 
     const auto upload_report_body = require_response(client.Post(
         upload_report_path, headers, "{}", "application/json"));
@@ -726,19 +726,11 @@ int main(int argc, char **argv) {
         require_response(client.Post(upload_report_path, foreign_origin));
     assert(guarded_upload_report.status == 403);
     const auto upload_report = require_response(client.Post(upload_report_path, headers));
-    assert(upload_report.status == 200 &&
-           response_json(upload_report)["workflow_state"] == "upload_reported_complete");
-    assert(response_json(get_status(client, headers, private_id))["workflow_state"] ==
-           "upload_reported_complete");
-    assert(require_response(client.Post(upload_report_path, headers)).status == 200);
+    assert(upload_report.status == 409);
     const auto retained_receipt = manager.receipt_reference(private_id);
     std::ifstream receipt_input(retained_receipt.archive_path);
     const nlohmann::json receipt_json = nlohmann::json::parse(receipt_input);
     assert(receipt_json["upload_state"] == "encrypted_artifact_downloaded");
-    assert(require_response(client.Get(handoff_path, headers)).status == 302);
-    assert(response_json(get_status(client, headers, private_id))["workflow_state"] ==
-           "upload_reported_complete");
-
     const auto manual_intake = intake_result;
     intake_result.request_url = "https://www.dropbox.com/request/leak-me?unsafe=1";
     const auto malformed_handoff = require_response(client.Get(handoff_path, headers));
@@ -756,11 +748,13 @@ int main(int argc, char **argv) {
 
     intake_throw = true;
     const auto failed_handoff = require_response(client.Get(handoff_path, headers));
-    assert(failed_handoff.status == 503 && !failed_handoff.has_header("Location"));
+    assert(failed_handoff.status == 409 && !failed_handoff.has_header("Location"));
     assert(failed_handoff.get_header_value("Referrer-Policy") == "no-referrer");
     intake_throw = false;
     const auto issue_receipt = require_response(client.Get(
         "/api/support-bundles/" + private_id + "/receipt", headers));
+    assert(require_response(client.Post(submit_path, headers,
+        R"({"consent":true,"generation":9,"invitation_pin":"012345"})", "application/json")).status == 409);
     assert(issue_receipt.status == 200 && nlohmann::json::parse(issue_receipt.body) == receipt_json);
     assert(encrypted_download.body == "encrypted:abc");
     assert(receipt_json.at("issue_url") == "https://github.com/WsprryPi/WsprryPi/issues/414");
@@ -811,9 +805,33 @@ int main(int argc, char **argv) {
     assert(parsed.at("issue_url").is_null());
     assert(parsed.at("archive_sha256") == "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34");
     assert(parsed.at("encrypted_sha256") == "981229bf3b72a713c890237cb83906ebf3068fc3016e114a227cc56c147bebb2");
+    const auto invite = [&](const std::string &pin) {
+        return require_response(client.Post(base + "/submit", headers,
+            R"({"consent":true,"generation":9,"invitation_pin":)" + pin + "}", "application/json"));
+    };
+    for (const auto *invalid : {"123456", "true", "null", R"("12345")", R"("1234567")",
+                                R"("１２３４５６")", R"(" 12345")", R"("12345x")",
+                                R"("012345","invitation_pin":"012345")"})
+        assert(invite(invalid).status == 400);
+    if (argc == 2 && std::string(argv[1]) == "--offline-invitation") {
+        assert(fs::exists("/tmp/wsprrypi-isolated-upload-fixture"));
+        intake_result.expires_at = "2099-01-01T00:00:00Z";
+        std::cout << "READY " << port << " " << anonymous_id << std::endl;
+        std::string expected;
+        assert(std::getline(std::cin, expected));
+        assert(invite(R"("012345")").status == 202);
+        assert(invite(R"("012345")").status == 409);
+        for (int i = 0; i < 500 && manager.lookup(anonymous_id)->transfer == SupportTransfer::sending; ++i)
+            std::this_thread::sleep_for(10ms);
+        const auto state = get_status(client, headers, anonymous_id);
+        assert(response_json(state).at("transfer") == expected);
+        assert(state.body.find("012345") == std::string::npos);
+        assert(invite(R"("012345")").status == 409);
+        assert(require_response(client.Get(base + "/receipt", headers)).body == sidecar.body);
+    }
     const auto redirect = require_response(client.Get(base + "/handoff", headers));
-    assert(redirect.status == 302 && redirect.get_header_value("Location") == *manual_intake.request_url);
-    assert(require_response(client.Post(base + "/upload-reported-complete", headers)).status == 200);
+    assert(redirect.status == 409 && !redirect.has_header("Location"));
+    assert(require_response(client.Post(base + "/upload-reported-complete", headers)).status == 409);
     assert(fs::exists(retained_receipt.archive_path));
     assert(submit().status == 409);
     assert(require_response(client.Post(base + "/submit", headers, consent, "application/json")).status == 409);

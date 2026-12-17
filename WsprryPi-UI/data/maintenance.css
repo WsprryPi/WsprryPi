@@ -296,6 +296,10 @@
     background-color: color-mix(in srgb, var(--bs-body-bg) 88%, var(--bs-primary-bg-subtle) 12%);
 }
 
+#supportInvitationPin {
+    max-width: 15rem;
+}
+
 .maintenance-support-intake__signed-message {
     max-width: 75ch;
     overflow-wrap: anywhere;

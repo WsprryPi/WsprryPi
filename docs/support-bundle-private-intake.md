@@ -4,7 +4,7 @@ Maintainer operations are documented in the [Support Bundle Intake Maintainer Ru
 
 ## Purpose
 
-This contract defines how a user can generate a support bundle locally, inspect it, associate it with useful support context, encrypt it for the maintainer, and deliver it through a private Dropbox File Request or the controlled issue workflow.
+This contract defines how a user can generate a support bundle locally, inspect it, associate it with useful support context, encrypt it for the maintainer, and deliver it through an enabled issue or a private invitation.
 
 Bundles may contain identifying or operational information such as email addresses, amateur-radio callsigns, Maidenhead locators, hostnames, configuration, and private-network addresses. They are not intended to contain passwords, authentication tokens, private keys, or other secrets.
 
@@ -29,7 +29,7 @@ WsprryPi SHALL have its own:
 
 - bundle-encryption key pair;
 - support-intake manifest-signing key pair;
-- Dropbox File Request and `Incoming` and `Processed` directories;
+- Dropbox `Incoming` and `Processed` directories;
 - project identifier; and
 - documented public-key identifiers and fingerprints.
 
@@ -79,7 +79,7 @@ The v1 manifest deliberately contains no installation identifier, encryption key
 
 Each admitted job owns its support context, review state, finalized archive, encrypted file, receipt, and upload state. A rejected request, including a failure to start collection, leaves the current job unchanged. A new job cannot use a previous job’s downloads or consent. A request without a GitHub issue produces a receipt with a null `issue_url`.
 
-The browser MUST require a completed download of the current readable archive and an explicit review acknowledgment before approval. Downloading the same unchanged archive again during the active job preserves that acknowledgment. Collection, approval, encryption, direct submission, manual handoff, and reporting upload completion each require their own action. Restored checkboxes and enabled buttons grant no permission. A page reload or history restoration clears browser consent, even for the same issue.
+The browser MUST require a completed download of the current readable archive and an explicit review acknowledgment before approval. Downloading the same unchanged archive again during the active job preserves that acknowledgment. Collection, approval, encryption, and submission each require their own action. Restored checkboxes and enabled buttons grant no permission. A page reload or history restoration clears browser consent, even for the same issue.
 
 Starting a new collection does not delete retained files. Expiration of an earlier job removes only its own files. A late download callback for an earlier job cannot authorize the current job’s next step.
 
@@ -183,23 +183,23 @@ If the issue is created after encryption, the case ID SHALL correlate it with th
 
 If the user cannot or chooses not to use GitHub, the application SHALL require a meaningful problem description and user-approved contact method, include both inside the encrypted bundle, use the case ID for correlation, and explain that no public issue will be created.
 
-Dropbox's required name and email fields SHALL NOT replace support context inside the encrypted bundle because their owner-side availability may depend on Dropbox plan or interface behavior.
+For either choice without an existing issue, keep the contact and problem description in the encrypted archive. Never put a PIN in either field or a public issue.
 
 ## Controlled issue uploads
 
-The signed browser manifest can opt in with `--direct-issue-upload`. Only an active manifest may include `issue_upload_origin`, and its only allowed value is `https://support.wsprrypi.net`. The validated API exposes `direct_issue_upload` as true for that selection. Older strict validators can reject the added field. Coordinate compatible clients before publishing any changed manifest. Disabling removes the option.
+The controlled beta requires signed protocol 2 with the single pinned issuer. The active status response requires both `client_protocol: 2` and `direct_issue_upload: true`. Old and new UI and backend combinations reject each other’s active response. Local collection remains available.
 
 Use **Maintenance** on a trusted LAN. The ordinary HTTP console needs no workstation certificates or browser security exceptions. HTTP does not protect this local hop. A network attacker could change the interface or consent and read downloads, including the unencrypted archive. The Pi needs outbound HTTPS and a working system trust store for delivery. Local export remains available offline.
 
-For an enabled existing issue, create and download the readable candidate, inspect it, and approve encryption. Download the encrypted bundle and receipt. Check the issue number and case ID, give separate consent, and select the send button once. Keep both files. The Pi requests two temporary links and sends the already approved encrypted file followed by the receipt. The Pi checks both Dropbox content hashes. Confirmed delivery still requires maintainer review. Anonymous reports continue to use the signed manual File Request.
+For an enabled existing issue, create and download the readable candidate, inspect it, and approve encryption. Download the encrypted bundle and receipt. Check the issue number and case ID, give separate consent, and select the send button once. Keep both files. The Pi requests two temporary links and sends the already approved encrypted file followed by the receipt. The Pi checks both Dropbox content hashes. Confirmed delivery still requires maintainer review. For a case without an existing issue, obtain a six-digit invitation privately from the maintainer. After both downloads, check the separate send consent, enter the PIN exactly as supplied, including leading zeroes, and select **Send both files**. Unchecking consent clears the PIN. HTTP exposes the PIN on the LAN. Use SSH on an untrusted network.
 
 Closing the page does not cancel a submitted job. If the page loses contact, the Pi restarts, or the result is uncertain, retain both downloads and give the maintainer the case ID privately. Ask for reconciliation before another attempt. Do not switch to manual delivery or start a replacement case to retry an uncertain transfer. The Pi does not restore or replay an interrupted submission after restart. Existing local expiration and startup cleanup still apply.
 
-The same-origin command is `POST /api/support-bundles/{job-id}/submit` with JSON `{"consent":true,"generation":32}`, using the generation returned by the current signed policy. A 202 response reserves one attempt. Poll the job with GET for `transfer` values `sending`, `unavailable`, `uncertain`, or `delivered`. GET never starts a transfer. The job owner blocks replacement, deletion, manual handoff, and expiry while sending. The backend resolves the signed policy again before issuance. The browser cannot select paths, keys, commands, or destinations. The uploader verifies the original receipt bytes, job identities, file sizes, and SHA-256 digests before requesting links. It sends an empty POST without Origin to the fixed issuer. Only the helper sees the two upload URLs. The encrypted file limit is 25 MiB and the receipt limit is 16 KiB.
+The same-origin command is `POST /api/support-bundles/{job-id}/submit` with JSON `{"consent":true,"generation":32}`, using the generation returned by the current signed policy. A 202 response reserves one attempt. Poll the job with GET for `transfer` values `sending`, `unavailable`, `uncertain`, or `delivered`. GET never starts a transfer. The job owner blocks replacement, deletion, and expiry while sending. The backend resolves the signed policy again before issuance. The browser cannot select paths, keys, commands, or destinations. The uploader verifies the original receipt bytes, job identities, file sizes, and SHA-256 digests before requesting links. Issue uploads use an empty POST. Without an issue, include a string `invitation_pin` in the same-origin request. The helper redeems it once with the reviewed case and artifact IDs. Only the helper sees the two upload URLs. The encrypted file limit is 25 MiB and the receipt limit is 16 KiB.
 
 ## Standalone SSH intake
 
-The standalone Pi client supports existing GitHub issues through a separately deployed link issuer. A digest-pinned download includes the collector and encryption recipient. The operator reviews the archive and approves direct Dropbox delivery of the ciphertext and receipt. The issuer enforces issue expiration and quotas. Its configuration controls this route independently of the signed browser File Request manifest. See [Direct support uploads from a Pi](../support/dropbox-issuer/README.md) for setup, closure, and inspection. The File Request requirements below apply only to manual reporting.
+See [SSH commands and operator instructions](../support/dropbox-issuer/README.md#support-inbox-controlled-beta). The controlled package independently checks the signed policy before encryption and again before submission. The producer version embedded at build time governs compatibility. An unknown station version stays unknown in diagnostics.
 
 ## Dynamic Support Intake Configuration
 
@@ -224,8 +224,7 @@ published_at
 expires_at
 minimum_upload_version
 minimum_client_protocol
-request_url, when active
-issue_upload_origin, optional only when active
+issue_upload_origin, required only when active
 release_url
 status
 user_message, nullable
@@ -234,25 +233,15 @@ bundle_encryption_key_id
 
 The signing key ID is carried by the detached signature envelope together with the Ed25519 algorithm and signature. It is not duplicated inside `intake.json`.
 
-Before every upload attempt, the application SHALL retrieve the manifest and signature and verify the exact-byte signature, project ID, supported schema, expiry, minimum application version, and active status. It SHALL use the request URL only if every check succeeds.
+Before every upload attempt, the application SHALL retrieve the manifest and signature and verify the exact-byte signature, project ID, supported schema, expiry, minimum application version, and active status. Only the fixed issuer may receive requests.
 
 The application MUST fail closed for a missing, invalid, expired, incorrectly signed, wrong-project, disabled, or incompatible manifest. Retrieval failure SHALL be reported as a network or availability problem, not automatically as an upgrade requirement. Local collection, review, and saving SHOULD remain available.
 
 ## Intake Status, Rotation, and Upgrade Gating
 
-The manifest SHALL support `active` and `disabled`. An active manifest SHALL contain a valid request URL. A disabled manifest SHALL omit the URL and SHOULD explain that uploads are temporarily unavailable while local bundle creation remains available.
+Active policies require `minimum_client_protocol: 2`, `issue_upload_origin: "https://support.wsprrypi.net"`, and no `request_url`. Rotate by signing a higher generation. Disabled recovery uses protocol 1 and neither destination so both client generations can process it. Historical active configurations cannot re-enable redirected uploads.
 
-For ordinary request rotation:
-
-- the maintainer SHALL close the old request;
-- create a new request;
-- increment the manifest generation;
-- publish the replacement URL in a newly signed manifest; and
-- verify old-link rejection, signed-out replacement upload, correct destination, published signature, and a supported application workflow.
-
-A closed request SHALL NOT normally be reopened after abuse because reopening restores its public URL. Compatible applications SHALL follow an ordinary rotation without upgrading.
-
-The maintainer MAY raise `minimum_upload_version` when older clients must no longer upload. An older application SHALL preserve local generation and review, block upload without a bypass, show the minimum version, offer the official release location, and avoid revealing or opening the replacement URL.
+The maintainer MAY raise `minimum_upload_version` when older clients must no longer upload. An older application SHALL preserve local generation and review, block upload without a bypass, show the minimum version, offer the official release location, and leave submission unavailable.
 
 Recommended upgrade-required copy:
 
@@ -280,54 +269,7 @@ The manifest SHALL expire. An initial policy MAY use 90-day validity and a remin
 
 ## Dropbox Upload and Privacy Disclosure
 
-The following File Request instructions apply to manual reporting.
-
-WsprryPi SHALL use a Dropbox File Request directed to its private `Incoming` directory. It SHALL accept signed-out uploads without exposing the destination, previous submissions, or maintainer email address. It SHOULD notify the maintainer and be closed and replaced if abused.
-
-Before opening Dropbox, the application SHALL disclose:
-
-```text
-The encrypted support bundle will be uploaded using Dropbox.
-
-Dropbox will ask for your name and a valid email address. Dropbox and the WsprryPi maintainer may receive this information as upload metadata. A Dropbox account is not required.
-
-Dropbox cannot read the encrypted bundle contents, but it can observe the filename, file size, upload time, network information, and the name and email address entered on its upload form.
-```
-
-The application SHALL open only the project File Request, never a browsable shared folder. The URL MUST NOT grant browse, download, edit, or delete access.
-
-Dropbox may append the submitter name to the stored filename. Exact filename matching is therefore prohibited; the encrypted manifest is authoritative. Dropbox names are personal metadata and MUST NOT be copied automatically to public issues.
-
-## Upload State and Completion
-
-The application SHALL distinguish:
-
-```text
-Bundle created
-Bundle encrypted
-Upload page opened
-Upload reported complete by user
-Upload confirmed by maintainer
-```
-
-Opening the Dropbox page is not upload success. The local receipt MAY record completion after the user confirms Dropbox's success message. Maintainer receipt or notification establishes confirmation.
-
-Recommended completion copy:
-
-```text
-You reported that Dropbox displayed upload success for your encrypted support bundle.
-
-Case ID: <case-id>
-Local bundle: <path>
-Local receipt: <path>
-
-Keep the case ID for future correspondence. The maintainer has not yet confirmed receipt.
-Your readable local bundle has not been deleted.
-
-If you use GitHub, continue to the issue now. Do not attach the diagnostic archive or encrypted file to the public issue.
-```
-
-The completion view SHOULD provide **Open Existing Issue**, **Create GitHub Issue**, **Copy Case ID**, **Save Local Bundle**, **Delete Local Encrypted Artifact**, and **Finish**.
+Dropbox receives the ciphertext and a readable v1 receipt. The receipt includes filenames, which may reveal a hostname, sizes, hashes, case and artifact IDs, and the existing issue URL or null. A PIN grants one redemption. It establishes neither identity nor consent. The client reports delivery only when both provider hashes match. Keep both files pending maintainer inspection.
 
 ## Maintainer Intake and Retention
 
@@ -349,9 +291,7 @@ Deleting from Dropbox may not remove downloaded, synchronized, or backed-up copi
 
 ## Abuse Controls
 
-A public File Request is not a strong anti-abuse boundary. The project SHALL bound bundle size, logs, and collection time; compress before encryption; use one request per project; separate incoming and processed storage; monitor storage; support URL rotation; retain no longer than policy permits; and never execute received content automatically.
-
-The application SHOULD require confirmation or impose a local cooldown before repeated uploads. Dropbox does not provide an application-controlled per-user quota. Stronger rate limiting would require a controlled broker or commercial service.
+The issuer owns expiry, revocation, replay protection, rate limits, and shared quotas. Reconcile uncertain results before any replacement. A previously copied File Request bypasses issuer controls and requires separate closure verification or an owner decision.
 
 ## Failure Behavior
 
@@ -359,7 +299,7 @@ The application SHOULD require confirmation or impose a local cooldown before re
 - Encryption failure: retain the readable archive; do not open Dropbox or fall back to plaintext.
 - Intake-manifest failure: report availability or validation failure; do not use stale or unverified routing.
 - Obsolete application: retain local creation and review; block upload and offer the official upgrade.
-- Dropbox failure: retain the encrypted artifact, case ID, and receipt for retry; never suggest a public plaintext attachment.
+- Dropbox failure: retain the encrypted artifact, case ID, and receipt for reconciliation; never suggest a public plaintext attachment.
 - GitHub failure or refusal: continue only with sufficient description and contact information.
 
 Operator instructions live in the separate `Wsprry_Pi_Docs` repository. This repository retains only the normative contract and durable maintainer runbook.
@@ -369,4 +309,4 @@ Operator instructions live in the separate `Wsprry_Pi_Docs` repository. This rep
 - Local deletion cannot erase Dropbox history, synchronized replicas, backups, downloaded copies, or user-held artifacts.
 - Retention deletion is one explicit case at a time; there is no automatic bulk deletion or automatic active-to-resolved transition.
 - GitHub authentication remains user-controlled. There is no anonymous issue proxy and no embedded GitHub or Dropbox credential.
-- Provider behavior and the signed request route must be revalidated when the Dropbox request is replaced, account behavior changes, or a new intake generation is published.
+- Provider behavior and the signed request route must be revalidated when account behavior changes or a new intake generation is published.

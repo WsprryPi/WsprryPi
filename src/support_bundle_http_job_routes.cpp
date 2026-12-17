@@ -92,8 +92,13 @@ void register_job_mutation_routes(
                     if (event == nlohmann::json::parse_event_t::key) ++fields;
                     return true;
                 }, false);
-            if (fields != 2 ||
-                !body.is_object() || body.size() != 2 || !body.contains("consent") ||
+            std::string pin;
+            if (body.contains("invitation_pin") && body["invitation_pin"].is_string())
+                pin = body["invitation_pin"].get<std::string>();
+            if (!body.is_object() || fields != body.size() ||
+                fields != (body.contains("invitation_pin") ? 3u : 2u) ||
+                (fields == 3 && (pin.size() != 6 || pin.find_first_not_of("0123456789") != std::string::npos)) ||
+                !body.contains("consent") ||
                 body["consent"] != true || !body.contains("generation") ||
                 !body["generation"].is_number_unsigned() || body["generation"] == 0) {
                 set_private_json(response, 400, {{"error", "invalid_request"}});
@@ -104,7 +109,7 @@ void register_job_mutation_routes(
                 auto policy = intake_provider();
                 return active_intake_authorizes_encryption(policy) && policy.direct_issue_upload &&
                        policy.generation == generation ? policy.expires_at : std::string{};
-            });
+            }, pin);
             if (started) set_private_json(response, 202, {{"transfer", "sending"}});
             else set_private_json(response, 409, {{"error", "submission_unavailable"}});
         });

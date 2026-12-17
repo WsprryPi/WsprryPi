@@ -54,13 +54,13 @@ class LifecycleTest(unittest.TestCase):
     def write_metadata(self, raw_public: bytes) -> None:
         write_key_metadata(self.signing, self.bundle, raw_public)
 
-    def prepare_initial(self, direct=False) -> None:
+    def prepare_initial(self) -> None:
         preparation.prepare(openssl=self.openssl, private_key=self.private,
             signing_metadata_path=self.signing, bundle_metadata_path=self.bundle,
-            staging_directory=self.staging, generation=1, direct_issue_upload=direct,
+            staging_directory=self.staging, generation=1,
             published_at="2099-01-01T01:00:00Z", expires_at="2099-04-01T01:00:00Z",
-            status="active", minimum_client_protocol=1, minimum_upload_version="1.3.0",
-            request_url="https://www.dropbox.com/request/initial-test",
+            status="active", minimum_client_protocol=2, minimum_upload_version="1.3.0",
+            request_url=None, direct_issue_upload=True,
             release_url="https://github.com/WsprryPi/WsprryPi/releases/latest", user_message=None)
 
     def manage(self, operation: str, approve: bool = False, **changes):
@@ -80,7 +80,7 @@ class LifecycleTest(unittest.TestCase):
     def test_direct_renewal_and_disable(self):
         self.staging = self.root / "direct"
         self.staging.mkdir(mode=0o700)
-        self.prepare_initial(direct=True)
+        self.prepare_initial()
         self.manage("renew", True)
         renewed = lifecycle.authenticate_current(self.staging, self.openssl, self.signing)
         self.assertEqual(renewed.value["issue_upload_origin"], "https://support.wsprrypi.net")
@@ -100,12 +100,12 @@ class LifecycleTest(unittest.TestCase):
 
     def test_rotate_dry_run_then_approved_preserves_predecessor(self) -> None:
         predecessor = (self.staging / "generation-1/intake.json").read_bytes()
-        proposed = self.manage("rotate", request_url="https://www.dropbox.com/request/replacement-test",
+        proposed = self.manage("rotate", request_url=None,
                                minimum_upload_version="1.4.0", user_message="Use the replacement")
         self.assertEqual(proposed.status, lifecycle.LifecycleStatus.proposed)
         self.assertFalse((self.staging / "generation-2").exists())
         committed = self.manage("rotate", True,
-            request_url="https://www.dropbox.com/request/replacement-test",
+            request_url=None,
             minimum_upload_version="1.4.0", user_message="Use the replacement")
         self.assertEqual(committed.status, lifecycle.LifecycleStatus.committed)
         successor = json.loads((self.staging / "generation-2/intake.json").read_text())
@@ -129,13 +129,18 @@ class LifecycleTest(unittest.TestCase):
 
     def test_rotate_reenables_a_disabled_intake(self) -> None:
         self.manage("disable", True, user_message="Uploads temporarily disabled")
-        rotated = self.manage("rotate", True, published_at="2099-03-01T01:00:00Z",
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.manage("rotate", published_at="2099-03-01T01:00:00Z", expires_at="2099-10-01T01:00:00Z")
+        rotated = self.manage("rotate", True, minimum_upload_version="3.2.0", published_at="2099-03-01T01:00:00Z",
                               expires_at="2099-10-01T01:00:00Z",
-                              request_url="https://www.dropbox.com/request/restored-test")
+                              request_url=None)
         self.assertEqual(rotated.generation, 3)
         self.assertEqual(rotated.intake_status, "active")
         value = json.loads((self.staging / "generation-3/intake.json").read_text())
-        self.assertEqual(value["request_url"], "https://www.dropbox.com/request/restored-test")
+        self.assertNotIn("request_url", value)
+        self.assertEqual(value["minimum_client_protocol"], 2)
+        self.assertEqual(value["minimum_upload_version"], "3.2.0")
+        self.assertIsNone(value["user_message"])
 
     def test_approval_and_monotonic_time_rules_fail_closed(self) -> None:
         with self.assertRaises(lifecycle.LifecycleError):
@@ -195,7 +200,7 @@ class LifecycleTest(unittest.TestCase):
         current_bytes = (self.staging / "generation-1/intake.json").read_bytes()
         proposed = subprocess.run([common[0], common[1], "rotate", *common[2:],
             "--published-at", "2099-02-01T01:00:00Z", "--expires-at", "2099-07-01T01:00:00Z",
-            "--request-url", request_url, "--user-message", message],
+            "--user-message", message],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False, timeout=30)
         self.assertEqual(proposed.returncode, 0)
         disclosed = inspected.stdout + inspected.stderr + proposed.stdout + proposed.stderr
@@ -216,16 +221,16 @@ class LifecycleTest(unittest.TestCase):
         der = subprocess.run([str(executable), "pkey", "-in", str(self.private), "-pubout", "-outform", "DER"],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
         self.write_metadata(der[len(preparation.ED25519_SPKI_PREFIX):])
-        self.openssl = executable; self.prepare_initial(direct=True)
+        self.openssl = executable; self.prepare_initial()
         predecessor = (self.staging / "generation-1/intake.json").read_bytes()
-        result = self.manage("rotate", True, request_url="https://www.dropbox.com/request/real-fixture")
+        result = self.manage("rotate", True, request_url=None)
         self.assertEqual(result.status, lifecycle.LifecycleStatus.committed)
         self.assertEqual((self.staging / "generation-1/intake.json").read_bytes(), predecessor)
         current = lifecycle.authenticate_current(self.staging, executable, self.signing)
         self.assertEqual(current.value["generation"], 2)
         successor_path = self.staging / "generation-2/intake.json"
         exact = successor_path.read_bytes()
-        successor_path.write_bytes(exact.replace(b"real-fixture", b"evil-fixture"))
+        successor_path.write_bytes(exact.replace(b"support.wsprrypi.net", b"evil-fixture"))
         with self.assertRaises(lifecycle.LifecycleError):
             lifecycle.authenticate_current(self.staging, executable, self.signing)
         successor_path.write_bytes(exact)

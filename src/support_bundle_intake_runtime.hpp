@@ -12,7 +12,7 @@
 
 inline constexpr std::string_view kSupportBundleIntakeProductionStateRoot =
     "/var/lib/wsprrypi/support-bundles";
-inline constexpr std::uint64_t kSupportBundleIntakeClientProtocol = 1;
+inline constexpr std::uint64_t kSupportBundleIntakeClientProtocol = 2;
 
 struct SupportBundleIntakeRuntimeTrust {
     std::vector<SupportBundleIntakeSigningKey> signing_keys;

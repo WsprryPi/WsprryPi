@@ -61,8 +61,8 @@ class PreparationTest(unittest.TestCase):
                       bundle_metadata_path=self.bundle, staging_directory=self.staging,
                       generation=7, published_at="2099-01-01T01:00:00Z",
                       expires_at="2099-04-01T01:00:00Z", status="active",
-                      minimum_client_protocol=1, minimum_upload_version="1.3.0",
-                      request_url="https://www.dropbox.com/request/test-only",
+                      minimum_client_protocol=2, minimum_upload_version="1.3.0",
+                      request_url=None, direct_issue_upload=True,
                       release_url="https://github.com/WsprryPi/WsprryPi/releases/latest",
                       user_message=None)
         values.update(changes)
@@ -106,12 +106,12 @@ class PreparationTest(unittest.TestCase):
         result = self.prepare(direct_issue_upload=True)
         self.assertEqual(json.loads(result.manifest_path.read_text())["issue_upload_origin"], "https://support.wsprrypi.net")
 
-    def test_disabled_omits_request_and_active_requires_it(self) -> None:
-        result = self.prepare(status="disabled", request_url=None, user_message="Temporarily unavailable")
+    def test_disabled_omits_destination_and_active_requires_issuer(self) -> None:
+        result = self.prepare(status="disabled", request_url=None, direct_issue_upload=False, user_message="Temporarily unavailable")
         self.assertNotIn("request_url", json.loads(result.manifest_path.read_text()))
         other = self.root / "other"; other.mkdir(mode=0o700); self.staging = other
         with self.assertRaises(MODULE.PreparationError):
-            self.prepare(request_url=None)
+            self.prepare(direct_issue_upload=False)
 
     def test_policy_rejects_versions_times_urls_and_messages(self) -> None:
         cases = ({"generation": 0}, {"minimum_client_protocol": 0},
@@ -214,7 +214,7 @@ class PreparationTest(unittest.TestCase):
             "--bundle-metadata", str(self.bundle), "--staging-directory", str(self.staging),
             "--generation", "7", "--published-at", "2099-01-01T01:00:00Z",
             "--expires-at", "2099-04-01T01:00:00Z", "--status", "active",
-            "--minimum-upload-version", "1.3.0", "--request-url", request_url,
+            "--minimum-upload-version", "1.3.0", "--direct-issue-upload",
             "--release-url", "https://github.com/WsprryPi/WsprryPi/releases/latest",
             "--user-message", user_message,
         ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

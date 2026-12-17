@@ -35,9 +35,9 @@ SupportBundleIntakeRuntimeResult active_runtime() {
     manifest.published_at = "2099-01-01T00:00:00Z";
     manifest.expires_at = "2099-04-01T00:00:00Z";
     manifest.status = "active";
-    manifest.minimum_client_protocol = 1;
+    manifest.minimum_client_protocol = 2;
     manifest.minimum_upload_version = "3.2.0";
-    manifest.request_url = kRequestUrl;
+    manifest.direct_issue_upload = true;
     manifest.release_url = kReleaseUrl;
     manifest.user_message = "Signed guidance.";
     manifest.bundle_encryption_key_id = "wsprrypi-bundle-2099-01";
@@ -71,8 +71,8 @@ void test_active_is_exact_and_provider_called_once() {
     assert(result.minimum_upload_version == "3.2.0");
     assert(result.signing_key_id == "wsprrypi-intake-2099-01");
     assert(result.bundle_key_id == "wsprrypi-bundle-2099-01");
-    assert(result.request_url == kRequestUrl && result.release_url.empty());
-    assert(!result.direct_issue_upload);
+    assert(!result.request_url && result.release_url.empty());
+    assert(result.direct_issue_upload);
     auto opted_in = active_runtime();
     opted_in.controller.manifest.direct_issue_upload = true;
     assert(resolve(opted_in, calls).direct_issue_upload);
@@ -82,7 +82,7 @@ void test_active_is_exact_and_provider_called_once() {
 void test_disabled_withholds_capability_and_upgrade_fields() {
     auto runtime = active_runtime();
     runtime.controller.manifest.status = "disabled";
-    runtime.controller.manifest.request_url.reset();
+    runtime.controller.manifest.direct_issue_upload = false;
     int calls = 0;
     const auto result = resolve(runtime, calls);
     assert(calls == 1 && result.status == SupportBundleIntakeProductionStatus::disabled);
@@ -131,7 +131,7 @@ void test_malformed_successes_fail_closed() {
     std::vector<SupportBundleIntakeRuntimeResult> malformed;
     auto value = active_runtime(); value.controller.state_commit_status =
         SupportBundleIntakeStateCommitStatus::committed_sync_uncertain; malformed.push_back(value);
-    value = active_runtime(); value.controller.manifest.request_url.reset(); malformed.push_back(value);
+    value = active_runtime(); value.controller.manifest.request_url = kRequestUrl; malformed.push_back(value);
     value = active_runtime(); value.controller.manifest.generation = 0; malformed.push_back(value);
     value = active_runtime(); value.controller.manifest.published_at.clear(); malformed.push_back(value);
     value = active_runtime(); value.controller.manifest.expires_at.clear(); malformed.push_back(value);

@@ -610,17 +610,19 @@ void SupportBundleJobManager::receipt_downloaded(const std::string &id, std::uin
         job_->receipt_downloaded = true;
 }
 
-bool SupportBundleJobManager::submit(const std::string &id, std::function<std::string()> authorize) {
+bool SupportBundleJobManager::submit(const std::string &id, std::function<std::string()> authorize,
+                const std::string &pin) {
     std::lock_guard lock(mutex_);
     if (shutting_down_ || !job_ || job_->id != id || job_->transfer != SupportTransfer::idle ||
         job_->private_lifecycle != SupportBundlePrivateLifecycle::encrypted_downloaded ||
-        !job_->receipt_downloaded || !issue_url_ || !finalized_bundle_ || !receipt_artifact_ ||
+        !job_->receipt_downloaded || issue_url_.has_value() != pin.empty() || !finalized_bundle_ || !receipt_artifact_ ||
         !encrypted_artifact_ || encrypted_artifact_->key_id != kSupportBundleProductionKeyId)
         return false;
     try {
         nlohmann::json message = {{"directory", job_directory_.string()}, {"case", job_->case_id},
-            {"job", id}, {"issue", *issue_url_}, {"key", encrypted_artifact_->key_id},
+            {"job", id}, {"issue", issue_url_ ? nlohmann::json(*issue_url_) : nlohmann::json(nullptr)}, {"key", encrypted_artifact_->key_id},
             {"receipt", receipt_artifact_->contents}};
+        if (!pin.empty()) message["invitation_pin"] = pin;
         if (worker_.joinable()) worker_.join();
         job_->transfer = SupportTransfer::sending;
         worker_ = std::thread([this, id, authorize = std::move(authorize),

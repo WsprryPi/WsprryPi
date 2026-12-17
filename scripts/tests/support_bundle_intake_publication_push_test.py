@@ -95,7 +95,7 @@ class PushTest(unittest.TestCase):
         transport = Transport([self.line(self.parent)])
         self.assertEqual(self.resolve(transport, True, "shell-helper").status, push.PushStatus.failed)
         manifest = self.fixture.staging / "generation-1/intake.json"
-        manifest.write_bytes(manifest.read_bytes().replace(b"publication-test", b"evil-publication"))
+        manifest.write_bytes(manifest.read_bytes().replace(b"support.wsprrypi.net", b"evil-publication"))
         result = self.resolve(transport, True)
         self.assertEqual(result.status, push.PushStatus.failed); self.assertFalse(transport.pushes)
 

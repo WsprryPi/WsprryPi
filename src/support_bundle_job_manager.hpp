@@ -160,7 +160,8 @@ public:
     SupportBundleUploadTransitionStatus report_upload_complete(const std::string &id);
     SupportBundleDownloadDeletionResult delete_download(const std::string &id);
     void receipt_downloaded(const std::string &id, std::uint64_t size);
-    bool submit(const std::string &id, std::function<std::string()> authorize);
+    bool submit(const std::string &id, std::function<std::string()> authorize,
+                const std::string &pin = {});
     void shutdown();
     static bool valid_id(const std::string &id);
 private:

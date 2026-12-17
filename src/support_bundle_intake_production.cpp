@@ -43,7 +43,8 @@ SupportBundleIntakeProductionResult translate(
             controller.upgrade || !identity_present(manifest))
             return {};
         if (manifest.status == "active") {
-            if (!manifest.request_url || manifest.minimum_upload_version.empty())
+            if (manifest.minimum_client_protocol != 2 || manifest.request_url || !manifest.direct_issue_upload ||
+                manifest.minimum_upload_version.empty())
                 return {};
             SupportBundleIntakeProductionResult result;
             result.status = SupportBundleIntakeProductionStatus::active;
@@ -52,7 +53,6 @@ SupportBundleIntakeProductionResult translate(
             result.minimum_upload_version = manifest.minimum_upload_version;
             result.signing_key_id = manifest.signing_key_id;
             result.bundle_key_id = manifest.bundle_encryption_key_id;
-            result.request_url = manifest.request_url;
             result.direct_issue_upload = manifest.direct_issue_upload;
             result.user_message = manifest.user_message;
             return result;

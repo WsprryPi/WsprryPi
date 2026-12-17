@@ -318,7 +318,7 @@ require __DIR__ . '/../card_header.php';
                                 <div id="supportBundleDescriptionFields" class="d-none">
                                     <label class="form-label" for="supportBundleProblemDescription">Problem description</label>
                                     <textarea id="supportBundleProblemDescription" class="form-control" rows="3" maxlength="4096" aria-describedby="supportBundleProblemDescriptionHelp supportBundleProblemDescriptionError"></textarea>
-                                    <div id="supportBundleProblemDescriptionHelp" class="form-text">Describe what happened, what you expected, and when it occurred.</div>
+                                    <div id="supportBundleProblemDescriptionHelp" class="form-text">Describe what happened, what you expected, and when it occurred. Sending without an existing issue requires a private invitation. Enter the PIN only at final send.</div>
                                     <div id="supportBundleProblemDescriptionError" class="invalid-feedback d-block" role="alert"></div>
                                     <label class="form-label mt-3" for="supportBundleContact">Contact information</label>
                                     <input id="supportBundleContact" class="form-control" maxlength="512" autocomplete="email" aria-describedby="supportBundleContactHelp supportBundleContactError">
@@ -394,46 +394,20 @@ require __DIR__ . '/../card_header.php';
                             <section id="supportDirectPanel" class="maintenance-support-intake d-none" aria-labelledby="supportDirectTitle">
                                 <div>
                                     <h3 id="supportDirectTitle" class="h6 mb-1">Send both files for review</h3>
-                                    <p class="mb-0">The Pi sends both files over HTTPS. The support service receives your issue number. Dropbox receives the encrypted bundle and a readable receipt with the case ID, issue link, filenames, sizes, and hashes. Filenames may include your hostname.</p>
+                                    <p class="mb-0">The Pi sends both files over HTTPS. The support service checks your issue number or private invitation PIN. Dropbox receives the encrypted bundle and a readable receipt with the case ID, issue link if provided, filenames, sizes, and hashes. Filenames may include your hostname.</p>
                                 </div>
                                 <p id="supportDirectStatus" class="mb-0" role="status"></p>
                                 <div class="form-check">
                                     <input id="supportDirectConsent" autocomplete="off" class="form-check-input" type="checkbox" disabled>
                                     <label class="form-check-label" for="supportDirectConsent">I reviewed the bundle and agree to send both files to Dropbox.</label>
                                 </div>
+                                <div id="supportInvitation" class="d-none">
+                                    <label for="supportInvitationPin" class="form-label">Six-digit invitation PIN</label>
+                                    <input id="supportInvitationPin" class="form-control" type="password" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" aria-describedby="supportPinHelp" disabled>
+                                    <p id="supportPinHelp" class="form-text mb-0">Use the private PIN from the maintainer. HTTP exposes it on the local network. Use SSH on an untrusted network.</p>
+                                </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
                                     <button id="sendSupportPair" autocomplete="off" type="button" class="btn btn-primary" disabled>Send both files</button>
-                                </div>
-                            </section>
-                            <section id="supportDropboxHandoffPanel" class="maintenance-support-intake d-none" aria-labelledby="supportDropboxHandoffTitle">
-                                <div>
-                                    <h3 id="supportDropboxHandoffTitle" class="h6 mb-1">Continue to private Dropbox upload</h3>
-                                    <p class="mb-0">The encrypted support bundle will be uploaded using Dropbox.</p>
-                                </div>
-                                <ul class="maintenance-support-steps mb-0">
-                                    <li>Dropbox will ask for your name and a valid email address. Dropbox and the WsprryPi maintainer may receive this information as upload metadata. A Dropbox account is not required.</li>
-                                    <li>Dropbox cannot read the encrypted bundle contents, but it can observe the filename, file size, upload time, network information, and the name and email address entered on its upload form.</li>
-                                    <li>On the Dropbox page, select the downloaded <code>.age</code> file. Opening the page does not confirm an upload.</li>
-                                </ul>
-                                <div class="form-check">
-                                    <input id="supportDropboxHandoffConsent" autocomplete="off" class="form-check-input" type="checkbox">
-                                    <label class="form-check-label" for="supportDropboxHandoffConsent">I understand what Dropbox and the maintainer can receive and want to open the private upload page.</label>
-                                </div>
-                                <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <a id="openSupportDropboxButton" class="btn btn-primary disabled" target="_blank" rel="noopener noreferrer" aria-disabled="true" tabindex="-1">Open private Dropbox upload</a>
-                                </div>
-                            </section>
-                            <section id="supportUploadReportPanel" class="maintenance-support-intake d-none" aria-labelledby="supportUploadReportTitle">
-                                <div>
-                                    <h3 id="supportUploadReportTitle" class="h6 mb-1">Report the Dropbox result</h3>
-                                    <p id="supportUploadReportMessage" class="mb-0" role="status" aria-live="polite" aria-atomic="true">The Dropbox page was requested. Opening it is not upload success or maintainer confirmation.</p>
-                                </div>
-                                <div class="form-check">
-                                    <input id="supportUploadReportedComplete" autocomplete="off" class="form-check-input" type="checkbox">
-                                    <label class="form-check-label" for="supportUploadReportedComplete">Dropbox displayed “Finished uploading” after I selected and submitted the downloaded <code>.age</code> file.</label>
-                                </div>
-                                <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <button id="reportSupportUploadButton" autocomplete="off" type="button" class="btn btn-primary" disabled>Record my upload report</button>
                                 </div>
                             </section>
                             <section id="supportGithubContinuationPanel" class="maintenance-support-intake d-none" aria-labelledby="supportGithubContinuationTitle">

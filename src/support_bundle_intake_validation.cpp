@@ -248,14 +248,6 @@ bool valid_key_id(const std::string &value, const char *purpose) {
         std::string("^wsprrypi-") + purpose + "-[0-9]{4}-[0-9]{2}$"));
 }
 
-bool valid_dropbox_request_url(const std::string &url) {
-    constexpr std::string_view prefix = "https://www.dropbox.com/request/";
-    if (!url.starts_with(prefix) || url.size() == prefix.size()) return false;
-    return url.find_first_of("/?#@", prefix.size()) == std::string::npos &&
-           std::all_of(url.begin() + static_cast<std::ptrdiff_t>(prefix.size()), url.end(),
-                       [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_'; });
-}
-
 bool valid_release_url(const std::string &url) {
     constexpr std::string_view prefix = "https://github.com/";
     return url.starts_with(prefix) && url.size() > prefix.size() &&
@@ -406,7 +398,7 @@ SupportBundleIntakeValidationResult validate_support_bundle_intake(
     if (manifest.minimum_client_protocol > request.client_protocol)
         return failed(SupportBundleIntakeFailure::incompatible_client);
     if (manifest.status == "active") {
-        if (!manifest.request_url || !valid_dropbox_request_url(*manifest.request_url))
+        if (manifest.minimum_client_protocol != 2 || manifest.request_url || !manifest.direct_issue_upload)
             return failed(SupportBundleIntakeFailure::invalid_request_url);
     } else if (manifest.status == "disabled") {
         if (manifest.request_url) return failed(SupportBundleIntakeFailure::invalid_request_url);

@@ -6,21 +6,6 @@
 
 namespace support_bundle_http_internal {
 namespace {
-bool valid_dropbox_handoff_url(const std::string &url)
-{
-    constexpr std::string_view prefix = "https://www.dropbox.com/request/";
-    if (!url.starts_with(prefix) || url.size() == prefix.size())
-        return false;
-    return url.find_first_of("/?#@", prefix.size()) == std::string::npos &&
-           std::all_of(
-               url.begin() + static_cast<std::ptrdiff_t>(prefix.size()),
-               url.end(),
-               [](unsigned char character) {
-                   return std::isalnum(character) || character == '-' ||
-                          character == '_';
-               });
-}
-
 bool empty_identity(const SupportBundleIntakeProductionResult &result)
 {
     return result.generation == 0 && result.expires_at.empty() &&
@@ -49,7 +34,7 @@ void set_intake_result(
         if (result.generation == 0 || result.expires_at.empty() ||
             result.minimum_upload_version.empty() ||
             result.signing_key_id.empty() || result.bundle_key_id.empty() ||
-            !result.request_url || result.request_url->empty() ||
+            result.request_url || !result.direct_issue_upload ||
             !result.release_url.empty()) {
             set_intake_unavailable(response);
             return;
@@ -61,9 +46,8 @@ void set_intake_result(
             {"minimum_upload_version", result.minimum_upload_version},
             {"signing_key_id", result.signing_key_id},
             {"bundle_key_id", result.bundle_key_id},
-            {"request_url", *result.request_url}};
-        if (result.direct_issue_upload)
-            body["direct_issue_upload"] = true;
+            {"client_protocol", kSupportBundleIntakeClientProtocol},
+            {"direct_issue_upload", true}};
         break;
     case SupportBundleIntakeProductionStatus::disabled:
         if (result.generation == 0 || result.expires_at.empty() ||
@@ -153,7 +137,7 @@ void register_intake_routes(
 
     server.Get(
         R"(/api/support-bundles/(.*)/handoff)",
-        [&manager, guard, intake_provider](
+        [&manager, guard](
             const httplib::Request &request,
             httplib::Response &response) {
             if (!guard(request, response)) {
@@ -182,35 +166,8 @@ void register_intake_routes(
                 set_handoff_headers(response);
                 return;
             }
-            try {
-                const auto result = intake_provider();
-                if (!active_intake_authorizes_encryption(result) ||
-                    !valid_dropbox_handoff_url(*result.request_url)) {
-                    set_private_json(
-                        response, 409, {{"error", "intake_not_active"}});
-                    set_handoff_headers(response);
-                    return;
-                }
-                const auto transition = manager.mark_upload_page_opened(id);
-                if (transition !=
-                        SupportBundleUploadTransitionStatus::transitioned &&
-                    transition != SupportBundleUploadTransitionStatus::
-                        already_transitioned) {
-                    set_private_json(
-                        response,
-                        409,
-                        {{"error", "encrypted_download_required"}});
-                    set_handoff_headers(response);
-                    return;
-                }
-                remove_permissive_cors_headers(response);
-                response.set_redirect(*result.request_url, 302);
-                set_handoff_headers(response);
-            } catch (...) {
-                set_private_json(
-                    response, 503, {{"error", "intake_unavailable"}});
-                set_handoff_headers(response);
-            }
+            set_private_json(response, 409, {{"error", "intake_not_active"}});
+            set_handoff_headers(response);
         });
 
     server.Post(
