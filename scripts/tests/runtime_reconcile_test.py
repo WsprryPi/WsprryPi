@@ -103,6 +103,67 @@ class System:
 
 
 class Tests(unittest.TestCase):
+    def test_automatic_inactivity_requires_proof_and_no_binding(self):
+        system = System()
+        system.record = None
+        with (patch.object(enrollment, 'driver_runtime', return_value=(recovery, system)),
+              patch.object(enrollment.os.path, 'lexists', return_value=False) as exists,
+              patch.object(enrollment, 'inactive_provider', return_value=False) as inactive):
+            for policy in ('auto', 'preserve'):
+                with self.assertRaisesRegex(ValueError, 'unverified installer provider'):
+                    enrollment.installer_provider_state(policy)
+            inactive.return_value = True
+            self.assertEqual(enrollment.installer_provider_state('auto')['policy'], 'auto')
+            exists.side_effect = lambda path: path == recovery.BINDING
+            with self.assertRaisesRegex(ValueError, 'unverified installer provider'):
+                enrollment.installer_provider_state('auto')
+            exists.side_effect = None
+            system.config['transmit'] = True
+            with self.assertRaisesRegex(ValueError, 'unverified installer provider'):
+                enrollment.installer_provider_state('auto', scheduled=True)
+
+    def test_inactive_policy_blocks_writes_even_after_a_valid_plan(self):
+        with (patch.object(recovery, 'provider_enabled', return_value=False),
+              patch.object(recovery.installer, 'runtime_call') as call):
+            for operation in ('activation-ensure', 'route-ensure'):
+                with self.assertRaisesRegex(recovery.installer.ContractError, 'RP1 is inactive'):
+                    recovery.Linux().call(operation)
+            call.assert_not_called()
+            station = System()
+            recovery.prepare(station)
+            self.assertTrue(station.env)
+            self.assertEqual(recovery.reconcile(station), 'not-applicable')
+            station.config['backend'] = 'si5351'
+            recovery.prepare(station)
+            self.assertFalse(station.env)
+            self.assertFalse(station.calls)
+
+    def test_missing_policy_helper_only_allows_unmanaged_script(self):
+        with patch.object(recovery.os.path, 'lexists', return_value=False) as exists:
+            for root in ('/usr/lib/wsprrypi', '/usr/local/lib/wsprrypi-apt'):
+                with patch.object(recovery, '__file__', root+'/runtime_reconcile.py'):
+                    self.assertFalse(recovery.provider_enabled())
+            with patch.object(recovery, '__file__', '/usr/local/lib/wsprrypi/runtime_reconcile.py'):
+                self.assertTrue(recovery.provider_enabled())
+                exists.side_effect = lambda name: str(name).endswith('enrollment.json')
+                self.assertFalse(recovery.provider_enabled())
+
+    def test_provider_policy_never_defaults_to_eligible_after_a_failed_check(self):
+        with (patch.object(recovery.os.path, 'lexists', side_effect=lambda name: str(name).endswith('preflight.py')),
+              patch.object(recovery.companion, 'trusted'),
+              patch.object(recovery.subprocess, 'check_output', return_value='eligible\n') as check):
+            self.assertTrue(recovery.provider_enabled())
+            check.return_value = 'inactive\n'
+            self.assertFalse(recovery.provider_enabled())
+            check.return_value = 'deferred'
+            with self.assertRaises(recovery.installer.ContractError):
+                recovery.provider_enabled()
+            check.side_effect = subprocess.TimeoutExpired('policy', 15)
+            station = System()
+            recovery.prepare(station)
+            self.assertTrue(station.env)
+            self.assertFalse(station.calls)
+
     def schedule_case(self):
         system = System()
         system.config['transmit'] = True
@@ -267,6 +328,47 @@ class Tests(unittest.TestCase):
                 retired.assert_called_once_with(enrollment.RESUME, enrollment.RETIRED)
                 self.assertFalse(current['effective'])
 
+    def test_joint_hold_precedes_provider_release(self):
+        targets = {enrollment.CORE: {}, enrollment.DRIVER: {}}
+        with patch.object(enrollment.subprocess, 'run') as query:
+            query.return_value.returncode = 0
+            query.return_value.stdout = 'hold'
+            with self.assertRaisesRegex(ValueError, 'administrator hold'):
+                enrollment.driver_before({}, targets, [], None)
+            query.return_value.returncode = 2
+            query.return_value.stdout = ''
+            with self.assertRaisesRegex(ValueError, 'cannot verify package selection'):
+                enrollment.check_joint_holds(targets)
+
+    def test_joint_policy_denial_precedes_service_changes(self):
+        tx = dict(active=list(enrollment.UNITS))
+        for action in ('start', 'stop'):
+            with self.subTest(action=action), patch.multiple(
+                    enrollment, verify_joint_packages=lambda tx: None,
+                    service_permitted=lambda u, a: (u, a) != (tx['active'][-1], action)), \
+                    patch.object(enrollment.subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, "service "+action+' denied'):
+                    if action == 'stop':
+                        enrollment.require_joint_policy(tx, stopping=True)
+                    else:
+                        enrollment.finish_joint_services(tx)
+                run.assert_not_called()
+
+    def test_joint_proxy_reload_failure_keeps_custody_before_web_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pending = Path(directory)/'pending'
+            pending.write_text('{}')
+            tx = dict(targets={enrollment.WEB: {}}, active=[enrollment.UNITS[2]])
+            with patch.multiple(enrollment, PENDING=pending, contents=Path.read_bytes,
+                                verify_joint_packages=lambda tx: None,
+                                service_permitted=lambda *_: True, joint_marker=lambda tx: {}, write=lambda *args: None), \
+                 patch.object(enrollment.subprocess, 'run') as run, \
+                 patch.object(enrollment, 'reload_apache', side_effect=OSError('reload failed')):
+                with self.assertRaisesRegex(OSError, 'reload failed'):
+                    enrollment.finish_joint_services(tx)
+                self.assertTrue(pending.is_file())
+                run.assert_called_once_with(['systemctl', 'daemon-reload'], check=True)
+
     def test_joint_handback_rechecks_archive_and_fence_before_service_start(self):
         driver = enrollment.DRIVER
         item = dict(version='1', arch='all', sha='a'*64)
@@ -299,10 +401,19 @@ class Tests(unittest.TestCase):
             start.assert_not_called()
 
     def test_split_package_status_cuts_keep_custody_until_both_configure(self):
-        driver, app = enrollment.DRIVER, 'wsprrypi'
-        targets = {driver:dict(version='2', arch='all'), app:dict(version='2', arch='arm64')}
-        for unpack in ((app, driver), (driver, app)):
-            for configure in ((app, driver), (driver, app)):
+        driver = enrollment.DRIVER
+        # Keep the original monolithic predecessor case and exercise both
+        # packaged profiles with the provider first and last at each stage.
+        for station in (('wsprrypi',), (enrollment.CORE,),
+                        (enrollment.CORE, enrollment.WEB, 'wsprrypi')):
+            targets = {name: dict(version='2', arch='all' if name in (driver, enrollment.WEB)
+                                  or (name == 'wsprrypi' and enrollment.CORE in station) else 'arm64')
+                       for name in (*station, driver)}
+            self.check_status_cuts(targets, ((*station, driver), (driver, *station)))
+
+    def check_status_cuts(self, targets, orders):
+        for unpack in orders:
+            for configure in orders:
                 tx = dict(driver=True, phase='held', targets=targets, unpacked=[], configured=[])
                 def checkpoint(path, data):
                     self.assertEqual(path, enrollment.RESUME_RECORD)
@@ -463,6 +574,40 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify('disabled')
 
+    def test_joint_custody_between_installer_retirement_and_package_unpack(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules):
+            root = Path(tmp)
+            runtime = root/'legacy'
+            runtime.mkdir()
+            companion = runtime/'route_application.py'
+            companion.write_bytes(b'reviewed = True\n')
+            coordinator = root/'rp1_coordinator.py'
+            coordinator.write_text('import route_application as companion\nclass Linux: pass\n')
+            manifest = {str(companion): digest_bytes(companion.read_bytes())}
+            config = dict(predecessor=manifest, files={str(coordinator): 'verified'})
+            tx = dict(predecessor=manifest)
+            with (patch.object(enrollment, 'ROOT', root),
+                  patch.object(enrollment, 'RUNTIME', runtime),
+                  patch.object(enrollment, 'COORDINATOR', coordinator),
+                  patch.object(enrollment, 'verify_file'),
+                  patch.object(enrollment, 'driver_runtime', side_effect=AssertionError)):
+                retired = enrollment.retained(companion)
+                for phase in ('retiring', 'held'):
+                    if phase == 'held':
+                        companion.rename(retired)
+                    for name in ('rp1_coordinator', 'route_application'):
+                        sys.modules.pop(name, None)
+                    worker, system = enrollment.joint_custody_runtime(config, tx)
+                    self.assertTrue(worker.companion.reviewed)
+                    self.assertIsInstance(system, worker.Linux)
+                companion.write_bytes(retired.read_bytes())
+                with self.assertRaisesRegex(ValueError, 'conflicting'):
+                    enrollment.joint_custody_runtime(config, tx)
+                companion.unlink()
+                retired.write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    enrollment.joint_custody_runtime(config, tx)
+
     def test_joint_retirement_rechecks_fence_before_moving_fragments(self):
         targets = {enrollment.DRIVER: {}, 'wsprrypi': {}}
         config = dict(predecessor={'path':'digest'}, rp1='preserve', suite='trixie', arch='arm64')
@@ -472,7 +617,7 @@ class Tests(unittest.TestCase):
               patch.object(enrollment,'suite_arch',return_value=('trixie','arm64')),
               patch.object(enrollment.os.path,'lexists',return_value=False),
               patch.dict(enrollment.os.environ, SYSTEMD_OFFLINE='0'),
-              patch.object(enrollment,'driver_runtime',return_value=(recovery,System())),
+              patch.object(enrollment,'joint_custody_runtime',return_value=(recovery,System())),
               patch.object(enrollment,'verify_held_attempt'),
               patch.object(enrollment,'contents',side_effect=lambda path: enrollment.json_bytes(
                   dict(driverState='private') if path == enrollment.PENDING else tx['intent'])),
@@ -521,6 +666,55 @@ class Tests(unittest.TestCase):
                     write.assert_called_once_with(enrollment.ROOT/'rp1-application-takeover.json',
                                                   enrollment.json_bytes(manifest))
                     self.assertFalse(list(Path(work).iterdir()))
+
+    def test_driver_retry_preserves_admitted_attempt(self):
+        driver = enrollment.DRIVER
+        targets = {driver: dict(sha='a'*64, version='2.0.3-1', arch='all')}
+        intent = dict(state='/plan', digest='b'*64)
+        attempt = dict(digest=intent['digest'], archiveSha256='a'*64, nonce='first')
+        tx = dict(phase='held', driver=True, legacy=False, state='/plan', attempt=attempt,
+                  intent=intent, targets=targets, configured=[], unpacked=[driver])
+        records = {recovery.PACKAGE_INTENT:intent, recovery.PACKAGE_SEEN:attempt,
+                   recovery.PACKAGE_ATTEMPT:attempt, enrollment.CONFIG:{}}
+        config = dict(files={str(enrollment.COORDINATOR):''})
+        with contextlib.ExitStack() as stack:
+            def stub(module, name, **kwargs):
+                return stack.enter_context(patch.object(module, name, **kwargs))
+            for name in ('application_ownership', 'clean_retired', 'finish_driver_draft',
+                         'require_active_driver_policy', 'verify_enrollment'):
+                stub(enrollment, name)
+            stub(enrollment, 'driver_runtime', return_value=(recovery, System()))
+            stub(enrollment, 'driver_record', return_value=tx)
+            stub(Path, 'exists', return_value=True)
+            stub(enrollment, 'lock', side_effect=contextlib.nullcontext)
+            stub(enrollment, 'contents', side_effect=lambda p: enrollment.json_bytes(records[p]))
+            stub(enrollment, 'candidates', return_value=targets)
+            stub(enrollment, 'file_digest', return_value='a'*64)
+            stub(recovery, 'takeover_phase', return_value='package')
+            prepare = stub(recovery, 'prepare_package', return_value=(intent, ('/archive', 'a'*64)))
+            begin = stub(recovery, 'begin_attempt')
+            archives = stub(recovery, 'package_archives')
+            write = stub(enrollment, 'write')
+            stack.enter_context(patch.dict(enrollment.os.environ, DPKG_HOOK_ACTION='configure'))
+            def retry():
+                enrollment.driver_before(config, targets, ['/archive'], copy.deepcopy(tx))
+            for path in records.keys() - {enrollment.CONFIG}:
+                with self.subTest(path=path), patch.dict(records, {path:{}}):
+                    with self.assertRaises(ValueError):
+                        retry()
+                    with self.assertRaises(ValueError):
+                        enrollment.dpkg_before()
+            prepare.assert_not_called()
+            prepare.side_effect = KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt):
+                retry()
+            write.assert_not_called()
+            prepare.side_effect = None
+            retry()
+            begin.assert_not_called()
+            archives.assert_called_once()
+            write.assert_called_once_with(enrollment.RESUME_RECORD,
+                                          enrollment.json_bytes(dict(tx, unpacked=[])))
 
     def test_joint_recovery_authenticates_remaining_archives(self):
         driver, app = enrollment.DRIVER, 'wsprrypi'
@@ -1450,6 +1644,106 @@ class Tests(unittest.TestCase):
             self.assertTrue(system.env)
             self.assertEqual(system.config['transmit'], old)
             self.assertFalse(system.calls)
+
+    def test_initial_neutral_reinstall_bootstrap_is_bound_to_the_saved_route(self):
+        for route in ('gpio4', 'gpio20'):
+            for case in ('initial', 'changed', 'enabled', 'application', 'transaction', 'binding',
+                         'digest', 'other-boot', 'pending', 'post-reboot', 'missing', 'restoring'):
+                with self.subTest(route=route, case=case), tempfile.TemporaryDirectory() as raw:
+                    station = System(route)
+                    plan = dict(station.plan, activationContext='initial', operation='neutral-activation',
+                                application={'companion': station.configuration()})
+                    if case == 'other-boot': plan['bootId'] = 'prior'
+                    if case == 'post-reboot': plan['activationContext'] = 'post-reboot'
+                    if case == 'missing': plan['application'] = None
+                    if case == 'binding': plan['bindingSha256'] = 'c'*64
+                    station.record['runtime']['activationPlanSha256'] = digest(plan)
+                    station.journal = dict(plan=plan, planSha256=digest(plan), phase='complete-neutral')
+                    if case == 'digest': plan['changed'] = True
+                    if case == 'changed': station.config['route'] = 'gpio20' if route == 'gpio4' else 'gpio4'
+                    if case == 'enabled': station.config['transmit'] = True
+                    if case == 'pending': station.saved = {'phase': 'pending'}
+                    journals = {'activation.json': station.journal}
+                    if case in ('application', 'transaction'): journals[case+'.json'] = {}
+                    if case == 'restoring':
+                        journals['application.json'] = dict(boot=station.boot(), phase='start-intent')
+                    station.activation_journal = lambda name='activation.json': journals.get(name)
+                    station.environment = recovery.Linux().environment
+                    env = Path(raw)/'startup.env'
+                    with patch.object(recovery, 'ENVIRONMENT', env), patch.object(
+                            recovery, 'takeover_phase', return_value=None), patch.object(
+                            recovery.companion, 'trusted', return_value=(b'', None)), patch.object(
+                            recovery.installer, 'secure_record_parent'):
+                        recovery.prepare_environment(station)
+                    expected = (b'WSPRRYPI_UPGRADE_IDLE=1\n' if case == 'initial' else
+                                b'WSPRRYPI_RP1_REBOOT_IDLE=1\n' if case in ('pending', 'other-boot') else b'')
+                    self.assertEqual(env.read_bytes(), expected)
+                    self.assertFalse(station.calls)
+
+    def test_malformed_application_journal_preserves_idle_diagnostics(self):
+        station = System()
+        station.activation_journal = recovery.Linux().activation_journal
+        for raw in (b'[1]', b'1', b'"start-intent"', b'null'):
+            with self.subTest(raw=raw), patch.object(recovery, 'takeover_phase', return_value='package'), \
+                    patch.object(recovery.companion, 'trusted', return_value=(raw, None)), \
+                    contextlib.redirect_stderr(io.StringIO()) as diagnostics:
+                station.env = False
+                recovery.prepare(station)
+                self.assertTrue(station.env)
+                self.assertIn('starting application idle', diagnostics.getvalue())
+                self.assertFalse(station.calls)
+
+    def test_native_package_idle_until_current_route_start(self):
+        station = System()
+        station.environment = recovery.Linux().environment
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            env, intent = root/'startup.env', root/'intent'
+            binary = root/'binary'
+            binary.write_bytes(b'WSPRRYPI_RP1_PACKAGE_IDLE')
+            intent.write_text(json.dumps({'state': '/root/plan', 'digest': 'b'*64}))
+            with (patch.object(recovery, 'ENVIRONMENT', env),
+                  patch.object(recovery, 'PACKAGE_INTENT', intent),
+                  patch.object(recovery.companion, 'BINARY', binary),
+                  patch.object(recovery.companion, 'trusted', side_effect=lambda path: (path.read_bytes(), path.stat())),
+                  patch.object(recovery.installer, 'secure_record_parent'),
+                  patch.object(recovery, 'takeover_phase') as phase,
+                  patch.object(station, 'activation_journal') as journal):
+                for stage in ('maintenance', 'package', 'selection'):
+                    phase.return_value = stage
+                    for record in (None, {'boot': station.boot(), 'phase': 'neutral-start-intent'},
+                                   {'boot': 'old', 'phase': 'start-intent'}):
+                        journal.return_value = record
+                        recovery.prepare_environment(station)
+                        self.assertEqual(env.read_bytes(), b'WSPRRYPI_RP1_REBOOT_IDLE=1\nWSPRRYPI_RP1_PACKAGE_IDLE=1\n')
+                    token = 'b5ff1396-239a-47ca-a25d-edd634413770'
+                    request = dict(boot=station.boot(), phase='start-intent', operation='switch', token=token)
+                    held = b'WSPRRYPI_RP1_REBOOT_IDLE=1\nWSPRRYPI_RP1_PACKAGE_IDLE=1\n'
+                    for change, supplied in (({}, token), ({}, ''), ({}, 'stale'), ({'operation': 'remove'}, token),
+                                             ({'boot': 'old'}, token), ({'token': ''}, ''),
+                                             ({'token': 'invalid'}, 'invalid')):
+                        journal.return_value = dict(request, **change)
+                        with self.subTest(stage=stage, change=change, supplied=supplied), patch.dict(
+                                recovery.os.environ, WSPRRYPI_ROUTE_RESTORE_IDLE=supplied):
+                            recovery.prepare_environment(station)
+                            restoring = stage == 'selection' and not change and supplied == token
+                            self.assertEqual(env.read_bytes(), b'' if restoring else held)
+                journal.return_value = None
+                # Completed transactions retain the previous package receipt.
+                phase.return_value = 'complete'
+                with patch.object(station, 'ownership', return_value=None):
+                    recovery.prepare_environment(station)
+                self.assertEqual(env.read_bytes(), b'')
+                phase.return_value = 'package'
+                binary.write_bytes(b'unsupported')
+                with self.assertRaises(recovery.installer.ContractError):
+                    recovery.prepare_environment(station)
+                intent.write_text('{}')
+                with self.assertRaises(recovery.installer.ContractError):
+                    recovery.prepare_environment(station)
+                intent.unlink()
+                recovery.prepare_environment(station)
+                self.assertEqual(env.read_bytes(), b'WSPRRYPI_RP1_REBOOT_IDLE=1\n')
 
     def test_bootstrap_flag_does_not_hide_current_route_restoration_acknowledgement(self):
         system = System(); system.interrupt = 'activation-ensure'

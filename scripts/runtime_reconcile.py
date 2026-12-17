@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -31,6 +32,26 @@ EXTERNAL_SELECTION = CHECKPOINT.with_name('si5351-selection.json')
 BINDING = Path('/etc/rp1-gpclk-dkms/runtime-controller.json')
 SCHEMA = 'wsprrypi-rp1-reboot-reconcile-v1'
 require = installer.require
+
+
+def provider_enabled():
+    # The provider owns board, userspace, and enrollment policy. Older script
+    # installations without a package policy retain their existing checks.
+    helper = Path('/usr/libexec/rp1-gpclk-dkms/package_preflight.py')
+    if os.path.lexists('/etc/rp1-gpclk-dkms/disable-dkms'):
+        return False
+    if not os.path.lexists(helper):
+        return (Path(__file__).parent not in (Path('/usr/lib/wsprrypi'), Path('/usr/local/lib/wsprrypi-apt'))
+                and not os.path.lexists('/var/lib/wsprrypi-apt/enrollment.json'))
+    companion.trusted(helper)
+    policy = subprocess.check_output(['/usr/bin/python3', '-I', str(helper), 'policy'],
+                                     text=True, timeout=15).strip()
+    require(policy in ('eligible', 'inactive'), 'cannot establish RP1 policy')
+    return policy == 'eligible'
+
+
+def require_provider_enabled():
+    require(provider_enabled(), 'RP1 is inactive under the current station policy')
 
 
 class ReconciliationBusy(Exception):
@@ -150,7 +171,9 @@ class Linux:
             raw = companion.trusted(Path('/var/lib/rp1-gpclk-dkms/runtime-admin') / name)[0]
         except FileNotFoundError:
             return None
-        return strict_json(raw)
+        journal = strict_json(raw)
+        require(isinstance(journal, dict), 'invalid RP1 journal: '+name)
+        return journal
 
     def scheduling_intent(self):
         require(self.installation_editing_state() == 'ready', 'scheduler owner unavailable')
@@ -178,6 +201,8 @@ class Linux:
         installer.atomic_json(CHECKPOINT, validate_checkpoint(value))
 
     def call(self, operation, arguments=()):
+        if operation in ('activation-ensure', 'route-ensure'):
+            require_provider_enabled()
         value = installer.runtime_call(self.runner, installer.RUNTIME_PROVIDER,
             operation, arguments, {'activation_required', 'neutral_ready', 'exact_ready',
                                   'recovery_required', 'conflict'})
@@ -229,7 +254,7 @@ class Linux:
             '--property=ActiveState,LoadState,UnitFileState'], text=True, timeout=10)
         return dict(line.split('=', 1) for line in raw.splitlines())
 
-    def environment(self, idle):
+    def environment(self, idle, *, upgrade=False, reinstall=False):
         # systemd creates this root-owned RuntimeDirectory before ExecStartPre.
         companion.trusted(Path(__file__))
         installer.secure_record_parent(ENVIRONMENT)
@@ -239,7 +264,13 @@ class Linux:
         try:
             with os.fdopen(fd, 'wb') as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                stream.write(b'WSPRRYPI_RP1_REBOOT_IDLE=1\n' if idle else b'')
+                if idle:
+                    # The upgrade bootstrap verifies neutral state by query.
+                    # Reboot idle alone would still request the saved GPIO.
+                    stream.write(b'WSPRRYPI_UPGRADE_IDLE=1\n' if reinstall else
+                                 b'WSPRRYPI_RP1_REBOOT_IDLE=1\n')
+                    if upgrade:
+                        stream.write(b'WSPRRYPI_RP1_PACKAGE_IDLE=1\n')
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(name, ENVIRONMENT)
@@ -602,6 +633,7 @@ def operator_switch(system, route, digest, binding, handback):
     with system.lock(wait=True):
         require(package_switch_available(), 'station package transaction holds route selection')
         phase = takeover_phase()
+        require_provider_enabled()
         require((phase == 'selection' if handback else phase in (None, 'complete')),
                 'takeover changed since switch confirmation')
         record = system.ownership()
@@ -847,6 +879,7 @@ def restore_installation(system, *, setup_pid=None, setup_route=None, package_ro
     if system.backend(wait_for_backend=True) != 'rp1-gpclk':
         require(setup_pid is None and package_route is None, 'initial setup backend changed')
         return 'configured backend does not require an RP1 route'
+    require_provider_enabled()
     # Package restoration already owns this non-recursive lock.
     with system.lock(wait=True) if package_route is None else contextlib.nullcontext():
         if package_route is not None:
@@ -1040,8 +1073,9 @@ def prepare(system):
     # Configuration errors must not be mistaken for unavailable provider state.
     system.configuration()
     try:
+        require_provider_enabled()
         prepare_environment(system)
-    except (OSError, ValueError, KeyError, TypeError, installer.ContractError) as error:
+    except (OSError, ValueError, KeyError, TypeError, installer.ContractError, subprocess.SubprocessError) as error:
         # Inverse deployment removes the binding before restoring the service.
         # Unproven provider state must block administration, not its diagnostics UI.
         system.environment(True)
@@ -1053,12 +1087,34 @@ def prepare_environment(system):
     if system.backend() != 'rp1-gpclk':
         system.environment(False)
         return
-    if takeover_phase() in ('maintenance', 'package', 'selection'):
+    phase = takeover_phase()
+    if phase in ('maintenance', 'package', 'selection'):
         # Permit the provider's existing idle startup acknowledgement during
         # remove/switch. The persistent scheduler hold remains in effect.
         journal = system.activation_journal('application.json')
         restoring = journal and journal.get('boot') == system.boot() and journal.get('phase') == 'start-intent'
-        system.environment(not restoring)
+        # Native replacement restarts the service with no attached route.
+        # Use the daemon's inhibited package startup until the provider requests
+        # the final, current-boot route acknowledgement.
+        if os.path.lexists(PACKAGE_INTENT):
+            intent = strict_json(companion.trusted(PACKAGE_INTENT)[0])
+            require(isinstance(intent, dict) and set(intent) == {'state', 'digest'} and
+                    isinstance(intent['state'], str) and Path(intent['state']).is_absolute() and
+                    isinstance(intent['digest'], str) and installer.SHA256.fullmatch(intent['digest']),
+                    'invalid native package intent')
+            # The provider writes start-intent before installing its systemd
+            # drop-in. An interrupted write or previous request is insufficient.
+            token = os.environ.get('WSPRRYPI_ROUTE_RESTORE_IDLE')
+            if (restoring and phase == 'selection' and journal.get('operation') == 'switch' and
+                    token and journal.get('token') == token and
+                    re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', token)):
+                system.environment(False)
+                return
+            require(b'WSPRRYPI_RP1_PACKAGE_IDLE' in companion.trusted(companion.BINARY)[0],
+                    'application lacks package-idle startup support')
+            system.environment(True, upgrade=True)
+        else:
+            system.environment(not restoring)
         return
     record = system.ownership()
     if record is None:
@@ -1071,10 +1127,31 @@ def prepare_environment(system):
     pending = bool(checkpoint and checkpoint['phase'] == 'pending')
     historical = bool(journal and journal['plan']['bootId'] != system.boot())
     application = system.activation_journal('application.json')
+    if (not pending and application is None and journal and
+            journal.get('phase') == 'complete-neutral' and not historical and
+            initial_route_pending(system, journal, record['runtime'])):
+        system.environment(True, reinstall=True)
+        return
     current_route_restoration = bool(application and application.get('boot') == system.boot() and
         application.get('phase') in ('configure-intent', 'start-intent', 'restored', 'stopped', 'administrator-masked'))
     neutral_activation = bool(journal and journal.get('phase') == 'application-restore-intent')
     system.environment(historical or neutral_activation or (pending and not current_route_restoration))
+
+
+def initial_route_pending(system, journal, runtime):
+    """Recognize the gap between neutral installation and the first route switch."""
+    plan = journal['plan']
+    if (plan.get('activationContext') != 'initial' or plan.get('operation') != 'neutral-activation' or
+            plan.get('bindingSha256') != runtime['bindingSha256'] or
+            journal.get('planSha256') != runtime['activationPlanSha256'] or
+            installer.sha256_bytes(installer.canonical(plan)) != runtime['activationPlanSha256'] or
+            system.activation_journal('transaction.json') is not None):
+        return False
+    application = plan.get('application')
+    saved = application.get('companion') if isinstance(application, dict) else None
+    return (isinstance(saved, dict) and saved.get('route') in ('gpio4', 'gpio20') and
+            saved.get('backend') == 'rp1-gpclk' and saved.get('transmit') is False and
+            system.configuration() == dict(backend='rp1-gpclk', route=saved['route'], transmit=False))
 
 
 def selected_history(plan, route):
@@ -1091,7 +1168,7 @@ def selected_history(plan, route):
 
 
 def reconcile(system):
-    if system.backend() != 'rp1-gpclk':
+    if system.backend() != 'rp1-gpclk' or not provider_enabled():
         return 'not-applicable'
     with system.lock():
         phase = takeover_phase()
@@ -1230,6 +1307,7 @@ def main():
         print(takeover_package(Linux(), Path(sys.argv[2]), package_provider, native_install))
         return
     if sys.argv[1:] == ['switch-authority']:
+        require_provider_enabled()
         phase = takeover_phase()
         require(package_switch_available() and phase not in ('maintenance', 'package'), 'RP1 package maintenance still holds the station')
         print(json.dumps('operator-handback' if phase == 'selection' else 'operator-switch'))
@@ -1245,6 +1323,7 @@ def main():
             operator_remove(system, route)
             return
         with system.lock(wait=True):
+            require_provider_enabled()
             require(package_switch_available() and takeover_phase() in (None, 'complete'),
                     'takeover requires explicit route selection')
             subprocess.run(['/usr/bin/python3', '-EsB', '/usr/lib/rp1-gpclk-dkms/runtime_route_client.py',

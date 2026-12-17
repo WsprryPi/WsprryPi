@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "advanced_runtime.hpp"
+#ifdef WSPRRYPI_PACKAGED
+#include "migration_packages.hpp"
+#endif
 #include "diagnostic_export.hpp"
 #include "application_recovery/capture_request.hpp"
 #include "application_recovery/validation_request.hpp"
@@ -159,7 +162,11 @@ static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &databa
 #endif
     const bool application = !tx.contains("driver") && tx.contains("applicationMigration") &&
         tx.at("applicationMigration")==true && tx.at("predecessor").is_object() &&
+#ifdef WSPRRYPI_PACKAGED
+        detail::complete_migration_packages(tx) &&
+#else
         tx.at("targets").is_object() && tx.at("targets").size()==1 && tx.at("targets").contains("wsprrypi") &&
+#endif
         tx.at("installer_provider").at("route")==idle.at("route") &&
         tx.at("installer_provider").at("settings").at("transmit")==true &&
         tx.at("installer_provider").at("settings").at("route")==idle.at("route") &&
