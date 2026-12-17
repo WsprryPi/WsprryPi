@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    remove|purge)
+        /usr/bin/python3 -I -B /usr/local/lib/wsprrypi-apt/enrollment.py "$1"-finish "$DPKG_MAINTSCRIPT_PACKAGE"
+        ;;
+esac
+#DEBHELPER#

@@ -25,8 +25,8 @@ PUBLIC_CONTRACT='rp1-gpclk-provider-lifecycle-v1'
 REPOSITORY_ID=1334244961
 INTEGRATION_BASE='3cbc438324d62d16bf325ea8a39e2f081a43ba7c'
 # Set together only after independent verification of the published release.
-DEFAULT_RELEASE_TAG='v2.0.1'
-DEFAULT_RELEASE_COMMIT='1f2aeb641279888ab06733db0eb8b017d10ebc14'
+DEFAULT_RELEASE_TAG='v2.0.3'
+DEFAULT_RELEASE_COMMIT='4120fa3509ecf6cd048f02c3075384f18a7dc3ea'
 RECORD_SCHEMA='rp1-gpclk-dkms-provider-installation-v1'
 RUNTIME_READINESS_CONTRACT='rp1-gpclk-runtime-readiness-v1'
 RUNTIME_PROVIDER=pathlib.Path('/usr/lib/rp1-gpclk-dkms/runtime_provider.py')

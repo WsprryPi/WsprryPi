@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ]; then
+    /usr/bin/python3 -I -B /usr/local/lib/wsprrypi-apt/enrollment.py remove-check "$DPKG_MAINTSCRIPT_PACKAGE"
+fi
+#DEBHELPER#

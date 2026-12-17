@@ -21,6 +21,16 @@ UNITS = Path("usr/lib/systemd/system")
 BIN = Path("src/build/bin")
 
 
+# Keep the original Host for the station's same-origin checks. Do not change
+# forwarding behavior for other sites sharing this Apache installation.
+APACHE_CONFIG = """<LocationMatch "^/wsprrypi/(?:config(?:/|$)|version$|api(?:/|$)|socket(?:/|$))">
+    ProxyPreserveHost On
+    ProxyAddHeaders Off
+</LocationMatch>
+Include /etc/wsprrypi/apache-proxy.conf
+"""
+
+
 def put(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data if isinstance(data, bytes) else data.encode())
@@ -75,7 +85,8 @@ def stage_helpers():
             changes["/etc/systemd/system/wsprrypi.service"] = "/usr/lib/systemd/system/wsprrypi.service"
         if name == "history_install.py":
             changes["PACKAGED = False"] = "PACKAGED = True"
-        put(LIB / name, rendered("scripts/" + name, changes), 0o755)
+        mode = 0o644 if name == "support_upload.py" else 0o755
+        put(LIB / name, rendered("scripts/" + name, changes), mode)
     lock = rp1_qualification.lock_path().read_bytes()
     evidence = rp1_qualification.evidence_assets(rp1_qualification.bundle_path(), rp1_qualification.strict_json(lock))
     put(LIB / "rp1-qualification-lock.json", lock)
@@ -136,7 +147,7 @@ def stage(profile):
     import runpy
     policy = runpy.run_path("scripts/render-apache-privileged-network-policy.py")
     put(WEB / "etc/wsprrypi/apache-network-policy.conf", policy["render"]("enforced"))
-    put(WEB / "etc/apache2/conf-available/wsprrypi.conf", "Include /etc/wsprrypi/apache-proxy.conf\n")
+    put(WEB / "etc/apache2/conf-available/wsprrypi.conf", APACHE_CONFIG)
     stage_ui(commit, version)
     put(CORE / UNITS / "wsprrypi.service.d/40-hardware.conf",
         "[Service]\nExecStartPre=/usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py boot\n")

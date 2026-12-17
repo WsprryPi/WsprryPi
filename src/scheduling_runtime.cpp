@@ -731,7 +731,23 @@ bool wspr_loop()
     const bool startup_quiesced=run_startup_quiesce_gate(config);
     bool awaiting_upgrade_route = false;
     bool upgrade_route_failed = false;
-    if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
+    // During native replacement the coordinator verifies neutral state.
+    // The old controller may be retiring or absent. This process can never
+    // acknowledge restoration or open an output endpoint. The startup
+    // worker clears both idle flags for a matching restoration token.
+    // A stale token must not override the hold.
+    const char *package_idle = std::getenv("WSPRRYPI_RP1_PACKAGE_IDLE");
+    if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
+        config.use_ini && !config.transmit && !startup_quiesced &&
+        package_idle && std::strcmp(package_idle, "1") == 0 &&
+        std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr &&
+        rp1_route_transaction_inhibited_state())
+    {
+        awaiting_upgrade_route = true;
+        upgrade_route_failed = true;
+        llog.logS(INFO, "RP1 provider replacement in progress. Route verification deferred. Transmission remains inhibited.");
+    }
+    else if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
     {
         const char *upgrade = std::getenv("WSPRRYPI_UPGRADE_IDLE");
         const bool upgrading = config.use_ini && upgrade && std::strcmp(upgrade, "1") == 0;

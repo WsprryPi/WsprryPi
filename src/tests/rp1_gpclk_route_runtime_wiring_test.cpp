@@ -50,6 +50,16 @@ int main() {
     assert(http.find("server.Post(") != std::string::npos);
     assert(http.find("\"/api/rp1-gpclk-route\"") != std::string::npos);
     const auto idle_startup = scheduling.find("reconcile_rp1_idle_startup(");
+    const auto package_start = scheduling.find("WSPRRYPI_RP1_PACKAGE_IDLE");
+    assert(package_start < idle_startup);
+    const auto held = scheduling.substr(package_start, idle_startup - package_start);
+    for (const auto *condition : {"config.use_ini && !config.transmit && !startup_quiesced",
+            "WSPRRYPI_RP1_REBOOT_IDLE\") != nullptr",
+            "rp1_route_transaction_inhibited_state()", "upgrade_route_failed = true",
+            "else if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)"})
+        assert(held.find(condition) != std::string::npos);
+    const auto package_branch = held.substr(0, held.find("else if"));
+    assert(package_branch.find("WSPRRYPI_ROUTE_RESTORE_IDLE") == std::string::npos);
     const auto upgrade_check = scheduling.find("upgrade_route_failed = upgrading && !reconciliation.ok", idle_startup);
     const auto endpoint_gate = scheduling.find("!upgrade_route_failed && !startup_quiesce_inhibited_state()", upgrade_check);
     const auto endpoint_open = scheduling.find("wsprrypi::start_pi_output_runtime(", idle_startup);

@@ -13,6 +13,19 @@ import provision
 
 
 class Contract(unittest.TestCase):
+    def test_browser_origin_is_preserved_only_for_station_endpoints(self):
+        import re
+        block, include = stage.APACHE_CONFIG.strip().split('</LocationMatch>\n')
+        self.assertEqual(include, 'Include /etc/wsprrypi/apache-proxy.conf')
+        first, *directives = block.strip().splitlines()
+        pattern = re.fullmatch(r'<LocationMatch "([^"]+)">', first).group(1)
+        self.assertEqual([line.strip() for line in directives],
+                         ['ProxyPreserveHost On', 'ProxyAddHeaders Off'])
+        for path in ('socket', 'config', 'version', 'api/control/v1/host/config', 'api/recovery'):
+            self.assertRegex('/wsprrypi/'+path, pattern)
+        for path in ('/socket', '/other/wsprrypi/api', '/wsprrypi/socket-other', '/wsprrypi/api2'):
+            self.assertNotRegex(path, pattern)
+
     def test_retained_daemon_checks_live_listener_settings(self):
         live = {'schema':'advanced-settings/1', 'role':'pi', 'settings':{
             'Operation.Web Port':{'saved':31415}, 'Operation.Socket Port':{'saved':31416}}}
@@ -109,6 +122,18 @@ class Contract(unittest.TestCase):
             provision.start()
             self.assertEqual([call.args[-1] for call in run.call_args_list if 'start' in call.args],
                              ['wsprrypi-maintenance.service'])
+
+    def test_shared_diagnostic_uploader_in_core(self):
+        with tempfile.TemporaryDirectory() as work:
+            core = Path(work)
+            library = core / stage.LIB.relative_to(stage.CORE)
+            with patch.multiple(stage, CORE=core, LIB=library):
+                stage.stage_helpers()
+            uploader = core / 'usr/lib/wsprrypi/support_upload.py'
+            self.assertFalse(uploader.is_symlink())
+            self.assertEqual(uploader.stat().st_mode & 0o7777, 0o644)
+            self.assertEqual(uploader.read_bytes(), Path('scripts/support_upload.py').read_bytes())
+            self.assertEqual(list(core.rglob('support_upload.py')), [uploader])
 
     def test_packaged_picotool(self):
         with tempfile.TemporaryDirectory() as work, patch.object(stage, 'CORE', Path(work)), \
