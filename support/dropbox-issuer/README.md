@@ -9,6 +9,7 @@ This is an offline integration. Leave the current issuer in place. Deployment in
 From this directory on the maintainer Mac, build a local example for issue 123 with a deliberately invalid download host.
 
 ```sh
+python3 build.py https://packages.invalid --invitation --support-inbox --output-dir "$(mktemp -d /private/tmp/wsprrypi-invite.XXXXXXXX)"
 python3 build.py https://packages.invalid 123 --support-inbox --output-dir "$(mktemp -d /private/tmp/wsprrypi-package.XXXXXXXX)"
 ```
 
@@ -16,9 +17,13 @@ The printed command pins the package digest. The package host is independent of 
 
 The package includes the same `scripts/support_upload.py` used by the browser backend. It has no dependency on the installed helper or a running service. Rebuild and verify the package whenever the module changes. Keep existing pinned downloads intact.
 
-Review the local archive before approving delivery. The issuer receives the issue number and returns two private links. The client sends the encrypted archive and v1 receipt directly to Dropbox. Never share links or receipt contents in an issue. A confirmed transfer still needs maintainer inspection. If either upload is uncertain, retain both local files, report the case ID privately, and have the maintainer reconcile the pair before any retry. Use local export during outages. Anonymous browser reporting retains the manual File Request.
+Review the local archive before approving delivery. The issuer receives the issue number and returns two private links. The client sends the encrypted archive and v1 receipt directly to Dropbox. Never share links or receipt contents in an issue. A confirmed transfer still needs maintainer inspection. If either upload is uncertain, retain both local files, report the case ID privately, and have the maintainer reconcile the pair before any retry. Use local export during outages.
 
-Expect matching `<issue>-<uuid>.tar.gz.age` and `<issue>-<uuid>.receipt.json` names under App Folder API path `/Incoming/`. Keep qualification files separate under `/_Qualification/Incoming/`. Inspect both files using the existing maintainer procedure. Client size checks and issue quotas cannot enforce stored bytes against a modified client. Keep public intake disabled.
+Without an issue, use the separate **invitation** command supplied privately. Enter a description and follow-up contact, inspect the readable archive, approve encryption, and keep the saved pair. Confirm sending separately. Enter all six digits at the non-echoing prompt. An empty answer cancels. Keep the PIN out of shell commands, diagnostic text, and GitHub. Use the case ID for private follow-up.
+
+The controlled package requires Python 3, OpenSSL 3, and age. If age is missing, the temporary download requires an authenticated HTTPS distribution source without redirects. The temporary download runs as `_apt` in separate scratch space. The client verifies the downloaded size and SHA-256 against APT metadata before extracting a private copy. Missing download privileges or a verification failure stops the operation and leaves the readable archive private. The package checks signed policy before encryption and again before transfer. It stores only generation and digest for rollback protection in `/var/lib/wsprrypi-support-ssh`, independently of station state. A changed policy stops the attempt. Retain the local files and consult the maintainer.
+
+Invitation storage uses an `anonymous-<uuid>` stem with the same suffixes. For issue storage expect matching `<issue>-<uuid>.tar.gz.age` and `<issue>-<uuid>.receipt.json` names under App Folder API path `/Incoming/`. Keep qualification files separate under `/_Qualification/Incoming/`. Inspect both files using the existing maintainer procedure. Client size checks and issue quotas cannot enforce stored bytes against a modified client. Keep public intake disabled.
 
 ## Send a support command for a GitHub issue
 
@@ -91,3 +96,7 @@ The public endpoint serves the checksummed Pi package and issues links only for 
 ## Local validation
 
 Run `npm test` in this directory for Worker integration coverage using a real local Durable Object with mocked Dropbox responses. Run `python3 client_test.py` **inside a disposable Debian container** with Python, Perl, age, age-keygen, and the standard collector utilities. This test collects the container's diagnostics, uses a temporary encryption identity and loopback HTTP fixture, exercises partial delivery and cancellation, and runs the maintainer inspector. Production Dropbox traffic uses HTTPS. Run the repository collector regression suite with `bash scripts/tests/collect-support-bundle_test.sh` on Debian. A Worker deployment dry run is available with `npx wrangler deploy --dry-run` after building the Pi download.
+
+### Missing age regression
+
+Use fresh disposable Debian containers with `--network none`, a writable copy of the candidate with readable Git metadata, and no station mounts. The fixture changes only disposable container paths, including the age executable and APT test source. Populate an empty scratch mount at `/fixture` with the architecture-matched distribution binaries `age` and `age-keygen`. Run `python3 support/dropbox-issuer/age_offline_test.py prepare` once with GnuPG, dpkg-dev, and Python. The signing key stays in that container. Mount the resulting folder read-only at `/fixture` in each new test container and run `python3 support/dropbox-issuer/age_offline_test.py` as root. The test serves a signed repository on loopback with ephemeral TLS trust, exercises rejection and evidence retention, and runs both package commands across four installation states. The test checks the effective user of APT and its HTTPS helper, verifies that the download account cannot access the private diagnostic directories, and rejects package replacement or symlink substitution before extraction.

@@ -32,7 +32,7 @@ class ProductionManifestTest(unittest.TestCase):
         self.staging.mkdir(mode=0o700)
         self.staging.chmod(0o700)
         self.paths = MODULE.ProductionPaths(
-            Path("/usr/bin/openssl"), Path("/usr/bin/security"),
+            Path("/usr/bin/openssl"),
             self.root / "private.pem", self.root / "signing.json",
             self.root / "bundle.json", self.staging)
 
@@ -44,35 +44,6 @@ class ProductionManifestTest(unittest.TestCase):
         self.assertEqual(paths.openssl,
                          Path("/opt/homebrew/opt/openssl@3/bin/openssl"))
         self.assertNotEqual(paths.openssl, Path("/usr/bin/openssl"))
-
-    def test_keychain_uses_fixed_non_disclosing_process_contract(self) -> None:
-        observed = {}
-
-        def runner(arguments, environment):
-            observed["arguments"] = arguments
-            observed["environment"] = environment
-            return 0, (REQUEST + "\n").encode("ascii")
-
-        with mock.patch.object(MODULE, "require_security", return_value=Path("/usr/bin/security")):
-            self.assertEqual(MODULE.keychain_request_url(Path("/usr/bin/security"), runner), REQUEST)
-        self.assertEqual(observed["arguments"], [
-            "/usr/bin/security", "find-generic-password", "-a",
-            MODULE.KEYCHAIN_ACCOUNT, "-s", MODULE.KEYCHAIN_SERVICE, "-w"])
-        self.assertEqual(observed["environment"],
-                         {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"})
-        self.assertNotIn(REQUEST, " ".join(observed["arguments"]))
-
-    def test_keychain_rejects_framing_bounds_policy_and_failure(self) -> None:
-        invalid = [b"", b"not-a-url", (REQUEST + "\nextra").encode(), b"\xff",
-                   b"x" * (MODULE.MAX_REQUEST_URL_BYTES + 1),
-                   b"https://evil.example/request/test"]
-        for encoded in invalid:
-            with self.assertRaises(MODULE.ProductionPreparationError):
-                MODULE.parse_request_url(encoded)
-        with mock.patch.object(MODULE, "require_security", return_value=Path("/usr/bin/security")):
-            with self.assertRaises(MODULE.ProductionPreparationError):
-                MODULE.keychain_request_url(Path("/usr/bin/security"),
-                                            lambda _a, _e: (1, REQUEST.encode()))
 
     def preparation_mocks(self):
         public = bytes(range(32))
@@ -95,16 +66,15 @@ class ProductionManifestTest(unittest.TestCase):
                 result = MODULE.prepare_generation_1(
                     approve=False, paths=self.paths,
                     published_at="2099-01-01T00:00:00Z",
-                    expires_at="2099-04-01T00:00:00Z",
-                    request_provider=lambda _path: REQUEST)
+                    expires_at="2099-04-01T00:00:00Z")
             prepare.assert_not_called()
         self.assertEqual(result.status, MODULE.ProductionPreparationStatus.proposed)
         arguments = patched["build_manifest"].call_args.kwargs
         self.assertEqual(arguments, {
             "generation": 1, "published_at": "2099-01-01T00:00:00Z",
             "expires_at": "2099-04-01T00:00:00Z", "status": "active",
-            "minimum_client_protocol": 1, "minimum_upload_version": "3.2.0",
-            "request_url": REQUEST,
+            "minimum_client_protocol": 2, "minimum_upload_version": "3.2.0",
+            "request_url": None, "direct_issue_upload": True,
             "release_url": "https://github.com/WsprryPi/WsprryPi/releases/latest",
             "user_message": None, "bundle_key_id": "wsprrypi-bundle-2099-01"})
         self.assertNotIn(REQUEST, repr(result))
@@ -129,28 +99,11 @@ class ProductionManifestTest(unittest.TestCase):
                 result = MODULE.prepare_generation_1(
                     approve=True, paths=self.paths,
                     published_at="2099-01-01T00:00:00Z",
-                    expires_at="2099-04-01T00:00:00Z",
-                    request_provider=lambda _path: REQUEST)
+                    expires_at="2099-04-01T00:00:00Z")
         self.assertEqual(result.status, MODULE.ProductionPreparationStatus.committed)
-        self.assertEqual(prepare.call_args.kwargs["request_url"], REQUEST)
+        self.assertEqual(prepare.call_args.kwargs["request_url"], None)
         self.assertEqual(prepare.call_args.kwargs["minimum_upload_version"], "3.2.0")
         self.assertNotIn(REQUEST, repr(result))
-
-    def test_keychain_failure_precedes_manifest_construction_and_signing(self) -> None:
-        with mock.patch.object(MODULE.preparation, "require_openssl",
-                               return_value=self.paths.openssl), \
-             mock.patch.object(MODULE.preparation, "require_file",
-                               side_effect=lambda path, *_args: path), \
-             mock.patch.object(MODULE.preparation, "build_manifest") as build, \
-             mock.patch.object(MODULE.preparation, "prepare") as prepare:
-            with self.assertRaises(MODULE.ProductionPreparationError):
-                MODULE.prepare_generation_1(
-                    approve=True, paths=self.paths,
-                    published_at="2099-01-01T00:00:00Z",
-                    expires_at="2099-04-01T00:00:00Z",
-                    request_provider=lambda _path: (_ for _ in ()).throw(
-                        MODULE.ProductionPreparationError("unavailable")))
-        build.assert_not_called(); prepare.assert_not_called()
 
     def test_cli_failure_is_generic_and_non_disclosing(self) -> None:
         stdout = io.StringIO()

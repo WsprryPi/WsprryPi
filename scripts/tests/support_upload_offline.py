@@ -18,6 +18,9 @@ def provider():
     mode = MODE.read_text()
     links = {name: "https://content.dropboxapi.com/apitul/1/" + name for name in ("bundle", "receipt")}
 
+    invitation = mode.startswith("invite-")
+    mode = mode.removeprefix("invite-")
+
     class Local:
         def __init__(self, host, timeout):
             self.host = host
@@ -28,7 +31,16 @@ def provider():
             with TRACE.open("a") as log:
                 print(path, file=log)
             if self.host == "support.wsprrypi.net":
-                assert path == "/v1/issues/414/uploads" and not body and not headers
+                if invitation:
+                    assert path == "/v1/invitations/redeem" and headers["Content-Type"] == "application/json"
+                    self.binding = json.loads(body)
+                    assert set(self.binding) == {"case_id", "artifact_id", "pin"}
+                    assert self.binding["pin"] == "012345" and self.binding["case_id"] == "7K3M-9QFX-2DPB"
+                    Local.artifact = self.binding["artifact_id"]
+                    if mode in ("expired-pin", "revoked", "rejected", "consumed"):
+                        self.status = 403
+                else:
+                    assert path == "/v1/issues/414/uploads" and not body and not headers
                 if mode == "cancel":
                     import time
                     Path("/tmp/wsprrypi-upload-started").touch()
@@ -37,6 +49,8 @@ def provider():
                     raise TimeoutError()
                 if mode == "quota":
                     self.status = 429
+                if mode == "down":
+                    self.status = 503
                 if mode == "redirect":
                     self.status = 302
                 self.reply = links
@@ -44,14 +58,18 @@ def provider():
                 assert self.host == "content.dropboxapi.com"
                 assert headers == {"Content-Type": "application/octet-stream"}
                 if path == "/apitul/1/bundle":
-                    assert body == b"encrypted:abc"
+                    assert body == (b"encrypted:def" if invitation else b"encrypted:abc")
                     if mode == "partial":
                         raise ConnectionError()
                 else:
                     assert path == "/apitul/1/receipt"
                     receipt = json.loads(body)
-                    assert receipt["issue_url"].endswith("/414")
-                    assert receipt["encrypted_sha256"] == hashlib.sha256(b"encrypted:abc").hexdigest()
+                    if invitation:
+                        assert receipt["issue_url"] is None and receipt["artifact_id"] == Local.artifact
+                        assert b"012345" not in body
+                    else:
+                        assert receipt["issue_url"].endswith("/414")
+                    assert receipt["encrypted_sha256"] == hashlib.sha256(b"encrypted:def" if invitation else b"encrypted:abc").hexdigest()
                 digest = hashlib.sha256(hashlib.sha256(body).digest()).hexdigest()
                 self.reply = {"content-hash": "0"*64 if mode == "mismatch" and path.endswith("receipt") else digest}
 
@@ -64,12 +82,14 @@ def provider():
         def close(self):
             pass
 
-    if mode in ("receipt", "cipher", "archive", "expired"):
+    if mode in ("receipt", "cipher", "archive", "expired", "job", "case"):
         import io
         request = json.load(sys.stdin)
         meta = json.loads(request["receipt"])
         root = Path(request["directory"])
-        if mode == "expired":
+        if mode in ("job", "case"):
+            request[mode] = "a"*32 if mode == "job" else "ABCD-ABCD-ABCD"
+        elif mode == "expired":
             request["expires"] = "2000-01-01T00:00:00Z"
         else:
             paths = {"receipt": next(root.glob("*.receipt.json")), "cipher": root / meta["encrypted_filename"],
@@ -87,7 +107,7 @@ def fixture(mode):
     if mode != "missing" and not HELPER.exists():
         HELPER.parent.mkdir(parents=True, exist_ok=True)
         HELPER.write_bytes(Path(__file__).read_bytes())
-    return subprocess.Popen([ROOT / "src/build/bin/support_bundle_http_test", "--offline-upload"],
+    return subprocess.Popen([ROOT / "src/build/bin/support_bundle_http_test", "--offline-invitation" if mode.startswith("invite-") else "--offline-upload"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
 
@@ -101,7 +121,12 @@ def main():
         ("archive", "unavailable", 0), ("expired", "unavailable", 0),
         ("cancel", "cancel", 1), ("stale", "stale", 0), ("quota", "unavailable", 1),
         ("redirect", "uncertain", 1), ("timeout", "uncertain", 1), ("partial", "uncertain", 2),
-        ("mismatch", "uncertain", 3), ("success", "delivered", 3)
+        ("mismatch", "uncertain", 3), ("success", "delivered", 3),
+        ("invite-success", "delivered", 3), ("invite-timeout", "uncertain", 1), ("invite-down", "uncertain", 1),
+        ("invite-partial", "uncertain", 2), ("invite-mismatch", "uncertain", 3),
+        ("invite-job", "unavailable", 0), ("invite-case", "unavailable", 0),
+        *(("invite-" + reason, "unavailable", 1)
+          for reason in ("expired-pin", "revoked", "rejected", "consumed", "quota"))
     ]:
         child = fixture(mode)
         output, _ = child.communicate(expected + "\n", timeout=25)

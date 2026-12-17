@@ -48,14 +48,14 @@ The manifest expires and must be renewed before expiry. Every change increments 
 Use these tools for their named boundaries:
 
 1. `manage_support_bundle_intake_manifest.py` authenticates the current staged generation and performs `inspect`, `renew`, `rotate`, or `disable`. Mutation requires the private signing identity, bundle metadata, explicit timestamps, and `--approve`.
-2. `prepare_support_bundle_intake_production_manifest.py` is the fixed Keychain-backed **generation-1 bootstrap** retained for reproducibility; do not use it for later generations.
+2. `prepare_support_bundle_intake_production_manifest.py` is the protocol 2 **generation-1 bootstrap** with the pinned issuer. Use the lifecycle manager for successors.
 3. `commit_support_bundle_intake_publication.py` creates the exact local candidate in the owner-controlled bare publication repository.
 4. `push_support_bundle_intake_publication.py` for the exact lease-protected push to `main` using an allowlisted credential helper.
 5. `verify_support_bundle_intake_publication.py` to retrieve both public files, require exact equality with the staged source, and authenticate them.
 
 First run mutating tools without `--approve` and review the typed proposal. Approval must be deliberate and bound to that proposal. Treat `committed_sync_uncertain` as unresolved: do not disclose or use a new route until an identical retry confirms durability.
 
-For ordinary request rotation, close the abused or obsolete Dropbox request, create and signed-out-test its replacement, update the Keychain item, publish a higher signed generation, and verify both old-link rejection and new-link operation. Do not reopen an abused request. To suspend intake, publish a signed `disabled` generation without a request URL. Raising `minimum_upload_version` is a compatibility decision, not routine rotation.
+Use `rotate` without a request URL to move authenticated historical or disabled state to protocol 2. A protocol transition requires an explicit minimum version. Use `--minimum-upload-version 3.2.0` for the proposed beta baseline. Use `disable` with a message for a protocol 1 recovery generation without either destination. Existing packages may bypass manifest checks. Keep issuer allowances closed, and verify legacy File Request closure or obtain a separate owner decision before rollout.
 
 ## Receiving and Inspecting a Bundle
 
@@ -100,7 +100,7 @@ Local deletion does not erase Dropbox deleted-file history, synchronized replica
 ## Routine Checks
 
 - Monitor manifest expiry and renew it before clients enter an unavailable state.
-- Verify the Dropbox request periodically from a signed-out browser and confirm the destination remains private.
+- Verify legacy request disposition separately from issuer status.
 - Monitor Incoming storage and notifications; a File Request has no strong per-user denial-of-service control.
 - Keep `age`, `age-keygen`, OpenSSL, and the maintainer scripts available and run their focused tests after dependency upgrades.
 - Revalidate password-vault recovery after key rotation or vault migration.

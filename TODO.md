@@ -29,4 +29,4 @@ Remaining feature items:
 
 9. ✅ [Support bundle case isolation](docs/development/README.md#support-bundle-case-isolation) — [Merged into devel](https://github.com/WsprryPi/WsprryPi/commit/322a631a0bcfaca9a832651fe9d43bdc36c1dc24).
 
-10. ⏳ [Pi-side diagnostic submission](docs/support-bundle-private-intake.md#controlled-issue-uploads) — Review and integrate [per-candidate browser consent](docs/development/README.md#browser-consent-isolation) following [#494](https://github.com/WsprryPi/WsprryPi/issues/494). Return the merged revision and CI results to Support Inbox for Phase 8.1.7 review. Keep intake closed pending separate activation approval.
+10. ✅ [Pi-side diagnostic submission](docs/support-bundle-private-intake.md#controlled-issue-uploads) — The Maintenance console and standalone SSH client support protocol 2 issue and invitation submissions. Intake remains closed. Gate J requires separate authorization, including disposition of the legacy File Request.

@@ -79,9 +79,9 @@ json valid_manifest() {
         {"published_at", "2026-08-16T18:00:00Z"},
         {"expires_at", "2026-08-17T18:00:00Z"},
         {"status", "active"},
-        {"minimum_client_protocol", 1},
+        {"minimum_client_protocol", 2},
         {"minimum_upload_version", "1.3.0"},
-        {"request_url", "https://www.dropbox.com/request/TestOpaque_123"},
+        {"issue_upload_origin", "https://support.wsprrypi.net"},
         {"release_url", "https://github.com/WsprryPi/WsprryPi/releases/latest"},
         {"user_message", nullptr},
         {"bundle_encryption_key_id", "wsprrypi-bundle-2099-99"},
@@ -97,7 +97,7 @@ SupportBundleIntakeValidationRequest request_for(const Fixture &fixture, const s
     request.recognized_bundle_key_ids = {"wsprrypi-bundle-2099-99"};
     request.installed_upload_version = "1.3.0";
     request.now_utc_seconds = 1786906800;
-    request.client_protocol = 1;
+    request.client_protocol = 2;
     return request;
 }
 
@@ -125,10 +125,30 @@ void test_valid_active_and_disabled() {
     assert(result.valid());
     assert(result.manifest.generation == 7);
     assert(result.manifest.status == "active");
-    assert(result.manifest.request_url == "https://www.dropbox.com/request/TestOpaque_123");
+    assert(!result.manifest.request_url);
     assert(result.manifest.signing_key_id == fixture.pinned.key_id);
     assert(result.manifest.manifest_sha256.size() == 64);
-    assert(!result.manifest.direct_issue_upload);
+    assert(result.manifest.direct_issue_upload);
+    for (const auto &version : {"4.0.0-rc.2.2-codex-support-invitations-protocol+d4770331", "99.0.0"}) {
+        auto policy = valid_manifest();
+        policy["minimum_upload_version"] = "3.2.0";
+        auto request = request_for(fixture, policy.dump());
+        request.installed_upload_version = version;
+        assert(validate_support_bundle_intake(request).valid());
+        request.client_protocol = 1;
+        assert(validate_support_bundle_intake(request).failure == SupportBundleIntakeFailure::incompatible_client);
+    }
+    for (auto protocol : {json(0), json(-1), json(true), json("2"), json(1), json(2.0)}) {
+        auto invalid = valid_manifest();
+        invalid["minimum_client_protocol"] = protocol;
+        assert(!validate_support_bundle_intake(request_for(fixture, invalid.dump())).valid());
+    }
+    auto legacy = valid_manifest();
+    legacy["minimum_client_protocol"] = 1;
+    legacy["request_url"] = "https://www.dropbox.com/request/legacy";
+    assert(!validate_support_bundle_intake(request_for(fixture, legacy.dump())).valid());
+    legacy.erase("issue_upload_origin");
+    assert(!validate_support_bundle_intake(request_for(fixture, legacy.dump())).valid());
     auto direct = valid_manifest();
     direct["issue_upload_origin"] = "https://support.wsprrypi.net";
     auto enabled = validate_support_bundle_intake(request_for(fixture, direct.dump()));
@@ -140,10 +160,17 @@ void test_valid_active_and_disabled() {
 
     auto disabled = valid_manifest();
     disabled["status"] = "disabled";
-    disabled.erase("request_url");
+    disabled.erase("issue_upload_origin");
     disabled["user_message"] = "Uploads are temporarily unavailable.";
     result = validate_support_bundle_intake(request_for(fixture, disabled.dump()));
     assert(result.valid() && !result.manifest.request_url && result.manifest.user_message);
+    disabled["minimum_client_protocol"] = 1;
+    for (auto client : {1, 2}) {
+        auto recovery = request_for(fixture, disabled.dump());
+        recovery.client_protocol = client;
+        auto accepted = validate_support_bundle_intake(recovery);
+        assert(accepted.valid() && accepted.manifest.status == "disabled");
+    }
     disabled["issue_upload_origin"] = "https://support.wsprrypi.net";
     assert(!validate_support_bundle_intake(request_for(fixture, disabled.dump())).valid());
 }
@@ -187,7 +214,7 @@ void test_minimum_upload_version_gate() {
 
     auto disabled = valid_manifest();
     disabled["status"] = "disabled";
-    disabled.erase("request_url");
+    disabled.erase("issue_upload_origin");
     disabled["minimum_upload_version"] = "9.0.0";
     auto disabled_request = request_for(fixture, disabled.dump());
     disabled_request.installed_upload_version = "1.3.0";
@@ -214,7 +241,6 @@ void test_minimum_upload_version_gate() {
     auto manifest = valid_manifest();
     manifest["minimum_upload_version"] = "9.0.0";
     manifest["user_message"] = "Upgrade before uploading.";
-    manifest["request_url"] = "https://www.dropbox.com/request/NEVER_DISCLOSE_THIS";
     auto request = request_for(fixture, manifest.dump());
     request.installed_upload_version = "1.3.0";
     result = validate_support_bundle_intake(request);
@@ -338,7 +364,7 @@ void test_strict_manifest_and_policy() {
     auto fixture = make_fixture();
     const auto valid = valid_manifest();
     for (const auto& field : {"schema_version", "project_id", "generation", "published_at", "expires_at",
-                              "minimum_upload_version", "minimum_client_protocol", "request_url", "release_url",
+                              "minimum_upload_version", "minimum_client_protocol", "issue_upload_origin", "release_url",
                               "status", "user_message", "bundle_encryption_key_id"}) {
         auto missing = valid; missing.erase(field);
         const auto absent = validate_support_bundle_intake(request_for(fixture, missing.dump()));
@@ -364,13 +390,13 @@ void test_strict_manifest_and_policy() {
     expect(fixture, manifest, SupportBundleIntakeFailure::invalid_time);
     manifest = valid_manifest(); manifest["expires_at"] = "2026-08-16T17:00:00Z";
     expect(fixture, manifest, SupportBundleIntakeFailure::invalid_time);
-    manifest = valid_manifest(); manifest["status"] = "paused";
+    manifest = valid_manifest(); manifest["status"] = "paused"; manifest.erase("issue_upload_origin");
     expect(fixture, manifest, SupportBundleIntakeFailure::unsupported_status);
     manifest = valid_manifest(); manifest["status"] = "disabled";
+    expect(fixture, manifest, SupportBundleIntakeFailure::invalid_manifest);
+    manifest = valid_manifest(); manifest.erase("issue_upload_origin");
     expect(fixture, manifest, SupportBundleIntakeFailure::invalid_request_url);
-    manifest = valid_manifest(); manifest.erase("request_url");
-    expect(fixture, manifest, SupportBundleIntakeFailure::invalid_request_url);
-    manifest = valid_manifest(); manifest["minimum_client_protocol"] = 2;
+    manifest = valid_manifest(); manifest["minimum_client_protocol"] = 3;
     expect(fixture, manifest, SupportBundleIntakeFailure::incompatible_client);
     manifest = valid_manifest(); manifest["request_url"] = "http://www.dropbox.com/request/id";
     expect(fixture, manifest, SupportBundleIntakeFailure::invalid_request_url);

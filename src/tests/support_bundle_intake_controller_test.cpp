@@ -322,7 +322,7 @@ void test_real_validation_state_uncertain_retry() {
     auto signing = make_signing_fixture();
     const auto document = [&](std::uint64_t generation,
                               const std::string &minimum,
-                              std::uint64_t protocol = 1,
+                              std::uint64_t protocol = 2,
                               bool active = true) {
         auto value = json({
             {"schema_version", 1}, {"project_id", "wsprrypi"},
@@ -335,7 +335,7 @@ void test_real_validation_state_uncertain_retry() {
             {"bundle_encryption_key_id", "wsprrypi-bundle-2099-99"},
         });
         if (active)
-            value["request_url"] = "https://www.dropbox.com/request/TestOpaque_123";
+            value["issue_upload_origin"] = "https://support.wsprrypi.net";
         const auto manifest = value.dump();
         return std::pair{manifest, signed_envelope(signing.key.get(), manifest)};
     };
@@ -345,6 +345,7 @@ void test_real_validation_state_uncertain_retry() {
     request.recognized_bundle_key_ids = {"wsprrypi-bundle-2099-99"};
     request.installed_upload_version = "1.3.0";
     request.now_utc_seconds = 1786986000;
+    request.client_protocol = 2;
 
     auto retrieval = [&](const SupportBundleIntakeRetrievalRequest &) {
         return SupportBundleIntakeRetrievalResult{
@@ -396,7 +397,7 @@ void test_real_validation_state_uncertain_retry() {
 
     TemporaryRoot protocol_root;
     request.state_root = protocol_root.path;
-    std::tie(fetched_manifest, fetched_envelope) = document(8, "9.0.0", 2);
+    std::tie(fetched_manifest, fetched_envelope) = document(8, "9.0.0", 3);
     result = resolve_support_bundle_intake_for_test(request, upgrade);
     assert(result.failure == SupportBundleIntakeControllerFailure::validation_failed);
     assert(result.validation_failure == SupportBundleIntakeFailure::incompatible_client);
@@ -494,8 +495,7 @@ void test_real_validation_state_uncertain_retry() {
     result = resolve_support_bundle_intake_for_test(request, retry);
     assert(result.ready() && result.manifest.generation == 7);
     assert(result.state_commit_status == SupportBundleIntakeStateCommitStatus::unchanged);
-    assert(result.manifest.request_url ==
-           "https://www.dropbox.com/request/TestOpaque_123");
+    assert(result.manifest.direct_issue_upload && !result.manifest.request_url);
 }
 
 } // namespace

@@ -1,6 +1,11 @@
 """Private WsprryPi support intake for a terminal on a Raspberry Pi."""
 import datetime
+import getpass
+import warnings
+import hashlib
 import http.client
+import pwd
+import stat
 import json
 import os
 import re
@@ -16,13 +21,46 @@ from support_upload import (AllowanceUnavailable, DIRECT_ORIGIN, MAX_ARCHIVE,
                             MAX_ENCRYPTED, hashes, upload_pair)
 
 
-def packaged_age(work):
+def packaged_age(work, direct=False):
     executable = Path("/usr/bin/age")
     if executable.is_file():
         return executable
     print("Fetching the distribution's age package for this run.")
-    subprocess.run(["apt-get", "-o", "APT::Get::AllowUnauthenticated=false", "download", "age"], cwd=work, check=True)
-    package, = work.glob("age_*.deb")
+    apt = pwd.getpwnam("_apt")
+    if not apt.pw_uid:
+        raise ValueError("Invalid download account")
+    options = ["-o", "APT::Get::AllowUnauthenticated=false"]
+    package = work / "age.deb"
+    with tempfile.TemporaryDirectory(prefix="wsprrypi-age-", dir="/var/tmp") as tmp:
+        root = Path(tmp)
+        downloads = root / "downloads"
+        downloads.mkdir(mode=0o700)
+        os.chown(downloads, apt.pw_uid, apt.pw_gid)
+        if direct:
+            methods = root / "methods"
+            methods.mkdir()
+            (methods / "https").symlink_to("/usr/lib/apt/methods/https")
+            methods.chmod(0o711)
+            options.extend(["-o", f"Dir::Bin::Methods={methods}/", "-o", "Acquire::https::AllowRedirect=false"])
+        root.chmod(0o711)
+        command = ["apt-get", *options, "download", "age"]
+        # Keep the expected digest outside the downloader's write boundary.
+        info = subprocess.check_output(["apt-get", "--print-uris", *command[1:]], cwd=root, text=True)
+        _, filename, size, digest = info.strip().rsplit(maxsplit=3)
+        if ("\n" in info.strip() or not re.fullmatch(r"age_[^/]+\.deb", filename)
+                or not re.fullmatch("SHA256:[a-f0-9]{64}", digest) or not 0 < int(size) <= 64 * 1024 * 1024):
+            raise ValueError("Invalid age package metadata")
+        subprocess.run(command, cwd=downloads, check=True, user=apt.pw_uid,
+                       group=apt.pw_gid, extra_groups=[])
+        # Snapshot before verification so a replaced file cannot reach root extraction.
+        fd = os.open(downloads / filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Invalid age package")
+            data = stream.read(int(size) + 1)
+        if len(data) != int(size) or hashlib.sha256(data).hexdigest() != digest[7:]:
+            raise ValueError("Age package changed")
+        package.write_bytes(data)
     subprocess.run(["dpkg-deb", "-x", package, work / "age-package"], check=True)
     return work / "age-package/usr/bin/age"
 
@@ -34,26 +72,54 @@ def confirm(prompt):
         return tty.readline().strip().lower() in ("y", "yes")
 
 
+def read_pin():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        pin = getpass.getpass("Private six-digit invitation PIN (empty cancels): ")
+    if not re.fullmatch("[0-9]{6}", pin):
+        raise AllowanceUnavailable("Cancelled or invalid PIN. Keep both files.")
+    return pin
+
+
+def check_policy(work):
+    try:
+        import policy
+        with zipfile.ZipFile(sys.argv[0]) as app:
+            return policy.authorize(app, work)
+    except Exception:
+        raise AllowanceUnavailable("Signed intake policy unavailable or incompatible. Keep local files.") from None
+
+
 def main(origin, issue):
-    if not re.fullmatch(r"https://[a-z0-9.-]+", origin) or not re.fullmatch(r"[1-9][0-9]{0,9}", issue):
-        raise ValueError("Expected an HTTPS Worker origin and issue number")
+    invitation = issue == "--invitation"
+    if not re.fullmatch(r"https://[a-z0-9.-]+", origin) or not (invitation or re.fullmatch(r"[1-9][0-9]{0,9}", issue)):
+        raise ValueError("Expected an HTTPS Worker origin and an issue number or --invitation")
     os.umask(0o077)
     os.chdir("/")
     case = "-".join("".join(secrets.choice("0123456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(4)) for _ in range(3))
     artifact = secrets.token_hex(16)
-    issue_url = "https://github.com/WsprryPi/WsprryPi/issues/" + issue
+    issue_url = None if invitation else "https://github.com/WsprryPi/WsprryPi/issues/" + issue
     out = Path(tempfile.mkdtemp(prefix="wsprrypi-support-", dir="/var/tmp"))
     print(f"Keeping private support files in {out}", flush=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work = Path(tmp)
         with zipfile.ZipFile(sys.argv[0]) as app:
-            if "support-inbox" in app.namelist() and origin != DIRECT_ORIGIN:
+            direct = "support-inbox" in app.namelist()
+            if direct != (origin == DIRECT_ORIGIN) or (invitation and not direct):
                 raise ValueError("Wrong Support Inbox issuer")
             key = json.loads(app.read("key.json"))
             collector = work / "collector.sh"
             collector.write_bytes(app.read("collector.sh"))
         # The installed version may be unknowable after a broken installation.
-        subprocess.run(["bash", str(collector), "--case-id", case, "--github-issue", issue_url,
+        if invitation:
+            context = ["--context-kind", "no_github"]
+            for name, prompt in (("problem-description", "Problem description"), ("contact", "Private follow-up contact")):
+                path = work / name
+                path.write_text(input(prompt + " (do not include the PIN): ").strip())
+                context.extend(["--" + name + "-file", str(path)])
+        else:
+            context = ["--github-issue", issue_url]
+        subprocess.run(["bash", str(collector), "--case-id", case, *context,
                         "--project-version", "0.0.0-unknown", "--output-dir", str(out)], check=True)
         result_path, = out.glob("*.result.json")
         result = json.loads(result_path.read_bytes())
@@ -66,19 +132,28 @@ def main(origin, issue):
             raise ValueError("Archive verification failed")
         with tarfile.open(archive, "r:gz") as bundle:
             manifest = json.load(bundle.extractfile("bundle/manifest.json"))
-        print(f"Case {case} for issue #{issue}: {archive} ({archive_size} bytes)")
+        destination = "private invitation" if invitation else f"issue #{issue}"
+        if (manifest["case_id"] != case or manifest["project_id"] != "wsprrypi"
+                or manifest["support_context"]["issue_url"] != issue_url
+                or manifest["support_context"]["kind"] != ("no_github" if invitation else "existing_github_issue")):
+            raise ValueError("Archive context mismatch")
+        print(f"Case {case} for {destination}: {archive} ({archive_size} bytes)")
         print("Includes:", ", ".join(manifest["privacy_categories"]))
         for warning in manifest["collection_warnings"]:
             print("Collection warning:", warning)
         print(f"Inspect from another SSH session with: sudo tar -tzf {archive}")
         print(f"Read a listed text file with: sudo tar -xOzf {archive} bundle/README.txt")
-        print("The readable .tar.gz stays on the Pi. The receipt includes the original filename (which can contain the hostname), sizes, hashes, and issue number.")
-        if not confirm("Encrypt the reviewed archive and send the .tar.gz.age and JSON receipt to Dropbox?"):
+        print("The readable .tar.gz stays on the Pi. The receipt includes the original filename (which can contain the hostname), sizes, hashes, and any issue number.")
+        if not confirm("Encrypt this reviewed archive locally?"):
             print("Cancelled. The readable archive is available locally.")
             return
+        if direct:
+            policy_binding = check_policy(work)
+            if policy_binding[1:] != (key["key_id"], key["recipient"]):
+                raise ValueError("Recipient mismatch")
         name = f"wsprrypi-support-{case}-{artifact}.tar.gz.age"
         encrypted = out / name
-        subprocess.run([str(packaged_age(work)), "-r", key["recipient"], "-o", str(encrypted), str(archive)], check=True)
+        subprocess.run([str(packaged_age(work, direct)), "-r", key["recipient"], "-o", str(encrypted), str(archive)], check=True)
         if hashes(archive)[0] != digest:
             raise ValueError("Archive changed after review")
         cipher_sha, cipher_dropbox = hashes(encrypted)
@@ -92,9 +167,16 @@ def main(origin, issue):
             upload_state="encrypted_artifact_downloaded",
         )) + "\n").encode()
         receipt.write_bytes(expected_receipt)
+        print(f"Saved {encrypted} and {receipt}. Keep both files.")
+        if not confirm("Send the encrypted file and readable receipt to Dropbox for maintainer review?"):
+            return
+        pin = read_pin() if invitation else None
+        if direct and check_policy(work) != policy_binding:
+            raise AllowanceUnavailable("Policy changed. Keep both files.")
         while True:
             try:
-                upload_pair(origin, issue, encrypted, receipt, (cipher_sha, cipher_dropbox), expected_receipt)
+                upload_pair(origin, None if invitation else issue, encrypted, receipt,
+                            (cipher_sha, cipher_dropbox), expected_receipt, pin)
                 break
             except (OSError, http.client.HTTPException, KeyError, ValueError) as error:
                 if origin == DIRECT_ORIGIN:
@@ -102,11 +184,15 @@ def main(origin, issue):
                 print(f"Upload incomplete: {error}. Local files are retained.", file=sys.stderr)
                 if not confirm("Request fresh links and retry the same files?"):
                     raise SystemExit(1)
-    print(f"Dropbox accepted the encrypted bundle and receipt. Both content hashes matched. Maintainer review is pending. Post only case ID {case} in issue #{issue}.")
+    print(f"Dropbox accepted the encrypted bundle and receipt. Both content hashes matched. Maintainer review is pending. Keep case ID {case} for follow-up.")
 
 
 if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
-    except (AllowanceUnavailable, OSError, ValueError, subprocess.CalledProcessError, http.client.HTTPException) as exc:
+    except (KeyboardInterrupt, EOFError, getpass.GetPassWarning):
+        sys.exit("Cancelled. Keep local files and check with the maintainer before another attempt.")
+    except AllowanceUnavailable as exc:
         sys.exit(f"Support collection or transfer failed: {exc}")
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, http.client.HTTPException):
+        sys.exit("Support collection or transfer failed. Keep local files and contact the maintainer.")

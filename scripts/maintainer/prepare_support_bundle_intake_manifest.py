@@ -259,8 +259,14 @@ def build_manifest(*, generation: int, published_at: str, expires_at: str, statu
         raise PreparationError("manifest expiration must follow publication")
     if status not in {"active", "disabled"}:
         raise PreparationError("status must be active or disabled")
-    if status == "active" and (not isinstance(request_url, str) or not valid_request_url(request_url)):
-        raise PreparationError("active manifest requires a valid Dropbox request URL")
+    if minimum_client_protocol > 2:
+        raise PreparationError("unsupported protocol")
+    if status == "active":
+        if minimum_client_protocol == 2:
+            if request_url is not None or direct_issue_upload is not True:
+                raise PreparationError("protocol 2 requires only the pinned issuer")
+        elif not isinstance(request_url, str) or not valid_request_url(request_url):
+            raise PreparationError("invalid historical manifest")
     if status == "disabled" and request_url is not None:
         raise PreparationError("disabled manifest must omit the request URL")
     if not valid_release_url(release_url):
@@ -313,6 +319,8 @@ def prepare(*, openssl: Path, private_key: Path, signing_metadata_path: Path,
             request_url: str | None, release_url: str, user_message: str | None,
             direct_issue_upload: bool = False,
             _root_sync: Callable[[Path], None] = sync_directory) -> PreparationResult:
+    if status == "active" and minimum_client_protocol != 2:
+        raise PreparationError("new active policies require protocol 2")
     openssl = require_openssl(openssl)
     private_key = require_file(private_key, "private signing key", 0o400)
     signing_metadata_path = require_file(signing_metadata_path, "signing metadata")
@@ -420,11 +428,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--published-at", required=True)
     parser.add_argument("--expires-at", required=True)
     parser.add_argument("--status", required=True, choices=("active", "disabled"))
-    parser.add_argument("--minimum-client-protocol", type=int, default=1)
+    parser.add_argument("--minimum-client-protocol", type=int, default=2)
     parser.add_argument("--minimum-upload-version", required=True)
     parser.add_argument("--request-url")
     parser.add_argument("--direct-issue-upload", action="store_true",
-                        help="Opt in to Support Inbox for existing issues on compatible clients")
+                        help="Required for active issue and invitation intake")
     parser.add_argument("--release-url", required=True)
     parser.add_argument("--user-message")
     return parser.parse_args(argv)

@@ -140,7 +140,7 @@ bool active_intake_authorizes_encryption(
            !result.minimum_upload_version.empty() &&
            !result.signing_key_id.empty() &&
            result.bundle_key_id == kSupportBundleProductionKeyId &&
-           result.request_url && !result.request_url->empty() &&
+           !result.request_url && result.direct_issue_upload &&
            result.release_url.empty();
 }
 

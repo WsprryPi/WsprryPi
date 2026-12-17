@@ -18,12 +18,11 @@ async function consentScenario(index, issue, stage, inject = true) {
     const calls = [];
     let rejectNext = index === 0;
     const downloads = [];
-    const controls = ["supportBundleReviewed", "supportEncryptionConsent", "supportDirectConsent",
-        "supportDropboxHandoffConsent", "supportUploadReportedComplete"].map(field);
-    const [review, encryption, direct, manual] = controls;
+    const controls = ["supportBundleReviewed", "supportEncryptionConsent", "supportDirectConsent"].map(field);
+    const [review, encryption, direct] = controls;
     const approve = field("finalizeSupportBundleButton");
     const download = field("downloadSupportBundleButton");
-    const link = field("openSupportDropboxButton");
+    const pin = field("supportInvitationPin");
     const restored = controls.map(control => control.checked);
     const clear = () => controls.every(control => !control.checked);
     const json = Response.json.bind(Response);
@@ -46,8 +45,7 @@ async function consentScenario(index, issue, stage, inject = true) {
             status: "active", generation: 32, expires_at: "2099-01-01T00:00:00Z",
             minimum_upload_version: "1.3.0", signing_key_id: "wsprrypi-intake-2026-01",
             bundle_key_id: "wsprrypi-bundle-2026-01",
-            request_url: "https://www.dropbox.com/request/fixture",
-            ...(issue ? {direct_issue_upload: true} : {})
+            client_protocol: 2, direct_issue_upload: true
         });
         return new Response("synthetic bytes " + url);
     };
@@ -58,20 +56,20 @@ async function consentScenario(index, issue, stage, inject = true) {
             return fixtureFetch(url, options);
         }
         calls.push(url);
+        if (url === path + "/submit") {
+            const body = JSON.parse(options.body);
+            assert(issue ? !("invitation_pin" in body) : body.invitation_pin === "012345", "bound invitation");
+        }
         return url === path + "/submit" ? json({}, {status: 202}) :
             json({id: job, case_id: caseId, transfer: "delivered"});
     };
     URL.createObjectURL = blob => { downloads.push(blob.text()); return "blob:fixture"; };
     HTMLAnchorElement.prototype.click = () => {};
-    link.addEventListener("click", event => {
-        if (!event.defaultPrevented) calls.push(link.getAttribute("href"));
-        event.preventDefault();
-    });
     const blocked = (control, button) => {
         const before = calls.length;
         control.checked = true;
         control.dispatchEvent(new Event("change", {bubbles: true}));
-        assert(button === link ? !link.hasAttribute("href") : button.disabled, "restored " + control.id);
+        assert(button.disabled, "restored " + control.id);
         // A browser may also restore both properties silently, after change handling.
         control.checked = true;
         button.disabled = false;
@@ -81,8 +79,7 @@ async function consentScenario(index, issue, stage, inject = true) {
         control.dispatchEvent(new Event("change"));
     };
     assert(clear() && approve.disabled && field("encryptSupportBundleButton").disabled &&
-        field("sendSupportPair").disabled && field("reportSupportUploadButton").disabled &&
-        !link.hasAttribute("href"), "initial consent " + JSON.stringify(restored));
+        field("sendSupportPair").disabled && !pin.value && pin.disabled, "initial consent " + JSON.stringify(restored));
     if (inject) {
         controls.forEach(control => { control.checked = true; });
         approve.disabled = false;
@@ -172,20 +169,29 @@ async function consentScenario(index, issue, stage, inject = true) {
     if (stage === "encrypted") return;
     cipher.click();
     await wait(() => downloads.length === 3, "ciphertext");
-    if (issue) {
+    {
         field("downloadSupportReceiptButton").click();
         await wait(() => !direct.disabled, "receipt");
         blocked(direct, field("sendSupportPair"));
         direct.click();
+        if (!issue) {
+            assert(pin.type === "password" && !pin.disabled, "masked PIN");
+            for (const value of ["", "12345", "1234567", "１２３４５６", "12345x"]) {
+                pin.value = value;
+                pin.dispatchEvent(new Event("input"));
+                assert(field("sendSupportPair").disabled, "invalid PIN");
+            }
+            pin.value = "012345";
+            window.dispatchEvent(new Event("pageshow"));
+            assert(!pin.value && !direct.checked, "restoration");
+            direct.click();
+            pin.value = "012345";
+            pin.dispatchEvent(new Event("input"));
+        }
         field("sendSupportPair").click();
         await wait(() => field("supportDirectStatus").textContent.includes("Both hashes matched"), "delivery");
         assert(calls.filter(url => url.endsWith("/submit")).length === 1, "single submission");
-    } else {
-        blocked(manual, link);
-        manual.click();
-        link.dispatchEvent(new MouseEvent("click", {cancelable: true}));
-        assert(calls.at(-1) === path + "/handoff", "explicit handoff");
-        blocked(field("supportUploadReportedComplete"), field("reportSupportUploadButton"));
+        assert(!pin.value, "PIN cleared");
     }
 }
 

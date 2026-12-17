@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 DIRECT_ORIGIN = "https://support.wsprrypi.net"
 MAX_ENCRYPTED = 25 * 1024 * 1024
 MAX_ARCHIVE = 64 * 1024 * 1024
+REDEEM = DIRECT_ORIGIN + "/v1/invitations/redeem"
 BLOCK = 4 * 1024 * 1024
 
 
@@ -57,7 +58,7 @@ def snapshot(path, maximum):
         return data
 
 
-def upload_pair(origin, issue, encrypted, receipt, cipher_hashes, expected_receipt):
+def upload_pair(origin, issue, encrypted, receipt, cipher_hashes, expected_receipt, pin=None):
     cipher = snapshot(encrypted, MAX_ENCRYPTED if origin == DIRECT_ORIGIN else MAX_ARCHIVE + BLOCK)
     sidecar = snapshot(receipt, 16384)
     if sidecar != expected_receipt or hashes(cipher) != cipher_hashes:
@@ -65,7 +66,7 @@ def upload_pair(origin, issue, encrypted, receipt, cipher_hashes, expected_recei
     previous = signal.signal(signal.SIGALRM, transfer_timeout)
     signal.alarm(180)
     try:
-        transfer(origin, issue, cipher, sidecar)
+        transfer(origin, issue, cipher, sidecar, pin)
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
@@ -75,10 +76,24 @@ def transfer_timeout(*_):
     raise TimeoutError("Transfer deadline reached")
 
 
-def transfer(origin, issue, cipher, sidecar):
-    if not re.fullmatch(r"https://[a-z0-9.-]+", origin) or not re.fullmatch(r"[1-9][0-9]{0,9}", issue):
-        raise ValueError("Invalid issuer or issue")
-    links = post(f"{origin}/v1/issues/{issue}/uploads")
+def transfer(origin, issue, cipher, sidecar, pin=None):
+    if issue is None:
+        if origin != DIRECT_ORIGIN or not isinstance(pin, str) or not re.fullmatch("[0-9]{6}", pin):
+            raise ValueError("Invalid invitation")
+        meta = json.loads(sidecar, object_pairs_hook=unique)
+        if (meta["issue_url"] is not None or meta["project_id"] != "wsprrypi"
+                or type(meta["schema_version"]) is not int or meta["schema_version"] != 1
+                or not re.fullmatch("[a-f0-9]{32}", meta["artifact_id"])
+                or not re.fullmatch("[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}", meta["case_id"])
+                or meta["encrypted_sha256"] != hashes(cipher)[0]):
+            raise ValueError("Wrong invitation pair")
+        links = post(REDEEM, json.dumps({"pin": pin, "case_id": meta["case_id"],
+                                         "artifact_id": meta["artifact_id"]}).encode())
+    else:
+        if (pin is not None or not re.fullmatch(r"https://[a-z0-9.-]+", origin)
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", issue)):
+            raise ValueError("Invalid issuer or issue")
+        links = post(f"{origin}/v1/issues/{issue}/uploads")
     if (not isinstance(links, dict) or set(links) != {"bundle", "receipt"}
             or not all(valid_link(link) for link in links.values())
             or links["bundle"] == links["receipt"]):
@@ -100,16 +115,20 @@ def post(url, payload=None):
     dest = urlsplit(url)
     if dest.scheme != "https" or dest.username or dest.password or dest.fragment:
         raise ValueError("Invalid HTTPS destination")
-    if payload and (dest.netloc != "content.dropboxapi.com" or not dest.path.startswith("/apitul/")):
+    if payload and url != REDEEM and (dest.netloc != "content.dropboxapi.com" or not dest.path.startswith("/apitul/")):
         raise ValueError("Unexpected Dropbox destination")
     conn = http.client.HTTPSConnection(dest.hostname, timeout=90)
     target = dest.path + ("?" + dest.query if dest.query else "")
     try:
-        if payload:
+        if url == REDEEM:
+            conn.request("POST", target, payload, {"Content-Type": "application/json", "Cache-Control": "no-store"})
+        elif payload:
             conn.request("POST", target, payload, {"Content-Type": "application/octet-stream"})
         else:
             conn.request("POST", target, b"")
         result = conn.getresponse()
+        if url == REDEEM and result.status in (403, 429):
+            raise AllowanceUnavailable("Invitation unavailable. Keep both files and contact the maintainer privately.")
         if payload is None and result.status in (403, 429):
             reason = "closed or expired" if result.status == 403 else "exhausted"
             raise AllowanceUnavailable(f"Upload allowance {reason}. Ask the maintainer in the issue for another attempt. Local files are retained.")
@@ -127,7 +146,12 @@ def approved_pair(request):
     # The exact serialized receipt is retained by the manager at creation.
     expected = request["receipt"].encode()
     meta = json.loads(expected, object_pairs_hook=unique)
-    issue = re.fullmatch(r"https://github[.]com/WsprryPi/WsprryPi/issues/([1-9][0-9]{0,9})",
+    pin = request.get("invitation_pin")
+    if (request["issue"] is None) != ("invitation_pin" in request):
+        raise ValueError("Conflicting destination")
+    if request["issue"] is None and (not isinstance(pin, str) or not re.fullmatch("[0-9]{6}", pin)):
+        raise ValueError("Invalid invitation")
+    issue = None if request["issue"] is None else re.fullmatch(r"https://github[.]com/WsprryPi/WsprryPi/issues/([1-9][0-9]{0,9})",
                          request["issue"]).group(1)
     case, job = request["case"], request["job"]
     stem = f"wsprrypi-support-{case}-{job}"
@@ -164,7 +188,7 @@ def approved_pair(request):
     expiry = datetime.datetime.strptime(request["expires"], "%Y-%m-%dT%H:%M:%SZ")
     if expiry.replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
         raise ValueError("Expired")
-    return issue, data, sidecar
+    return issue, data, sidecar, pin
 
 
 def main():

@@ -106,8 +106,8 @@ class PublicationFixture:
             preparation.prepare(openssl=self.openssl, private_key=self.private,
                 signing_metadata_path=self.signing, bundle_metadata_path=self.bundle,
                 staging_directory=self.staging, generation=1, published_at="2099-01-01T01:00:00Z",
-                expires_at="2099-04-01T01:00:00Z", status="active", minimum_client_protocol=1,
-                minimum_upload_version="1.3.0", request_url="https://www.dropbox.com/request/publication-test",
+                expires_at="2099-04-01T01:00:00Z", status="active", minimum_client_protocol=2,
+                minimum_upload_version="1.3.0", request_url=None, direct_issue_upload=True,
                 release_url="https://github.com/WsprryPi/WsprryPi/releases/latest", user_message=None)
             self.repository = self.root / "support-intake.git"
             self.run_git(["init", "--bare", "--initial-branch=main", str(self.repository)], git_dir=False)

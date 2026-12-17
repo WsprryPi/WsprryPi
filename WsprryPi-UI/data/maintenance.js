@@ -487,13 +487,6 @@ function initLocalMaintenance() {
     const encryptSupportBundleButton = document.getElementById("encryptSupportBundleButton");
     const downloadEncryptedSupportBundleButton = document.getElementById("downloadEncryptedSupportBundleButton");
     const downloadSupportReceiptButton = document.getElementById("downloadSupportReceiptButton");
-    const supportDropboxHandoffPanel = document.getElementById("supportDropboxHandoffPanel");
-    const supportDropboxHandoffConsent = document.getElementById("supportDropboxHandoffConsent");
-    const openSupportDropboxButton = document.getElementById("openSupportDropboxButton");
-    const supportUploadReportPanel = document.getElementById("supportUploadReportPanel");
-    const supportUploadReportMessage = document.getElementById("supportUploadReportMessage");
-    const supportUploadReportedComplete = document.getElementById("supportUploadReportedComplete");
-    const reportSupportUploadButton = document.getElementById("reportSupportUploadButton");
     const supportGithubContinuationPanel = document.getElementById("supportGithubContinuationPanel");
     const supportGithubContinuationMessage = document.getElementById("supportGithubContinuationMessage");
     const supportGithubExistingIssueActions = document.getElementById("supportGithubExistingIssueActions");
@@ -519,8 +512,6 @@ function initLocalMaintenance() {
     let supportIntakeActive = false;
     let supportEncrypted = false;
     let supportEncryptedDownloaded = false;
-    let supportUploadReportInFlight = false;
-    let supportUploadReportComplete = false;
     let supportContextKind = "";
     let supportExistingIssueNumber = "";
 
@@ -620,10 +611,12 @@ function initLocalMaintenance() {
 
     // A job owns one immutable readable archive. Restored form values are never grants.
     const grants = new Map();
-    const consentControls = [supportBundleReviewed, supportEncryptionConsent, directConsent,
-        supportDropboxHandoffConsent, supportUploadReportedComplete];
+    const consentControls = [supportBundleReviewed, supportEncryptionConsent, directConsent];
+    const pin = document.getElementById("supportInvitationPin");
+    const invitation = document.getElementById("supportInvitation");
 
     function revoke(control) {
+        if (control === directConsent) pin.value = "";
         grants.delete(control);
         control.checked = false;
     }
@@ -638,39 +631,39 @@ function initLocalMaintenance() {
             !directSending && !directFinished && !supportIntakeInFlight && !supportBundleDeleteInFlight;
     }
 
-    function manualReady() {
-        return !directPolicy && supportIntakeActive && supportEncryptedDownloaded && !supportIntakeInFlight;
-    }
-
     function updateConsentAvailability() {
         supportBundleReviewed.disabled = !supportBundleDownloaded || supportBundleFinalized || supportBundleFinalizeInFlight;
         supportEncryptionConsent.disabled = !supportBundleFinalized || !supportIntakeActive || supportEncrypted ||
             supportEncryptionInFlight || supportIntakeInFlight;
-        supportDropboxHandoffConsent.disabled = !manualReady();
-        supportUploadReportedComplete.disabled = supportUploadReportPanel.classList.contains("d-none") ||
-            supportUploadReportComplete || supportUploadReportInFlight;
         directConsent.disabled = !directReady();
     }
 
     function updateDirectActions() {
         directPanel.classList.toggle("d-none", !directPolicy || !supportEncryptedDownloaded);
-        directButton.disabled = directConsent.disabled || !approved(directConsent);
+        const ask = !supportExistingIssueNumber && directReady() && approved(directConsent);
+        pin.disabled = !ask;
+        if (!ask) pin.value = "";
+        invitation.classList.toggle("d-none", !ask);
+        directButton.disabled = directConsent.disabled || !approved(directConsent) ||
+            (!supportExistingIssueNumber && !/^[0-9]{6}$/.test(pin.value));
         directButton.parentElement.classList.toggle("d-none", directFinished);
         directConsent.parentElement.classList.toggle("d-none", directFinished);
-        if (directPolicy) {
-            supportDropboxHandoffPanel.classList.add("d-none");
-            openSupportDropboxButton.removeAttribute("href");
-        }
     }
 
     async function sendSupportPair() {
         if (!directReady() || !approved(directConsent)) return;
+        const payload = { consent: true, generation: directPolicy.generation };
+        if (!supportExistingIssueNumber) {
+            if (pin.disabled || !/^[0-9]{6}$/.test(pin.value)) return;
+            payload.invitation_pin = pin.value;
+            pin.value = "";
+        }
         const job = supportBundleJobId;
         const url = supportBundleEndpoint("/" + encodeURIComponent(job)).proxyUrl;
         const current = () => !supportBundlePageUnloading && job === supportBundleJobId;
         const options = { mode: "same-origin", redirect: "error", cache: "no-store" };
         directSending = true;
-        supportIntakeMessage.textContent = "Private support for issue #" + supportExistingIssueNumber;
+        supportIntakeMessage.textContent = supportExistingIssueNumber ? "Private support for issue #" + supportExistingIssueNumber : "Private support by invitation";
         supportBundleStatus.textContent = "Reviewed bundle finalized.";
         setSupportBundleActions();
         supportEncryptionMessage.textContent = "Keep both downloaded files.";
@@ -682,7 +675,7 @@ function initLocalMaintenance() {
             // A lost POST response must never cause a second reservation.
             const response = await fetch(url + "/submit", {
                 ...options, method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ consent: true, generation: directPolicy.generation })
+                body: JSON.stringify(payload)
             });
             if (response.status !== 202) throw new Error();
             while (current() && !controller.signal.aborted) {
@@ -738,18 +731,6 @@ function initLocalMaintenance() {
         finalizeSupportBundleButton.disabled = supportBundleReviewed.disabled || !approved(supportBundleReviewed);
         checkSupportIntakeButton.disabled = !supportBundleFinalized || supportIntakeInFlight || directSending || directFinished;
         encryptSupportBundleButton.disabled = !approved(supportEncryptionConsent) || supportEncryptionConsent.disabled;
-        const handoffEnabled = manualReady() && approved(supportDropboxHandoffConsent);
-        if (handoffEnabled) {
-            openSupportDropboxButton.href =
-                `${SUPPORT_BUNDLES_ENDPOINT.proxyUrl}/${encodeURIComponent(supportBundleJobId)}/handoff`;
-        } else {
-            openSupportDropboxButton.removeAttribute("href");
-        }
-        openSupportDropboxButton.classList.toggle("disabled", !handoffEnabled);
-        openSupportDropboxButton.setAttribute("aria-disabled", handoffEnabled ? "false" : "true");
-        openSupportDropboxButton.tabIndex = handoffEnabled ? 0 : -1;
-        reportSupportUploadButton.disabled = !approved(supportUploadReportedComplete) ||
-            supportUploadReportInFlight || supportUploadReportComplete;
     }
 
     function clearSupportIntakeState() {
@@ -776,15 +757,6 @@ function initLocalMaintenance() {
         downloadSupportReceiptButton.classList.add("d-none");
         supportIntakeActive = false;
         supportEncryptedDownloaded = false;
-        supportDropboxHandoffPanel.classList.add("d-none");
-        revoke(supportDropboxHandoffConsent);
-        openSupportDropboxButton.removeAttribute("href");
-        supportUploadReportInFlight = false;
-        supportUploadReportComplete = false;
-        supportUploadReportPanel.classList.add("d-none");
-        revoke(supportUploadReportedComplete);
-        reportSupportUploadButton.classList.remove("d-none");
-        supportUploadReportMessage.textContent = "The Dropbox page was requested. Opening it is not upload success or maintainer confirmation.";
         supportGithubContinuationPanel.classList.add("d-none");
         supportGithubExistingIssueActions.classList.add("d-none");
         supportGithubNewIssueActions.classList.add("d-none");
@@ -880,15 +852,11 @@ function initLocalMaintenance() {
         return buildSplit.length !== 2 || identifiersValid(buildSplit[1], false);
     }
 
-    function validIntakeUrl(value, kind) {
+    function validReleaseUrl(value) {
         if (typeof value !== "string" || value.length > 2048) return false;
         try {
             const url = new URL(value);
             if (url.protocol !== "https:" || url.username || url.password || url.hash) return false;
-            if (kind === "request") {
-                return url.hostname === "www.dropbox.com" &&
-                    /^\/request\/[A-Za-z0-9_-]+$/.test(url.pathname) && !url.search;
-            }
             return url.hostname === "github.com" &&
                 (url.pathname === "/WsprryPi/WsprryPi/releases" ||
                     url.pathname.startsWith("/WsprryPi/WsprryPi/releases/")) && !url.search;
@@ -924,15 +892,16 @@ function initLocalMaintenance() {
         if (!messageValid) return null;
         if (value.status === "active") {
             const required = ["status", "generation", "expires_at", "minimum_upload_version",
-                "signing_key_id", "bundle_key_id", "request_url"];
-            if (!hasExactKeys(value, required, [...optional, "direct_issue_upload"]) ||
-                (Object.hasOwn(value, "direct_issue_upload") && value.direct_issue_upload !== true) ||
+                "signing_key_id", "bundle_key_id", "client_protocol", "direct_issue_upload"];
+            if (!hasExactKeys(value, required, optional) ||
+                value.direct_issue_upload !== true ||
                 !Number.isSafeInteger(value.generation) || value.generation < 1 ||
                 !validIntakeExpiry(value.expires_at) ||
+                Date.parse(value.expires_at) <= Date.now() ||
                 !validIntakeVersion(value.minimum_upload_version) ||
                 !validIntakeKeyId(value.signing_key_id, "intake") ||
                 !validIntakeKeyId(value.bundle_key_id, "bundle") ||
-                !validIntakeUrl(value.request_url, "request")) return null;
+                value.client_protocol !== 2) return null;
             return { status: value.status, expiresAt: value.expires_at, userMessage: value.user_message || "",
                 direct: value.direct_issue_upload === true, generation: value.generation, key: value.bundle_key_id };
         }
@@ -949,7 +918,7 @@ function initLocalMaintenance() {
             const required = ["status", "minimum_upload_version", "release_url"];
             if (!hasExactKeys(value, required, optional) ||
                 !validIntakeVersion(value.minimum_upload_version) ||
-                !validIntakeUrl(value.release_url, "release")) return null;
+                !validReleaseUrl(value.release_url)) return null;
             return { status: value.status, minimumVersion: value.minimum_upload_version,
                 releaseUrl: value.release_url, userMessage: value.user_message || "" };
         }
@@ -960,7 +929,7 @@ function initLocalMaintenance() {
     }
 
     function showSupportIntakeResult(result) {
-        directPolicy = result.direct && supportExistingIssueNumber ? result : null;
+        directPolicy = result.direct ? result : null;
         revoke(directConsent);
         directStatus.textContent = directPair.receipt && directPair.encrypted ? "Both downloads are ready." :
             "Download the encrypted bundle and receipt before sending both files.";
@@ -973,22 +942,15 @@ function initLocalMaintenance() {
             supportIntakeActive = true;
             supportIntakeMessage.textContent = `Private upload is available until ${formatIntakeExpiry(result.expiresAt)}. No file has been uploaded.`;
             supportEncryptionPanel.classList.remove("d-none");
-            supportDropboxHandoffPanel.classList.toggle("d-none", !supportEncryptedDownloaded);
         } else if (result.status === "disabled") {
             supportIntakeActive = false;
             supportEncryptionPanel.classList.add("d-none");
-            supportDropboxHandoffPanel.classList.add("d-none");
-            revoke(supportDropboxHandoffConsent);
-            openSupportDropboxButton.removeAttribute("href");
             revoke(supportEncryptionConsent);
             setSupportBundleActions();
             supportIntakeMessage.textContent = `Private upload is temporarily disabled. This configuration expires ${formatIntakeExpiry(result.expiresAt)}. Your local bundle is unchanged.`;
         } else if (result.status === "upgrade_required") {
             supportIntakeActive = false;
             supportEncryptionPanel.classList.add("d-none");
-            supportDropboxHandoffPanel.classList.add("d-none");
-            revoke(supportDropboxHandoffConsent);
-            openSupportDropboxButton.removeAttribute("href");
             revoke(supportEncryptionConsent);
             setSupportBundleActions();
             supportIntakeMessage.textContent = `Upgrade to WsprryPi ${result.minimumVersion} or later before uploading. Your local bundle is unchanged.`;
@@ -997,9 +959,6 @@ function initLocalMaintenance() {
         } else {
             supportIntakeActive = false;
             supportEncryptionPanel.classList.add("d-none");
-            supportDropboxHandoffPanel.classList.add("d-none");
-            revoke(supportDropboxHandoffConsent);
-            openSupportDropboxButton.removeAttribute("href");
             revoke(supportEncryptionConsent);
             setSupportBundleActions();
             supportIntakeMessage.textContent = "Private upload availability could not be checked. Your local bundle is unchanged. Try again.";
@@ -1059,7 +1018,6 @@ function initLocalMaintenance() {
                 supportEncryptedDownloaded = true;
                 supportEncryptionMessage.textContent = "Encrypted bundle downloaded. Download its receipt for your records. No file has been uploaded.";
                 downloadSupportReceiptButton.classList.remove("d-none");
-                supportDropboxHandoffPanel.classList.toggle("d-none", !supportIntakeActive);
             } else {
                 supportEncryptionMessage.textContent = "Receipt downloaded. Keep both files together. No file has been uploaded.";
             }
@@ -1106,38 +1064,6 @@ function initLocalMaintenance() {
         } finally {
             if (checkedJob === supportBundleJobId) {
                 supportIntakeInFlight = false;
-                setSupportBundleActions();
-            }
-        }
-    }
-
-    async function reportSupportUploadComplete() {
-        if (!approved(supportUploadReportedComplete) || supportUploadReportInFlight ||
-            supportUploadReportComplete || supportBundleJobId === "") return;
-        const jobId = supportBundleJobId;
-        supportUploadReportInFlight = true;
-        supportUploadReportMessage.textContent = "Recording your report…";
-        setSupportBundleActions();
-        try {
-            const response = await fetchWithEndpointFallback(
-                supportBundleEndpoint(`/${encodeURIComponent(supportBundleJobId)}/upload-reported-complete`),
-                { method: "POST" });
-            const value = await response.json();
-            if (jobId !== supportBundleJobId) return;
-            if (!response.ok || value.workflow_state !== "upload_reported_complete")
-                throw new Error("upload report failed");
-            supportUploadReportComplete = true;
-            reportSupportUploadButton.classList.add("d-none");
-            supportUploadReportMessage.textContent =
-                `You reported that Dropbox displayed upload success for case ${supportBundleCaseId.textContent}. This is not maintainer confirmation. The readable archive remains on this Pi until you delete it or it expires.`;
-            showSupportGithubContinuation();
-        } catch {
-            if (jobId !== supportBundleJobId) return;
-            supportUploadReportMessage.textContent =
-                "Your report was not recorded. Confirm that Dropbox displayed “Finished uploading,” then reopen the private upload page if needed and try again.";
-        } finally {
-            if (jobId === supportBundleJobId) {
-                supportUploadReportInFlight = false;
                 setSupportBundleActions();
             }
         }
@@ -1445,7 +1371,6 @@ function initLocalMaintenance() {
         [finalizeSupportBundleButton, supportBundleReviewed],
         [encryptSupportBundleButton, supportEncryptionConsent],
         [directButton, directConsent],
-        [reportSupportUploadButton, supportUploadReportedComplete]
     ]);
     const restoredActions = new MutationObserver(records => {
         for (const { target } of records) {
@@ -1490,21 +1415,8 @@ function initLocalMaintenance() {
     downloadSupportBundleButton.addEventListener("click", downloadSupportBundle);
     finalizeSupportBundleButton.addEventListener("click", finalizeSupportBundle);
     checkSupportIntakeButton.addEventListener("click", checkSupportIntake);
+    pin.addEventListener("input", updateDirectActions);
     directButton.addEventListener("click", sendSupportPair);
-    openSupportDropboxButton.addEventListener("click", (event) => {
-        if (!manualReady() || !approved(supportDropboxHandoffConsent)) {
-            event.preventDefault();
-            return;
-        }
-        if (supportUploadReportPanel.classList.contains("d-none")) {
-            revoke(supportUploadReportedComplete);
-            supportUploadReportPanel.classList.remove("d-none");
-            supportUploadReportMessage.textContent =
-                "The Dropbox page was requested. Opening it is not upload success or maintainer confirmation.";
-            setSupportBundleActions();
-        }
-    });
-    reportSupportUploadButton.addEventListener("click", reportSupportUploadComplete);
     copySupportGithubCommentButton.addEventListener("click", copySupportGithubComment);
     encryptSupportBundleButton.addEventListener("click", encryptSupportBundle);
     downloadEncryptedSupportBundleButton.addEventListener("click", () =>
