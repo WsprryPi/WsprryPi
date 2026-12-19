@@ -60,7 +60,12 @@ def isolated_entry():
                     binding.update(json.loads(body))
                     assert set(binding) == {"case_id", "artifact_id", "pin"} and binding.pop("pin") == "012345"
                 else:
-                    assert path == "/v1/issues/414/uploads" and not body
+                    assert path == "/v1/issues/414/uploads"
+                    assert body == b'{"client_protocol":2}'
+                    assert headers == {"Content-Type": "application/json", "Cache-Control": "no-store"}
+                    if os.environ.get("TEST_OLD_ISSUER"):
+                        assert events == [path]
+                        self.status = 400
                 result = {k: "https://content.dropboxapi.com/apitul/" + k for k in ("bundle", "receipt")}
             else:
                 assert self.host == "content.dropboxapi.com"
@@ -122,9 +127,11 @@ def isolated_entry():
     assert len(events) == 3
 
 
-def command_test(command, invitation, *, age_failure=False):
+def command_test(command, invitation, *, age_failure=False, old_issuer=False):
     pid, fd = pty.fork()
     if not pid:
+        if old_issuer:
+            os.environ["TEST_OLD_ISSUER"] = "1"
         os.execl("/bin/bash", "bash", "-c", command)
     prompts = [(b"Problem description", b"fixture"), (b"Private follow-up", b"private@example.invalid")] if invitation else []
     prompts += [(b"[y/N]", b"y"), (b"[y/N]", b"y")]
@@ -148,6 +155,10 @@ def command_test(command, invitation, *, age_failure=False):
     assert b"unsandboxed" not in output.lower()
     assert b"012345" not in output and b"012345" not in command.encode()
     status = os.waitpid(pid, 0)[1]
+    if old_issuer:
+        assert status != 0 and not prompts and b"Incompatible issue upload protocol" in output, output[-1200:]
+        assert b"Keep both files" in output and b"Both content hashes matched" not in output
+        return
     if age_failure:
         assert status != 0 and len(prompts) == 2 and b"empty cancels" not in output
         assert b"Support collection or transfer failed" in output
@@ -182,6 +193,8 @@ def main(before_commands=None):
             Path(name).chmod(0o700)
         if before_commands:
             before_commands(commands)
+        command_test(commands[0], False, old_issuer=True)
+        print("incompatible issue issuer PASS", flush=True)
         for state in ("absent", "broken", "stopped", "running"):
             if state != "absent":
                 exe.write_text("#!/bin/sh\n" + ("exit 1" if state == "broken" else "echo fixture"))

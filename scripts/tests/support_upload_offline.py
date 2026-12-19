@@ -40,7 +40,11 @@ def provider():
                     if mode in ("expired-pin", "revoked", "rejected", "consumed"):
                         self.status = 403
                 else:
-                    assert path == "/v1/issues/414/uploads" and not body and not headers
+                    assert path == "/v1/issues/414/uploads"
+                    assert body == b'{"client_protocol":2}'
+                    assert headers == {"Content-Type": "application/json", "Cache-Control": "no-store"}
+                    if mode in ("incompatible", "closed"):
+                        self.status = 400 if mode == "incompatible" else 403
                 if mode == "cancel":
                     import time
                     Path("/tmp/wsprrypi-upload-started").touch()
@@ -120,6 +124,7 @@ def main():
         ("missing", "unavailable", 0), ("receipt", "unavailable", 0), ("cipher", "unavailable", 0),
         ("archive", "unavailable", 0), ("expired", "unavailable", 0),
         ("cancel", "cancel", 1), ("stale", "stale", 0), ("quota", "unavailable", 1),
+        ("incompatible", "unavailable", 1), ("closed", "unavailable", 1),
         ("redirect", "uncertain", 1), ("timeout", "uncertain", 1), ("partial", "uncertain", 2),
         ("mismatch", "uncertain", 3), ("success", "delivered", 3),
         ("invite-success", "delivered", 3), ("invite-timeout", "uncertain", 1), ("invite-down", "uncertain", 1),

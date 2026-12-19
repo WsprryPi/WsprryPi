@@ -121,7 +121,12 @@ class IntakeTest(unittest.TestCase):
                     calls.append(self.path)
                     status = 200
                     if self.path == "/v1/issues/490/uploads":
-                        self.server.test.assertEqual(data, b"")
+                        if self.server.direct:
+                            self.server.test.assertEqual(self.headers.get_all("Content-Type"), ["application/json"])
+                            self.server.test.assertEqual(self.headers.get_all("Content-Length"), ["21"])
+                            self.server.test.assertEqual(data, b'{"client_protocol":2}')
+                        else:
+                            self.server.test.assertEqual(data, b"")
                         status = issuer_status
                         reply = {k: "https://content.dropboxapi.com/apitul/1/" + k for k in ("bundle", "receipt")}
                     else:
@@ -143,6 +148,7 @@ class IntakeTest(unittest.TestCase):
 
             with http.server.HTTPServer(("127.0.0.1", 0), Endpoint) as server:
                 server.test = self
+                server.direct = False
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 def local_connection(host, timeout):
                     self.assertIn(host, ("issuer.test", "content.dropboxapi.com", "support.wsprrypi.net"))
@@ -183,6 +189,7 @@ class IntakeTest(unittest.TestCase):
                     self.assertEqual(calls, expected)
                     self.assertNotIn("Dropbox accepted", output.getvalue())
                 calls.clear()
+                server.direct = True
                 with patch.object(sys, "argv", [str(app)]), patch.object(client, "confirm", side_effect=[True, True]), \
                         patch.object(http.client, "HTTPSConnection", side_effect=local_connection), \
                         self.assertRaisesRegex(client.AllowanceUnavailable, "unconfirmed"):

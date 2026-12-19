@@ -4,7 +4,9 @@ A maintainer can post one command in a WsprryPi issue. The operator runs it from
 
 ## Support Inbox controlled beta
 
-This is an offline integration. Leave the current issuer in place. Deployment instructions elsewhere in this guide apply to the original issuer. Do not publish a package, change a signed manifest, enable issues, or activate the new Worker during this check.
+Issue access remains closed pending Support Inbox deployment, joint verification, and approval. Use invitations for current submissions. Deployment instructions elsewhere in this guide apply to the original issuer.
+
+**Next release note.** The Maintenance console and standalone SSH client now declare protocol 2 when requesting links for a GitHub issue. Earlier SSH commands pin an older package. Obtain a fresh command from the maintainer after issue access opens. If the issuer rejects the [protocol declaration](../../docs/support-bundle-private-intake.md#option-b-issue-upload-wire-contract), keep both files and contact the maintainer. Neither client retries with an empty request. Invitation redemption is unchanged.
 
 From this directory on the maintainer Mac, build a local example for issue 123 with a deliberately invalid download host.
 

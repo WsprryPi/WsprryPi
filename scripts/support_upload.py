@@ -117,16 +117,24 @@ def post(url, payload=None):
         raise ValueError("Invalid HTTPS destination")
     if payload and url != REDEEM and (dest.netloc != "content.dropboxapi.com" or not dest.path.startswith("/apitul/")):
         raise ValueError("Unexpected Dropbox destination")
+    direct_issue = payload is None and re.fullmatch(
+        re.escape(DIRECT_ORIGIN) + r"/v1/issues/[1-9][0-9]{0,9}/uploads", url) is not None
     conn = http.client.HTTPSConnection(dest.hostname, timeout=90)
     target = dest.path + ("?" + dest.query if dest.query else "")
     try:
-        if url == REDEEM:
+        if direct_issue:
+            # Exact Option B bytes. Never retry with the legacy empty request.
+            conn.request("POST", target, b'{"client_protocol":2}',
+                         {"Content-Type": "application/json", "Cache-Control": "no-store"})
+        elif url == REDEEM:
             conn.request("POST", target, payload, {"Content-Type": "application/json", "Cache-Control": "no-store"})
         elif payload:
             conn.request("POST", target, payload, {"Content-Type": "application/octet-stream"})
         else:
             conn.request("POST", target, b"")
         result = conn.getresponse()
+        if direct_issue and result.status == 400:
+            raise AllowanceUnavailable("Incompatible issue upload protocol. No files sent. Keep both files and ask the maintainer for an updated command.")
         if url == REDEEM and result.status in (403, 429):
             raise AllowanceUnavailable("Invitation unavailable. Keep both files and contact the maintainer privately.")
         if payload is None and result.status in (403, 429):
