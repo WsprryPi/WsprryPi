@@ -10,6 +10,7 @@ from pathlib import Path
 import socket
 import sqlite3
 import signal
+import select
 import stat
 import shutil
 import secrets
@@ -167,6 +168,31 @@ def check_validation_failures(original, prefix, runtime, log):
             finally:
                 shutil.rmtree(job)
 
+
+
+def stop_restarted_backend(pid, runtime):
+    # The worker owns this process. Its control socket can disappear before
+    # pairing transactions finish, so wait for exit even if it is not reaped.
+    try:
+        if hasattr(os, 'pidfd_open'):
+            fd = os.pidfd_open(pid)
+            try:
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                if not any(events & select.POLLIN for _, events in poller.poll(15000)):
+                    raise TimeoutError('restarted backend did not exit')
+            finally:
+                os.close(fd)
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 15
+    while (runtime / 'control.sock').exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError('backend control socket remained after shutdown')
+        time.sleep(.05)
 
 
 def run(fixture, helper, fault_phase=None):
@@ -700,11 +726,7 @@ def run(fixture, helper, fault_phase=None):
             # The actual backend stops. The separate web/maintenance domains
             # retain the admitted endpoint, status and retryable encrypted bytes.
             assert restarted_pid is not None
-            os.kill(restarted_pid, signal.SIGTERM)
-            deadline = time.monotonic() + 15
-            while (runtime / 'control.sock').exists():
-                assert time.monotonic() < deadline
-                time.sleep(.05)
+            stop_restarted_backend(restarted_pid, runtime)
             # A status command lets the owning worker reap its software child.
             assert request('GET', path)[0] == 200
             restarted_pid = None
@@ -760,23 +782,19 @@ def run(fixture, helper, fault_phase=None):
                     restarted_pid = cleanup_observation['value']['pid']
             except (OSError, AssertionError, UnboundLocalError):
                 pass
-            if restarted_pid is not None:
-                try:
-                    os.kill(restarted_pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                deadline = time.monotonic() + 15
-                while (runtime / 'control.sock').exists() and time.monotonic() < deadline:
-                    time.sleep(.05)
-            for child in reversed(processes):
-                if child.poll() is None:
-                    child.terminate()
-                    try:
-                        child.wait(timeout=15)
-                    except subprocess.TimeoutExpired:
-                        child.kill();child.wait(timeout=5)
-            for output in logs:
-                output.close()
+            try:
+                if restarted_pid is not None:
+                    stop_restarted_backend(restarted_pid, runtime)
+            finally:
+                for child in reversed(processes):
+                    if child.poll() is None:
+                        child.terminate()
+                        try:
+                            child.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            child.kill();child.wait(timeout=5)
+                for output in logs:
+                    output.close()
             if sys.exc_info()[0]:
                 diagnostic = Path(tempfile.mkdtemp(prefix='recovery-failed-', dir='/tmp')).resolve()
                 shutil.copytree(root, diagnostic / 'fixture', symlinks=True,
