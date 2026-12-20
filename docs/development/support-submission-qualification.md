@@ -36,3 +36,32 @@ The age fixture used a read-only /fixture prepared with `python3 support/dropbox
 ## Publication gate
 
 Four existing HTTPS downloads matched their digest names, including RC.2.4 (`09d27759f5c030a383e2a7a3fe83aa92991a8d8c2257ff188a4ef48469439a99`). The available Cloudflare account returned a legacy Worker with QUOTAS and no INBOX binding. Publication stopped before mutation. Verify the correct account, current code, settings, namespace, prior assets, and rollback version before adding any package. Never deploy a concurrent service checkout or change admission for publication.
+
+## Verified source and remaining distribution work
+
+[Producer 677bc9eb99c2efb4994895798a7de62bbe550c9f](https://github.com/WsprryPi/WsprryPi/commit/677bc9eb99c2efb4994895798a7de62bbe550c9f) passed [non-hardware validation](https://github.com/WsprryPi/WsprryPi/actions/runs/50640481660). The independent native repeat used the same make targets at -j4 with `CXX="g++ -fsanitize=address,undefined -fno-omit-frame-pointer"`. All 39 native and HTTP outcomes passed without sanitizer reports. [Manual 768172add08cf16fcc99b0de256e4e8323c60a53](https://github.com/WsprryPi/WsprryPi-Docs/commit/768172add08cf16fcc99b0de256e4e8323c60a53) passed [documentation CI](https://github.com/WsprryPi/WsprryPi-Docs/actions/runs/50640597119). These commit diffs enumerate the exact changed paths.
+
+The [public manual](https://wsprry-pi.readthedocs.io/en/devel/User_Interface/Maintenance/support_bundle.html#command-line-alternative) served both anchors and two verified RC.2.4 pins. This interim correction replaces the pre-Option B command. The published RC.2.4 SSH client still contains older repeat-attempt wording. The manual warns against following it. The new genuine screenshot and pages passed desktop and mobile review at 1280, 390, and 320 pixels. From WsprryPi-Docs:
+
+```sh
+source docs/.venv/bin/activate
+python -m sphinx -b html docs docs/_build/html
+python -m sphinx -b linkcheck docs docs/_build/linkcheck docs/Support/index.md docs/User_Interface/Maintenance/{index,support_bundle}.md
+```
+
+Build only from the exact clean producer revision above. The following commands produced identical bytes in both modes. The Debian digest matched the Mac digest. The local candidate is `4.0.0-rc.2.4-devel+677bc9eb`, SHA-256 `ea58d6eaf004c111b9f368dbdc32a85c5634e0a80e5644b4bd5a9948a93700a7`. It is unpublished. Do not distribute generated commands until hosted verification passes.
+
+```sh
+out=$(mktemp -d)
+python3 support/dropbox-issuer/build.py https://support.wsprrypi.net 414 --support-inbox --output-dir "$out/issue"
+python3 support/dropbox-issuer/build.py https://support.wsprrypi.net --invitation --support-inbox --output-dir "$out/pin"
+cmp "$out"/issue/*.pyz "$out"/pin/*.pyz
+shasum -a 256 "$out"/issue/*.pyz
+python3 -B scripts/tests/support_admission_test.py "$out"/issue/*.pyz
+```
+
+ZIP integrity, both version markers, client, uploader, collector, policy, manifest contract, and both public metadata files matched. The build embeds no external executable. OpenSSL, Python, and age remain external. Both zipapps verified the public generation 9 signature, protocol, and version floor using private temporary rollback state. In network-disabled Debian, `python3 support/dropbox-issuer/package_offline_test.py` passed incompatible issuance and both modes across absent, broken, stopped, and running installations. These are synthetic installation states. The RC.2.4 and candidate zipapps each passed all 32 transport checks.
+
+Support Inbox independently advanced to [83af7ca](https://github.com/lbussy/Support-Inbox/commit/83af7ca4069f7bbf27d4b7134fc9f1803e9a7539f2ed6534dbd4e7683a0f57dd) during validation. Automatic admission now has an offline implementation. Activation remains separate. In a disposable archive of that commit's Services/Cloudflare directory, run `bash test-direct.sh "$modules" "$producer"` with the absolute WsprryPi support/dropbox-issuer/node_modules directory and extracted RC.2.4 support_upload.py. Repeat in the disposable copy with only the expected uploader digest changed from `5a3a3c5e6a99d99ee44ccc84fc5c7472974c1be567e364f47c5b4e087bd59601` to `70cb4f0e3484be0270b6a042e04a62404f0955c139a61c72721c9139bc9c5926` and the extracted candidate module. Both network-denied workerd runs passed producer transfers, hash checks, manual limits, automatic issues, concurrent invitations, grant history, shutdown, restart, and rollback. These checks exercise the transport and service fixtures separately from browser interaction. No production activation was tested.
+
+The production account session is still required. Preserve the four previous downloads and the active Worker. After adding the immutable asset, rerun both builds with `--verify-hosted`, compare independent HTTPS downloads, replace both manual pins and the interim warning, and repeat public verification. Do not use isolated qualification credentials for production.
