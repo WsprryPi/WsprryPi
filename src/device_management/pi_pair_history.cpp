@@ -116,9 +116,22 @@ bool PiPairHistory::reopen_service_history() noexcept{
     std::lock_guard guard(mutex_);
     if(!service_owner_.expired())return false;
     try{
-        store_.reset();lock_=std::make_unique<Lock>();selected_.reset();
         running_marked_=false;unclean_start_=false;usage_=std::make_unique<PiPairUsage>(self_);
-        open_directory();load_selection();return bool(store_);
+        // Keep both ownership locks across a service restart. A child between
+        // fork and exec can still hold the same open file descriptions, so
+        // dropping and reacquiring them can conflict with our own locks.
+        if(lock_->held())lock_->check(directory_);
+        else open_directory();
+        if(!store_){
+            selected_.reset();
+            load_selection();
+            return bool(store_);
+        }
+        verify_selection();
+        const auto current=store_->snapshot();
+        require(current.authority&&current.authority->signature==selected_->signature);
+        unclean_start_=selection(current.authority->bytes,self_)["clean_shutdown"]==false;
+        return true;
     }catch(...){store_.reset();return false;}
 }
 PiPairHistory::PiPairHistory(std::string directory,std::string self,std::function<void(PiPairCatalogWritePoint)> checkpoint):lock_(std::make_unique<Lock>()){
@@ -206,22 +219,30 @@ PiPairCatalogStore::Snapshot PiPairHistory::snapshot(){
     std::lock_guard guard(mutex_);
     try{verify_selection();return store_->snapshot();}catch(...){store_.reset();throw;}
 }
-void PiPairHistory::with_backup_files(const std::function<void(const std::map<std::string,std::string> &)> &capture){
+void PiPairHistory::with_backup_files(const std::function<void(const std::map<std::string,std::string> &)> &capture,
+                                     const char **operation){
     std::unique_lock guard(mutex_,std::try_to_lock);
     if(!guard.owns_lock())throw std::system_error(std::make_error_code(std::errc::device_or_resource_busy));
+    if(operation)*operation="pair_history";
     require(bool(capture));
     if(!store_){
-        require(!present(directory_));
+        require(!lock_->held()&&!present(directory_));
         capture({});return;
     }
-    verify_selection();const auto before=store_->snapshot();
+    if(operation)*operation="pair_selector";
+    verify_selection();
+    if(operation)*operation="pair_catalog";
+    const auto before=store_->snapshot();
     require(before.authority&&before.peers);
     const auto record=selection(before.authority->bytes,self_);
     const auto selected=namespace_path(directory_,record);
     capture({{"pairing/selector.json",directory_+"/authority.json"},
         {"pairing/authority.json",selected+"/authority.json"},{"pairing/operations.json",selected+"/operations.json"},
         {"pairing/peers.json",selected+"/peers.json"}});
-    verify_selection();const auto after=store_->snapshot();
+    if(operation)*operation="verify_pair_selector";
+    verify_selection();
+    if(operation)*operation="verify_pair_catalog";
+    const auto after=store_->snapshot();
     require(after.catalog.signature==before.catalog.signature&&after.operations.signature==before.operations.signature&&
         after.authority->signature==before.authority->signature&&after.peers->signature==before.peers->signature);
 }

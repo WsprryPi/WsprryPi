@@ -46,7 +46,8 @@ public:
     PiPairCatalogStore::Snapshot snapshot();
     // Trusted recovery capture only. Pins the selected key/history namespace;
     // absent first-use history stays absent, and unavailable history refuses.
-    void with_backup_files(const std::function<void(const std::map<std::string,std::string> &)> &);
+    void with_backup_files(const std::function<void(const std::map<std::string,std::string> &)> &,
+                           const char **operation=nullptr);
     void publish(const PiPairCatalogStore::Snapshot &,const nlohmann::json &);
     void publish(const PiPairCatalogStore::Snapshot &,const nlohmann::json &,const nlohmann::json &);
     void publish(const PiPairCatalogStore::Snapshot &,const nlohmann::json &,const nlohmann::json &,const nlohmann::json &peers);

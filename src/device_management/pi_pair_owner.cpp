@@ -12,11 +12,13 @@ void require(bool value){if(!value)throw std::runtime_error("pairing_storage_una
 PiPairOwner::PiPairOwner(std::string directory,std::string self):directory_(std::move(directory)),self_(std::move(self)),
     history_(std::make_shared<PiPairHistory>(directory_,self_)){}
 std::shared_ptr<PiPairHistory> PiPairOwner::history(){std::lock_guard guard(mutex_);return history_;}
-void PiPairOwner::with_backup_files(const std::function<void(const std::map<std::string,std::string> &)> &capture){
+void PiPairOwner::with_backup_files(const std::function<void(const std::map<std::string,std::string> &)> &capture,
+                                   const char **operation){
     std::unique_lock guard(mutex_,std::try_to_lock);
     if(!guard.owns_lock())throw std::system_error(std::make_error_code(std::errc::device_or_resource_busy));
+    if(operation)*operation="pair_history";
     require(bool(history_));
-    history_->with_backup_files(capture);
+    history_->with_backup_files(capture,operation);
 }
 bool PiPairOwner::reopen_history(){
     std::lock_guard guard(mutex_);

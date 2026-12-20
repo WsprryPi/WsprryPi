@@ -29,11 +29,12 @@ from application_recovery.jobs import backend_command
 # the private fixture and allow only known diagnostics into CI output.
 CAPTURE_LINE = re.compile(
     r'Recovery capture (?:busy operation=verify_database category=revision_advanced|'
-    r'failed operation=(?:admission|check_staging|prepare_application|pair_owner|fleet_owner|'
+    r'failed operation=(?:admission|check_staging|prepare_application|pair_owner|pair_history|'
+    r'pair_selector|pair_catalog|verify_pair_selector|verify_pair_catalog|fleet_owner|'
     r'read_database|read_catalog|read_companions|inspect_files|read_evidence|read_credentials|'
     r'check_space|copy_database|copy_files|check_credentials|copy_companions|verify_database|'
     r'verify_catalog|verify_companions|verify_evidence|verify_files|inventory|sync_staging|'
-    r'verify_fleet|verify_pair) category=(?:refused|state_storage|system|exception))')
+    r'verify_fleet) category=(?:refused|state_storage|system|exception))')
 
 
 def failure_summary(record, *, capture=False):
@@ -69,6 +70,10 @@ def check_capture_refusal(success, prefix, runtime, state, log):
         assert secret not in json.dumps(failure_summary(record, capture=capture))
     assert not CAPTURE_LINE.fullmatch('Recovery capture failed operation=' + secret + ' category=system')
     assert not CAPTURE_LINE.fullmatch('Recovery capture failed operation=copy_database category=system ' + secret)
+    for stage in ('pair_owner', 'pair_history', 'pair_selector', 'pair_catalog',
+                  'verify_pair_selector', 'verify_pair_catalog'):
+        line = f'Recovery capture failed operation={stage} category=exception'
+        assert CAPTURE_LINE.fullmatch(line) and not CAPTURE_LINE.fullmatch(line + ' ' + secret)
     admission, _ = read_record(success / 'capture-admission.json')
     for marker, expected in [('fixture-io-busy', 'operation=copy_database category=system'),
                              ('fixture-damage', 'operation=verify_evidence category=refused')]:
@@ -81,9 +86,18 @@ def check_capture_refusal(success, prefix, runtime, state, log):
     # The combined fault left invalid evidence behind. A new request must
     # still refuse it, this time on the initial read.
     check_capture_failure(success.parent, prefix, runtime, admission, log, 'operation=read_evidence category=refused')
+    # Damage only the synthetic pairing selector. A background reader may
+    # already have invalidated the history before the next capture starts.
+    assert re.fullmatch(r'[0-9a-f]{32}', admission['identity'])
+    selector = state.parent / ('identity.pairing-' + admission['identity']) / 'authority.json'
+    selector.unlink()
+    check_capture_failure(success.parent, prefix, runtime, admission, log,
+                          'operation=pair_selector category=exception',
+                          'operation=pair_history category=exception')
+    assert not selector.exists()
 
 
-def check_capture_failure(jobs, prefix, runtime, admission, log, expected):
+def check_capture_failure(jobs, prefix, runtime, admission, log, expected, *alternatives):
     offset = log.stat().st_size
     for _ in range(12):
         job = jobs / secrets.token_hex(16)
@@ -97,13 +111,13 @@ def check_capture_failure(jobs, prefix, runtime, admission, log, expected):
         assert proof['error'] == 'storage_unavailable' and 'private-fixture-marker' not in json.dumps(proof)
         output = log.read_bytes()[offset:].decode()
         assert 'private-fixture-marker' not in output
-        assert [line for line in output.splitlines() if 'Recovery capture failed' in line] == [
-            'Recovery capture failed ' + expected]
-        assert CAPTURE_LINE.fullmatch('Recovery capture failed ' + expected)
+        failures = [line for line in output.splitlines() if 'Recovery capture failed' in line]
+        assert len(failures) == 1 and CAPTURE_LINE.fullmatch(failures[0])
+        assert failures[0] in ['Recovery capture failed ' + item for item in (expected, *alternatives)]
         if 'verify_evidence' in expected:
             assert 'Fixture committed during capture' in output
             assert 'Recovery capture busy' not in output
-        print('PASS storage refusal with sanitized diagnostic', expected)
+        print('PASS storage refusal with sanitized diagnostic', failures[0])
         return
     raise AssertionError('No capture reached the expected failure', expected)
 

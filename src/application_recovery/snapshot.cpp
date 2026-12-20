@@ -271,8 +271,7 @@ static Json capture_snapshot(const std::string &requested,const char *&operation
             sync_directory(application);sync_directory(text(root));
             operation="verify_fleet";
         });
-        operation="verify_pair";
-    });}catch(const std::filesystem::filesystem_error &){
+    },&operation);}catch(const std::filesystem::filesystem_error &){
         throw;
     }catch(const std::system_error &error){
         // Only the owners' pre-capture try-lock refusals mean contention.
