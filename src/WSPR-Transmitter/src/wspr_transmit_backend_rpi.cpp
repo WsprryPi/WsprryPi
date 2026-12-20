@@ -564,15 +564,12 @@ WsprRpiBackend::WsprRpiBackend(
     const int ncpu = cpu_count();
     watchdog_cpu_ = clamp_cpu(watchdog_cpu_, ncpu);
 
-    recovery_stop_.store(false, std::memory_order_release);
-    recovery_pending_.store(false, std::memory_order_release);
     recovery_thread_ = std::thread(&WsprRpiBackend::recovery_worker, this);
 }
 
 WsprRpiBackend::~WsprRpiBackend()
 {
-    recovery_stop_.store(true, std::memory_order_release);
-    recovery_cv_.notify_all();
+    recovery_signal_.stop();
     if (recovery_thread_.joinable() &&
         recovery_thread_.get_id() != std::this_thread::get_id())
     {
@@ -1420,28 +1417,28 @@ void WsprRpiBackend::resetTransmissionOutput() noexcept
 
 bool WsprRpiBackend::faulted() const noexcept
 {
-    return watchdog_faulted_.load(std::memory_order_acquire);
+    return recovery_signal_.faulted();
 }
 
 void WsprRpiBackend::clearFault() noexcept
 {
-    watchdog_faulted_.store(false, std::memory_order_release);
+    recovery_signal_.clearFault();
 }
 
 void WsprRpiBackend::setAutoRecover(bool enable) noexcept
 {
-    watchdog_auto_recover_.store(enable, std::memory_order_release);
+    recovery_signal_.setEnabled(enable);
 }
 
 bool WsprRpiBackend::autoRecoverEnabled() const noexcept
 {
-    return watchdog_auto_recover_.load(std::memory_order_acquire);
+    return recovery_signal_.enabled();
 }
 
 bool WsprRpiBackend::recoverFromFault()
 {
     std::lock_guard<std::mutex> lk(recovery_mtx_);
-    return recover_from_watchdog_fault_locked();
+    return recover_from_watchdog_fault_locked() == RecoveryResult::recovered;
 }
 
 bool WsprRpiBackend::recoveryInProgress() const noexcept
@@ -1451,96 +1448,34 @@ bool WsprRpiBackend::recoveryInProgress() const noexcept
 
 void WsprRpiBackend::request_watchdog_recovery() noexcept
 {
-    if (recovery_stop_.load(std::memory_order_acquire))
-    {
-        return;
-    }
-
-    recovery_pending_.store(true, std::memory_order_release);
-    recovery_cv_.notify_all();
+    recovery_signal_.request();
 }
 
 void WsprRpiBackend::recovery_worker()
 {
     block_signals();
 
-    for (;;)
+    while (recovery_signal_.wait())
     {
-        std::unique_lock<std::mutex> lk(recovery_wait_mtx_);
+        std::lock_guard<std::mutex> lock(recovery_mtx_);
+        if (!recovery_signal_.claim(owner_.backendStateValue() == WsprTransmitState::HUNG))
+            continue;
 
-        const auto wake_pred =
-            [&]()
-        {
-            if (recovery_stop_.load(std::memory_order_acquire))
-            {
-                return true;
-            }
-
-            if (recovery_pending_.load(std::memory_order_acquire))
-            {
-                return true;
-            }
-
-            if (watchdog_auto_recover_.load(std::memory_order_acquire) &&
-                watchdog_faulted_.load(std::memory_order_acquire) &&
-                (owner_.backendStateValue() == WsprTransmitState::HUNG))
-            {
-                std::lock_guard<std::mutex> rlk(recovery_rate_mtx_);
-                const auto now_tp = std::chrono::steady_clock::now();
-                return (recovery_defer_until_ == std::chrono::steady_clock::time_point{}) ||
-                       (now_tp >= recovery_defer_until_);
-            }
-
-            return false;
-        };
-
-        if (!recovery_stop_.load(std::memory_order_acquire) &&
-            !recovery_pending_.load(std::memory_order_acquire))
-        {
-            std::chrono::steady_clock::time_point defer_tp{};
-            {
-                std::lock_guard<std::mutex> rlk(recovery_rate_mtx_);
-                defer_tp = recovery_defer_until_;
-            }
-
-            if (defer_tp != std::chrono::steady_clock::time_point{})
-            {
-                recovery_cv_.wait_until(lk, defer_tp, wake_pred);
-            }
-            else
-            {
-                recovery_cv_.wait(lk, wake_pred);
-            }
-        }
-        else
-        {
-            recovery_cv_.wait(lk, wake_pred);
-        }
-
-        if (recovery_stop_.load(std::memory_order_acquire))
-        {
-            break;
-        }
-
-        recovery_pending_.store(false, std::memory_order_release);
-        lk.unlock();
-
-        std::lock_guard<std::mutex> rlk(recovery_mtx_);
-        (void)recover_from_watchdog_fault_locked();
+        if (recover_from_watchdog_fault_locked() == RecoveryResult::retry && faulted() &&
+            owner_.backendStateValue() == WsprTransmitState::HUNG)
+            recovery_signal_.retry(recovery_defer_until_);
     }
 }
 
-bool WsprRpiBackend::recover_from_watchdog_fault_locked()
+WsprRpiBackend::RecoveryResult WsprRpiBackend::recover_from_watchdog_fault_locked()
 {
-    if (!watchdog_faulted_.load(std::memory_order_acquire))
+    if (!recovery_signal_.faulted())
     {
-        return false;
+        return RecoveryResult::stopped;
     }
 
     const auto now_tp = std::chrono::steady_clock::now();
     {
-        std::lock_guard<std::mutex> rlk(recovery_rate_mtx_);
-
         while (!recovery_attempts_.empty() &&
                (now_tp - recovery_attempts_.front()) > kRecoveryWindow)
         {
@@ -1580,7 +1515,7 @@ bool WsprRpiBackend::recover_from_watchdog_fault_locked()
             }
 
             owner_.backendSetStateValue(WsprTransmitState::HUNG);
-            return false;
+            return RecoveryResult::retry;
         }
 
         recovery_defer_until_ = std::chrono::steady_clock::time_point{};
@@ -1615,14 +1550,11 @@ bool WsprRpiBackend::recover_from_watchdog_fault_locked()
             0.0);
     }
 
-    force_dma_reset_sequence();
-
+    const bool reset = force_dma_reset_sequence();
+    bool restarted = false;
     try
     {
-        owner_.backendRestartCurrentConfiguration();
-        clearFault();
-        owner_.backendSetStateValue(post_recovery_state_);
-        recovery_in_progress_.store(false, std::memory_order_release);
+        restarted = reset && owner_.backendRestartCurrentConfiguration();
     }
     catch (const std::exception &e)
     {
@@ -1638,9 +1570,26 @@ bool WsprRpiBackend::recover_from_watchdog_fault_locked()
                 oss.str(),
                 0.0);
         }
-        return false;
+        return RecoveryResult::retry;
     }
 
+    if (!restarted)
+    {
+        // A controller with reserved output can explicitly refuse restart.
+        // Keep the fault latched and do not retry a refused operation.
+        owner_.backendSetStateValue(WsprTransmitState::HUNG);
+        recovery_in_progress_.store(false, std::memory_order_release);
+        owner_.backendFireTransmitCallback(
+            WsprTransmissionCallbackEvent::LOGGING,
+            WsprTransmitLogLevel::ERROR,
+            reset ? "Watchdog restart refused." : "Watchdog DMA reset failed.",
+            0.0);
+        return RecoveryResult::stopped;
+    }
+
+    clearFault();
+    owner_.backendSetStateValue(post_recovery_state_);
+    recovery_in_progress_.store(false, std::memory_order_release);
     {
         std::ostringstream oss;
         oss << "Watchdog recovery complete.";
@@ -1650,7 +1599,7 @@ bool WsprRpiBackend::recover_from_watchdog_fault_locked()
             oss.str(),
             0.0);
     }
-    return true;
+    return RecoveryResult::recovered;
 }
 
 void WsprRpiBackend::start_watchdog()
@@ -1671,7 +1620,7 @@ void WsprRpiBackend::start_watchdog()
         return;
     }
 
-    if (watchdog_faulted_.load(std::memory_order_acquire))
+    if (recovery_signal_.faulted())
     {
         return;
     }
@@ -1942,7 +1891,7 @@ void WsprRpiBackend::start_watchdog()
 
                 if (stalled_for >= kStallTimeout)
                 {
-                    watchdog_faulted_.store(true, std::memory_order_release);
+                    recovery_signal_.latchFault();
                     owner_.backendSetStateValue(WsprTransmitState::HUNG);
 
                     {

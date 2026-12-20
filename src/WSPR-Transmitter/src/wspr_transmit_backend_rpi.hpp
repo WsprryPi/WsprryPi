@@ -28,11 +28,11 @@
 
 #include "bcm2835_qualification_lease.hpp"
 #include "gpio_frequency_plan.hpp"
+#include "rpi_recovery_signal.hpp"
 
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -444,7 +444,9 @@ private:
     void create_dma_pages(PageInfo &const_page, PageInfo &instr_page, PageInfo instructions[]);
     void request_watchdog_recovery() noexcept;
     void recovery_worker();
-    bool recover_from_watchdog_fault_locked();
+    friend struct RpiRecoveryTestAccess;
+    enum class RecoveryResult { recovered, retry, stopped };
+    RecoveryResult recover_from_watchdog_fault_locked();
     std::optional<ExecutionPlanConfig> build_execution_plan_config(
         const wsprrypi::ExecutionPlan &plan,
         const wsprrypi::BackendExecutionInputs &inputs,
@@ -483,20 +485,15 @@ private:
 
     std::thread watchdog_thread_{};
     std::atomic<bool> watchdog_stop_{true};
-    std::atomic<bool> watchdog_faulted_{false};
-    std::atomic<bool> watchdog_auto_recover_{true};
-    std::atomic<bool> recovery_stop_{false};
-    std::atomic<bool> recovery_pending_{false};
+    wsprrypi::detail::RpiRecoverySignal<> recovery_signal_;
     std::atomic<bool> recovery_in_progress_{false};
 
-    mutable std::mutex recovery_rate_mtx_{};
+    // Both synchronous and worker recovery hold recovery_mtx_ here.
     std::deque<std::chrono::steady_clock::time_point> recovery_attempts_{};
     std::chrono::steady_clock::time_point recovery_defer_until_{};
     WsprTransmitState post_recovery_state_{WsprTransmitState::ENABLED};
 
     std::thread recovery_thread_{};
-    std::mutex recovery_wait_mtx_;
-    std::condition_variable recovery_cv_;
     std::mutex recovery_mtx_;
 
     std::atomic<std::uint32_t> watchdog_last_conblk_{0};

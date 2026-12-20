@@ -6,6 +6,14 @@ An explicitly selected simulator may supply a typed launch clock for the worker'
 
 `WSPR-Transmitter` is a C++20 component for generating WSPR (Weak Signal Propagation Reporter) RF transmissions with precise symbol timing.
 
+### Legacy GPIO recovery worker
+
+Shutdown and watchdog requests share the recovery worker’s wait mutex. Requests coalesce, and shutdown takes priority over pending recovery. The worker releases the mutex before performing recovery, and shutdown releases it before joining the worker. Clearing a fault or disabling automatic recovery cancels queued requests and delayed retries. Re-enabling automatic recovery does not replay cancelled work. An already claimed attempt can finish. Manual recovery remains available while automatic recovery is disabled.
+
+A failed DMA reset or a controller refusal leaves the fault latched and the controller in `HUNG`. Neither outcome schedules another automatic attempt. A successful restart clears the fault.
+
+Run `make startup-quiesce-test SUDO=` in the component’s `src` directory on Linux. The hardware-free tests force shutdown and recovery requests at both timed and untimed wait entry, cancel sleeping retries, exercise manual and automatic restart acceptance and refusal through a fake controller, and repeatedly construct and destroy the backend with fake GPIO access.
+
 ### Legacy GPIO test-tone frequency
 
 Legacy GPIO TONE targets the committed RF carrier during setup, start, and watchdog recovery. The [divider planner](src/gpio_frequency_plan.cpp) builds a zero-spacing table, so the continuous symbol-zero emitter targets that carrier. Both dither words must have the same integer divider. A pair that crosses the integer boundary fails configuration before GPIO routing in table setup. Hardware resources may already have been allocated during preparation.

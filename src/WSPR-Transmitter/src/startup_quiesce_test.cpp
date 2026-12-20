@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <iomanip>
 #include <limits>
@@ -37,6 +39,18 @@ std::string WsprTransmitter::formatFrequencyMHz(double)
     return {};
 }
 
+#ifndef SI5351_ONLY_STARTUP_TEST
+// Drive the actual worker on an unconfigured backend with no DMA mapping.
+struct RpiRecoveryTestAccess
+{
+    static void stall(WsprRpiBackend& backend)
+    {
+        backend.recovery_signal_.latchFault();
+        backend.request_watchdog_recovery();
+    }
+};
+#endif
+
 namespace
 {
     [[noreturn]] void fail(const std::string& message)
@@ -51,7 +65,7 @@ namespace
             fail(message);
     }
 
-    class TestBridge final : public IControllerBridge
+    class TestBridge : public IControllerBridge
     {
     public:
         WsprTransmitState backendStateValue() const noexcept override
@@ -912,6 +926,214 @@ namespace
         expect(rejected, "continuous-tone dither must reject invalid ratios");
     }
 
+    void test_recovery_result(bool accept, bool automatic)
+    {
+        using namespace std::chrono_literals;
+        struct RecoveryBridge final : TestBridge
+        {
+            bool accept_restart{};
+            int attempts{};
+            WsprTransmitState state{WsprTransmitState::HUNG};
+            std::promise<std::string> outcome;
+
+            WsprTransmitState backendStateValue() const noexcept override { return state; }
+            void backendSetStateValue(WsprTransmitState value) noexcept override { state = value; }
+            bool backendRestartCurrentConfiguration() override
+            {
+                ++attempts;
+                return accept_restart;
+            }
+            void backendFireTransmitCallback(WsprTransmissionCallbackEvent, WsprTransmitLogLevel,
+                                             const std::string& message, double) override
+            {
+                if (message == "Watchdog restart refused." || message == "Watchdog recovery complete.")
+                    outcome.set_value(message);
+            }
+        } bridge;
+        bridge.accept_restart = accept;
+        auto result = bridge.outcome.get_future();
+        auto access = std::make_shared<FakeStartupQuiesceAccess>();
+        {
+            WsprRpiBackend backend(bridge, access, 4);
+            backend.setAutoRecover(automatic);
+            RpiRecoveryTestAccess::stall(backend);
+            if (!automatic)
+                expect(backend.recoverFromFault() == accept, "Manual restart result mismatch");
+            expect(result.wait_for(5s) == std::future_status::ready, "Recovery did not finish");
+            expect(result.get() == (accept ? "Watchdog recovery complete." : "Watchdog restart refused."),
+                   "Incorrect recovery completion message");
+            expect(backend.faulted() == !accept && !backend.recoveryInProgress(),
+                   "Incorrect fault latch or recovery activity after restart");
+        }
+        expect(bridge.attempts == 1 && access->trace.empty(), "Unexpected restart count or GPIO access");
+        expect(bridge.state == (accept ? WsprTransmitState::ENABLED : WsprTransmitState::HUNG),
+               "Incorrect controller state after restart");
+    }
+
+    // Report the writer's lock attempt while the worker is still evaluating
+    // its final false predicate. No sleeps or scheduler ordering assumptions.
+    struct ObservedRecoveryMutex
+    {
+        inline static thread_local std::promise<void>* attempted = nullptr;
+        std::mutex mutex;
+
+        void lock()
+        {
+            if (attempted)
+            {
+                expect(!mutex.try_lock(), "Writer did not contend with the predicate check");
+                std::exchange(attempted, nullptr)->set_value();
+            }
+            mutex.lock();
+        }
+
+        void unlock() { mutex.unlock(); }
+    };
+
+    struct ObservedRecoveryCondition
+    {
+        inline static thread_local std::function<void(bool)> before_wait;
+        std::condition_variable_any changed;
+
+        void wait(std::unique_lock<ObservedRecoveryMutex>& lock)
+        {
+            before_wait(false);
+            changed.wait(lock);
+        }
+
+        void wait_until(std::unique_lock<ObservedRecoveryMutex>& lock,
+                        std::chrono::steady_clock::time_point deadline)
+        {
+            before_wait(true);
+            changed.wait_until(lock, deadline);
+        }
+
+        void notify_all() { changed.notify_all(); }
+    };
+
+    void test_recovery_wait_boundary(bool stop, bool timed)
+    {
+        using namespace std::chrono_literals;
+        using Clock = std::chrono::steady_clock;
+        wsprrypi::detail::RpiRecoverySignal<ObservedRecoveryMutex, ObservedRecoveryCondition> signal;
+        signal.latchFault();
+        if (timed)
+        {
+            signal.request();
+            expect(signal.claim(true), "Could not prepare deferred recovery");
+            signal.retry(Clock::now() + 1min);
+        }
+        std::promise<void> checking, attempted;
+        auto checking_future = checking.get_future();
+        auto attempted_future = attempted.get_future();
+        auto worker = std::async(std::launch::async, [&] {
+            ObservedRecoveryCondition::before_wait = [&, first = true](bool timed_wait) mutable {
+                if (!std::exchange(first, false)) return;
+                expect(timed_wait == timed, "Wrong recovery wait mode");
+                checking.set_value();
+                expect(attempted_future.wait_for(2s) == std::future_status::ready,
+                       "Recovery writer bypassed the wait mutex");
+            };
+            return signal.wait();
+        });
+        expect(checking_future.wait_for(5s) == std::future_status::ready,
+               "Recovery worker did not check its predicate");
+        ObservedRecoveryMutex::attempted = &attempted;
+        if (stop) signal.stop();
+        else signal.request();
+        expect(worker.wait_for(5s) == std::future_status::ready,
+               "Recovery notification lost at wait entry");
+        expect(worker.get() == !stop && signal.claim(true) == !stop,
+               "Worker selected the wrong recovery action");
+    }
+
+    void test_cancel_sleeping_retry(bool disable)
+    {
+        using namespace std::chrono_literals;
+        wsprrypi::detail::RpiRecoverySignal<ObservedRecoveryMutex, ObservedRecoveryCondition> signal;
+        signal.latchFault();
+        signal.request();
+        expect(signal.claim(false), "First request must survive controller state cleanup");
+        signal.retry(std::chrono::steady_clock::now() + 1min);
+        std::promise<void> sleeping, cancelled;
+        auto timed = sleeping.get_future();
+        auto idle = cancelled.get_future();
+        auto worker = std::async(std::launch::async, [&] {
+            ObservedRecoveryCondition::before_wait = [&, first = true, resumed = false](bool retry) mutable {
+                if (retry && std::exchange(first, false)) sleeping.set_value();
+                if (!retry && !std::exchange(resumed, true)) cancelled.set_value();
+            };
+            return signal.wait();
+        });
+        expect(timed.wait_for(5s) == std::future_status::ready, "Retry did not enter timed wait");
+        if (disable) signal.setEnabled(false);
+        else signal.clearFault();
+        expect(idle.wait_for(5s) == std::future_status::ready, "Cancelled retry did not return to idle");
+        signal.stop();
+        expect(worker.wait_for(5s) == std::future_status::ready && !worker.get(),
+               "Cancelled retry ran or blocked shutdown");
+    }
+
+    void test_recovery_shutdown()
+    {
+        using Clock = std::chrono::steady_clock;
+        for (bool timed : {false, true})
+            for (bool stop : {false, true})
+                test_recovery_wait_boundary(stop, timed);
+
+        for (bool automatic : {false, true})
+            for (bool accept : {false, true})
+                test_recovery_result(accept, automatic);
+
+        test_cancel_sleeping_retry(false);
+        test_cancel_sleeping_retry(true);
+        wsprrypi::detail::RpiRecoverySignal<> signal;
+        signal.latchFault();
+        expect(!signal.claim(true), "Fault latch alone must not start recovery");
+        signal.request();
+        signal.request();
+        expect(signal.claim(true) && !signal.claim(true), "Early requests must coalesce");
+        signal.retry(Clock::now());
+        expect(signal.claim(true), "Due recovery did not resume");
+        signal.retry(Clock::now());
+        expect(!signal.claim(false) && !signal.claim(true), "Stale retry must be discarded");
+        signal.request();
+        expect(signal.claim(true), "Fresh request after stale retry rejected");
+        signal.retry(Clock::now() + std::chrono::minutes(1));
+        expect(!signal.claim(true), "Recovery ran before the deadline");
+        signal.clearFault();
+        signal.request();
+        expect(!signal.faulted() && !signal.claim(true), "Cleared fault admitted a stale request");
+
+        signal.latchFault();
+        signal.request();
+        expect(signal.wait(), "Pending recovery should wake the worker");
+        signal.setEnabled(false);
+        signal.request();
+        expect(!signal.enabled() && signal.faulted() && !signal.claim(true),
+               "Disabled recovery accepted queued or new work");
+        signal.setEnabled(true);
+        expect(!signal.claim(true), "Re-enabling resurrected cancelled work");
+        signal.request();
+        expect(signal.claim(true), "Fresh request rejected");
+        signal.setEnabled(false);
+        signal.setEnabled(true);
+        signal.retry(Clock::now());
+        expect(!signal.claim(true), "Stale retry survived cancellation");
+        signal.request();
+        signal.stop();
+        signal.request();
+        expect(!signal.wait() && !signal.claim(true), "Shutdown must override pending recovery");
+
+        TestBridge bridge;
+        auto access = std::make_shared<FakeStartupQuiesceAccess>();
+        for (int i = 0; i < 1000; ++i)
+        {
+            WsprRpiBackend backend(bridge, access, 4);
+        }
+        expect(access->trace.empty(), "Recovery worker lifecycle touched GPIO");
+    }
+
     void test_rpi_gpio4_exact_safe_trace()
     {
         TestBridge bridge;
@@ -1105,6 +1327,7 @@ int main()
     test_gpio_ppm_sign_and_bounds();
     test_gpio_rf_clock_planning_and_divider_bounds();
     test_gpio_continuous_tone_fractional_dither();
+    test_recovery_shutdown();
     test_rpi_gpio4_exact_safe_trace();
     test_rpi_gpio20_exact_safe_trace();
     test_rpi_repeated_call_safety();
