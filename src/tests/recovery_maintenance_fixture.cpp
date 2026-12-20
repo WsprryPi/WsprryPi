@@ -2,6 +2,10 @@
 // Actual application/backend/web/maintenance entry points with private paths.
 #include "software_control_runtime.hpp"
 #include "application_recovery/paths.hpp"
+#include "application_storage/application_state.hpp"
+#include <cerrno>
+#include <cstdio>
+#include <system_error>
 #include "local_output/identity.hpp"
 #include "local_output/runtime.hpp"
 #include "web_server.hpp"
@@ -61,6 +65,29 @@ int main(int argc,char *argv[]){
     for(int index=6;index<argc;++index)if(std::string_view(argv[index])=="--controller-only")controller=true;
     std::vector<char *> forwarded{argv[0]};
     for(int index=6;index<argc;++index){
+        if(std::string_view(argv[index])=="--fixture-capture-commit"){
+            if(paths.software_after_database_copy)return 2;
+            paths.software_after_database_copy=[]{
+                // Only the synthetic backend receives this hook. Capture is serialized.
+                static bool committed=false;
+                const auto database=wsprrypi::application_database();
+                const auto generation=std::filesystem::path(database->directory());
+                if(std::filesystem::exists(generation.parent_path()/"fixture-io-busy"))
+                    throw std::system_error(std::make_error_code(std::errc::device_or_resource_busy),"private-fixture-marker");
+                const bool damage=std::filesystem::exists(generation.parent_path()/"fixture-damage");
+                if(committed&&!damage)return;
+                if(damage){
+                    const auto evidence=generation/"evidence";
+                    if(::mkdir(evidence.c_str(),0700)&&errno!=EEXIST)throw std::runtime_error("fixture evidence");
+                    std::filesystem::create_directory(evidence/"private-fixture-marker");
+                }
+                const auto catalog=database->record(wsprrypi::StateRecord::Catalog);
+                database->commit(catalog.revision,{{wsprrypi::StateRecord::Catalog,catalog.bytes}});
+                committed=true;
+                std::fprintf(stderr,"Fixture committed during capture\n");
+            };
+            continue;
+        }
         if(std::string_view(argv[index])=="--fixture-review-lock"){
             if(review_lock)return 2;
             review_lock=true;

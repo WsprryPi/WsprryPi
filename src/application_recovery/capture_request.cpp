@@ -60,7 +60,8 @@ nlohmann::json recovery_capture_request(const nlohmann::json &input,const std::s
     prepare_companion_directory(text(job/"snapshot"));
     nlohmann::json result{{"schema","recovery-capture-result/1"},{"job_id",id},{"backend_boot",boot},{"state","failed"},{"inventory",nullptr},{"error",nullptr}};
     try{
-        result["inventory"]=capture_application_recovery_snapshot(text(job/"snapshot"));result["state"]="ready";
+        result["inventory"]=capture_application_recovery_snapshot(text(job/"snapshot"),paths.software_after_database_copy);
+        result["state"]="ready";
     }catch(const LocalCommandRefused &error){result["error"]=error.reason()==LocalRefusal::Busy?"busy":"storage_unavailable";}
     catch(...){result["error"]="storage_unavailable";}
     const auto after=PiManagementJournal::read_private_record(text(job/"capture-admission.json"));

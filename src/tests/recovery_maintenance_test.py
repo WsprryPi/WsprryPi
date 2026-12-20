@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import socket
+import sqlite3
 import signal
 import stat
 import shutil
@@ -22,6 +23,89 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from application_recovery import archive, evidence
 from application_recovery.durable import publish_record, read_record
 from application_recovery.jobs import backend_command
+
+
+# Child logs and result records can contain private data. Keep full logs in
+# the private fixture and allow only known diagnostics into CI output.
+CAPTURE_LINE = re.compile(
+    r'Recovery capture (?:busy operation=verify_database category=revision_advanced|'
+    r'failed operation=(?:admission|check_staging|prepare_application|pair_owner|fleet_owner|'
+    r'read_database|read_catalog|read_companions|inspect_files|read_evidence|read_credentials|'
+    r'check_space|copy_database|copy_files|check_credentials|copy_companions|verify_database|'
+    r'verify_catalog|verify_companions|verify_evidence|verify_files|inventory|sync_staging|'
+    r'verify_fleet|verify_pair) category=(?:refused|state_storage|system|exception))')
+
+
+def failure_summary(record, *, capture=False):
+    job_id = record.get('job_id')
+    summary = {'job_id': job_id if isinstance(job_id, str) and re.fullmatch(r'[0-9a-f]{32}', job_id) else None}
+    if capture:
+        summary['state'] = record.get('state') if record.get('state') in ('ready', 'failed') else None
+        summary['error'] = record.get('error') if record.get('error') in ('busy', 'storage_unavailable') else None
+        return summary
+    for key, allowed in (
+        ('state', 'created capturing encrypting ready uploading upload_checking uploaded validating preview applying awaiting_backend completed failed'),
+        ('error', 'busy capture_busy storage_unavailable interrupted backend_unavailable archive_invalid validation_failed destination_recovery_required destination_changed restore_failed cancelled invalid_source'),
+        ('phase', 'holding_output stopping_backend building_candidate retaining_evidence validating_candidate publishing_generation starting_backend verifying_backend complete'),
+    ):
+        if key in record:
+            summary[key] = record[key] if record[key] in allowed.split() else None
+    return summary
+
+
+def snapshot_revision(path):
+    # Do not create sidecars or mutate the failed job while inspecting it.
+    connection = sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)
+    try:
+        return int(connection.execute("SELECT value FROM metadata WHERE key='revision'").fetchone()[0])
+    finally:
+        connection.close()
+
+
+def check_capture_refusal(success, prefix, runtime, state, log):
+    secret = 'private-fixture-marker'
+    for capture in (False, True):
+        record = dict(job_id=secret, state=secret, error=secret, phase=secret, inventory=secret)
+        assert secret not in json.dumps(failure_summary(record, capture=capture))
+    assert not CAPTURE_LINE.fullmatch('Recovery capture failed operation=' + secret + ' category=system')
+    assert not CAPTURE_LINE.fullmatch('Recovery capture failed operation=copy_database category=system ' + secret)
+    admission, _ = read_record(success / 'capture-admission.json')
+    for marker, expected in [('fixture-io-busy', 'operation=copy_database category=system'),
+                             ('fixture-damage', 'operation=verify_evidence category=refused')]:
+        trigger = state / marker
+        trigger.touch(exist_ok=False)
+        try:
+            check_capture_failure(success.parent, prefix, runtime, admission, log, expected)
+        finally:
+            trigger.unlink()
+    # The combined fault left invalid evidence behind. A new request must
+    # still refuse it, this time on the initial read.
+    check_capture_failure(success.parent, prefix, runtime, admission, log, 'operation=read_evidence category=refused')
+
+
+def check_capture_failure(jobs, prefix, runtime, admission, log, expected):
+    offset = log.stat().st_size
+    for _ in range(12):
+        job = jobs / secrets.token_hex(16)
+        job.mkdir(mode=0o700)
+        publish_record(job / 'capture-admission.json', dict(admission, job_id=job.name), None)
+        backend_command({'backend_command': prefix, 'backend_runtime': str(runtime)}, 'capture', job.name)
+        proof, _ = read_record(job / 'capture-result.json')
+        assert proof['state'] == 'failed' and proof['inventory'] is None
+        if proof['error'] == 'busy':
+            continue
+        assert proof['error'] == 'storage_unavailable' and 'private-fixture-marker' not in json.dumps(proof)
+        output = log.read_bytes()[offset:].decode()
+        assert 'private-fixture-marker' not in output
+        assert [line for line in output.splitlines() if 'Recovery capture failed' in line] == [
+            'Recovery capture failed ' + expected]
+        assert CAPTURE_LINE.fullmatch('Recovery capture failed ' + expected)
+        if 'verify_evidence' in expected:
+            assert 'Fixture committed during capture' in output
+            assert 'Recovery capture busy' not in output
+        print('PASS storage refusal with sanitized diagnostic', expected)
+        return
+    raise AssertionError('No capture reached the expected failure', expected)
 
 
 def check_validation_failures(original, prefix, runtime, log):
@@ -77,6 +161,9 @@ def run(fixture, helper, fault_phase=None):
     browser_mode = fault_phase in ('--browser', '--controller-browser')
     moving = fault_phase in ('--move', '--controller-move')
     overridden = fault_phase == '--listener-override'
+    capture_commit = fault_phase == '--capture-commit'
+    if capture_commit:
+        fault_phase = None
     history = fault_phase == '--history'
     roundtrip = fault_phase in ('--roundtrip', '--history')
     purpose = 'move' if moving else 'recover'
@@ -226,7 +313,7 @@ def run(fixture, helper, fault_phase=None):
             # sessions or jobs. Only the read-only probes may be retried.
             deadline = time.monotonic() + 25
             while True:
-                assert all(item.poll() is None for item in (backend, maintenance, web)), [path.read_text() for path in root.glob('*.log')]
+                assert all(item.poll() is None for item in (backend, maintenance, web)), [child.poll() for child in processes]
                 try:
                     status, _, _ = request('GET', '/version')
                     if status == 200 and request('GET', '/api/recovery/jobs', admitted=False)[0] == 403:
@@ -242,13 +329,14 @@ def run(fixture, helper, fault_phase=None):
                                 return
                 except OSError:
                     pass
-                assert time.monotonic() < deadline, [path.read_text() for path in root.glob('*.log')]
+                assert time.monotonic() < deadline, [child.poll() for child in processes]
                 time.sleep(.05)
 
         try:
             backend = start('backend', ['--state-directory', str(state), '--runtime-directory', str(runtime), '--backend', 'simulated',
                                       '--socket-loopback-only', '--web-port', str(ports[0]), '--socket-port', str(ports[1]),
-                                      '--socket-loopback-family', 'ipv4'] + (['--controller-only'] if controller else []))
+                                      '--socket-loopback-family', 'ipv4'] + (['--controller-only'] if controller else [])
+                                      + (['--fixture-capture-commit'] if capture_commit else []))
             maintenance = start('maintenance', maintenance_arguments
                                 + (['--fixture-fault-phase', fault_phase] if fault_phase and fault_phase != '--browser' else [])
                                 + (['--fixture-review-lock'] if browser_mode else [])
@@ -281,6 +369,7 @@ def run(fixture, helper, fault_phase=None):
             phrase = 'synthetic actual maintenance encryption phrase'
             # Actual owner try-lock contention is an explicit busy result. A new
             # operator admission uses a new request ID; unknown jobs never replay.
+            interrupted_id = None
             for attempt in range(12):
                 if attempt == 0:
                     status, data = 200, create_backup(phrase)
@@ -296,17 +385,44 @@ def run(fixture, helper, fault_phase=None):
                     job = json.loads(data)
                     if job['state'] in ('ready', 'failed'):
                         break
-                    assert time.monotonic() < deadline, job
+                    assert time.monotonic() < deadline, failure_summary(job)
                     time.sleep(.05)
+                if capture_commit and interrupted_id is None:
+                    lines = (root / 'backend.log').read_text().splitlines()
+                    if 'Fixture committed during capture' in lines:
+                        assert job['state'] == 'failed' and job['error'] == 'capture_busy' and job['archive'] is None
+                        interrupted_id = job['job_id']
+                        failed = Path(str(ledger) + '.maintenance') / 'jobs' / interrupted_id
+                        proof, stamp = read_record(failed / 'capture-result.json')
+                        assert proof['state'] == 'failed' and proof['error'] == 'busy' and proof['inventory'] is None
+                        interrupted_revision = snapshot_revision(failed / 'snapshot/application/state.sqlite3')
+                        # Re-reading the same terminal verdict must never start a second capture.
+                        backend_command({'backend_command': prefix, 'backend_runtime': str(runtime)}, 'capture', interrupted_id)
+                        assert read_record(failed / 'capture-result.json') == (proof, stamp)
                 if job['state'] == 'ready':
                     break
-                assert job['error'] == 'capture_busy', job
-            assert job['state'] == 'ready', job
+                assert job['error'] == 'capture_busy', failure_summary(job)
+            assert job['state'] == 'ready', failure_summary(job)
             assert 'stamp' not in job['archive']
             download = '/api/recovery/jobs/' + job['job_id'] + '/download'
             assert request('GET', download, admitted=False)[0] == 403
             status, _, encrypted = request('GET', download)
             assert status == 200 and hashlib.sha256(encrypted).hexdigest() == job['archive']['sha256']
+            if capture_commit:
+                lines = (root / 'backend.log').read_text().splitlines()
+                assert interrupted_id and interrupted_id != job['job_id'] and lines.count('Fixture committed during capture') == 1
+                recovered = root / 'fresh.age'
+                recovered.write_bytes(encrypted)
+                recovered.chmod(0o600)
+                decoded = root / 'fresh'
+                decoded.mkdir(mode=0o700)
+                archive.validate_archive(helper, recovered, decoded, phrase.encode())
+                assert snapshot_revision(decoded / 'application/state.sqlite3') > interrupted_revision
+                assert 'Recovery capture busy operation=verify_database category=revision_advanced' in lines
+                check_capture_refusal(Path(str(ledger) + '.maintenance') / 'jobs' / job['job_id'],
+                                      prefix, runtime, state, root / 'backend.log')
+                print('PASS concurrent owner commit refused as busy, fresh capture and encrypted download succeeded')
+                return
             saved_backup = root / 'cli-download.age'
             copied = cli(['download', '--job-id', job['job_id'], '--output', str(saved_backup)])
             assert copied.returncode == 0 and saved_backup.read_bytes() == encrypted, copied.stderr
@@ -614,23 +730,11 @@ def run(fixture, helper, fault_phase=None):
                     if record_path.name not in ('job.json', 'validation-result.json', 'capture-result.json'):
                         continue
                     try:
-                        if record_path.stat().st_size > 1048576:
-                            continue
-                        value = json.loads(record_path.read_text())
-                        if type(value) is not dict:
-                            continue
-                        if record_path.name == 'capture-result.json':
-                            job_id = value.get('job_id')
-                            safe = {
-                                'job_id': job_id if isinstance(job_id, str) and re.fullmatch(r'[0-9a-f]{32}', job_id) else None,
-                                'state': value.get('state') if value.get('state') in ('ready', 'failed') else None,
-                                'error': value.get('error') if value.get('error') in ('busy', 'storage_unavailable') else None,
-                            }
-                        else:
-                            safe = {key: value[key][:64] if type(value[key]) is str else None
-                                    for key in ('job_id', 'state', 'error', 'phase') if key in value}
-                        print('RECOVERY_FAILURE', record_path.name, safe, flush=True)
-                    except (OSError, ValueError):
+                        value, _ = read_record(record_path)
+                        if isinstance(value, dict):
+                            summary = failure_summary(value, capture=record_path.name == 'capture-result.json')
+                            print('RECOVERY_FAILURE', record_path.name, summary, flush=True)
+                    except (OSError, ValueError, archive.RecoveryError):
                         pass
             try:
                 cleanup_connection = Connection(runtime, 'control')
@@ -664,8 +768,11 @@ def run(fixture, helper, fault_phase=None):
                 shutil.copytree(root, diagnostic / 'fixture', symlinks=True,
                                 ignore=lambda directory, names: [name for name in names if stat.S_ISSOCK((Path(directory) / name).lstat().st_mode)])
                 print('Retained synthetic failure fixture:', diagnostic, file=sys.stderr)
-                for path in root.glob('*.log'):
-                    print(path.name, path.read_text(), file=sys.stderr)
+                for path in root.glob('*backend.log'):
+                    with path.open(errors='replace') as stream:
+                        for line in stream:
+                            if CAPTURE_LINE.fullmatch(line.rstrip('\n')):
+                                print(line.rstrip('\n'), file=sys.stderr)
             if maintenance_runtime.exists():
                 for entry in maintenance_runtime.iterdir():
                     entry.unlink()

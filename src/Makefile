@@ -3063,6 +3063,7 @@ recovery-native-owner-crash-test: $(BIN_DIR)/recovery_native_owner_fixture $(BIN
 .PHONY: recovery-maintenance-test
 recovery-maintenance-test: $(BIN_DIR)/recovery_maintenance_fixture $(BIN_DIR)/recovery_evidence_test
 	$(Q)helper="$$( $(RECOVERY_AGE_BUILD) )" && WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/recovery_maintenance_test.py $(BIN_DIR)/recovery_maintenance_fixture "$$helper"
+	$(Q)helper="$$( $(RECOVERY_AGE_BUILD) )" && WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/recovery_maintenance_test.py $(BIN_DIR)/recovery_maintenance_fixture "$$helper" --capture-commit
 
 .PHONY: recovery-maintenance-browser-test recovery-maintenance-crash-test recovery-runtime-package-test
 recovery-maintenance-browser-test: $(BIN_DIR)/recovery_maintenance_fixture

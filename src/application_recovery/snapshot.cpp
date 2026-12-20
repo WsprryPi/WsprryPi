@@ -20,6 +20,7 @@
 #include "device_connection_json.hpp"
 #include <array>
 #include <cerrno>
+#include <cstdio>
 #include <filesystem>
 #ifdef _WIN32
 #include "windows_file_io.hpp"
@@ -142,7 +143,7 @@ void append(std::vector<File> &files,const std::map<std::string,std::string> &na
     for(const auto &[name,path]:names)files.push_back(inspect(path,name,1048576));
 }
 }
-Json capture_application_recovery_snapshot(const std::string &requested){
+static Json capture_snapshot(const std::string &requested,const char *&operation,void (*after_database_copy)()){
     std::unique_lock configuration(config_update_mutex(),std::try_to_lock);
     if(!configuration.owns_lock())throw LocalCommandRefused(LocalRefusal::Busy);
     const auto database=application_database();require(bool(database)&&!database->held());
@@ -154,6 +155,7 @@ Json capture_application_recovery_snapshot(const std::string &requested){
         if((config.transmit&&!local_restore_output_held())||native_occurrence_active()||current_test_tone_status().owned||!transmitter_output_inactive_confirmed())
             throw LocalCommandRefused(LocalRefusal::Busy);
     }
+    operation="check_staging";
     const auto root=disk_path(requested);
     require(root.is_absolute()&&requested.find('\0')==std::string::npos);
 #ifdef _WIN32
@@ -163,15 +165,24 @@ Json capture_application_recovery_snapshot(const std::string &requested){
     struct stat owner{};require(!::lstat(root.c_str(),&owner)&&S_ISDIR(owner.st_mode)&&owner.st_uid==::geteuid()&&(owner.st_mode&0777)==0700&&
         std::filesystem::canonical(root)==root&&std::filesystem::is_empty(root));
 #endif
+    operation="prepare_application";
     const auto application=text(root/"application");prepare_companion_directory(application);
+    operation="pair_owner";
     const auto pair=pi_pair_owner();require(bool(pair));
     Json result;
+    bool owners_acquired=false,revision_advanced=false;
     try{pair->with_backup_files([&](const auto &pair_files){
+        operation="fleet_owner";
         fleet_with_backup_files([&](const auto &retirement_files){
+            owners_acquired=true;
+            operation="read_database";
             const auto before=database->snapshot();
+            operation="read_catalog";
             auto &catalog=application_catalog();const auto profiles=catalog.snapshot({});
             const auto prefix=database->directory()+"/configuration";
+            operation="read_companions";
             const auto companions=capture_application_companions(prefix,database->identity(),catalog);
+            operation="inspect_files";
             std::vector<File> files;
             const auto authority=text(disk_path(database->directory()).parent_path()/"authority.json");
             files.push_back(inspect(authority,"application/authority.json",1048576));
@@ -179,9 +190,11 @@ Json capture_application_recovery_snapshot(const std::string &requested){
             const bool progress_present=present(progress);
             if(progress_present)files.push_back(inspect(progress,"application/configuration.recurrence-progress.json",16384));
             append(files,pair_files);append(files,retirement_files);
+            operation="read_evidence";
             const auto evidence=capture_recovery_evidence(database->directory());
             for(const auto &[logical,path]:evidence)
                 files.push_back(inspect(path,logical,*recovery_evidence_member_maximum(logical)));
+            operation="read_credentials";
             std::vector<std::pair<std::string,TlsSelection>> credentials;
             for(const auto &row:profiles.first.at("profiles")){
                 const auto profile=parse_device_connection_settings(row.at("settings"),true);
@@ -196,6 +209,7 @@ Json capture_application_recovery_snapshot(const std::string &requested){
                     files.push_back(inspect(path,"credentials/"+id+"/"+name,1048576,true));
                 credentials.emplace_back(id,selection);
             }
+            operation="check_space";
             std::uint64_t staging_bytes=database->snapshot_size_bytes();
             for(const auto &file:files)staging_bytes+=file_size(file)+1024;
             for(const auto &file:companions)staging_bytes+=file.size+1024;
@@ -204,23 +218,43 @@ Json capture_application_recovery_snapshot(const std::string &requested){
             // observation interval. Actual owner locks exclude coordinated
             // pairing/retirement decisions; remaining file mutations invalidate
             // capture rather than blocking execution or admitting a mixed copy.
+            operation="copy_database";
             database->snapshot_to(application);
+            if(after_database_copy)after_database_copy();
+            operation="copy_files";
             for(const auto &file:files)copy(file,text(root));
+            operation="check_credentials";
             for(auto &[id,selection]:credentials){
                 const auto directory=text(root/"credentials"/id);
                 selection.ca_file=directory+"/ca.crt";selection.certificate_file=directory+"/client.crt";selection.key_file=directory+"/client.key";
                 TlsCredentials validated(selection);
             }
+            operation="copy_companions";
             for(const auto &file:companions){
                 if(exiting_wspr.load())throw LocalCommandRefused(LocalRefusal::Busy);
                 const auto name=companion_relative_path(file);const auto path=text(root/"application"/name);
                 if(file.kind==CompanionKind::TargetManagement)prepare_companion_directory(text(root/"application/configuration.management"));
                 copy_companion_file(companion_source_path(prefix,file),path,file,true);
             }
-            require(database->snapshot()==before&&catalog.snapshot({})==profiles&&capture_application_companions(prefix,database->identity(),catalog)==companions);
+            operation="verify_database";
+            // A successful owner commit invalidates the staged snapshot.
+            // snapshot() fences external writes and validates decimal revisions.
+            // A failed read, rollback or same-revision mismatch remains fatal.
+            const auto after=database->snapshot();
+            // Defer busy until the independent checks and owner rechecks
+            // finish. A concurrent commit must never mask damaged evidence.
+            revision_advanced=std::stoull(after.revision)>std::stoull(before.revision);
+            require(revision_advanced||after==before);
+            operation="verify_catalog";
+            require(catalog.snapshot({})==profiles);
+            operation="verify_companions";
+            require(capture_application_companions(prefix,database->identity(),catalog)==companions);
+            operation="verify_evidence";
             require(capture_recovery_evidence(database->directory())==evidence);
+            operation="verify_files";
             for(const auto &file:files)recheck(file);
             if(!progress_present)require(!present(progress));
+            operation="inventory";
             auto names=Json::array({"application/state.sqlite3"});
             for(const auto &file:files)names.push_back(file.name);
             for(const auto &file:companions)names.push_back("application/"+companion_relative_path(file));
@@ -233,12 +267,43 @@ Json capture_application_recovery_snapshot(const std::string &requested){
 #endif
             result={{"schema","recovery-snapshot/1"},{"source",{{"identity",database->identity()},{"role",database->role()==StateRole::Pi?"pi":"controller"},
                 {"application_version",get_exe_version()},{"storage","application-state/1"},{"platform",platform}}},{"files",names},{"storage_revision",before.revision}};
+            operation="sync_staging";
             sync_directory(application);sync_directory(text(root));
+            operation="verify_fleet";
         });
-    });}catch(const std::system_error &error){
-        if(error.code()==std::make_error_code(std::errc::device_or_resource_busy))throw LocalCommandRefused(LocalRefusal::Busy);
+        operation="verify_pair";
+    });}catch(const std::filesystem::filesystem_error &){
+        throw;
+    }catch(const std::system_error &error){
+        // Only the owners' pre-capture try-lock refusals mean contention.
+        if(!owners_acquired&&error.code()==std::make_error_code(std::errc::device_or_resource_busy))throw LocalCommandRefused(LocalRefusal::Busy);
         throw;
     }
+    if(revision_advanced){
+        std::fprintf(stderr,"Recovery capture busy operation=verify_database category=revision_advanced\n");
+        throw LocalCommandRefused(LocalRefusal::Busy);
+    }
     return result;
+}
+
+Json capture_application_recovery_snapshot(const std::string &requested,void (*after_database_copy)()){
+    // Only fixed operation and failure labels may reach diagnostics. Exception
+    // messages can contain private paths, credentials or configuration data.
+    const char *operation="admission";
+    try{return capture_snapshot(requested,operation,after_database_copy);}
+    catch(const LocalCommandRefused &error){
+        if(error.reason()!=LocalRefusal::Busy)
+            std::fprintf(stderr,"Recovery capture failed operation=%s category=refused\n",operation);
+        throw;
+    }catch(const StateStorageError &){
+        std::fprintf(stderr,"Recovery capture failed operation=%s category=state_storage\n",operation);
+        throw;
+    }catch(const std::system_error &){
+        std::fprintf(stderr,"Recovery capture failed operation=%s category=system\n",operation);
+        throw;
+    }catch(...){
+        std::fprintf(stderr,"Recovery capture failed operation=%s category=exception\n",operation);
+        throw;
+    }
 }
 }
