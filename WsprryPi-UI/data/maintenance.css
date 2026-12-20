@@ -202,6 +202,8 @@
 }
 
 .maintenance-pane--support {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     background-color: color-mix(in srgb, var(--bs-body-bg) 94%, var(--bs-primary-bg-subtle) 6%);
 }
 
@@ -289,6 +291,7 @@
 .maintenance-support-review,
 .maintenance-support-intake {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
     padding: 1rem;
     border: 1px solid var(--bs-border-color);

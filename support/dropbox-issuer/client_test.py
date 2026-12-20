@@ -28,6 +28,26 @@ class IntakeTest(unittest.TestCase):
             with patch.object(client.getpass, "getpass", return_value=value), self.assertRaises(client.AllowanceUnavailable):
                 client.read_pin()
 
+    def test_denial_guidance(self):
+        issue = client.DIRECT_ORIGIN + "/v1/issues/490/uploads"
+        for status in (400, 403, 429, 503):
+            for url, body in ((issue, None), (support_upload.REDEEM, b"{}"),
+                              ("https://content.dropboxapi.com/apitul/bundle", b"test")):
+                with self.subTest(status=status, url=url), patch.object(http.client, "HTTPSConnection") as conn:
+                    conn.return_value.getresponse.return_value.status = status
+                    if status == 503 or body == b"test":
+                        error, message = ValueError, "returned HTTP"
+                    elif url == issue and status == 400:
+                        error, message = client.AllowanceUnavailable, "Incompatible issue upload protocol"
+                    elif url == issue:
+                        error, message = client.AllowanceUnavailable, "Issue upload unavailable.*private PIN.*--invitation"
+                    else:
+                        error, message = client.AllowanceUnavailable, "Invitation unavailable.*privately.*Never post"
+                    with self.assertRaisesRegex(error, message) as failure:
+                        support_upload.post(url, body)
+                    self.assertNotRegex(str(failure.exception), "exhausted|closed|another attempt|incorrect")
+                    conn.return_value.request.assert_called_once()
+
     def test_direct_package_and_upload(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -76,6 +96,10 @@ class IntakeTest(unittest.TestCase):
             subprocess.check_output([sys.executable, str(HERE / "build.py"),
                 "https://packages.invalid", "490", "--support-inbox", "--output-dir", tmp])
             app, = root.glob("*.pyz")
+            for args, status in [(["--help"], 0), ([client.DIRECT_ORIGIN, "490", "--invitation"], 1)]:
+                result = subprocess.run([sys.executable, "-I", str(app), *args], capture_output=True, text=True)
+                self.assertEqual(result.returncode, status)
+                self.assertIn("follow-up, even with an existing issue", result.stdout + result.stderr)
             # Isolated Python must use the packaged transport even next to a broken copy.
             (root / "support_upload.py").write_text("raise AssertionError()")
             result = subprocess.run([sys.executable, "-I", str(app), "invalid", "490"],

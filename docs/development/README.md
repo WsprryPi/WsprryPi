@@ -70,7 +70,7 @@ make -C src -j4 BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= support-bundle-job-man
 (cd WsprryPi-UI && node tests/support_bundle_ui_test.js && node tests/support_intake_ui_harness_test.js && node tests/support_intake_ui_integration_test.js)
 ```
 
-The Support Inbox Phase 8.1 regression retains a completed issue case while a second case without GitHub downloads a different archive. The loopback routes must withhold the second encrypted file and receipt until their own prerequisites pass. Check the returned bytes, hashes, case and artifact IDs, issue association, and manual redirect. The manager tests also cover competing requests, failed admission, late completion, deletion, and expiration. The browser uses simulated upload responses. These tests neither send diagnostics nor authorize intake activation.
+The Support Inbox Phase 8.1 regression retains a completed issue case while a second case without GitHub downloads a different archive. The loopback routes must withhold the second encrypted file and receipt until their own prerequisites pass. Check the returned bytes, hashes, case and artifact IDs, issue association, and PIN submission. The manager tests also cover competing requests, failed admission, late completion, deletion, and expiration. The browser uses simulated upload responses. These tests neither send diagnostics nor authorize intake activation.
 
 ### Browser consent isolation
 
@@ -88,7 +88,7 @@ python3 -B support/dropbox-issuer/client_test.py
 python3 -B scripts/tests/support_upload_offline.py
 ```
 
-Verify one local POST from a non-secure LAN test origin, status-only polling, no external browser requests for direct submission, and a manual redirect for anonymous reports. Require both provider hashes for success. Test loss of the response, denial, stale policy, interrupted delivery, and modified files without consuming real allowances. Preserve both operator downloads for reconciliation.
+Verify one local POST from a non-secure LAN test origin, status-only polling, no external browser requests for direct submission, and a fresh invitation case for follow-ups. Require both provider hashes for success. Test loss of the response, denial, stale policy, interrupted delivery, and modified files without consuming real allowances. Preserve both operator downloads for reconciliation.
 
 ## Maintained contracts and tools
 

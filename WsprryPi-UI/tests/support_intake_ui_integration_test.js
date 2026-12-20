@@ -640,11 +640,26 @@ async function main() {
         });
         await client.send("Page.navigate", {url: `http://wspr-test.local:${phpPort}/index.php?page=maintenance`});
         await client.send("Page.bringToFront");
-        const cases = [[414, "approved"], [0, "invitation"], [415, "encrypted"], [416, "submitted"], [416, "review"]];
+        const cases = [[414, "approved"], [0, "invitation"], [415, "encrypted"], [416, "submitted"], [417, "denied"], [0, "denied"], [416, "review"]];
         for (const [index, scenario] of cases.entries()) {
             if (index) await reloadDocument(client);
             await waitFor(() => client.evaluate("document.readyState === 'complete' && window.PicoFirmwareSafety?.locked === false"), "Maintenance ready");
             await dismissUiRefreshPrompt(client);
+            const output = process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR;
+            if (output && !index) {
+                fs.mkdirSync(output, {recursive: true});
+                await client.evaluate('document.getElementById("createSupportBundleButton").click()');
+                for (const width of [1440, 390, 320, 720]) {
+                    await client.send("Emulation.setDeviceMetricsOverride", {width, height: 1000, deviceScaleFactor: 1, mobile: width < 600});
+                    await client.evaluate(`applyThemePreference("${width === 390 ? "dark" : "light"}");
+                        document.getElementById("supportBundleSetup").scrollIntoView({block:"center", behavior:"instant"})`);
+                    await client.settleRendering();
+                    const image = await client.send("Page.captureScreenshot", {format:"png"});
+                    fs.writeFileSync(path.join(output, "method-" + width + ".png"), Buffer.from(image.data, "base64"));
+                }
+                await client.send("Emulation.clearDeviceMetricsOverride");
+                await client.evaluate('document.getElementById("cancelCreateSupportBundleButton").click()');
+            }
             await client.evaluate(`(${consentScenario})(${index}, ...${JSON.stringify(scenario)})`);
             console.log("Consent isolation passed", ...scenario);
         }

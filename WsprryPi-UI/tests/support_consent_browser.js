@@ -61,7 +61,7 @@ async function consentScenario(index, issue, stage, inject = true) {
             assert(issue ? !("invitation_pin" in body) : body.invitation_pin === "012345", "bound invitation");
         }
         return url === path + "/submit" ? json({}, {status: 202}) :
-            json({id: job, case_id: caseId, transfer: "delivered"});
+            json({id: job, case_id: caseId, transfer: stage === "denied" ? "unavailable" : "delivered"});
     };
     URL.createObjectURL = blob => { downloads.push(blob.text()); return "blob:fixture"; };
     HTMLAnchorElement.prototype.click = () => {};
@@ -88,6 +88,11 @@ async function consentScenario(index, issue, stage, inject = true) {
     field("cancelCreateSupportBundleButton").click();
     assert(!calls.length, "cancel before collection");
     field("createSupportBundleButton").click();
+    field("supportBundleNewIssue").click();
+    assert(field("supportBundleIssueNumber").disabled && pin.disabled, "PIN only at final send");
+    field("supportBundleExistingIssue").click();
+    assert(!field("supportBundleIssueNumber").disabled, "initial issue number");
+    assert(field("supportBundleNoGithub").labels[0].textContent.includes("PIN for a follow-up"), "follow-up choice");
     field(issue ? "supportBundleExistingIssue" : "supportBundleNoGithub").click();
     field("supportBundleIssueNumber").value = String(issue);
     field("supportBundleProblemDescription").value = job;
@@ -100,6 +105,8 @@ async function consentScenario(index, issue, stage, inject = true) {
     field("confirmCreateSupportBundleButton").click();
     field("confirmCreateSupportBundleButton").click();
     await wait(() => download.dataset.available === "true", "collection");
+    assert(field("supportBundleSetup").classList.contains("d-none"), "method locked after collection");
+    field(issue ? "supportBundleNoGithub" : "supportBundleExistingIssue").click();
     const admittedClear = clear() && approve.disabled;
     download.click();
     await wait(() => downloads.length === 1, "readable download");
@@ -182,6 +189,10 @@ async function consentScenario(index, issue, stage, inject = true) {
                 assert(field("sendSupportPair").disabled, "invalid PIN");
             }
             pin.value = "012345";
+            direct.click();
+            assert(!pin.value && pin.disabled, "consent withdrawal");
+            direct.click();
+            pin.value = "012345";
             window.dispatchEvent(new Event("pageshow"));
             assert(!pin.value && !direct.checked, "restoration");
             direct.click();
@@ -189,7 +200,10 @@ async function consentScenario(index, issue, stage, inject = true) {
             pin.dispatchEvent(new Event("input"));
         }
         field("sendSupportPair").click();
-        await wait(() => field("supportDirectStatus").textContent.includes("Both hashes matched"), "delivery");
+        field("sendSupportPair").click();
+        const expected = stage === "denied" ?
+            (issue ? "Issue upload unavailable" : "Invitation unavailable") : "Both hashes matched";
+        await wait(() => field("supportDirectStatus").textContent.includes(expected), expected);
         assert(calls.filter(url => url.endsWith("/submit")).length === 1, "single submission");
         assert(!pin.value, "PIN cleared");
     }

@@ -291,19 +291,20 @@ require __DIR__ . '/../card_header.php';
                             </div>
                             <section id="supportBundleSetup" class="maintenance-support-setup d-none" aria-labelledby="supportBundleSetupTitle">
                                 <h3 id="supportBundleSetupTitle" class="h6 mb-0">Describe the support request</h3>
-                                <fieldset class="maintenance-support-context">
-                                    <legend class="form-label mb-2">Issue correlation</legend>
+                                <fieldset class="maintenance-support-context" aria-describedby="supportMethodHelp">
+                                    <legend class="form-label mb-2">How will you submit this bundle?</legend>
+                                    <p id="supportMethodHelp" class="form-text mt-0 mb-2">The service decides whether your issue qualifies. For a follow-up, choose a PIN even if you have an issue. Enter the maintainer’s six-digit PIN only at final send. Changing methods requires a new bundle.</p>
                                     <div class="form-check">
                                         <input class="form-check-input" type="radio" name="supportBundleContextKind" id="supportBundleExistingIssue" value="existing_github_issue" checked>
-                                        <label class="form-check-label" for="supportBundleExistingIssue">I already have a WsprryPi GitHub issue</label>
+                                        <label class="form-check-label" for="supportBundleExistingIssue">Use a GitHub issue number for an initial submission</label>
                                     </div>
                                     <div class="form-check">
                                         <input class="form-check-input" type="radio" name="supportBundleContextKind" id="supportBundleNewIssue" value="new_github_issue">
-                                        <label class="form-check-label" for="supportBundleNewIssue">I will create a GitHub issue after collection</label>
+                                        <label class="form-check-label" for="supportBundleNewIssue">Use a private PIN and create a GitHub issue afterward</label>
                                     </div>
                                     <div class="form-check">
                                         <input class="form-check-input" type="radio" name="supportBundleContextKind" id="supportBundleNoGithub" value="no_github">
-                                        <label class="form-check-label" for="supportBundleNoGithub">I am not using GitHub</label>
+                                        <label class="form-check-label" for="supportBundleNoGithub">Use a private PIN for a follow-up or without GitHub</label>
                                     </div>
                                 </fieldset>
                                 <div id="supportBundleExistingIssueFields">
@@ -318,7 +319,7 @@ require __DIR__ . '/../card_header.php';
                                 <div id="supportBundleDescriptionFields" class="d-none">
                                     <label class="form-label" for="supportBundleProblemDescription">Problem description</label>
                                     <textarea id="supportBundleProblemDescription" class="form-control" rows="3" maxlength="4096" aria-describedby="supportBundleProblemDescriptionHelp supportBundleProblemDescriptionError"></textarea>
-                                    <div id="supportBundleProblemDescriptionHelp" class="form-text">Describe what happened, what you expected, and when it occurred. Sending without an existing issue requires a private invitation. Enter the PIN only at final send.</div>
+                                    <div id="supportBundleProblemDescriptionHelp" class="form-text">Describe what happened, what you expected, and when it occurred.</div>
                                     <div id="supportBundleProblemDescriptionError" class="invalid-feedback d-block" role="alert"></div>
                                     <label class="form-label mt-3" for="supportBundleContact">Contact information</label>
                                     <input id="supportBundleContact" class="form-control" maxlength="512" autocomplete="email" aria-describedby="supportBundleContactHelp supportBundleContactError">

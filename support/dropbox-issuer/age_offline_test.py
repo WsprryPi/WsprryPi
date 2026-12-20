@@ -190,11 +190,12 @@ def test():
         print("failed download retained archive before send consent and PIN PASS")
 
     package_offline_test.main(interrupted)
-    assert len(requests) == 8 and not installed.exists()
+    # The incompatible issuer case also encrypts before the protocol rejection.
+    assert len(requests) == 9 and not installed.exists(), requests
     assert all(row.get("apt-get") == apt.pw_uid and row.get("https", row.get("http")) == apt.pw_uid
                for row in observed), observed
     directories = list(Path("/var/tmp").glob("wsprrypi-support-*"))
-    assert len(directories) == 9
+    assert len(directories) == 10
     for directory in directories:
         assert directory.stat().st_mode & 0o777 == 0o700
         assert directory.stat().st_uid == 0
@@ -204,7 +205,7 @@ def test():
     print("APT and HTTPS helper UID, private diagnostics and cleanup PASS")
     server.shutdown()
     server.server_close()
-    print("eight temporary HTTPS downloads, no installed age PASS")
+    print("nine temporary HTTPS downloads, no installed age PASS")
 
 
 if __name__ == "__main__":

@@ -875,7 +875,7 @@ cat > "${OUT_DIR}/README.txt" <<EOF
 ${PROJECT_NAME} Support Bundle
 Generated UTC: ${STAMP}
 
-Keep this readable .tar.gz on the Pi for private review. Describe symptoms in the public issue.
+Keep this readable .tar.gz on the Pi for private review. If you use GitHub, share only public symptoms and the case ID. Keep files, contact details, and PINs private.
 
 Bundle contents may include:
 - Raspberry Pi and Linux system information, including 32/64-bit OS and CPU details
@@ -900,7 +900,7 @@ ${PROJECT_NAME} Support Bundle Created
 
 This archive contains diagnostic information that may help troubleshoot a WsprryPi problem.
 
-Keep this readable .tar.gz on the Pi. For private submission, use Maintenance > Support Bundle or request the SSH command in your WsprryPi issue. Either route collects a new candidate.
+Keep this readable .tar.gz on the Pi. For private submission, use Maintenance > Support Bundle or the verified SSH command in the Support guide. Either route collects a new candidate.
 
 No data has been uploaded automatically by this script.
 EOF
@@ -924,6 +924,8 @@ Case ID: ${CASE_ID}
 3. Approve it only when you are comfortable sharing the reviewed contents.
 4. Follow the submission instructions in Maintenance or your SSH terminal. Keep this readable copy private.
 
+Use an issue number only for an eligible initial submission. For private support or a follow-up on an existing issue, use a PIN bundle (SSH --invitation without an issue number). If you collected by issue number, start a new bundle to use a PIN. Enter the maintainer-issued PIN only at final send.
+Keep both the encrypted file and receipt private. If delivery is uncertain, ask the maintainer to check the case ID before trying again.
 Do not attach this readable archive to a public GitHub issue.
 No data has been uploaded automatically by this script.
 EOF
@@ -1575,5 +1577,5 @@ echo "  $SHA256_DIGEST"
 echo
 echo "Keep this readable .tar.gz on the Pi for private review."
 if [[ -z "$CASE_ID" ]]; then
-  echo "For private submission, use Maintenance > Support Bundle or request the SSH command in your WsprryPi issue."
+  echo "For private submission, use Maintenance > Support Bundle or the verified SSH command in the Support guide."
 fi

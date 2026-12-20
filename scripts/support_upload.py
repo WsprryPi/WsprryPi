@@ -30,7 +30,7 @@ def hashes(path):
 
 
 class AllowanceUnavailable(Exception):
-    """The issuer cannot grant this issue another upload attempt."""
+    """Submission stopped before sending files to Dropbox."""
 
 
 def valid_link(url):
@@ -135,11 +135,11 @@ def post(url, payload=None):
         result = conn.getresponse()
         if direct_issue and result.status == 400:
             raise AllowanceUnavailable("Incompatible issue upload protocol. No files sent. Keep both files and ask the maintainer for an updated command.")
-        if url == REDEEM and result.status in (403, 429):
-            raise AllowanceUnavailable("Invitation unavailable. Keep both files and contact the maintainer privately.")
+        if url == REDEEM and result.status in (400, 403, 429):
+            raise AllowanceUnavailable("Invitation unavailable. Keep both files and contact the maintainer privately. Never post your PIN on GitHub.")
         if payload is None and result.status in (403, 429):
-            reason = "closed or expired" if result.status == 403 else "exhausted"
-            raise AllowanceUnavailable(f"Upload allowance {reason}. Ask the maintainer in the issue for another attempt. Local files are retained.")
+            raise AllowanceUnavailable("Issue upload unavailable. Keep both files and contact the maintainer. "
+                                       "For another submission, request a private PIN and collect a new bundle with --invitation.")
         if result.status != 200:
             raise ValueError(f"{dest.hostname} returned HTTP {result.status}")
         data = result.read(16385)

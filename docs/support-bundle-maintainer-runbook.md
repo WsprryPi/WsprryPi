@@ -2,9 +2,7 @@
 
 This runbook is the durable operational companion to the [private intake contract](support-bundle-private-intake.md). It covers key custody, signed route administration, received-bundle processing, retention, and abuse recovery. Operator-facing instructions live in the separate `Wsprry_Pi_Docs` repository.
 
-For SSH collection after a failed installation, see [Send a support command for a GitHub issue](../support/dropbox-issuer/README.md#send-a-support-command-for-a-github-issue). By default, SSH issue allowances accept the encrypted bundle and its receipt in the same `Support Bundle Intake/WsprryPi/Incoming` folder as the browser File Request. Use the same inspection procedure for either received pair.
-
-For the separate [Support Inbox controlled beta](../support/dropbox-issuer/README.md#support-inbox-controlled-beta), keep the existing issuer and production inventory unchanged until cutover is authorized.
+Use [Support Inbox](https://github.com/lbussy/Support-Inbox) for admission, PINs, storage reporting, and issue correlation. Share the [verified SSH instructions](../support/dropbox-issuer/README.md#send-a-support-command-for-a-github-issue) for failed installations. Reconcile uncertain transfers by case ID before requesting another. For follow-ups, provide a fresh PIN privately and request a new invitation bundle. Associate the case in Support Inbox without editing its receipt.
 
 ## Production Inventory
 
@@ -15,7 +13,7 @@ For the separate [Support Inbox controlled beta](../support/dropbox-issuer/READM
 
 The reviewed public metadata is versioned under `config/support-bundle-intake/`. Compiled application trust is generated in `src/support_bundle_intake_compiled_trust.hpp`. The public signed manifest lives in [WsprryPi/support-intake](https://github.com/WsprryPi/support-intake) on `main`; clients retrieve only `wsprrypi/intake.json` and `wsprrypi/intake.json.sig`.
 
-The Dropbox File Request is named **WsprryPi Support Bundles** and targets the private `Support Bundle Intake/WsprryPi/Incoming` directory. Its opaque URL is a capability and must not be committed, logged, pasted into an issue, or included in this runbook. On the maintainer Mac it is stored in the login Keychain under:
+Historical inventory only. Do not use or restore this route. The Dropbox File Request is named **WsprryPi Support Bundles** and targets the private `Support Bundle Intake/WsprryPi/Incoming` directory. Its opaque URL is a capability and must not be committed, logged, pasted into an issue, or included in this runbook. On the maintainer Mac it is stored in the login Keychain under:
 
 - service `org.wsprrypi.support-intake`;
 - account `wsprrypi-file-request`; and
@@ -55,11 +53,11 @@ Use these tools for their named boundaries:
 
 First run mutating tools without `--approve` and review the typed proposal. Approval must be deliberate and bound to that proposal. Treat `committed_sync_uncertain` as unresolved: do not disclose or use a new route until an identical retry confirms durability.
 
-Use `rotate` without a request URL to move authenticated historical or disabled state to protocol 2. A protocol transition requires an explicit minimum version. Use `--minimum-upload-version 3.2.0` for the proposed beta baseline. Use `disable` with a message for a protocol 1 recovery generation without either destination. Existing packages may bypass manifest checks. Keep issuer allowances closed, and verify legacy File Request closure or obtain a separate owner decision before rollout.
+Use `rotate` without a request URL to move authenticated historical or disabled state to protocol 2. A protocol transition requires an explicit minimum version. Preserve the approved version floor. Use `disable` with a message for a protocol 1 recovery generation without either destination. Coordinate shutdown in Support Inbox because older clients may bypass manifest checks. Package publication never requires a policy rotation.
 
 ## Receiving and Inspecting a Bundle
 
-Acquire the Dropbox ciphertext and the user's separately downloaded receipt as independent files. Do not trust the Dropbox filename: Dropbox may append uploader identity. Do not extract or open the archive before inspection succeeds.
+Retrieve the ciphertext and matching receipt through Support Inbox. Keep the original pair intact for inspection. Do not trust the Dropbox filename: Dropbox may append uploader identity. Do not extract or open the archive before inspection succeeds.
 
 Run `scripts/maintainer/inspect_received_support_bundle.py` with explicit absolute paths to:
 

@@ -87,13 +87,26 @@ def check_policy(work):
         with zipfile.ZipFile(sys.argv[0]) as app:
             return policy.authorize(app, work)
     except Exception:
-        raise AllowanceUnavailable("Signed intake policy unavailable or incompatible. Keep local files.") from None
+        raise AllowanceUnavailable("Signed intake policy unavailable, disabled, or incompatible. Keep local files and contact the maintainer.") from None
+
+
+USAGE = """Usage after the verified package filename:
+  https://support.wsprrypi.net ISSUE_NUMBER   Eligible initial submission only
+  https://support.wsprrypi.net --invitation   Private support or follow-up, even with an existing issue
+Use one method. Never include a PIN on the command line. Connect over SSH and enter it only at final send."""
 
 
 def main(origin, issue):
     invitation = issue == "--invitation"
     if not re.fullmatch(r"https://[a-z0-9.-]+", origin) or not (invitation or re.fullmatch(r"[1-9][0-9]{0,9}", issue)):
         raise ValueError("Expected an HTTPS Worker origin and an issue number or --invitation")
+    if origin == DIRECT_ORIGIN:
+        if invitation:
+            print("Private submission or follow-up. No GitHub account required. Enter the maintainer-issued PIN only at final send.")
+            print("Your description and contact details go in the encrypted bundle. The maintainer can associate the case with an existing issue.")
+        else:
+            print("Support Inbox decides whether this initial issue submission is eligible.")
+            print("Have a PIN? Stop here and use --invitation without the issue number for a fresh bundle, including for follow-ups.")
     os.umask(0o077)
     os.chdir("/")
     case = "-".join("".join(secrets.choice("0123456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(4)) for _ in range(3))
@@ -168,6 +181,8 @@ def main(origin, issue):
         )) + "\n").encode()
         receipt.write_bytes(expected_receipt)
         print(f"Saved {encrypted} and {receipt}. Keep both files.")
+        if direct:
+            print("Service availability does not confirm issue eligibility or PIN validity. To change methods, start a new collection.")
         if not confirm("Send the encrypted file and readable receipt to Dropbox for maintainer review?"):
             return
         pin = read_pin() if invitation else None
@@ -178,9 +193,9 @@ def main(origin, issue):
                 upload_pair(origin, None if invitation else issue, encrypted, receipt,
                             (cipher_sha, cipher_dropbox), expected_receipt, pin)
                 break
-            except (OSError, http.client.HTTPException, KeyError, ValueError) as error:
+            except (OSError, http.client.HTTPException, KeyError, ValueError, RecursionError) as error:
                 if origin == DIRECT_ORIGIN:
-                    raise AllowanceUnavailable("Upload unconfirmed. Keep both files and ask the maintainer to check before retrying.") from None
+                    raise AllowanceUnavailable("Transfer unconfirmed. Keep both files and your case ID. Ask the maintainer to check before trying again. The issue allowance or PIN may already be used.") from None
                 print(f"Upload incomplete: {error}. Local files are retained.", file=sys.stderr)
                 if not confirm("Request fresh links and retry the same files?"):
                     raise SystemExit(1)
@@ -188,10 +203,15 @@ def main(origin, issue):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(USAGE)
+        sys.exit(0)
+    if len(sys.argv) != 3 or not (sys.argv[2] == "--invitation" or re.fullmatch("[1-9][0-9]{0,9}", sys.argv[2])):
+        sys.exit(USAGE)
     try:
         main(*sys.argv[1:])
     except (KeyboardInterrupt, EOFError, getpass.GetPassWarning):
-        sys.exit("Cancelled. Keep local files and check with the maintainer before another attempt.")
+        sys.exit("Interrupted. Keep local files and your case ID. If sending began, delivery is unconfirmed. Check with the maintainer before trying again.")
     except AllowanceUnavailable as exc:
         sys.exit(f"Support collection or transfer failed: {exc}")
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, http.client.HTTPException):

@@ -690,7 +690,9 @@ function initLocalMaintenance() {
                     return;
                 }
                 if (result.transfer === "unavailable") {
-                    directStatus.textContent = "No files sent. Keep both downloads and ask the maintainer to check upload availability.";
+                    directStatus.textContent = supportExistingIssueNumber
+                        ? "Issue upload unavailable. Keep both downloads and your case ID. Contact the maintainer for a private PIN if needed. Start a new bundle to use it."
+                        : "Invitation unavailable. Keep both downloads and your case ID. Contact the maintainer privately. Never post your PIN on GitHub.";
                     return;
                 }
                 if (result.transfer !== "sending") throw new Error();
@@ -700,7 +702,7 @@ function initLocalMaintenance() {
             throw new Error();
         } catch {
             if (current()) directStatus.textContent =
-                "Transfer unconfirmed. Keep both downloads and ask the maintainer to check your case before retrying.";
+                "Transfer unconfirmed. Keep both downloads and your case ID. Ask the maintainer to check your case before retrying.";
         } finally {
             clearTimeout(timeout);
             if (job === supportBundleJobId) {
@@ -795,7 +797,7 @@ function initLocalMaintenance() {
             return;
         }
         supportGithubContinuationMessage.textContent =
-            "No public GitHub issue is required. Your encrypted bundle contains the private problem description and contact information for maintainer follow-up.";
+            "No public GitHub issue is required. Keep your case ID. For a follow-up, share it privately so the maintainer can link it to your issue.";
         supportGithubExistingIssueActions.classList.add("d-none");
         supportGithubNewIssueActions.classList.add("d-none");
     }

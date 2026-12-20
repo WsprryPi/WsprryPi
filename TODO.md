@@ -1,5 +1,7 @@
 # TODO
 
+- ⏳ Verify [support submission alignment](docs/development/support-submission-qualification.md), immutable SSH publication, and manual pins before freezing the producer.
+
 Status: ▧ not started · ⏳ in progress · ✅ complete.
 
 Remaining feature items:

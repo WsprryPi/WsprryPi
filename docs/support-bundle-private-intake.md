@@ -155,25 +155,11 @@ Before upload, the user SHALL provide one of:
 - intent to create a new GitHub issue, plus a meaningful description and user-approved contact method until that public issue exists; or
 - a meaningful problem description and contact method.
 
-A bundle MUST NOT be uploaded with no GitHub correlation, no useful description, and no contact method. An explicitly anonymous submission MAY be permitted only when the project has a documented no-follow-up workflow.
+A bundle MUST NOT be uploaded with no GitHub correlation, no useful description, and no contact method. Private submission does not guarantee anonymity. Both PIN methods require a description and contact.
 
 ## GitHub Workflow and Authentication Boundary
 
-For an existing issue, the application SHALL accept an issue number or URL and SHOULD validate the repository and existence before recording the normalized reference in the encrypted manifest.
-
-After upload, it SHOULD offer to open the issue with this prepared, user-approved comment:
-
-```text
-A support bundle was generated and uploaded through the private support channel.
-
-Case ID: <case-id>
-Project version: <version>
-Operating system: <operating-system>
-
-No diagnostic bundle or transfer link is attached to this public comment.
-```
-
-When no issue exists, the application SHOULD offer a prefilled issue containing only the case ID, project version, operating system, and user-approved public problem description. It MUST warn against pasting diagnostics, transfer links, email addresses, callsigns, locators, or network details into the public issue.
+Validate the issue number locally and construct the canonical WsprryPi issue URL. Never query GitHub for admission. After delivery, offer the existing issue or optional new issue continuation only for the selected workflow. Use the case ID for public correlation. Never include the private description, contact, PIN, receipt, or diagnostics.
 
 GitHub requires an authenticated user or authenticated intermediary to create or comment on an issue. The application MUST explain that sign-in is required and MUST NOT contain maintainer GitHub credentials or create issues automatically. WsprryPi does not provide an anonymous issue-creation intermediary.
 
@@ -183,19 +169,23 @@ If the issue is created after encryption, the case ID SHALL correlate it with th
 
 If the user cannot or chooses not to use GitHub, the application SHALL require a meaningful problem description and user-approved contact method, include both inside the encrypted bundle, use the case ID for correlation, and explain that no public issue will be created.
 
-For either choice without an existing issue, keep the contact and problem description in the encrypted archive. Never put a PIN in either field or a public issue.
+For either PIN choice, keep the contact and problem description in the encrypted archive. Never put a PIN in either field or a public issue.
 
 ## Controlled issue uploads
+
+Support Inbox alone determines eligibility. The deployed policy requires explicit allowances. [ADR-027](https://github.com/lbussy/Support-Inbox/blob/main/docs/decisions/ADR-027.md) selects one automatic initial grant per valid open issue for future activation. Reopening would not renew it. Neither policy requires client discovery. Signed availability establishes neither eligibility nor PIN validity. Accepted direct storage exposure does not relax producer validation.
+
+For every follow-up, collect a fresh PIN case even for an existing issue. Never convert an approved pair. POST to `/v1/invitations/redeem` with exactly `pin` (six ASCII digits), `case_id`, and `artifact_id`. Keep `issue_url: null` in the v1 receipt. Only Support Inbox associates the case with an issue. Both methods return only `bundle` and `receipt` links. A grant can be spent before delivery. A denial does not prove why access failed.
 
 The controlled beta requires signed protocol 2 with the single pinned issuer. The active status response requires both `client_protocol: 2` and `direct_issue_upload: true`. Old and new UI and backend combinations reject each other’s active response. Local collection remains available.
 
 Use **Maintenance** on a trusted LAN. The ordinary HTTP console needs no workstation certificates or browser security exceptions. HTTP does not protect this local hop. A network attacker could change the interface or consent and read downloads, including the unencrypted archive. The Pi needs outbound HTTPS and a working system trust store for delivery. Local export remains available offline.
 
-For an enabled existing issue, create and download the readable candidate, inspect it, and approve encryption. Download the encrypted bundle and receipt. Check the issue number and case ID, give separate consent, and select the send button once. Keep both files. The Pi requests two temporary links and sends the already approved encrypted file followed by the receipt. The Pi checks both Dropbox content hashes. Confirmed delivery still requires maintainer review. For a case without an existing issue, obtain a six-digit invitation privately from the maintainer. After both downloads, check the separate send consent, enter the PIN exactly as supplied, including leading zeroes, and select **Send both files**. Unchecking consent clears the PIN. HTTP exposes the PIN on the LAN. Use SSH on an untrusted network.
+For an enabled existing issue, create and download the readable candidate, inspect it, and approve encryption. Download the encrypted bundle and receipt. Check the issue number and case ID, give separate consent, and select the send button once. Keep both files. The Pi requests two temporary links and sends the already approved encrypted file followed by the receipt. The Pi checks both Dropbox content hashes. Confirmed delivery still requires maintainer review. For private support or a follow-up, obtain a six-digit invitation privately from the maintainer. After both downloads, check the separate send consent, enter the PIN exactly as supplied, including leading zeroes, and select **Send both files**. Unchecking consent clears the PIN. HTTP exposes the PIN on the LAN. Use SSH on an untrusted network.
 
 Closing the page does not cancel a submitted job. If the page loses contact, the Pi restarts, or the result is uncertain, retain both downloads and give the maintainer the case ID privately. Ask for reconciliation before another attempt. Do not switch to manual delivery or start a replacement case to retry an uncertain transfer. The Pi does not restore or replay an interrupted submission after restart. Existing local expiration and startup cleanup still apply.
 
-The same-origin command is `POST /api/support-bundles/{job-id}/submit` with JSON `{"consent":true,"generation":32}`, using the generation returned by the current signed policy. A 202 response reserves one attempt. Poll the job with GET for `transfer` values `sending`, `unavailable`, `uncertain`, or `delivered`. GET never starts a transfer. The job owner blocks replacement, deletion, and expiry while sending. The backend resolves the signed policy again before issuance. The browser cannot select paths, keys, commands, or destinations. The uploader verifies the original receipt bytes, job identities, file sizes, and SHA-256 digests before requesting links. Issue uploads use the [protocol 2 request](#option-b-issue-upload-wire-contract). Without an issue, include a string `invitation_pin` in the same-origin request. The helper redeems it once with the reviewed case and artifact IDs. Only the helper sees the two upload URLs. The encrypted file limit is 25 MiB and the receipt limit is 16 KiB.
+The same-origin command is `POST /api/support-bundles/{job-id}/submit` with JSON `{"consent":true,"generation":32}`, using the generation returned by the current signed policy. A 202 response reserves one attempt. Poll the job with GET for `transfer` values `sending`, `unavailable`, `uncertain`, or `delivered`. GET never starts a transfer. The job owner blocks replacement, deletion, and expiry while sending. The backend resolves the signed policy again before issuance. The browser cannot select paths, keys, commands, or destinations. The uploader verifies the original receipt bytes, job identities, file sizes, and SHA-256 digests before requesting links. Issue uploads use the [protocol 2 request](#option-b-issue-upload-wire-contract). For a PIN job, include a string `invitation_pin` in the same-origin request. The helper redeems it once with the reviewed case and artifact IDs. Only the helper sees the two upload URLs. The encrypted file limit is 25 MiB and the receipt limit is 16 KiB.
 
 ### Option B issue upload wire contract
 
@@ -327,7 +317,7 @@ The issuer owns expiry, revocation, replay protection, rate limits, and shared q
 - Dropbox failure: retain the encrypted artifact, case ID, and receipt for reconciliation; never suggest a public plaintext attachment.
 - GitHub failure or refusal: continue only with sufficient description and contact information.
 
-Operator instructions live in the separate `Wsprry_Pi_Docs` repository. This repository retains only the normative contract and durable maintainer runbook.
+Operator instructions live in the separate `WsprryPi-Docs` repository. This repository retains only the normative contract and durable maintainer runbook.
 
 ## Deliberate Operational Limits
 

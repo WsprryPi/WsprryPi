@@ -265,6 +265,9 @@ assert_contains "$TEST_ROOT/extracted-private/bundle/README.txt" 'This .tar.gz i
 assert_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" 'Keep this readable copy private.'
 assert_contains "$TEST_ROOT/private.stdout" 'Keep this readable .tar.gz on the Pi'
 assert_not_contains "$TEST_ROOT/private.stdout" 'Support GPT'
+assert_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" 'follow-up on an existing issue'
+assert_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" "If you collected by issue number, start a new bundle to use a PIN."
+assert_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" '--invitation without an issue number'
 assert_not_contains "$TEST_ROOT/extracted-private/bundle/NEXT-STEPS.txt" 'Upload this .tar.gz archive'
 assert_contains "$result" '"case_id": "7K3M-9QFX-2DPA"'
 assert_contains "$result" '"manifest_included": true'
