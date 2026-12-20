@@ -63,6 +63,17 @@ for (const mode of ["disconnect", "malformed", "dialog", "dispose", "missing-ack
     });
 }
 
+test("navigation failure identifies beforeunload without disclosing dialog content", async () => {
+    await peer(socket => {
+        socket.send(JSON.stringify({method: "Page.javascriptDialogOpening",
+            params: {type: "beforeunload", message: "private station data", url: "https://private.invalid"}}));
+    }, async client => {
+        await assert.rejects(client.send("Page.navigate"), error =>
+            error.message.includes("beforeunload during Page.navigate") && !error.message.includes("private"));
+        assert.equal(client.pending.size, 0);
+    });
+});
+
 test("expected dialog policy is per consumer and explicitly supports declining", async () => {
     let handled;
     await peer((socket, message) => {

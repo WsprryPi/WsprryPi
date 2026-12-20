@@ -8,6 +8,7 @@ const CONFIG_DRAFT_STORAGE_KEY = "wsprrypi.configDraft";
 let configAutosaveTimer = null;
 let configAutosaveSuspended = false;
 let configAutosaveInFlight = false;
+let configAutosaveInFlightPayload = "";
 let configAutosavePendingAfterFlight = false;
 let configAutosaveDirty = false;
 let configAutosaveNetworkPaused = false;
@@ -788,10 +789,10 @@ function bindIndexActions() {
     $(document).on(
         "input change",
         '.form-control:not([type="range"], .form-check-input)',
-        function () {
+        function (event) {
             if (this.closest("[data-manual-save]")) return;
             validatePage();
-            scheduleAutosave();
+            scheduleAutosave(event);
         }
     );
 
@@ -802,7 +803,7 @@ function bindIndexActions() {
             // The neutral RP1 handoff owns change. Its preceding input must
             // never schedule a second, unconditional settings mutation.
             if (this.id === "transmit_backend" && event.type === "input") return;
-            if (!this.closest("[data-manual-save]")) scheduleAutosave();
+            if (!this.closest("[data-manual-save]")) scheduleAutosave(event);
         }
     );
 
@@ -4945,7 +4946,7 @@ function showConfigRevisionConflict() {
         "Settings changed elsewhere. Copy your edits, reload the page, then reapply them.");
 }
 
-function scheduleAutosave() {
+function scheduleAutosave(event) {
     if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
     if (window.ControllerMode?.active) return;
@@ -4956,6 +4957,15 @@ function scheduleAutosave() {
     const durationConstraint = updateCwDurationPolicyLatch({ markDirty: true });
     if (durationConstraint.applicable && durationConstraint.overLimit) {
         return;
+    }
+
+    // Blur can repeat an input already dispatched or saved. Never clear a
+    // newer edit or treat an in-flight request as a confirmed save.
+    if (event?.type === "change" && event.target?.type === "text" &&
+        !configAutosaveDirty && !configAutosavePendingAfterFlight) {
+        const baseline = configAutosaveInFlight ? configAutosaveInFlightPayload : lastSavedConfigPayload;
+        if (baseline && (configAutosaveInFlight || !localFormEdited) &&
+            currentConfigPayloadSnapshot() === baseline) return;
     }
 
     configAutosaveDirty = true;
@@ -5058,6 +5068,7 @@ function flushAutosave() {
     }
 
     configAutosaveInFlight = true;
+    configAutosaveInFlightPayload = payloadJson;
     configAutosaveDirty = false;
     configAutosavePendingAfterFlight = false;
     setConfigSaveStatus("saving", "Saving...", "");
@@ -5192,6 +5203,7 @@ function flushAutosave() {
         })
         .always(function () {
             configAutosaveInFlight = false;
+            configAutosaveInFlightPayload = "";
 
             if (
                 !configRevisionConflict && !configAutosaveNetworkPaused && managementBusyRetries <= MAX_MANAGEMENT_RETRIES &&

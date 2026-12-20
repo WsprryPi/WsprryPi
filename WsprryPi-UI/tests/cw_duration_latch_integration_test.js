@@ -486,6 +486,10 @@ async function browserTest() {
     equal(patches.length, 1, "first payload must begin one PATCH");
     equal(field("configSaveStatus").textContent, "Saving...", "first payload must show Saving");
     const firstPatch = pendingPatch;
+    field("qrss_message").dispatchEvent(new Event("change", {bubbles: true}));
+    equal(field("configSaveStatus").textContent, "Saving...", "Blur must not queue an identical in-flight payload");
+    ok(hasUnsavedLocalConfigChanges(), "An in-flight save must still guard navigation");
+    equal(configAutosaveTimer, null, "No second debounce for an unchanged in-flight payload");
     setValue("qrss_message", "EE");
     equal(field("configSaveStatus").textContent, "Changes pending", "newer edit must replace Saving with pending");
     ok(hasUnsavedLocalConfigChanges(), "newer edit must remain unsaved while first request is in flight");

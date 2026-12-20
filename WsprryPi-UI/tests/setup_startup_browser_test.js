@@ -540,6 +540,9 @@ async function main() {
         assert.equal(count("PATCH", "/config"), 2);
         assert.equal(config.Operation.Transmit, false);
         await until("document.getElementById('configSaveStatus').dataset.state === 'saved'", "visible save confirmation");
+        await run("document.getElementById('callsign').blur()");
+        assert.deepEqual(await run("[configAutosaveDirty,configAutosaveTimer === null,hasUnsavedLocalConfigChanges(),document.getElementById('configSaveStatus').dataset.state]"),
+            [false,true,false,"saved"], "Leaving a saved callsign must not schedule a second save");
         await capture("recovered");
         const fleetPath = "/api/control/v1/host/fleet";
         const beforeFleet = count("GET", fleetPath);
@@ -548,11 +551,15 @@ async function main() {
         await h.waitFor(() => run("document.getElementById('fleet-catalog-title').getClientRects().length > 0"), "opening Fleet shows device management");
         assert.equal(count("GET", fleetPath), 0, "Device management does not request a separate fleet schedule");
         await run("document.getElementById('radio-tab').click()");
+        // Keep the reconnect read pending so it cannot accidentally repair a dirty form.
+        heldConfig = undefined;
+        holdConfig = true;
         await refresh(403);
         assert.equal(await run(formVisible), false);
         await refresh(503);
         assert.equal(await run(formVisible), false, "An outage cannot restore a view after authorization was refused");
         await refresh(200);
+        await h.waitFor(() => !!heldConfig, "reconnect read pending");
         role = {role:"transmitter", unexpected:true};
         await refresh(200);
         assert.equal(await run(formVisible), false, "Malformed verification hides local settings");
@@ -566,6 +573,11 @@ async function main() {
         assert.deepEqual(requests.filter(r => r.method !== "GET" && r.method !== "HEAD"), [{method:"PATCH",route:"/config"}, {method:"PATCH",route:"/config"}]);
         assert.deepEqual(exceptions, []);
         assert.equal(count("GET", "/index.php"), 3);
+        assert(await run(mayLeave), "Host replacement cannot create a draft warning on a saved form");
+        holdConfig = false;
+        heldConfig();
+        await until("!populateConfigRunning", "stale configuration read discarded");
+        assert(await run("!hasUnsavedLocalConfigChanges()"), "Stale response must leave the form clean");
         role = {role:"transmitter"};
         for (const backend of ["rp1-gpclk", "si5351"]) {
             config.Operation["Transmit Backend"] = backend;

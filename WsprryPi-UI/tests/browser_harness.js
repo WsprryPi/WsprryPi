@@ -135,7 +135,14 @@ class CdpClient extends EventEmitter {
                 if (message.method === "Page.javascriptDialogOpening") {
                     this.dialogs.push(message.params?.message);
                     const expected = message.params?.type === "confirm" && this.expectedDialogs.has(message.params.message);
-                    if (!expected) { this.fail(diagnostic("CDP dialog", "unexpected JavaScript dialog")); return; }
+                    if (!expected) {
+                        // Dialog text and URLs can contain station data. Report only protocol metadata.
+                        const type = ["beforeunload", "confirm", "alert", "prompt"].includes(message.params?.type)
+                            ? message.params.type : "unknown";
+                        const navigating = [...this.pending.values()].some(item => item.method === "Page.navigate");
+                        this.fail(diagnostic("CDP dialog", `unexpected JavaScript dialog (${type}${navigating ? " during Page.navigate" : ""})`));
+                        return;
+                    }
                     void this.send("Page.handleJavaScriptDialog", { accept: this.acceptDialogs }).catch(error => this.fail(error));
                     return;
                 }
