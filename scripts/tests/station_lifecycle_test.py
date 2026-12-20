@@ -15,6 +15,32 @@ import apt_enrollment as apt
 import station_factory_reset as reset
 
 
+class ScopedEnrollment(unittest.TestCase):
+    def test_index_must_match_station_channel_suite_arch_and_trust(self):
+        config = dict(repo='https://candidate.invalid', suite='trixie', arch='arm64',
+                      channel='testing', insights_channel='development')
+        targets = {apt.CORE: dict(version='1', arch='arm64', sha='a'*64)}
+        stanza = f"Package: {apt.CORE}\nVersion: 1\nArchitecture: arm64\nSHA256: {'a'*64}\n"
+        uri = 'https://candidate.invalid/dists/trixie/testing/binary-arm64/Packages'
+        with patch.object(apt, 'verify_enrollment'), patch.object(apt, 'run') as run:
+            run.side_effect = [uri+' /index yes', stanza]
+            apt.authenticate(targets, config)
+            for component in ('development', 'insights-development', 'insights-testing'):
+                index = uri.replace('/testing/', f'/{component}/')
+                run.side_effect = [index+' /index yes', stanza]
+                with self.assertRaises(ValueError):
+                    apt.authenticate(targets, config)
+            for index in (uri+' /index no', uri.replace('arm64', 'armhf')+' /index yes',
+                          uri.replace('trixie', 'bookworm')+' /index yes',
+                          uri.replace('candidate', 'other')+' /index yes'):
+                run.side_effect = [index, stanza]
+                with self.assertRaises(ValueError):
+                    apt.authenticate(targets, config)
+            run.side_effect = [uri+' /index yes', stanza.replace('a'*64, 'b'*64)]
+            with self.assertRaises(ValueError):
+                apt.authenticate(targets, config)
+
+
 class PreRP1Takeover(unittest.TestCase):
     def setUp(self):
         self.model = self.enterContext(patch.object(Path, 'read_bytes', return_value=b'raspberrypi,4-model-b\0brcm,bcm2711\0'))
@@ -32,6 +58,33 @@ class PreRP1Takeover(unittest.TestCase):
         self.policy.return_value = False
         with self.assertRaises(ValueError):
             apt.legacy_board_state('disabled')
+
+    def test_incoming_helper_requires_first_protected_joint_transaction(self):
+        config = dict(predecessor={'script': 'digest'}, rp1='disabled', channel='testing')
+        targets = {apt.CORE: {}, apt.DRIVER: {}}
+        with patch.object(apt, 'takeover_complete', return_value=False), patch.object(apt, 'run') as run:
+            for subset in ({apt.CORE: {}}, {apt.DRIVER: {}}):
+                self.assertIsNone(apt.incoming_inactive_preflight(config, subset, [], None))
+            self.assertIsNone(apt.incoming_inactive_preflight(dict(config, rp1='auto'), targets, [], None))
+            with self.assertRaisesRegex(ValueError, 'isolated first'):
+                apt.incoming_inactive_preflight(config, targets, ['extra', 'core', 'driver'], None)
+            run.return_value = apt.DRIVER
+            with self.assertRaisesRegex(ValueError, 'existing provider'):
+                apt.incoming_inactive_preflight(config, targets, ['core', 'driver'], None)
+
+    def test_incoming_policy_only_for_inactive_opt_out(self):
+        helper = Path('/private/package_preflight.py')
+        with patch.object(apt, 'verify_file') as verify, patch.object(apt, 'run', return_value='inactive') as run:
+            self.assertEqual(apt.legacy_board_state('disabled', helper)['settings'], self.settings)
+            verify.assert_called_once_with(helper)
+            run.assert_called_once_with('/usr/bin/python3', '-I', helper, 'policy')
+            for policy in ('auto', 'enabled'):
+                with self.assertRaises(ValueError):
+                    apt.legacy_board_state(policy, helper)
+            run.return_value = 'active'
+            with self.assertRaises(ValueError):
+                apt.legacy_board_state('disabled', helper)
+            self.policy.assert_not_called()
 
     def test_after_unpack_verify_core_reader_before_use(self):
         self.exists.side_effect = None

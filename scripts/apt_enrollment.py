@@ -278,11 +278,42 @@ def installer_driver_version(record):
 STATE_READER = TOOL.with_name('station_reader.py')
 
 
-def legacy_board_state(policy):
+def incoming_inactive_preflight(config, targets, lines, stack):
+    # Called only after the archive hashes and dependencies were authenticated.
+    # A script station without RP1 has no installed worker to query. Check the
+    # incoming provider itself in a private directory, never a PATH fallback.
+    legacy = config.get('predecessor')
+    if not (legacy and 'channel' in config and config['rp1'] == 'disabled'
+            and CORE in targets and DRIVER in targets and not takeover_complete(legacy)
+            and str(RUNTIME/'runtime_reconcile.py') not in legacy):
+        return None
+    need(len(lines) == len(targets) and not os.path.lexists('/var/lib/rp1-gpclk-dkms/provider-installation.json')
+         and not os.path.lexists('/usr/libexec/rp1-gpclk-dkms/package_preflight.py'),
+         'expected isolated first provider installation')
+    state = run('dpkg-query','-W','-f=${Package}\n').splitlines()
+    need(DRIVER not in state, 'existing provider requires review')
+    work = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT)))
+    archive = work/'provider.deb'
+    expected = targets[DRIVER]['sha']
+    paths = [Path(line.rstrip('\n')) for line in lines]
+    matches = [path for path in paths if file_digest(path) == expected]
+    need(len(matches) == 1, 'missing reviewed provider')
+    shutil.copyfile(matches[0], archive)
+    need(file_digest(archive) == expected, 'provider archive changed')
+    subprocess.run(['dpkg-deb','-x',archive,work/'unpacked'],check=True)
+    return work/'unpacked/usr/libexec/rp1-gpclk-dkms/package_preflight.py'
+
+
+def legacy_board_state(policy, incoming=None):
     compatible = Path('/proc/device-tree/compatible').read_bytes().split(b'\0')
     need(compatible[-2:-1] in ([b'brcm,bcm2835'], [b'brcm,bcm2836'], [b'brcm,bcm2837'], [b'brcm,bcm2711'])
          and not any(b'2712' in value for value in compatible), 'expected pre-RP1 board')
-    need(policy in ('auto', 'disabled') and inactive_provider(), 'expected inactive RP1 provider')
+    if incoming is None:
+        need(policy in ('auto', 'disabled') and inactive_provider(), 'expected inactive RP1 provider')
+    else:
+        verify_file(incoming)
+        need(policy == 'disabled' and run('/usr/bin/python3','-I',incoming,'policy') == 'inactive',
+             'incoming provider is not inactive')
     need(not any(os.path.lexists(path) for path in (
         Path('/etc/rp1-gpclk-dkms/runtime-controller.json'),
         Path('/var/lib/rp1-gpclk-dkms/apt-handoff.json'),
@@ -346,7 +377,7 @@ def installer_provider_state(policy, *, scheduled=False):
                 binding=file_digest(coordinator.BINDING))
 
 
-def confirm_selection_under_lock(tx):
+def confirm_selection_under_lock(tx, incoming=None):
     # PENDING already denies new switches. Wait for any previously admitted
     # selection using the same lock as the confirmed operator worker.
     fd = os.open('/run/lock/wsprrypi-rp1-reconcile.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
@@ -358,7 +389,7 @@ def confirm_selection_under_lock(tx):
         if 'installer_provider' in tx:
             previous = tx['installer_provider']
             if previous.get('legacy_board') is True:
-                need(legacy_board_state(previous['policy']) == previous, 'pre-RP1 station changed')
+                need(legacy_board_state(previous['policy'], incoming) == previous, 'pre-RP1 station changed')
                 return
             scheduled = tx.get('applicationMigration') is True
             need(installer_provider_state(previous['policy'], scheduled=scheduled) == previous, 'installer provider changed')
@@ -654,7 +685,45 @@ def adopt_services(tx):
         unit_state(unit)
 
 
-def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None):
+ARCHIVE_KEY = Path('/usr/share/keyrings/wsprrypi-archive-keyring.gpg')
+CHANNELS = {'stable': (), 'testing': ('testing',), 'development': ('testing','development')}
+
+
+def install_archive_key(path, digest, public, fingerprint):
+    # Both pins come from the independently authenticated bootstrap. Never
+    # execute the downloaded pathname after verification (replacement race).
+    data = path.read_bytes()
+    need(hashlib.sha256(data).hexdigest() == digest, 'bootstrap archive digest mismatch')
+    with tempfile.TemporaryDirectory() as work:
+        archive = Path(work)/'trust.deb'
+        archive.write_bytes(data)
+        need(run('dpkg-deb','-f',archive,'Package') == 'wsprrypi-archive-keyring' and
+             run('dpkg-deb','-f',archive,'Architecture') == 'all', 'wrong keyring package')
+        stage = Path(work)/'stage'
+        subprocess.run(['dpkg-deb','-x',archive,stage],check=True)
+        need((stage/ARCHIVE_KEY.relative_to('/')).read_bytes() == public, 'bootstrap key mismatch')
+        if not os.path.lexists(ARCHIVE_KEY):
+            subprocess.run(['dpkg','-i',archive],check=True)
+        # A later authenticated archive-keyring upgrade may have removed the
+        # bootstrap signer. Never replace it with the older trust on a repeat.
+        installed = contents(ARCHIVE_KEY)
+        if installed != public:
+            version = run('dpkg-query','-W','-f=${Version}','wsprrypi-archive-keyring')
+            need(subprocess.run(['dpkg','--compare-versions',version,'gt',
+                                 run('dpkg-deb','-f',archive,'Version')]).returncode == 0,
+                 'unexpected archive keyring replacement')
+            rows = run('gpg','--homedir',work,'--batch','--no-options','--with-colons',
+                       '--show-keys',ARCHIVE_KEY).splitlines()
+            need([rows[i+1].split(':')[9] for i,r in enumerate(rows) if r.startswith('pub:')]
+                 == [fingerprint] and not run('dpkg','--verify','wsprrypi-archive-keyring'),
+                 'installed archive identity changed')
+        need(run('dpkg-query','-S',ARCHIVE_KEY) == f'wsprrypi-archive-keyring: {ARCHIVE_KEY}' and
+             run('dpkg-query','-W','-f=${Status}','wsprrypi-archive-keyring') == 'install ok installed',
+             'unexpected archive keyring state')
+
+
+def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None,
+               archive=None, digest=None, channel=None, insights_channel=None):
     suite, arch = platform()
     if offline_image():
         need(predecessor is None and not os.path.lexists('/usr/bin/wsprrypi'), 'offline enrollment requires a fresh station')
@@ -675,18 +744,41 @@ def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None):
     repo = repo.rstrip('/')
     fingerprint = fingerprint.upper()
     need(re.fullmatch('[A-F0-9]{40}|[A-F0-9]{64}', fingerprint), 'invalid primary fingerprint')
+    scoped = archive is not None
+    need(scoped == bool(digest) and (scoped or not (channel or insights_channel)), 'incomplete archive bootstrap')
+    if scoped:
+        need(url.scheme == 'https', 'archive enrollment requires HTTPS')
+        need(not existing or ('channel' in existing and existing['fingerprint'] == fingerprint
+             and existing['repo'] == repo), 'conflicting repository trust')
+        need(existing or not os.path.lexists(SOURCE), 'unmanaged repository source')
+        need(not PENDING.exists() and not RESUME.exists(), 'package recovery pending')
+    public = key.read_bytes()
     with tempfile.TemporaryDirectory() as home:
         gpg = ['gpg','--homedir',home,'--batch','--no-options']
-        subprocess.run([*gpg,'--import',str(key)], check=True)
+        subprocess.run([*gpg,'--import'], input=public, check=True)
         listing = run(*gpg,'--with-colons','--fingerprint','--list-keys').splitlines()
+        if scoped:
+            need(sum(line.startswith('sub:') and line.split(':')[1] not in ('r','e','d')
+                     and 's' in line.split(':')[11] for line in listing) >= 2,
+                 'two certified signing keys required')
+            need(not run(*gpg,'--with-colons','--list-secret-keys'), 'public bootstrap required')
         primary = [listing[i+1].split(':')[9] for i,line in enumerate(listing) if line.startswith('pub:') and listing[i+1].startswith('fpr:')]
         need(primary == [fingerprint], 'repository primary key fingerprint mismatch')
         keyring = subprocess.check_output([*gpg,'--export',fingerprint])
-    source = f'Types: deb\nURIs: {repo}\nSuites: {suite}\nComponents: main\nArchitectures: {arch}\nSigned-By: {KEY}\n'
+    components = ['main']
+    if scoped:
+        channel = channel or existing.get('channel', 'stable')
+        insights_channel = insights_channel or existing.get('insights_channel', 'stable')
+        components.extend(CHANNELS[channel])
+        components.extend('insights-' + c for c in CHANNELS[insights_channel])
+
+    source = f'Types: deb\nURIs: {repo}\nSuites: {suite}\nComponents: {" ".join(components)}\nArchitectures: {arch}\nSigned-By: {ARCHIVE_KEY if scoped else KEY}\n'
     program = f'/usr/bin/python3 -EsB {TOOL}'
     files = {TOOL: Path(__file__).read_bytes(), KEY:keyring,
              APT:f'DPkg::Pre-Install-Pkgs {{ "{program} before"; }};\nDPkg::Post-Invoke {{ "{program} finish"; }};\n'.encode(),
              DPKG:f'pre-invoke={program} dpkg-before\nstatus-logger={program} status\npost-invoke={program} dpkg-finish\n'.encode()}
+    if scoped:
+        del files[KEY]
     if not existing or str(OLD_UNITS/REBOOT_UNIT) in existing.get('files', {}):
         entry = Path(__file__)
         coordinator_source = COORDINATOR if entry == TOOL else entry.with_name('runtime_reconcile.py')
@@ -725,22 +817,45 @@ TimeoutStartSec=300
     installed = predecessor is not None or Path('/usr/bin/wsprrypi').exists()
     config['web'] = web or existing.get('web') or ('preserve' if installed else 'enabled')
     config['rp1'] = rp1 or existing.get('rp1') or ('preserve' if installed else 'auto')
+    if scoped:
+        config.update(channel=channel, insights_channel=insights_channel)
     config['files'] = {str(path): hashlib.sha256(data).hexdigest()
                        for path, data in {**files, SOURCE: source.encode()}.items()}
     files[CONFIG] = json_bytes(config)
     files[SOURCE] = source.encode()
+    if scoped:
+        install_archive_key(archive, digest, public, fingerprint)
     with lock():
+        need(existing == (json.loads(contents(CONFIG)) if os.path.lexists(CONFIG) else {}),
+             'concurrent enrollment change')
         need(not PENDING.exists() and not RESUME.exists(), 'package recovery pending')
+        changing = scoped and 'channel' in existing and config != existing
+        if changing:
+            for field in ('repo','machine','suite','arch','fingerprint','rp1','web','predecessor'):
+                need(config.get(field) == existing.get(field), 'only channel changes allowed')
+            if os.path.lexists(SOURCE):
+                verify_enrollment(existing)
+            else:
+                verify_enrollment(dict(existing, files={p:v for p,v in existing['files'].items()
+                                                        if p != str(SOURCE)}))
         for path,data in files.items():
+            if changing and path in (CONFIG,SOURCE):
+                continue
             if os.path.lexists(path):
                 mode = 0o600 if path == CONFIG else 0o644
                 need(contents(path) == data and stat.S_IMODE(path.stat().st_mode) == mode,
                      f'conflicting enrollment file {path}')
+        if changing:
+            # Removing the verified old source first makes both crash windows
+            # recoverable. An absent source cannot expose the new selection.
+            if SOURCE.exists():
+                SOURCE.unlink()
+                sync(SOURCE.parent)
         # Activate the source last. An interrupted enrollment can repeat the same inputs.
         for path,data in files.items():
             if path == SOURCE and not offline_image():
                 subprocess.run(['systemctl','daemon-reload'], check=True)
-            if not path.exists():
+            if not path.exists() or (changing and path in (CONFIG,SOURCE)):
                 write(path, data, 0o600 if path == CONFIG else 0o644)
 
 
@@ -771,12 +886,14 @@ def verify_enrollment(config):
 
 def authenticate(targets, config):
     verify_enrollment(config)
-    prefix = config['repo'].replace('file:///', 'file:/') + '/dists/' + config['suite'] + '/main/binary-'
+    prefix = config['repo'].replace('file:///', 'file:/') + '/dists/' + config['suite'] + '/'
+    components = ('main', *CHANNELS[config.get('channel','stable')])
+    authorized = {prefix + c + '/binary-' + config['arch'] + '/Packages' for c in components}
     indexes = run('apt-get','indextargets','--format','$(URI) $(FILENAME) $(TRUSTED)','Identifier: Packages')
     allowed = set()
     for line in indexes.splitlines():
         uri, filename, trusted = line.rsplit(' ',2)
-        if trusted != 'yes' or uri != prefix + config['arch'] + '/Packages':
+        if trusted != 'yes' or uri not in authorized:
             continue
         data = run('/usr/lib/apt/apt-helper','cat-file',filename)
         for paragraph in data.split('\n\n'):
@@ -1744,7 +1861,7 @@ def before(lines):
                      'driver transaction requires its reviewed archive')
                 verify_enrollment(json.loads(contents(CONFIG)))
         return
-    with lock():
+    with lock(), contextlib.ExitStack() as stack:
         config = json.loads(contents(CONFIG))
         authenticate(targets, config)
         validate_application_set(targets)
@@ -1767,7 +1884,8 @@ def before(lines):
                 raise ValueError('invalid managed RP1 provider receipt') from error
             need(isinstance(receipt, dict) and receipt.get('client') == 'WsprryPi/WsprryPi' and
                  isinstance(receipt.get('runtime'), dict), 'unrecognized managed RP1 provider')
-        if driver or (DRIVER in targets and (
+        incoming = None if driver else incoming_inactive_preflight(config, targets, lines, stack)
+        if driver or (DRIVER in targets and incoming is None and (
                 (config.get('predecessor') and not takeover_complete(config['predecessor'])) or
                 os.path.lexists('/var/lib/rp1-gpclk-dkms/provider-installation.json'))):
             need(WEB not in targets or CORE in targets, 'combined web change requires matching core')
@@ -1799,7 +1917,7 @@ def before(lines):
                     verify_script_station(legacy)
                     if str(RUNTIME/'runtime_reconcile.py') not in legacy:
                         scheduled = False
-                        installer_provider = legacy_board_state(config['rp1'])
+                        installer_provider = legacy_board_state(config['rp1'], incoming)
                     else:
                         coordinator, system = driver_runtime()
                         with system.lock(wait=True):
@@ -1845,7 +1963,7 @@ def before(lines):
         if tx['phase'] == 'checking':
             try:
                 if 'predecessor' in tx:
-                    confirm_selection_under_lock(tx)
+                    confirm_selection_under_lock(tx, incoming)
                 check_maintenance(unit_state(UNITS[0], executable), executable)
                 unchanged = ('predecessor' not in tx and len(lines) == len(targets) and
                              identical_application(tx['targets'], tx['active']))
@@ -2566,6 +2684,10 @@ def main():
     enroll.add_argument('--key', type=Path, required=True)
     enroll.add_argument('--fingerprint', required=True)
     enroll.add_argument('--rp1-predecessor-manifest',type=Path,help='root-owned reviewed SHA-256 manifest for the installer binary and service fragments')
+    enroll.add_argument('--archive-keyring',type=Path)
+    enroll.add_argument('--archive-sha256')
+    enroll.add_argument('--channel',choices=CHANNELS)
+    enroll.add_argument('--insights-channel',choices=CHANNELS)
     enroll.add_argument('--web', choices=('enabled','disabled','preserve'))
     enroll.add_argument('--rp1', choices=('auto','disabled','preserve'))
     for name in ('before','status','finish','boot-finish','dpkg-before','dpkg-finish'):
@@ -2590,7 +2712,8 @@ def main():
         return developer_action(args.action, args.profile, args.version, getattr(args, 'hold', False))
     if args.action=='enroll':
         enrollment(args.repo,args.key,args.fingerprint,args.web,args.rp1,
-                   json.loads(contents(args.rp1_predecessor_manifest)) if args.rp1_predecessor_manifest else None)
+                   json.loads(contents(args.rp1_predecessor_manifest)) if args.rp1_predecessor_manifest else None,
+                   args.archive_keyring,args.archive_sha256,args.channel,args.insights_channel)
     elif args.action=='before':
         before(sys.stdin)
     elif args.action=='dpkg-before':
