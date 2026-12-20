@@ -199,7 +199,7 @@ The same-origin command is `POST /api/support-bundles/{job-id}/submit` with JSON
 
 ### Option B issue upload wire contract
 
-**Implemented in the Pi source only.** Earlier clients send an empty POST. The pre-Option B Worker rejects a nonempty body on an enabled issue. HTTP 400 stops the Pi before either file is sent. The console reports the transfer as unavailable, and SSH reports the protocol mismatch. Keep issue allowances closed until both changes are published, deployed, verified together, and separately approved for access. Invitations remain available. No dedicated release is required.
+**Implemented in both source trees and verified offline.** The [Support Inbox Worker candidate](https://github.com/lbussy/Support-Inbox/commit/c57d2b763ea092c7c7a349fb23cf6c9d3a3f584afc1445edfd09df63cf5d7fd2) rejects the empty POST sent by earlier clients, including RC.2.3. The pre-Option B Worker rejects a nonempty body on an enabled issue. HTTP 400 stops the Pi before either file is sent. The console reports the transfer as unavailable, and SSH reports the protocol mismatch. Keep issue allowances closed until both changes are published, deployed, verified together, and separately approved for access. Invitations remain available.
 
 Both the LAN console and standalone SSH path use the shared Pi uploader. After signed policy verification and consent, the Pi sends the following HTTPS request to the pinned issuer. Replace `{issue}` with the existing positive decimal issue number matching `[1-9][0-9]{0,9}`. No query string is allowed.
 

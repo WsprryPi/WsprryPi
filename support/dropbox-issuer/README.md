@@ -6,7 +6,7 @@ A maintainer can post one command in a WsprryPi issue. The operator runs it from
 
 Issue access remains closed pending Support Inbox deployment, joint verification, and approval. Use invitations for current submissions. Deployment instructions elsewhere in this guide apply to the original issuer.
 
-**Next release note.** The Maintenance console and standalone SSH client now declare protocol 2 when requesting links for a GitHub issue. Earlier SSH commands pin an older package. Obtain a fresh command from the maintainer after issue access opens. If the issuer rejects the [protocol declaration](../../docs/support-bundle-private-intake.md#option-b-issue-upload-wire-contract), keep both files and contact the maintainer. Neither client retries with an empty request. Invitation redemption is unchanged.
+The Maintenance console and standalone SSH client declare protocol 2 when requesting links for a GitHub issue. Earlier SSH commands pin an older package. Obtain a fresh command from the maintainer after issue access opens. If the issuer rejects the [protocol declaration](../../docs/support-bundle-private-intake.md#option-b-issue-upload-wire-contract), keep both files and contact the maintainer. Neither client retries with an empty request. Invitation redemption is unchanged.
 
 From this directory on the maintainer Mac, build a local example for issue 123 with a deliberately invalid download host.
 
@@ -14,6 +14,8 @@ From this directory on the maintainer Mac, build a local example for issue 123 w
 python3 build.py https://packages.invalid --invitation --support-inbox --output-dir "$(mktemp -d /private/tmp/wsprrypi-invite.XXXXXXXX)"
 python3 build.py https://packages.invalid 123 --support-inbox --output-dir "$(mktemp -d /private/tmp/wsprrypi-package.XXXXXXXX)"
 ```
+
+For offline prerelease checks, add `--release-version 4.0.0-rc.2.4` to both builds. This uses the executable build's SemVer rules and appends the source commit. The complete producer version must fit the signed policy validator's 128-character limit. The Support Inbox hostname requires `--support-inbox` even when it also hosts the package. Run `python3 support/dropbox-issuer/package_offline_test.py --release-version 4.0.0-rc.2.4` from the repository root inside a disposable Debian container with networking disabled. Rebuild from the clean release tag without the override before distribution.
 
 The printed command pins the package digest. The package host is independent of the fixed upload issuer at `https://support.wsprrypi.net`. Before distributing a command in a separately authorized rollout, verify the published bytes with `--verify-hosted` on the actual HTTPS package host. Confirm the issue allowance and expiry. For browsers, coordinate the [signed opt-in](../../docs/support-bundle-private-intake.md#controlled-issue-uploads) with the matching Pi backend and UI. The LAN browser contacts its Pi only. Both Pi clients use HTTPS without an Origin header. No new browser origin registration is required. An absent Origin does not authenticate a reporter.
 

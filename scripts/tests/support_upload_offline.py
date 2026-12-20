@@ -116,6 +116,8 @@ def fixture(mode):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("Offline checks require Python assertions")
     external = any(int(flags.read_text(), 16) & 1 for flags in Path("/sys/class/net").glob("*/flags")
                    if flags.parent.name != "lo")
     if not Path("/.dockerenv").exists() or external or HELPER.exists():

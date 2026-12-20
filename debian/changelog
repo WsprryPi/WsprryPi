@@ -1,4 +1,9 @@
-wsprrypi (4.0.0~rc.2.2-1) UNRELEASED; urgency=medium
+wsprrypi (4.0.0~rc.2.4-1) UNRELEASED; urgency=medium
+
+  * Declare protocol 2 for issue uploads from the LAN console and SSH.
+  * Keep saved Setup fields clean when they lose focus.
+  * Prevent missed shutdown and recovery requests on legacy GPIO.
+  * Distinguish backup revision changes from storage failures.
 
   * Local Raspberry Pi OS packaging qualification.
   * Send approved issue diagnostics from the Pi over HTTPS using the same
@@ -10,4 +15,4 @@ wsprrypi (4.0.0~rc.2.2-1) UNRELEASED; urgency=medium
   * Require signed intake protocol 2 and a private six-digit invitation for
     diagnostic submissions without an existing issue.
 
- -- WsprryPi Project <noreply@github.com>  Mon, 14 Dec 2026 12:00:00 +0000
+ -- WsprryPi Project <noreply@github.com>  Sun, 20 Dec 2026 03:20:00 +0000

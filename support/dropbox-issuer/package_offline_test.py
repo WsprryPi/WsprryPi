@@ -35,7 +35,9 @@ def isolated_entry():
     trust["public_key"]["value"] = encode(public)
     trust["fingerprint"]["value"] = hashlib.sha256(public).hexdigest()
     zipfile.ZipFile.read = lambda z, name: json.dumps(trust).encode() if name == "signing.json" else read(z, name)
-    policy.STATE = Path.cwd() / "state"
+    # Each command must reach the signed version checks independently of
+    # earlier commands' rollback high-water marks.
+    policy.STATE = Path(tempfile.mkdtemp(dir=Path.cwd()))
     invitation = sys.argv[-1] == "--invitation"
     directory = Path.cwd()
     events = []
@@ -90,7 +92,7 @@ def isolated_entry():
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(sys.argv[0]) as app:
         def signed(**changes):
             values = dict(generation=3, published_at="2020-01-01T00:00:00Z", expires_at="2099-01-01T00:00:00Z",
-                          status="active", minimum_client_protocol=2, minimum_upload_version="3.2.0",
+                          status="active", minimum_client_protocol=2, minimum_upload_version=os.environ["TEST_MINIMUM_UPLOAD_VERSION"],
                           release_url="https://github.com/WsprryPi/WsprryPi/releases/latest", user_message=None,
                           bundle_key_id="wsprrypi-bundle-2026-01", direct_issue_upload=True, request_url=None)
             values.update(changes)
@@ -109,7 +111,8 @@ def isolated_entry():
 
         signed(generation=1, status="disabled", direct_issue_upload=False, minimum_client_protocol=1)
         denied()
-        signed(generation=2, minimum_upload_version="99.0.0")
+        major = int(app.read("producer-version").split(b".", 1)[0])
+        signed(generation=2, minimum_upload_version=f"{major + 1}.0.0")
         denied()
         signed(expires_at="2021-01-01T00:00:00Z")
         denied()
@@ -123,8 +126,13 @@ def isolated_entry():
         signed(generation=1)
         denied()
         signed()
-    runpy.run_path(sys.argv[0], run_name="__main__")
-    assert len(events) == 3
+    try:
+        runpy.run_path(sys.argv[0], run_name="__main__")
+    finally:
+        if os.environ.get("TEST_OLD_ISSUER"):
+            assert events == ["/v1/issues/414/uploads"]
+    issuer = "/v1/invitations/redeem" if invitation else "/v1/issues/414/uploads"
+    assert events == [issuer, "/apitul/bundle", "/apitul/receipt"]
 
 
 def command_test(command, invitation, *, age_failure=False, old_issuer=False):
@@ -167,26 +175,59 @@ def command_test(command, invitation, *, age_failure=False, old_issuer=False):
     assert status == 0 and not prompts and b"Both content hashes matched" in output, output[-1200:]
 
 
-def main(before_commands=None):
+def check_candidate_options(revision):
+    result = subprocess.run([sys.executable, HERE / "build.py", "https://support.wsprrypi.net",
+                             "414", "--output-dir", "boundary"], capture_output=True, text=True)
+    assert result.returncode and "requires --support-inbox" in result.stderr and not result.stdout
+    assert not Path("boundary").exists()
+    base = [sys.executable, HERE / "build.py", "https://packages.invalid", "414",
+            "--output-dir", "boundary", "--release-version"]
+    prefix = "4.0.0-"
+    longest = prefix + "a" * (128 - len(prefix) - len(revision) - 1)
+    for version, options, reason in [
+        (longest, [], "only for local"),
+        (longest, ["--support-inbox", "--verify-hosted"], "only for local"),
+        ("4.0.0-rc.02", ["--support-inbox"], "leading zeros"),
+        ("v4.0.0", ["--support-inbox"], "must be SemVer"),
+        (longest + "a", ["--support-inbox"], "exceeds 128"),
+    ]:
+        result = subprocess.run([*base, version, *options], capture_output=True, text=True)
+        assert result.returncode and reason in result.stderr and not result.stdout
+        assert not Path("boundary").exists()
+    subprocess.check_output([*base, longest, "--support-inbox"])
+    package, = Path("boundary").glob("*.pyz")
+    with zipfile.ZipFile(package) as app:
+        assert app.read("producer-version").decode() == longest + "+" + revision
+
+
+def main(before_commands=None, *, release_version=None):
+    if not __debug__:
+        raise SystemExit("Offline checks require Python assertions")
     assert Path("/.dockerenv").exists() and not any(int(p.read_text(), 16) & 1
         for p in Path("/sys/class/net").glob("*/flags") if p.parent.name != "lo")
     exe = Path("/usr/local/bin/wsprrypi")
     assert not exe.exists()
     with tempfile.TemporaryDirectory() as tmp:
         os.chdir(tmp)
+        revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True).strip()
+        check_candidate_options(revision)
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", "private"], check=True)
         subprocess.run(["openssl", "pkey", "-in", "private", "-pubout", "-outform", "DER", "-out", "public"], check=True)
         commands = []
         for mode in ("414", "--invitation"):
             commands.append(subprocess.check_output([sys.executable, HERE / "build.py", "https://packages.invalid",
-                mode, "--support-inbox", "--output-dir", mode.strip("-")], text=True))
+                mode, "--support-inbox", "--output-dir", mode.strip("-"),
+                *(["--release-version", release_version] if release_version is not None else [])], text=True))
         first, = Path("414").glob("*.pyz")
         assert first.read_bytes() == (Path("invitation") / first.name).read_bytes()
         with zipfile.ZipFile(first) as app:
             assert app.testzip() is None
+            if release_version is not None:
+                assert app.read("producer-version").decode() == release_version + "+" + revision
             for name, path in (("collector.sh", "collect-support-bundle.sh"), ("support_upload.py", "support_upload.py")):
                 assert app.read(name) == (ROOT / "scripts" / path).read_bytes()
         os.environ["PATH"] = tmp + ":" + os.environ["PATH"]
+        os.environ["TEST_MINIMUM_UPLOAD_VERSION"] = release_version or "3.2.0"
         for name, body in [("curl", 'cp "414/${4##*/}" "$6"'),
                            ("sudo", f'exec python3 -I {__file__} entry "$3" "$4" "$5"')]:
             Path(name).write_text("#!/bin/sh\n" + body + "\n")
@@ -209,5 +250,9 @@ def main(before_commands=None):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["entry"]:
         isolated_entry()
-    else:
+    elif len(sys.argv) == 3 and sys.argv[1] == "--release-version":
+        main(release_version=sys.argv[2])
+    elif len(sys.argv) == 1:
         main()
+    else:
+        raise SystemExit("usage: package_offline_test.py [--release-version VERSION]")

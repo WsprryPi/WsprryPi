@@ -43,6 +43,7 @@ check_provider(){
  test ! -e /var/lib/rp1-gpclk-dkms/provider-installation.json
 }
 version=$(dpkg-deb -f /input/new/wsprrypi-core_*.deb Version)
+upstream=${version%-*}
 prior=$(dpkg-deb -f /input/old/wsprrypi-core_*.deb Version)
 dpkg --compare-versions "$version" gt "$prior"
 sha256sum /input/{old,new}/*.deb /input/*.deb
@@ -779,17 +780,17 @@ if ! grep -qw unheld /proc/cmdline;then
 apt-mark hold wsprrypi-core
 test "$(dpkg-query -W -f='${db:Status-Want}' wsprrypi-core)" = hold
 if ! apt-mark showhold |grep -qx wsprrypi-core;then echo STALE-APT-CACHE;fi
-if "${tool[@]}" developer-return --profile "$profile" --version "4.0.0~rc.2.2-2+${VERSION_CODENAME}" >/run/administrator 2>&1;then exit 1;fi
+if "${tool[@]}" developer-return --profile "$profile" --version "${upstream}-2+${VERSION_CODENAME}" >/run/administrator 2>&1;then exit 1;fi
 apt-mark -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= showhold |grep -x wsprrypi-core
 grep -F "administrator hold" /run/administrator
 test ! -e /var/lib/wsprrypi-apt/developer-holds.json
 apt-mark -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= unhold wsprrypi-core
 test "$(dpkg-query -W -f='${db:Status-Want}' wsprrypi-core)" = install
 "${tool[@]}" developer-hold --profile "$profile" --version "$version"
-if "${tool[@]}" developer-return --profile "$profile" --version "4.0.0~rc.2.2-1+${VERSION_CODENAME}";then exit 1;fi
+if "${tool[@]}" developer-return --profile "$profile" --version "${upstream}-1+${VERSION_CODENAME}";then exit 1;fi
 apt-mark -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= showhold |grep -x wsprrypi-core
 fi
-official=4.0.0~rc.2.2-$(date +%s%N)+${VERSION_CODENAME}
+official=${upstream}-$(date +%s%N)+${VERSION_CODENAME}
 if ! grep -qw unheld /proc/cmdline;then
 if "${tool[@]}" developer-return --profile "$profile" --version "$official";then exit 1;fi
 apt-mark -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= showhold |grep -x wsprrypi-core
