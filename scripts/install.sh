@@ -300,6 +300,7 @@ declare -a BINARY_RUNTIME_PACKAGES=()
 declare BINARY_PREVIOUS=""
 declare BINARY_INSTALLED="false"
 declare UPGRADE_IDLE_POLICY=""
+declare RP1_START_DEFERRED=false
 declare STATE_TRANSITION_STARTED="false"
 declare BINARY_DESTINATION=""
 declare BINARY_INSTALL_DIR="/usr/local/bin"
@@ -2883,6 +2884,10 @@ activate_rp1_gpclk_runtime_administration() {
         warn "Configured RP1 route restoration failed; setup cannot confirm transmitter readiness. Inspect the retained installer log and provider state."
         return 1
     fi
+    if [[ "$RP1_START_DEFERRED" == true && "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
+        python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" running || return 1
+    fi
+    RP1_START_DEFERRED=false
     debug_end "$debug"
     return 0
 }
@@ -7445,6 +7450,21 @@ finish_upgrade_idle() {
     UPGRADE_IDLE_POLICY=""
 }
 
+# The provider restores the state it captures before removing its binding.
+# Stop first, and withhold automatic restarts until route restoration succeeds.
+defer_rp1_service_start() {
+    [[ "$DRY_RUN" != true ]] || return 0
+    rp1_gpclk_dkms_installation_selected || return 0
+    stop_binary_service "$@" || return 1
+    local state
+    state=$(systemctl show "$WSPR_SERVICE.service" --property=ActiveState --value) || return 1
+    case "$state" in
+        inactive|failed) ;;
+        *) logE "Cannot verify a stopped backend before RP1 runtime replacement."; return 1 ;;
+    esac
+    RP1_START_DEFERRED=true
+}
+
 stop_binary_service() {
     if systemctl is-active --quiet wsprrypi-maintenance.service 2>/dev/null; then
         local maintenance_jobs
@@ -8609,6 +8629,10 @@ manage_service() {
             debug_end "$debug"
             return 1
         }
+        if [[ "$RP1_START_DEFERRED" == true ]]; then
+            debug_end "$debug"
+            return 0
+        fi
         exec_command "Start systemd service" \
             systemctl restart "$daemon_systemd_name" "$debug" || {
             debug_end "$debug"
@@ -8670,6 +8694,11 @@ manage_application_state() {
 }
 
 manage_browser_service() {
+    # The web unit pulls in the backend through Wants=.
+    if [[ "$RP1_START_DEFERRED" == true ]]; then
+        logE "Cannot start the browser before RP1 runtime restoration."
+        return 1
+    fi
     local debug
     debug=$(debug_start "$@")
     eval set -- "$(debug_filter "$@")"
@@ -10133,6 +10162,10 @@ cleanup_files_in_directories() {
 }
 
 restore_daemon_state() {
+    if [[ "$RP1_START_DEFERRED" == true ]]; then
+        logE "RP1 runtime replacement is incomplete. Automatic service restart withheld. Retry installation to complete recovery."
+        return 1
+    fi
     if [[ "${BINARY_INSTALLED:-false}" == "state-retained" ]]; then
         logE "Saved-state transition needs installer completion; automatic service restart is withheld."
         return 1
@@ -10416,8 +10449,8 @@ manage_wsprry_pi() {
         "manage_i2c"
         "manage_udp_logging"
         "manage_service \"/usr/bin/$WSPR_EXE\" \"$service_command\" \"false\""
-        "manage_browser_service"
         "activate_rp1_gpclk_runtime_administration"
+        "manage_browser_service"
         "manage_web"
         "manage_apache"
         "validate_wsprrypi_runtime"
@@ -10695,7 +10728,6 @@ _main() {
         prepare_precompiled_executable "$debug" || return 1
         prepare_application_startup "$debug" || return 1
         begin_application_ownership "$debug" || return 1
-        prepare_rp1_gpclk_runtime_update "$debug" || return 1
         if [[ "$BINARY_SOURCE" != "build" ]]; then
             handle_apt_packages precompiled-runtime "$debug" || return 1
         fi
@@ -10703,6 +10735,8 @@ _main() {
         ensure_picotool "$debug" || return 1
         validate_precompiled_runtime "$debug" || return 1
         validate_rp1_gpclk_build_dependencies "$debug" || return 1
+        defer_rp1_service_start "$debug" || return 1
+        prepare_rp1_gpclk_runtime_update "$debug" || return 1
         apply_rp1_gpclk_dkms_installation "$debug" || return 1
     fi
 

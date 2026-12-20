@@ -232,7 +232,7 @@ if ! awk '
     /validate_support_bundle_age_dependency "\$debug" \|\| return 1/ { age = NR }
     /validate_rp1_gpclk_build_dependencies "\$debug" \|\| return 1/ { rp1 = NR }
     /apply_rp1_gpclk_dkms_installation "\$debug" \|\| return 1/ { apply = NR }
-    END { exit(packages > 0 && planning > packages && recovery > planning && age > recovery && rp1 > age && apply > rp1 ? 0 : 1) }
+    END { exit(packages > 0 && planning > packages && age > planning && rp1 > age && recovery > rp1 && apply > recovery ? 0 : 1) }
 ' "$INSTALLER"; then
     echo "APT dependencies must precede RP1 planning; recovery and dependency validation must precede provider apply" >&2
     exit 1

@@ -51,6 +51,8 @@ display_compilation_resource_notes() { record parallelism-info; }
 detect_apache_web_mode() { record apache-mode; }
 rp1_gpclk_dkms_installation_selected() { [[ "$RP1_SELECTED" == true ]]; }
 lock_installation() { :; }  # The bootstrap fixture has no host-service writers.
+stop_binary_service() { record stop-services; }
+systemctl() { [[ "$1" == show && "$3" == --property=ActiveState ]] || return 99; echo inactive; }
 prepare_rp1_gpclk_runtime_update() { record neutral-runtime; }
 ensure_picotool() {
     exec_command "Install and validate USB-capable picotool" fixture_picotool
@@ -312,8 +314,8 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
                 result = self.run_installer(USER_HOME=str(home), REPO_BRANCH=branch)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.recorded_events(), [
-                    *self.package_events(), "clone", "neutral-runtime", "age-validation",
-                    "picotool", "rp1-dependencies", "provider", "application",
+                    *self.package_events(), "clone", "age-validation",
+                    "picotool", "rp1-dependencies", "neutral-runtime", "provider", "application",
                 ])
                 self.assertIn("Complete: Validate support-bundle encryption tools.", result.stdout)
 
@@ -395,7 +397,7 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.recorded_events(), [
-            *self.package_events(), "clone", "neutral-runtime", "age-validation",
+            *self.package_events(), "clone", "age-validation",
         ])
         self.assertIn("Failed: Validate support-bundle encryption tools.", result.stdout)
 
@@ -418,8 +420,8 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
         result = self.run_installer(BINARY_SOURCE="local")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.recorded_events(), [
-            *self.package_events(), "clone", "neutral-runtime", "precompiled-packages", "age-validation",
-            "picotool", "rp1-dependencies", "provider", "application",
+            *self.package_events(), "clone", "precompiled-packages", "age-validation",
+            "picotool", "rp1-dependencies", "neutral-runtime", "provider", "application",
         ])
 
     def test_existing_checkout_is_used_without_cloning(self) -> None:
@@ -547,8 +549,8 @@ manage_pico_usb_runtime
         result = self.run_installer(REPO_BRANCH="devel", RP1_SELECTED="true")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.recorded_events(), [
-            *self.package_events(), "clone", "rp1-plan", "neutral-runtime", "age-validation",
-            "picotool", "rp1-dependencies", "provider", "application",
+            *self.package_events(), "clone", "rp1-plan", "age-validation",
+            "picotool", "rp1-dependencies", "stop-services", "neutral-runtime", "provider", "application",
         ])
 
     def test_package_failures_stop_before_rp1_planning(self) -> None:
@@ -587,8 +589,8 @@ manage_pico_usb_runtime
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.recorded_events(), [
             "confirmation", "resources", "model-info", "system-info", "version-info",
-            "parallelism-info", "apache-mode", "build-resources", "neutral-runtime",
-            "rp1-dependencies", "provider", "application",
+            "parallelism-info", "apache-mode", "build-resources",
+            "rp1-dependencies", "neutral-runtime", "provider", "application",
         ])
         self.assertFalse((self.bin / "git").exists())
         self.assertFalse(self.checkout.exists())
@@ -597,7 +599,7 @@ manage_pico_usb_runtime
         result = self.run_installer(BINARY_SOURCE="local", FAIL_AT="precompiled-packages")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.recorded_events(), [
-            *self.package_events(), "clone", "neutral-runtime", "precompiled-packages",
+            *self.package_events(), "clone", "precompiled-packages",
         ])
 
     def test_planning_failure_is_retained_in_the_real_installer_log(self) -> None:

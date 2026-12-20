@@ -667,8 +667,10 @@ remove_owned_rp1_gpclk_dkms_provider debug
         self.assertLess(package_notice, packages)
         self.assertLess(packages, prepare)
         self.assertLess(prepare, update)
-        self.assertLess(update, dependencies)
-        self.assertLess(dependencies, apply)
+        stop = source.index('defer_rp1_service_start "$debug" || return 1')
+        self.assertLess(dependencies, stop)
+        self.assertLess(stop, update)
+        self.assertLess(update, apply)
         self.assertLess(update, application)
         group = source[source.index("local install_group=("):]
         companion = group.index('"manage_route_application"')
@@ -678,6 +680,7 @@ remove_owned_rp1_gpclk_dkms_provider debug
         readiness = group.index('"validate_wsprrypi_runtime"')
         self.assertLess(companion, activation)
         self.assertLess(service, activation)
+        self.assertLess(activation, group.index('"manage_browser_service"'))
         self.assertLess(activation, website)
         self.assertLess(website, readiness)
 
@@ -725,7 +728,12 @@ exec_command() {
         return "$ROUTE_RESULT"
     fi
 }
-activate_rp1_gpclk_runtime_administration || exit 1
+RP1_START_DEFERRED=true
+if ! activate_rp1_gpclk_runtime_administration; then
+    [[ "$RP1_START_DEFERRED" == true ]] || exit 98
+    exit 1
+fi
+[[ "$RP1_START_DEFERRED" == false ]] || exit 97
 printf 'SETUP_CONTINUES\n'
 '''
         for status in (0, 12):

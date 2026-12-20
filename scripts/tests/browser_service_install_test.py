@@ -37,6 +37,77 @@ resolve_wsprrypi_maintenance_role() { printf '%s\n' "${ROLE:-pi}"; }
                          env={**os.environ, 'INSTALLER': str(ROOT / 'scripts/install.sh'), 'SOURCE': str(ROOT),
                               'CALLS': str(self.root / 'calls'), **environment}, stage=self._testMethodName)
 
+    def test_rp1_starts_backend_only_after_activation_then_checks_history_before_web(self):
+        result = self.shell(r'''
+INSTALL_RP1_GPCLK_DKMS=true DRY_RUN=false
+RP1_GPCLK_DKMS_STATE_DIR=/fixture RP1_GPCLK_DKMS_HELPER=/fixture/helper.py
+systemctl() {
+    case "$1" in
+        show) echo inactive ;;
+        is-active) [[ "$3" == wsprrypi || "$3" == wsprrypi-web.service ]] ;;
+        *) return 99 ;;
+    esac
+}
+service_unit_enablement_state() { echo disabled; }
+configure_station_history() { HISTORY_CHECK_BACKEND=true; }
+python3() { echo "history $3" >>"$CALLS"; echo render; }
+defer_rp1_service_start || exit 1
+manage_service /usr/bin/wsprrypi /usr/local/bin/wsprrypi false || exit 2
+if manage_browser_service || restore_daemon_state; then exit 3; fi
+activate_rp1_gpclk_runtime_administration || exit 4
+manage_browser_service || exit 5
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.root / 'calls').read_text()
+        events = ['stop wsprrypi-web.service', 'stop wsprrypi.service', 'history loaded',
+                  'enable wsprrypi.service', 'activate-runtime', 'systemctl start wsprrypi.service',
+                  'runtime_reconcile.py install', 'history running', 'restart wsprrypi-web.service']
+        positions = [calls.index(event) for event in events]
+        self.assertEqual(positions, sorted(positions), calls)
+        self.assertNotIn('restart wsprrypi.service', calls)
+
+    def test_failed_rp1_activation_blocks_cleanup_and_browser_restarts(self):
+        result = self.shell(r'''
+INSTALL_RP1_GPCLK_DKMS=true DRY_RUN=false HISTORY_CHECK_BACKEND=true
+RP1_GPCLK_DKMS_STATE_DIR=/fixture RP1_GPCLK_DKMS_HELPER=/fixture/helper.py
+WAS_RUNNING=true WAS_WEB_RUNNING=true WAS_MAINTENANCE_RUNNING=true
+warn() { :; }
+systemctl() { return 0; }
+step() {
+    count=$((count + 1))
+    [[ "$count" != "$fail" ]]
+}
+exec_command() { step; }
+python3() { [[ "$3" == running ]] && step; }
+# Fail activation, reload, backend start, route restore, then history validation.
+for fail in 1 2 3 4 5; do
+    RP1_START_DEFERRED=true count=0
+    if activate_rp1_gpclk_runtime_administration; then exit 1; fi
+    if restore_daemon_state || manage_browser_service; then exit 2; fi
+    [[ "$count" == "$fail" && "$RP1_START_DEFERRED" == true ]] || exit 3
+done
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rp1_stop_gate_rejects_uncertain_state_and_skips_other_installs(self):
+        result = self.shell(r'''
+stop_binary_service() { echo stop >>"$CALLS"; return "$STOP_RESULT"; }
+systemctl() { echo "$STATE"; }
+INSTALL_RP1_GPCLK_DKMS=false DRY_RUN=false
+defer_rp1_service_start || exit 1
+INSTALL_RP1_GPCLK_DKMS=true DRY_RUN=true
+defer_rp1_service_start || exit 2
+DRY_RUN=false STOP_RESULT=1 STATE=inactive
+if defer_rp1_service_start; then exit 3; fi
+STOP_RESULT=0
+for STATE in active activating deactivating ''; do
+    if defer_rp1_service_start; then exit 4; fi
+done
+[[ "$RP1_START_DEFERRED" == false ]]
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / 'calls').read_text().splitlines(), ['stop'] * 5)
+
     def test_browser_start_is_independent_of_backend_restart(self):
         result = self.shell('manage_browser_service\n')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
