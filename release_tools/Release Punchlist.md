@@ -1,6 +1,6 @@
 # Wsprry Pi Release Punchlist
 
-- ⏳ Verify [support submission alignment](../docs/development/support-submission-qualification.md), immutable SSH publication, and manual pins before freezing the producer.
+- ✅ Verified [support submission alignment](../docs/development/support-submission-qualification.md), immutable SSH publication, and both manual pins. Service activation remains separate.
 
 Next release note — In Maintenance, use an eligible issue number for an initial bundle. For a follow-up, start a fresh bundle and choose a private PIN even if you already have an issue. Over SSH, use `--invitation` without an issue number.
 

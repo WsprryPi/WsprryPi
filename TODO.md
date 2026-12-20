@@ -1,6 +1,6 @@
 # TODO
 
-- ⏳ Verify [support submission alignment](docs/development/support-submission-qualification.md), immutable SSH publication, and manual pins before freezing the producer.
+- ✅ Verified [support submission alignment](docs/development/support-submission-qualification.md), immutable SSH publication, and both manual pins. Service activation remains separate.
 
 Status: ▧ not started · ⏳ in progress · ✅ complete.
 
