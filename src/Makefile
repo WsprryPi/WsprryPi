@@ -2000,7 +2000,7 @@ rp1-gpclk-development-policy-test: $(BIN_DIR)/$(RP1_GPCLK_DEVELOPMENT_POLICY_TES
 	$(Q)echo "Running hardware-independent guarded RP1 GPCLK development policy tests."
 	$(Q)./$(BIN_DIR)/$(RP1_GPCLK_DEVELOPMENT_POLICY_TEST_OUT)
 
-$(BIN_DIR)/$(RP1_GPCLK_ROUTE_RUNTIME_WIRING_TEST_OUT): tests/rp1_gpclk_route_runtime_wiring_test.cpp
+$(BIN_DIR)/$(RP1_GPCLK_ROUTE_RUNTIME_WIRING_TEST_OUT): tests/rp1_gpclk_route_runtime_wiring_test.cpp rp1_startup_diagnostic.hpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(RP1_GPCLK_PLANNER_TEST_FLAGS) $< -o $@
 

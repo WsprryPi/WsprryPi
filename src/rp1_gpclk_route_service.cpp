@@ -117,10 +117,9 @@ nlohmann::json socketRequest(const nlohmann::json &request) {
   std::strcpy(address.sun_path, kSocket);
   if (::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) !=
       0) {
-    const std::string detail = std::strerror(errno);
+    const int code = errno;
     ::close(fd);
-    throw std::runtime_error(
-        "Could not connect to the RP1 GPCLK route manager: " + detail);
+    throw Rp1ManagerConnectError(code);
   }
   return nlohmann::json::parse(exchangeRp1ProviderSocket(fd, payload, deadline));
 }
@@ -197,7 +196,7 @@ nlohmann::json Rp1GpclkRouteService::withQualification(nlohmann::json result) co
   // Qualification is observational. Never change compatible, eligible or inhibition here.
   return result;
 }
-nlohmann::json Rp1GpclkRouteService::request(const nlohmann::json &value) {
+nlohmann::json Rp1GpclkRouteService::request(const nlohmann::json &value, bool *missing_socket) {
   try {
     const auto response = operations_.request(value);
     if (response.is_object() && response.contains("schemaVersion") &&
@@ -216,6 +215,10 @@ nlohmann::json Rp1GpclkRouteService::request(const nlohmann::json &value) {
       return failure("contract_mismatch",
                      "The RP1 GPCLK route-manager response contract differs.");
     return response;
+  } catch (const Rp1ManagerConnectError &error) {
+    if (missing_socket)
+      *missing_socket = error.code().value() == ENOENT;
+    return failure("provider_unavailable", error.what());
   } catch (const std::exception &error) {
     return failure("provider_unavailable", error.what());
   }
@@ -828,7 +831,8 @@ nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
                    "RP1 GPCLK idle startup requires GPIO4 or GPIO20.");
   }
 
-  auto discovered = request({{"operation", "query"}});
+  bool missing_socket = false;
+  auto discovered = request({{"operation", "query"}}, &missing_socket);
   if (runtime_profile_) {
     // The installer needs a live administration socket before route-ensure.
     // This process remains inhibited. Only a fresh startup can acknowledge
@@ -847,6 +851,8 @@ nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
     return result;
   }
   auto rendered = render(discovered, expected);
+  // Startup diagnostics are assigned locally, never inherited from a reply.
+  rendered.erase("policyDomain");
   const auto exact_route_state = [&expected](const nlohmann::json &value) {
     return value.value("ok", false) &&
            value.value("reconciled", false) &&
@@ -859,6 +865,8 @@ nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
   };
   if (!exact_route_state(rendered)) {
     startup_failure_latched_ = true;
+    if (missing_socket)
+      rendered["policyDomain"] = "manager-socket-absent";
     rendered["ok"] = false;
     rendered["result"] = "idle_startup_reconciliation_failed";
     rendered["message"] =

@@ -27,6 +27,7 @@
 #include "local_frequency_provider.hpp"
 #include "privileged_network_runtime.hpp"
 #include "rp1_route_bridge.hpp"
+#include "rp1_startup_diagnostic.hpp"
 #include "runtime_config_operations.hpp"
 #include "application_storage/application_state.hpp"
 #include "backend_capabilities.hpp"
@@ -730,6 +731,7 @@ bool wspr_loop()
     // failure; Pico retains its separate explicit reconciliation boundary.
     const bool startup_quiesced=run_startup_quiesce_gate(config);
     bool awaiting_upgrade_route = false;
+    const char *reboot_diagnostic = nullptr;
     bool upgrade_route_failed = false;
     // During native replacement the coordinator verifies neutral state.
     // The old controller may be retiring or absent. This process can never
@@ -758,8 +760,18 @@ bool wspr_loop()
         // Even an already-attached route must pass idle reconciliation before
         // --settings read can report a ready application to the installer.
         upgrade_route_failed = upgrading && !reconciliation.ok;
-        awaiting_upgrade_route = upgrade_hold && reconciliation.policy_domain == "upgrade-pending";
-        if (awaiting_upgrade_route)
+        const char *reboot_phase = std::getenv("WSPRRYPI_RP1_REBOOT_PENDING");
+        awaiting_upgrade_route = !reboot_phase && upgrade_hold && reconciliation.policy_domain == "upgrade-pending";
+        if (config.use_ini && !config.transmit && !startup_quiesced && !reconciliation.ok &&
+            !package_idle && !std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE"))
+            reboot_diagnostic = wsprrypi::rp1RebootDiagnostic(
+                reboot_phase, std::getenv("WSPRRYPI_RP1_REBOOT_IDLE"),
+                upgrade, reconciliation.policy_domain, startup_quiesce_error_state());
+        if (reboot_diagnostic)
+        {
+            llog.logS(INFO, reboot_diagnostic);
+        }
+        else if (awaiting_upgrade_route)
         {
             llog.logS(INFO, reconciliation.message, " Transmission remains inhibited: ",
                       startup_quiesce_error_state());
@@ -777,7 +789,7 @@ bool wspr_loop()
         }
     }
 
-    if (!startup_quiesced && !awaiting_upgrade_route)
+    if (!startup_quiesced && !awaiting_upgrade_route && !reboot_diagnostic)
         llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
 
     bool endpoint_ready=false;

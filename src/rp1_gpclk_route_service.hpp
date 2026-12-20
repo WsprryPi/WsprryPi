@@ -5,7 +5,13 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <system_error>
 namespace wsprrypi {
+struct Rp1ManagerConnectError : std::system_error {
+  explicit Rp1ManagerConnectError(int code)
+      : std::system_error(code, std::generic_category(),
+                          "Could not connect to the RP1 GPCLK route manager") {}
+};
 struct Rp1GpclkRouteExecutorOperations {
   std::function<nlohmann::json(const nlohmann::json &)> request;
   std::function<Rp1GpclkApplicationIdleState()> idle_state;
@@ -34,7 +40,7 @@ public:
   nlohmann::json reconcileDevelopmentStartup(const std::string &route, bool ordinary_wspr = false);
 
 private:
-  nlohmann::json request(const nlohmann::json &);
+  nlohmann::json request(const nlohmann::json &, bool *missing_socket = nullptr);
   nlohmann::json render(const nlohmann::json &,
                         const std::string &requested = {});
   nlohmann::json failure(const std::string &, const std::string &) const;

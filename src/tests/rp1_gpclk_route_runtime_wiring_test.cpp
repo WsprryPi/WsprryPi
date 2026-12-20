@@ -1,4 +1,5 @@
 #include <cassert>
+#include "../rp1_startup_diagnostic.hpp"
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +15,25 @@ std::string read_file(const std::filesystem::path& path) {
 }
 
 int main() {
+    using wsprrypi::rp1RebootDiagnostic;
+    const std::string missing = std::string("Could not open canonical RP1 GPCLK provider: ") +
+                                std::strerror(ENOENT);
+    for (bool activation : {true, false}) {
+        const auto phase = activation ? "activation" : "route";
+        const auto reboot = activation ? "1" : nullptr;
+        const auto upgrade = activation ? nullptr : "1";
+        const auto domain = activation ? "manager-socket-absent" : "upgrade-pending";
+        const auto message = rp1RebootDiagnostic(phase, reboot, upgrade, domain, missing);
+        assert(message && std::string(message).find("after reboot") != std::string::npos);
+        assert(!rp1RebootDiagnostic(nullptr, reboot, upgrade, domain, missing));
+        assert(!rp1RebootDiagnostic("other", reboot, upgrade, domain, missing));
+        assert(!rp1RebootDiagnostic(phase, "1", "1", domain, missing));
+        assert(!rp1RebootDiagnostic(phase, nullptr, nullptr, domain, missing));
+        assert(!rp1RebootDiagnostic(phase, upgrade, reboot, domain, missing));
+        assert(!rp1RebootDiagnostic(phase, reboot, upgrade, "runtime_recovery", missing));
+        assert(!rp1RebootDiagnostic(phase, reboot, upgrade, domain, missing + " (unexpected)"));
+        assert(!rp1RebootDiagnostic(phase, reboot, upgrade, domain, "Permission denied"));
+    }
     const auto root = std::filesystem::current_path();
     const auto service = read_file(root / "rp1_gpclk_route_service.cpp");
     const auto service_header = read_file(root / "rp1_gpclk_route_service.hpp");

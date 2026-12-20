@@ -1791,6 +1791,59 @@ class Tests(unittest.TestCase):
                     self.assertFalse(any(name.endswith('-ensure') for name, _ in station.calls))
                     self.assertEqual(station.saved, before)
 
+    def test_reboot_activation_diagnostic_requires_prior_completed_route(self):
+        for route in ('gpio4', 'gpio20'):
+            for case in ('valid', 'wrong-boot', 'wrong-binding', 'changed-plan', 'pending',
+                         'missing-manager', 'incomplete', 'output', 'stale', 'mismatch',
+                         'changed-route', 'transmit', 'wrong-ready', 'wrong-target',
+                         'controller-error', 'controller-flags', 'wrong-response', 'removal'):
+                with self.subTest(route=route, case=case), tempfile.TemporaryDirectory() as raw:
+                    station = System(route)
+                    recovery.reconcile(station)
+                    identity = dict(boot=station.boot(), binding=station.plan['bindingSha256'])
+                    controller = dict(route=1 if route == 'gpio4' else 2, flags=6, error=0)
+                    tx = dict(identity, phase='complete-inhibited', target=controller['route'],
+                              observation=controller)
+                    manager = dict(identity, complete=True, controller=controller, requestId='request',
+                                   response=dict(status='complete-inhibited',
+                                                 state=dict(outputEnabled=False, activeRoute=route)))
+                    application = dict(identity, operation='switch', phase='restored', route=route, ready=dict(route=route),
+                                       controller=controller, requestId='request')
+                    journals = {'activation.json': station.journal, 'application.json': application,
+                                'transaction.json': tx, 'manager.json': manager}
+                    station.current_boot = '00000000-0000-0000-0000-000000000003'
+                    if case == 'wrong-boot': tx['boot'] = station.boot()
+                    if case == 'wrong-binding': manager['binding'] = 'e'*64
+                    if case == 'changed-plan': station.journal['plan']['version'] = 2
+                    if case == 'pending': station.saved['phase'] = 'pending'
+                    if case == 'missing-manager': del journals['manager.json']
+                    if case == 'incomplete': manager['complete'] = False
+                    if case == 'output': manager['response']['state']['outputEnabled'] = True
+                    if case == 'stale': application['requestId'] = 'older'
+                    if case == 'mismatch': application['controller'] = {}
+                    if case == 'changed-route': station.config['route'] = None
+                    if case == 'transmit': station.config['transmit'] = True
+                    if case == 'wrong-ready': application['ready']['route'] = None
+                    if case == 'wrong-target': tx['target'] = True
+                    if case == 'controller-error': controller['error'] = 1
+                    if case == 'controller-flags': controller['flags'] = 0
+                    if case == 'wrong-response': manager['response']['status'] = 'error'
+                    if case == 'removal': application['operation'] = 'remove'
+                    station.activation_journal = lambda name='activation.json': journals.get(name)
+                    station.environment = recovery.Linux().environment
+                    station.calls.clear()
+                    env = Path(raw)/'startup.env'
+                    with patch.object(recovery, 'ENVIRONMENT', env), patch.object(
+                            recovery, 'takeover_phase', return_value=None), patch.object(
+                            recovery.companion, 'trusted', return_value=(b'', None)), patch.object(
+                            recovery.installer, 'secure_record_parent'):
+                        recovery.prepare_environment(station)
+                    expected = b'WSPRRYPI_RP1_REBOOT_IDLE=1\n'
+                    if case == 'valid':
+                        expected += b'WSPRRYPI_RP1_REBOOT_PENDING=activation\n'
+                    self.assertEqual(env.read_bytes(), expected)
+                    self.assertFalse(station.calls)
+
     def test_reboot_neutral_restart_uses_query_only_until_route_restoration(self):
         for route in ('gpio4', 'gpio20'):
             for case in ('neutral', 'previous-boot', 'wrong-binding', 'changed-plan',
@@ -1838,7 +1891,8 @@ class Tests(unittest.TestCase):
                             recovery.companion, 'trusted', return_value=(b'', None)), patch.object(
                             recovery.installer, 'secure_record_parent'):
                         recovery.prepare_environment(station)
-                    expected = (b'WSPRRYPI_UPGRADE_IDLE=1\n' if case in ('neutral', 'restart') else
+                    expected = (b'WSPRRYPI_UPGRADE_IDLE=1\nWSPRRYPI_RP1_REBOOT_PENDING=route\n'
+                                if case in ('neutral', 'restart') else
                                 b'' if case in ('restoring', 'restored') else b'WSPRRYPI_RP1_REBOOT_IDLE=1\n')
                     self.assertEqual(env.read_bytes(), expected)
                     self.assertFalse(station.calls)

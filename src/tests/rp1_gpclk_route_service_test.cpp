@@ -608,6 +608,38 @@ int main() {
       [&](const nlohmann::json &value) { runtime_requests.push_back(value); return runtime; },
       idle, [] {return 20;}, [](int,std::string*) {return false;},
       [&](bool value,const std::string&) {runtime_inhibited=value;}});
+  for (const char *domain : {"manager-socket-absent", "upgrade-pending"}) {
+    bool inhibited = false;
+    wsprrypi::Rp1GpclkRouteService invalid_endpoint({
+        [&](const nlohmann::json &) {
+          return nlohmann::json{{"contract","rp1-gpclk-route-manager"},{"status","ok"},
+              {"state",state()},{"policyDomain",domain},{"ok",true},{"reconciled",true},
+              {"requested","GPIO4"},{"persisted","GPIO4"},{"configured","GPIO4"},
+              {"active","GPIO4"},{"journal","none"},{"bootOwnership","current"},
+              {"endpointOwned",false},{"endpointOpen",true}};
+        }, idle, [] {return 4;}, [](int,std::string*) {return false;},
+        [&](bool value,const std::string&) {inhibited=value;}});
+    const auto result = invalid_endpoint.reconcileIdleStartup("GPIO4");
+    assert(inhibited && result.at("result") == "idle_startup_endpoint_unsafe");
+    assert(!result.contains("policyDomain"));
+  }
+  for (int error : {ENOENT, ECONNREFUSED, EACCES, ETIMEDOUT, 0}) {
+    bool inhibited = false;
+    int queries = 0;
+    wsprrypi::Rp1GpclkRouteService unavailable({
+        [&](const nlohmann::json &value) -> nlohmann::json {
+          assert(value.at("operation") == "query");
+          ++queries;
+          if (error) throw wsprrypi::Rp1ManagerConnectError(error);
+          throw std::runtime_error(wsprrypi::Rp1ManagerConnectError(ENOENT).what());
+        }, idle, [] {return 4;}, [](int,std::string*) {return false;},
+        [&](bool value,const std::string&) {inhibited=value;}});
+    const auto result = unavailable.reconcileIdleStartup("GPIO4");
+    assert(inhibited && !result.at("ok").get<bool>() && !result.at("reconciled").get<bool>());
+    assert((result.value("policyDomain", "") == "manager-socket-absent") == (error == ENOENT));
+    assert(unavailable.reconcileIdleStartup("GPIO4").at("result") == "startup_failure_latched");
+    assert(queries == 1 && inhibited);
+  }
   // The temporary upgrade daemon can query a neutral controller, but must
   // never ask it to idle a nonexistent route or acknowledge restoration.
   auto neutral = runtime;

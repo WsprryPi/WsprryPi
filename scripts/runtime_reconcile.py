@@ -254,7 +254,7 @@ class Linux:
             '--property=ActiveState,LoadState,UnitFileState'], text=True, timeout=10)
         return dict(line.split('=', 1) for line in raw.splitlines())
 
-    def environment(self, idle, *, upgrade=False, reinstall=False):
+    def environment(self, idle, *, upgrade=False, reinstall=False, reboot_pending=None):
         # systemd creates this root-owned RuntimeDirectory before ExecStartPre.
         companion.trusted(Path(__file__))
         installer.secure_record_parent(ENVIRONMENT)
@@ -271,6 +271,8 @@ class Linux:
                                  b'WSPRRYPI_RP1_REBOOT_IDLE=1\n')
                     if upgrade:
                         stream.write(b'WSPRRYPI_RP1_PACKAGE_IDLE=1\n')
+                    if reboot_pending:
+                        stream.write(b'WSPRRYPI_RP1_REBOOT_PENDING=' + reboot_pending.encode('ascii') + b'\n')
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(name, ENVIRONMENT)
@@ -1127,6 +1129,10 @@ def prepare_environment(system):
     pending = bool(checkpoint and checkpoint['phase'] == 'pending')
     historical = bool(journal and journal['plan']['bootId'] != system.boot())
     application = system.activation_journal('application.json')
+    if (historical and checkpoint and checkpoint['phase'] == 'complete' and
+            prior_route_restored(system, journal, application, checkpoint, record['runtime'])):
+        system.environment(True, reboot_pending='activation')
+        return
     if (not pending and application is None and journal and
             journal.get('phase') == 'complete-neutral' and not historical and
             initial_route_pending(system, journal, record['runtime'])):
@@ -1142,9 +1148,50 @@ def prepare_environment(system):
     if (pending and journal and not historical and application is None and
             journal.get('phase') in ('application-restore-intent', 'complete-neutral') and
             reboot_route_pending(system, journal, checkpoint, record['runtime'])):
-        system.environment(True, reinstall=True)
+        system.environment(True, reinstall=True, reboot_pending='route')
         return
     system.environment(historical or neutral_activation or (pending and not current_route_restoration))
+
+
+def prior_route_restored(system, journal, application, checkpoint, runtime):
+    """Recognize the previous boot's completed route without contacting the manager."""
+    plan = journal['plan']
+    route = checkpoint.get('route')
+    binding = runtime['bindingSha256']
+    boot = checkpoint['bootId']
+    if (route not in ('gpio4', 'gpio20') or not application or
+            journal.get('phase') != 'complete-neutral' or plan.get('bootId') != boot or
+            plan.get('activationContext') not in ('initial', 'post-reboot') or
+            type(plan.get('version')) is not int or plan['version'] != 1 or
+            plan.get('operation') != 'neutral-activation' or
+            plan.get('bindingSha256') != binding or checkpoint['bindingSha256'] != binding or
+            plan.get('artifactSetSha256') != runtime['artifactSetSha256'] or
+            journal.get('planSha256') != checkpoint['activationPlanSha256'] or
+            installer.sha256_bytes(installer.canonical(plan)) != checkpoint['activationPlanSha256']):
+        return False
+    tx = system.activation_journal('transaction.json')
+    manager = system.activation_journal('manager.json')
+    if not tx or not manager or any(item.get('boot') != boot or item.get('binding') != binding
+                                    for item in (tx, manager, application)):
+        return False
+    target = tx.get('target')
+    controller = tx.get('observation')
+    if (not isinstance(controller, dict) or
+            any(type(controller.get(key)) is not int for key in ('route', 'flags', 'error')) or
+            controller['route'] != target or controller['flags'] != 6 or controller['error'] != 0):
+        return False
+    return (tx.get('phase') == 'complete-inhibited' and type(target) is int and
+            target == (1 if route == 'gpio4' else 2) and manager.get('complete') is True and
+            isinstance(manager.get('requestId'), str) and bool(manager['requestId']) and
+            manager['requestId'] == application['requestId'] and
+            manager['controller'] == controller == application['controller'] and
+            manager['response']['status'] == 'complete-inhibited' and
+            manager['response']['state']['outputEnabled'] is False and
+            manager['response']['state']['activeRoute'] == route and
+            application.get('operation') == 'switch' and
+            application.get('phase') == 'restored' and application.get('route') == route and
+            application['ready']['route'] == route and
+            system.configuration() == dict(backend='rp1-gpclk', route=route, transmit=False))
 
 
 def reboot_route_pending(system, journal, checkpoint, runtime):
