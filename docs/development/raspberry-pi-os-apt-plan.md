@@ -57,7 +57,7 @@ Support-only proposals reserve 200 MiB for WsprryPi, 250 MiB for QRSSMac without
 
 ## Phase status
 
-✅ Decisions 1–11 and 12A–12C approved for planning. [Acceptance tracker](raspberry-pi-os-apt-phase-1-results.md#packaging-acceptance-tracker) · Phases 1–4 are complete. Signed repository and public delivery checks remain in Phases 5–6.
+✅ Decisions 1–11 and 12A–12C approved for planning. [Acceptance tracker](raspberry-pi-os-apt-phase-1-results.md#packaging-acceptance-tracker) · Phases 1–4 are complete. Phase 5 isolated qualification is in progress. Public delivery remains in Phase 6.
 
 Status: ▧ not started · ⏳ in progress · ✅ complete.
 
@@ -104,7 +104,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 
 3. ✅ Decisions 1–7 and 9. [Qualified package candidates](raspberry-pi-os-apt-phase-1-results.md#candidate-verification). Build WsprryPi packages and port provisioning · [Implementation prompt](raspberry-pi-os-apt-phase-3-prompt.md)
 4. ✅ [Qualification results](raspberry-pi-os-apt-phase-1-results.md#phase-4-local-lifecycle-qualification) · Decisions 1–10. Qualify prerelease takeover and APT-owned recovery · [Implementation prompt](raspberry-pi-os-apt-phase-4-prompt.md)
-5. ▧ Decisions 7–8 and 11–12C. Qualify the signed candidate repository · [Implementation prompt](raspberry-pi-os-apt-phase-5-prompt.md)
+5. ⏳ [Isolated signed repository](raspberry-pi-os-apt-phase-1-results.md#phase-5-isolated-signed-repository) · Decisions 7–8 and 11–12C. Qualify the signed candidate repository · [Implementation prompt](raspberry-pi-os-apt-phase-5-prompt.md)
 6. ▧ Decisions 6–12C and public package acceptance. Cut over Raspberry Pi OS station instructions · [Implementation prompt](raspberry-pi-os-apt-phase-6-prompt.md)
 
 ## 1. Establish ownership and safe transaction order
