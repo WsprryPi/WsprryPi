@@ -2,7 +2,9 @@
 
 Wsprry Pi (pronounced “Whispery Pi”) transmits WSPR, QRSS, FSKCW, and DFCW using a Raspberry Pi. It supports local schedules, test tones, connected Pico transmitters, and fleets of independent transmitters controlled from its web interface.
 
-[![Documentation Status](https://readthedocs.org/projects/wsprry-pi/badge/?version=stable)](https://wsprry-pi.readthedocs.io/en/stable/?badge=stable)
+[![Documentation Status](https://readthedocs.org/projects/wsprry-pi/badge/?version=stable)](https://pidocs.wsprrypi.net/stable/?badge=stable)
+
+[Documentation nexus](https://docs.wsprrypi.net/) · [WsprryPi operator manual](https://pidocs.wsprrypi.net/)
 
 ## Transmitters and operation
 
@@ -14,7 +16,7 @@ A Pi can also serve as a network transmitter while running its own schedule. The
 
 ## Installation and use
 
-The [operator manual](https://wsprry-pi.readthedocs.io/en/stable/) covers background, installation, configuration, and operation.
+The [operator manual](https://pidocs.wsprrypi.net/stable/) covers background, installation, configuration, and operation.
 
 Run the installer on the Raspberry Pi:
 
