@@ -2,12 +2,12 @@
 
 <a id="rc24"></a>
 
-## RC.2.4 preparation
+## RC.2.4 release
 
 - ✅ [Release notes](4.0.0-rc.2.4-Release-Notes.md) drafted with the pinned installer command. Local preflight builds from `136d29c1` reported `4.0.0-rc.2.4+136d29c1` for Bookworm and Trixie on ARMv6 and AArch64. Incremental builds used the cached RC.2.3 toolchains. Checksums, ELF targets, linked libraries, and simulated version output passed.
 - ✅ Option B verified offline against Support Inbox `c57d2b7`. The Maintenance browser used a local HTTP fixture. The Pi HTTP backend and standalone SSH zipapp ran separately with synthetic trust and HTTPS doubles. Their captured issue requests and file pairs passed replay against the candidate Worker with local storage and mocked Dropbox. Both mixed-version directions refused issuance. The old empty request consumed no allowance, two valid requests succeeded, and a third was refused. The candidate package matched across macOS and Debian for both issue and invitation commands.
-- ▧ Freeze the approved source. Repeat clean four-target builds, CI, asset and installer checks, and verify the manual and release body against the frozen revision. The preflight builds and SSH digest are local evidence only.
-- ▧ Rebuild the standalone package from the release tag, verify hosted bytes, and coordinate the [issue rollout](../docs/support-bundle-private-intake.md#option-b-issue-upload-wire-contract). Confirm the signed policy accepts both released producers. Keep invitations available and issue allowances closed until separately approved for testing.
+- ✅ Published [v4.0.0-rc.2.4](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.4) from frozen commit `657852a1` after CI and four-target verification. Verified the published ARMv6 and AArch64 binaries for Bookworm and Trixie.
+- ✅ Rebuilt the standalone SSH package from the tag and verified the hosted bytes. The LAN console and digest-pinned SSH package passed [live delivery and Mac inspection](../docs/support-bundle-private-intake.md#option-b-issue-upload-wire-contract) under signed policy generation 9. All issue allowances are closed.
 
 ## Earlier release records
 
