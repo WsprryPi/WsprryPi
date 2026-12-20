@@ -37,10 +37,13 @@ class System:
         self.state = 'activation_required'
         self.service_state = {'LoadState': 'loaded', 'ActiveState': 'active', 'UnitFileState': 'enabled'}
         self.current_boot = '00000000-0000-0000-0000-000000000002'
-        self.plan = {'version': 1, 'activationContext': 'post-reboot',
+        prior = '00000000-0000-0000-0000-000000000001'
+        transaction = dict(phase='complete-inhibited', boot=prior, binding='a'*64,
+                           target=1 if route == 'gpio4' else 2)
+        self.plan = {'version': 1, 'activationContext': 'post-reboot', 'operation': 'neutral-activation',
             'bindingSha256': 'a'*64, 'artifactSetSha256': 'b'*64,
-            'bootId': self.current_boot, 'rebootEvidence': {'transactions': {
-                'transaction.json': {'phase': 'complete-inhibited', 'target': 1 if route == 'gpio4' else 2} if history else None}}}
+            'bootId': self.current_boot, 'rebootEvidence': {'bootId': prior,
+                'transactions': {'transaction.json': transaction if history else None}}}
         self.plan_hash = digest(self.plan)
         self.journal = {'phase': 'complete-neutral', 'plan': {'bootId': '00000000-0000-0000-0000-000000000001'}}
         self.active = None
@@ -1221,6 +1224,7 @@ class Tests(unittest.TestCase):
                     # Bind the existing public-plan fake to the real parsed ownership.
                     system.record = record
                     system.plan['bindingSha256'] = binding_hash
+                    system.plan['rebootEvidence']['transactions']['transaction.json']['binding'] = binding_hash
                     system.plan_hash = digest(system.plan)
                     fake_call = system.call
                     def call(operation, arguments=()):
@@ -1744,6 +1748,101 @@ class Tests(unittest.TestCase):
                 intent.unlink()
                 recovery.prepare_environment(station)
                 self.assertEqual(env.read_bytes(), b'WSPRRYPI_RP1_REBOOT_IDLE=1\n')
+
+    def test_reboot_rejects_unattributable_route_before_activation(self):
+        for route, key, value in (('gpio4', 'target', True), ('gpio4', 'target', 1.0),
+                                  ('gpio20', 'target', 2.0), ('gpio4', 'binding', 'c'*64),
+                                  ('gpio4', 'boot', '00000000-0000-0000-0000-000000000003')):
+            with self.subTest(route=route, key=key, value=value):
+                station = System(route)
+                station.plan['rebootEvidence']['transactions']['transaction.json'][key] = value
+                station.plan_hash = digest(station.plan)
+                with self.assertRaises(recovery.installer.ContractError):
+                    recovery.reconcile(station)
+                self.assertIsNone(station.saved)
+                self.assertFalse(any(name.endswith('-ensure') for name, _ in station.calls))
+
+    def test_invalid_target_cannot_match_an_empty_checkpoint(self):
+        station = System()
+        station.plan['rebootEvidence']['transactions']['transaction.json']['target'] = 3
+        with self.assertRaises(recovery.installer.ContractError):
+            recovery.selected_history(station.plan, None)
+
+    def test_reboot_retry_rechecks_checkpoint_against_reviewed_history(self):
+        for boundary in ('pending', 'activation-ensure'):
+            for case in ('invent', 'drop', 'switch', 'changed-body'):
+                with self.subTest(boundary=boundary, case=case):
+                    station = System(history=case != 'invent')
+                    station.interrupt = boundary
+                    with self.assertRaises(KeyboardInterrupt):
+                        recovery.reconcile(station)
+                    station.interrupt = None
+                    station.calls.clear()
+                    if case == 'changed-body':
+                        plan = station.plan if boundary == 'pending' else station.journal['plan']
+                        plan['version'] = 2
+                    else:
+                        if case == 'switch':
+                            station.config['route'] = 'gpio20'
+                        station.saved['route'] = None if case == 'drop' else station.config['route']
+                    before = copy.deepcopy(station.saved)
+                    with self.assertRaises(recovery.installer.ContractError):
+                        recovery.reconcile(station)
+                    self.assertFalse(any(name.endswith('-ensure') for name, _ in station.calls))
+                    self.assertEqual(station.saved, before)
+
+    def test_reboot_neutral_restart_uses_query_only_until_route_restoration(self):
+        for route in ('gpio4', 'gpio20'):
+            for case in ('neutral', 'previous-boot', 'wrong-binding', 'changed-plan',
+                         'wrong-checkpoint', 'completed', 'changed-route', 'enabled',
+                         'no-history', 'transaction', 'application', 'wrong-artifacts',
+                         'saved-enabled', 'stopped', 'masked', 'restart', 'restart-transaction',
+                         'restoring', 'restored'):
+                with self.subTest(route=route, case=case), tempfile.TemporaryDirectory() as raw:
+                    station = System(route, history=case != 'no-history')
+                    station.plan['application'] = dict(companion=station.configuration(),
+                                                       wasActive=case != 'stopped',
+                                                       administratorMasked=case == 'masked')
+                    if case == 'saved-enabled':
+                        station.plan['application']['companion']['transmit'] = True
+                    station.plan_hash = digest(station.plan)
+                    station.interrupt = 'activation-ensure'
+                    with self.assertRaises(KeyboardInterrupt):
+                        recovery.reconcile(station)
+                    station.journal['phase'] = 'application-restore-intent'
+                    journals = {'activation.json': station.journal}
+                    if case == 'previous-boot': station.current_boot = 'another-boot'
+                    if case == 'wrong-binding': station.record['runtime']['bindingSha256'] = 'c'*64
+                    if case == 'wrong-artifacts': station.record['runtime']['artifactSetSha256'] = 'f'*64
+                    if case == 'changed-plan': station.journal['plan']['version'] = 2
+                    if case == 'wrong-checkpoint': station.saved['activationPlanSha256'] = 'e'*64
+                    if case == 'completed': station.saved['phase'] = 'complete'
+                    if case == 'changed-route': station.config['route'] = 'gpio20' if route == 'gpio4' else 'gpio4'
+                    if case == 'enabled': station.config['transmit'] = True
+                    if case in ('restart', 'restart-transaction'):
+                        station.journal['phase'] = 'complete-neutral'
+                    if case in ('transaction', 'restart-transaction'):
+                        journals['transaction.json'] = {}
+                    if case == 'application': journals['application.json'] = dict(boot=station.boot(), phase='start-intent')
+                    if case in ('restoring', 'restored'):
+                        station.journal['phase'] = 'complete-neutral'
+                        journals['application.json'] = dict(boot=station.boot(),
+                            phase='start-intent' if case == 'restoring' else 'restored')
+                    station.activation_journal = lambda name='activation.json': journals.get(name)
+                    station.environment = recovery.Linux().environment
+                    station.calls.clear()
+                    before = copy.deepcopy((journals, station.saved, station.config))
+                    env = Path(raw)/'startup.env'
+                    with patch.object(recovery, 'ENVIRONMENT', env), patch.object(
+                            recovery, 'takeover_phase', return_value=None), patch.object(
+                            recovery.companion, 'trusted', return_value=(b'', None)), patch.object(
+                            recovery.installer, 'secure_record_parent'):
+                        recovery.prepare_environment(station)
+                    expected = (b'WSPRRYPI_UPGRADE_IDLE=1\n' if case in ('neutral', 'restart') else
+                                b'' if case in ('restoring', 'restored') else b'WSPRRYPI_RP1_REBOOT_IDLE=1\n')
+                    self.assertEqual(env.read_bytes(), expected)
+                    self.assertFalse(station.calls)
+                    self.assertEqual((journals, station.saved, station.config), before)
 
     def test_bootstrap_flag_does_not_hide_current_route_restoration_acknowledgement(self):
         system = System(); system.interrupt = 'activation-ensure'

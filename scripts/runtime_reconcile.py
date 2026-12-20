@@ -1135,7 +1135,34 @@ def prepare_environment(system):
     current_route_restoration = bool(application and application.get('boot') == system.boot() and
         application.get('phase') in ('configure-intent', 'start-intent', 'restored', 'stopped', 'administrator-masked'))
     neutral_activation = bool(journal and journal.get('phase') == 'application-restore-intent')
+    # activation-ensure restarts the daemon before route-ensure attaches the
+    # consumer. A retry can also start after activation finishes but before
+    # route-ensure begins. Keep both starts in the query-only hold.
+    # The later route restoration must still issue idle and acknowledge it.
+    if (pending and journal and not historical and application is None and
+            journal.get('phase') in ('application-restore-intent', 'complete-neutral') and
+            reboot_route_pending(system, journal, checkpoint, record['runtime'])):
+        system.environment(True, reinstall=True)
+        return
     system.environment(historical or neutral_activation or (pending and not current_route_restoration))
+
+
+def reboot_route_pending(system, journal, checkpoint, runtime):
+    """Bind the temporary neutral start to the saved, reviewed reboot plan."""
+    plan = journal['plan']
+    route = checkpoint.get('route')
+    if (route not in ('gpio4', 'gpio20') or
+            not reboot_plan_matches(plan, journal.get('planSha256'), checkpoint, runtime) or
+            system.activation_journal('transaction.json') is not None):
+        return False
+    application = plan.get('application')
+    if (not isinstance(application, dict) or application.get('wasActive') is not True or
+            application.get('administratorMasked') is not False):
+        return False
+    saved = application.get('companion')
+    return (isinstance(saved, dict) and saved.get('route') == route and
+            saved.get('backend') == 'rp1-gpclk' and saved.get('transmit') is False and
+            system.configuration() == dict(backend='rp1-gpclk', route=route, transmit=False))
 
 
 def initial_route_pending(system, journal, runtime):
@@ -1156,15 +1183,28 @@ def initial_route_pending(system, journal, runtime):
 
 def selected_history(plan, route):
     require(type(plan.get('version')) is int and plan['version'] == 1 and
-            plan.get('activationContext') == 'post-reboot',
+            plan.get('activationContext') == 'post-reboot' and plan.get('operation') == 'neutral-activation',
             'provider lacks supported terminal reboot reconciliation')
-    tx = plan['rebootEvidence']['transactions']['transaction.json']
+    evidence = plan['rebootEvidence']
+    tx = evidence['transactions']['transaction.json']
     if tx is None or tx['phase'] == 'recovered-inhibited':
         return None
-    require(tx['phase'] == 'complete-inhibited' and
-            {1: 'gpio4', 2: 'gpio20'}.get(tx['target']) == route,
+    require(evidence['bootId'] != plan['bootId'] and tx['boot'] == evidence['bootId'] and
+            tx['binding'] == plan['bindingSha256'] and
+            tx['phase'] == 'complete-inhibited' and type(tx['target']) is int and
+            tx['target'] in (1, 2) and {1: 'gpio4', 2: 'gpio20'}[tx['target']] == route,
             'persisted route differs from completed prior-boot selection')
     return route
+
+
+def reboot_plan_matches(plan, digest, checkpoint, runtime):
+    """A pending checkpoint cannot grant or discard a saved route on retry."""
+    return (digest == checkpoint['activationPlanSha256'] and
+            installer.sha256_bytes(installer.canonical(plan)) == digest and
+            plan['bootId'] == checkpoint['bootId'] and
+            plan['bindingSha256'] == checkpoint['bindingSha256'] == runtime['bindingSha256'] and
+            plan['artifactSetSha256'] == runtime['artifactSetSha256'] and
+            selected_history(plan, checkpoint['route']) == checkpoint['route'])
 
 
 def reconcile(system):
@@ -1216,7 +1256,8 @@ def reconcile(system):
             require(digest == installer.sha256_bytes(installer.canonical(body)),
                     'activation plan digest differs')
             route = selected_history(plan, config['route'])
-            require(plan['bootId'] == boot and plan['bindingSha256'] == record['runtime']['bindingSha256'],
+            require(plan['bootId'] == boot and plan['bindingSha256'] == record['runtime']['bindingSha256'] and
+                    plan['artifactSetSha256'] == record['runtime']['artifactSetSha256'],
                     'activation plan differs from current owned boot')
             checkpoint = {'schema': SCHEMA, 'bootId': boot,
                 'bindingSha256': plan['bindingSha256'], 'route': route,
@@ -1226,7 +1267,8 @@ def reconcile(system):
                 'persisted route changed during reboot reconciliation')
         if inspected.get('result') == 'activation_required':
             planned = system.call('activation-plan').get('activationPlan', {})
-            require(planned.get('planSha256') == checkpoint['activationPlanSha256'],
+            body = {key: value for key, value in planned.items() if key != 'planSha256'}
+            require(reboot_plan_matches(body, planned.get('planSha256'), checkpoint, record['runtime']),
                     'reboot activation plan changed; preserve checkpoint')
             response = system.call('activation-ensure',
                 ['--plan-sha256', checkpoint['activationPlanSha256']])
@@ -1235,8 +1277,8 @@ def reconcile(system):
                     'neutral reboot activation did not complete')
             inspected = bound_inspection(system, record)
         journal = journal_of(inspected)
-        require(journal and journal.get('planSha256') == checkpoint['activationPlanSha256'] and
-                journal['phase'] == 'complete-neutral' and journal['plan']['bootId'] == boot,
+        require(journal and journal['phase'] == 'complete-neutral' and
+                reboot_plan_matches(journal['plan'], journal.get('planSha256'), checkpoint, record['runtime']),
                 'current runtime does not descend from reviewed reboot activation')
         require(inspected.get('result') in ('neutral_ready', 'exact_ready'),
                 'runtime requires explicit recovery; preserve its evidence')
