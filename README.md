@@ -3,7 +3,9 @@
 
 *A QRP WSPR transmitter leveraging a Raspberry Pi*, (pronounced: (Whispery Pi))
 
-[![Documentation Status](https://readthedocs.org/projects/wsprry-pi/badge/?version=stable)](https://wsprry-pi.readthedocs.io/en/stable/?badge=stable)
+[![Documentation Status](https://readthedocs.org/projects/wsprry-pi/badge/?version=stable)](https://pidocs.wsprrypi.net/stable/?badge=stable)
+
+[Documentation nexus](https://docs.wsprrypi.net/) · [WsprryPi operator manual](https://pidocs.wsprrypi.net/)
 
 <!-- omit in toc -->
 ## Table of Contents
@@ -30,7 +32,7 @@ Version 2.x+ is re-written from scratch, is no longer a derivative work, and is 
 
 ## Installation
 
-Please see [the documentation](https://wsprry-pi.readthedocs.io/en/stable/) for background, installation, and use.
+Please see [the documentation](https://pidocs.wsprrypi.net/stable/) for background, installation, and use.
 
 If you want to get started and not read anything, here is how to install it:
 
