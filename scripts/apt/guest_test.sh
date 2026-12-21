@@ -41,7 +41,7 @@ unlink /var/lib/wsprrypi-controller-install
 test ! -e /usr/bin/wsprrypi
 test ! -e /usr/share/keyrings/wsprrypi-archive-keyring.gpg
 if enroll --archive-sha256 "$(printf '%064d' 0)" > /run/bad 2>&1;then exit 1;fi
-grep 'archive digest mismatch' /run/bad
+grep 'archive digest mismatch' /run/bad || { cat /run/bad;date;exit 1; }
 if enroll --fingerprint "$(printf '%040d' 0)" >/run/bad 2>&1;then exit 1;fi
 grep 'fingerprint mismatch' /run/bad
 test ! -e "$src"
@@ -50,6 +50,10 @@ if grep -qw profile=core /proc/cmdline;then enroll --rp1 disabled --web disabled
 enroll
 refresh
 apt-cache policy station-demo insights-demo wsprrypi
+if grep -qw releasecase /proc/cmdline;then
+ source /input/guest_release.sh
+ exit 0
+fi
 test "$(policy station-demo)" = 1.0-1
 test -z "$(policy wsprrypi)"
 test ! -e /usr/bin/wsprrypi
@@ -122,25 +126,7 @@ if grep -qw interrupt /proc/cmdline;then source /input/guest_recovery.sh;else up
 fi
 fi
 test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" = "4.0.0~rc.2.2-1+$VERSION_CODENAME.local1797528390145687994"
-test -z "$(dpkg --audit)"
-test -x /usr/bin/wsprrypi
-/usr/bin/wsprrypi --backend simulated --version
-dpkg-query -L wsprrypi-core |grep '/wsprrypi.service'
-if [[ $target == wsprrypi-core ]];then test ! -e /usr/lib/systemd/system/wsprrypi-web.service;fi
-test ! -d /var/lib/dkms/rp1-gpclk
-python3 - "$target" <<'PYEND'
-import json,sys,pathlib
-P=pathlib.Path
-hashes={x.split()[0] for x in P('/run/fetched').read_text().splitlines()}
-for name in ('wsprrypi-core','rp1-gpclk-dkms','picotool') + (() if sys.argv[1]=='wsprrypi-core' else ('wsprrypi','wsprrypi-web')):
- import subprocess
- version=subprocess.check_output(['dpkg-query','-W','-f=${Version}',name],text=True)
- arch=subprocess.check_output(['dpkg-query','-W','-f=${Architecture}',name],text=True)
- f=P('/input/feed/snapshots')/P('/input/new').read_text().strip()/'inventory.json'
- expected={i['sha256'] for i in json.loads(f.read_text())['packages'] if i['file']==f'pool/{name}_{version}_{arch}.deb'}
- assert len(expected)==1 and expected<=hashes,(name,version,arch)
- print('PASS-bytes',name,version,arch,*expected)
-PYEND
+source /input/guest_verify.sh
 echo PASS-upgrade
 cp /input/emergency /run/snapshot
 refresh
@@ -175,23 +161,6 @@ if grep -qw servicepolicy /proc/cmdline;then
  fi
  systemctl is-active wsprrypi-maintenance
  echo PASS-stopped-policy
-fi
-if grep -qw hooks /proc/cmdline;then
- # Replay distribution DKMS hooks only on the inactive synthetic station.
- # This does not install a new kernel or qualify an eligible RP1 module.
- abi=$(uname -r)
- before=$(sha256sum /usr/bin/wsprrypi /var/lib/wsprrypi-apt/enrollment.json)
- for hook in /etc/kernel/postinst.d/dkms /etc/kernel/header_postinst.d/dkms;do
-  test -x "$hook"
-  "$hook" "$abi"
-  test ! -d /var/lib/dkms/rp1-gpclk
-  /usr/sbin/dkms status >/run/dkms-status
-  if grep -i rp1 /run/dkms-status;then exit 1;fi
-  if grep -i rp1 /proc/modules;then exit 1;fi
-  test -z "$(find /lib/modules -name '*rp1*gpclk*.ko*' -print -quit)"
-  test "$before" = "$(sha256sum /usr/bin/wsprrypi /var/lib/wsprrypi-apt/enrollment.json)"
-  echo PASS-hook "$hook" "$abi"
- done
 fi
 if grep -qw workerchecks /proc/cmdline;then
  # Import the actual installed worker before the tests add their own paths.

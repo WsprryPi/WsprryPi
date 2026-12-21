@@ -20,6 +20,23 @@ sed '/Signed-By:/d' "$src" >/run/unrelated.sources
 src=/run/unrelated.sources
 negative unrelated 'NO_PUBKEY|missing key|no public key|not available'
 src=$original
+if grep -qw releasecase /proc/cmdline;then
+ negative unsigned 'clearsigned|NOSPLIT|not signed'
+ negative index 'hash sum mismatch'
+ cp /input/untrusted /run/snapshot
+ negative unknown 'NO_PUBKEY|missing key|not bound|not available|no public key'
+ cp /input/new /run/snapshot
+ refresh
+ echo payload >/run/mode
+ if apt-get -o Acquire::Retries=0 -y --download-only install "$target" >/run/rejected 2>&1;then exit 1;fi
+ grep -i 'hash sum mismatch' /run/rejected || { tail -12 /run/rejected;exit 1; }
+ for app in "${apps[@]}" rp1-gpclk-dkms picotool;do
+  if dpkg-query -W "$app";then exit 1;fi
+ done
+ echo PASS-reject-package
+ echo valid >/run/mode
+ return
+fi
 negative expired 'expired'
 cp /input/switch /run/snapshot
 negative missed 'NO_PUBKEY|missing key|not available|not bound|not live|invalid signature|not valid'

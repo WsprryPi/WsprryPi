@@ -25,7 +25,11 @@ esac
 exec /usr/bin/dpkg "$@"
 WRAP
 chmod 700 /root/dpkg-unpack
-if apt-get -y -o Dir::Bin::dpkg=/root/dpkg-unpack install "$target" >/run/stop 2>&1;then exit 1;fi
+# A failed core unpack can leave the full metapackage at its new version.
+# Request dependency repair and forbid the solver from removing the station.
+retry=("$target")
+if [[ $target == wsprrypi ]] && grep -qw nativefault /proc/cmdline;then retry=();fi
+if apt-get -y --fix-broken --no-remove -o Dir::Bin::dpkg=/root/dpkg-unpack install "${retry[@]}" >/run/stop 2>&1;then exit 1;fi
 test -f /run/unpacked || { tail -20 /run/stop;exit 1; }
 test -f /var/lib/wsprrypi-apt/transaction.json
 test "$(systemctl is-active wsprrypi)" = inactive

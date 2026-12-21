@@ -23,6 +23,30 @@ print(json.dumps({f:hashlib.sha256(pathlib.Path(f).read_bytes()).hexdigest() for
 PY
 chmod 600 /root/manifest
 }
+release=/input/release
+if grep -qw seedrc /proc/cmdline;then
+ cpu=aarch64
+ if [[ $arch == armhf ]];then cpu=armv6;fi
+ release=/input/wsprrypi-$cpu-$VERSION_CODENAME
+ test ! -e "$bin"
+ # Some extracted guest images lack package special mode bits.
+ if [[ ! -u /usr/bin/sudo ]];then
+  apt-get update >/run/stock
+  apt-get -y --reinstall install sudo
+ fi
+ echo 'pi ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/99-guest
+ chmod 440 /etc/sudoers.d/99-guest
+ runuser -u pi -- bash -eo pipefail -c 'rm -f ~/finished;curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --binary-source release --release-tag v4.0.0-rc.2.2 $extra && touch ~/finished; test -f ~/finished'
+ systemctl stop wsprrypi-maintenance wsprrypi
+ if [[ -z $extra ]];then systemctl stop wsprrypi-web;fi
+ test ! -e /root/initial-state
+ mv /var/lib/wsprrypi/application-state /root/initial-state
+ sed 's/Grid Square = EM18/Grid Square = EM19/' /input/station.ini >/root/station.ini
+ chmod 600 /root/station.ini
+ "$bin" --migrate-state --state-directory /var/lib/wsprrypi/application-state --ini-source /root/station.ini
+ python3 /input/station_state_probe.py |grep -Fx CUSTOM
+ echo PASS-populated
+fi
 "$bin" --check-state --state-directory /var/lib/wsprrypi/application-state
 state >/run/before
 mapfile -t files < <(review)
@@ -32,12 +56,12 @@ cat /run/reject
 grep -Fq 'lacks the persistent driver takeover inhibit' /run/reject
 test ! -e /var/lib/wsprrypi-apt/enrollment.json
 echo PASS-direct-refusal
-test -s /input/release
+test -s "$release"
 if [[ -z $extra ]];then systemctl start apache2;fi
 runuser -u pi -- bash -eo pipefail -c 'rm -f ~/finished;curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --binary-source release --release-tag v4.0.0-rc.2.3 $extra && touch ~/finished; test -f ~/finished'
 systemctl stop wsprrypi-maintenance wsprrypi
 if [[ -z $extra ]];then systemctl stop wsprrypi-web;fi
-cmp "$bin" /input/release
+cmp "$bin" "$release"
 "$bin" --check-state --state-directory /var/lib/wsprrypi/application-state
 state |diff /run/before -
 echo PASS-public-installer
@@ -47,7 +71,10 @@ cp /input/new /run/snapshot
 enroll --web preserve --rp1 disabled --rp1-predecessor-manifest /root/manifest --channel testing
 refresh
 # Satisfy unrelated dependencies separately before the protected joint unpack.
-apt-get -y --no-install-recommends install dkms picotool
+prerequisites=(dkms picotool)
+# The protected first takeover accepts only the reviewed station and provider.
+if [[ $arch == armhf ]];then prerequisites+=(gcc-aarch64-linux-gnu);fi
+apt-get -y --no-install-recommends install "${prerequisites[@]}"
 if grep -qw migratecut /proc/cmdline;then
  # A changed script file must prevent admission before any replacement.
  cp -p "$bin" /root/saved-executable
@@ -65,7 +92,11 @@ if grep -qw migratecut /proc/cmdline;then
  state |diff /run/before -
  echo PASS-migration-custody
 fi
-apt-get -y --no-install-recommends install "$target"
+apt-get -y --no-install-recommends install "$target" || {
+ systemctl show wsprrypi-log -p FragmentPath -p UnitFileState -p ActiveState
+ exit 1
+}
+systemctl show wsprrypi-log -p FragmentPath -p UnitFileState -p ActiveState
 test -z "$(dpkg --audit)"
 test ! -e "$bin"
 test -e /var/lib/wsprrypi-apt/rp1-application-takeover.json
