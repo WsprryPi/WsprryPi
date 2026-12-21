@@ -111,6 +111,7 @@ def validate(cell):
 def check_authority(rows, primary, signer, now):
     keys = {}
     record = None
+    require(sum(row.startswith('pub:') for row in rows) == 1, 'expected one primary key')
     for row in rows:
         fields = row.split(':')
         if fields[0] in ('pub', 'sub'):
@@ -127,6 +128,22 @@ def check_authority(rows, primary, signer, now):
         require(remaining > 0, 'missing expiry or expired signing authority')
         if remaining <= 180 * 86400:
             warnings.warn('Prepare replacement for ' + identity, RuntimeWarning)
+
+    require(sum(k[0] == 'sub' and 's' in k[11] and 'D' not in k[11]
+                and k[1] not in ('r', 'd', 'e', 'i') and int(k[5]) <= now < int(k[6] or 0)
+                for k in keys.values()) >= 2, 'two certified signing keys required')
+
+
+def check_bootstrap(archive, primary, signer):
+    # Verify the keyring that fresh clients actually receive. A capable
+    # signing host does not establish that the packaged export is complete.
+    payload = subprocess.check_output(['dpkg-deb', '--fsys-tarfile', archive])
+    public = subprocess.check_output(['tar', '-xOf', '-',
+        './usr/share/keyrings/wsprrypi-archive-keyring.gpg'], input=payload)
+    with tempfile.TemporaryDirectory() as home:
+        rows = subprocess.check_output(['gpg', '--homedir', home, '--batch', '--no-options',
+            '--with-colons', '--show-keys'], input=public).decode().splitlines()
+    check_authority(rows, primary, signer, dt.datetime.now(dt.timezone.utc).timestamp())
 
 
 def build(inputs, root, approval, fingerprint, signer):
@@ -145,6 +162,7 @@ def build(inputs, root, approval, fingerprint, signer):
     cells = {(s,a): [] for s in ('bookworm','trixie') for a in ('armhf','arm64')}
     inventory = []
     with tempfile.TemporaryDirectory() as work:
+        bootstrap = None
         for filename, digest in sorted(review['packages'].items()):
             require(Path(filename).name == filename and filename.endswith('.deb'), 'bad filename')
             data = (inputs / filename).read_bytes()
@@ -152,6 +170,9 @@ def build(inputs, root, approval, fingerprint, signer):
             f = Path(work)/filename
             f.write_bytes(data)
             name, version, arch, raw, deps = package(f)
+            if name == 'wsprrypi-archive-keyring' and (bootstrap is None or
+                    subprocess.run(['dpkg', '--compare-versions', version, 'gt', bootstrap[0]]).returncode == 0):
+                bootstrap = (version, f)
             channel = component(name, version)
             pool = 'pool/' + filename
             immutable(root/pool, data)
@@ -164,6 +185,8 @@ def build(inputs, root, approval, fingerprint, signer):
                     inventory.append(dict(suite=suite, cpu=cpu, component=channel, file=pool,
                                           version=version, arch=arch, sha256=digest, size=len(data)))
             require(used, 'package not indexed')
+        if bootstrap is not None:
+            check_bootstrap(bootstrap[1], fingerprint, signer)
     for cell in cells.values():
         validate(cell)
     stamp = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)

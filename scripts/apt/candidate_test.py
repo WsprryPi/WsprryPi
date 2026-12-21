@@ -16,6 +16,12 @@ class Authority(unittest.TestCase):
     def test_rotation(self):
         rows = ['pub:u::::1:90000000:::::c:', 'fpr:::::::::P:',
                 'sub:u::::1:30000000:::::s:', 'fpr:::::::::S:']
+        with self.assertRaisesRegex(ValueError, 'two certified'):
+            check_authority(rows, 'P', 'S', 2)
+        for reserve in ('sub:r::::1:90000000:::::s:', 'sub:u::::1:2:::::s:', 'sub:u::::1:90000000:::::e:'):
+            with self.assertRaisesRegex(ValueError, 'two certified'):
+                check_authority(rows + [reserve, 'fpr:::::::::R:'], 'P', 'S', 2)
+        rows += ['sub:u::::1:90000000:::::s:', 'fpr:::::::::R:']
         boundary = 30000000 - 180 * 86400
         import warnings
         with warnings.catch_warnings():

@@ -42,6 +42,24 @@ class ScopedEnrollment(unittest.TestCase):
 
 
 class PreRP1Takeover(unittest.TestCase):
+    def test_packaged_log_fragment(self):
+        log = apt.SCRIPT_LOG[0].name
+        vendor = apt.VENDOR/log
+        tx = dict(predecessor={str(apt.SCRIPT_LOG[0]): 'saved'}, services={}, targets={})
+        with patch.object(apt, 'verify_file') as verify, patch.object(apt, 'run') as run, \
+                patch.object(apt, 'unit_state', return_value=False), patch.object(subprocess, 'run'), \
+                patch.object(Path, 'resolve', return_value=vendor) as resolve:
+            for path in (str(vendor), '/lib/systemd/system/'+log):
+                run.side_effect = [path, 'disabled']
+                apt.adopt_services(tx)
+                verify.assert_called_with(vendor)
+            for path, resolved in (('/etc/systemd/system/'+log, vendor),
+                                   ('/lib/systemd/system/'+log, Path('/other')/log)):
+                run.side_effect = [path]
+                resolve.return_value = resolved
+                with self.assertRaisesRegex(ValueError, 'packaged logging'):
+                    apt.adopt_services(tx)
+
     def setUp(self):
         self.model = self.enterContext(patch.object(Path, 'read_bytes', return_value=b'raspberrypi,4-model-b\0brcm,bcm2711\0'))
         self.policy = self.enterContext(patch.object(apt, 'inactive_provider', return_value=True))
@@ -337,11 +355,15 @@ class Handoff(unittest.TestCase):
     def test_return_policy(self):
         local = '4.0.0~rc.2.2-1+bookworm.local6'
         with patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],0)) as compare:
-            for bad in ('4.0.0-2+bookworm','4.0.0~rc.2.2-2+trixie', local, '--allow-downgrades'):
+            for bad in ('4.0.0-2+bookworm','4.0.0~rc.2.2-2+trixie', local, '--allow-downgrades',
+                        '4.0.0~rc.2.7-1+bookworm.0','4.0.0~rc.2.7-1+bookworm.01',
+                        '4.0.0~rc.2.7-1+bookworm.1.local2','4.0.0~rc.2.7-1+trixie.1',
+                        '4.0.0-1+bookworm.1'):
                 with self.assertRaises(ValueError):
                     apt.official_version(local,bad,'bookworm')
             compare.assert_not_called()
             apt.official_version(local,'4.0.0~rc.2.2-2+bookworm','bookworm')
+            apt.official_version(local,'4.0.0~rc.2.7-1+bookworm.1','bookworm')
             compare.return_value.returncode = 1
             with self.assertRaises(ValueError):
                 apt.official_version(local,'4.0.0~rc.2.2-1+bookworm','bookworm')

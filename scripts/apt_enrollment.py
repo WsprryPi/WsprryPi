@@ -646,7 +646,12 @@ def adopt_services(tx):
     # enablement links that were identified before stopping the services.
     if str(SCRIPT_LOG[0]) in tx['predecessor']:
         log = SCRIPT_LOG[0].name
-        need(run('systemctl','show',log,'--property=FragmentPath','--value') == str(VENDOR/log)
+        # Bookworm systemd may report the merged-/usr alias. Never accept a
+        # local override, even when it symlinks to the vendor fragment.
+        fragment = run('systemctl','show',log,'--property=FragmentPath','--value')
+        verify_file(VENDOR/log)
+        need(fragment in (str(VENDOR/log), '/lib/systemd/system/'+log)
+             and Path(fragment).resolve() == VENDOR/log
              and run('systemctl','show',log,'--property=UnitFileState','--value') == 'disabled'
              and not unit_state(log, Path('/usr/bin/wsprrypi-log')), 'packaged logging service differs')
     services = tx['services'].copy()
@@ -2545,7 +2550,8 @@ def official_version(local, version, suite):
     suffix = r'\+' + re.escape(suite)
     base = r'[0-9]+\.[0-9]+\.[0-9]+(?:~(rc|beta|dev)[.][0-9.]+)?-[0-9]+'
     origin = re.fullmatch(base + suffix + r'\.local[0-9]+', local)
-    target = re.fullmatch(base + suffix, version)
+    # The archive can append a positive suite revision, e.g. +bookworm.1.
+    target = re.fullmatch(base + suffix + r'(?:\.[1-9][0-9]*)?', version)
     need(origin and target and bool(origin[1]) == bool(target[1]), 'different release channel or suite')
     need(subprocess.run(['dpkg','--compare-versions',version,'gt',local]).returncode == 0,
          'official return cannot downgrade')
