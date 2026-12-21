@@ -39,6 +39,8 @@ COORDINATOR = Path('/usr/local/lib/wsprrypi-apt/rp1_coordinator.py')
 RUNTIME = Path('/usr/local/lib/wsprrypi')
 CONFIG = ROOT/'enrollment.json'
 TOOL = Path('/usr/local/lib/wsprrypi-apt/enrollment.py')
+FIRST_TOOL = TOOL.with_name('apt_first_install.py')
+FIRST_SHA = '86e90246c113de244e932e7d494fe3fa320f4ae4ade0ef1af5fc0807c1f19786'
 KEY = Path('/etc/apt/keyrings/wsprrypi.gpg')
 SOURCE = Path('/etc/apt/sources.list.d/wsprrypi.sources')
 APT = Path('/etc/apt/apt.conf.d/92wsprrypi-admission')
@@ -293,6 +295,10 @@ def incoming_inactive_preflight(config, targets, lines, stack):
     state = run('dpkg-query','-W','-f=${Package}\n').splitlines()
     need(DRIVER not in state, 'existing provider requires review')
     work = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT)))
+    return incoming_provider_policy(work, targets, lines)
+
+
+def incoming_provider_policy(work, targets, lines):
     archive = work/'provider.deb'
     expected = targets[DRIVER]['sha']
     paths = [Path(line.rstrip('\n')) for line in lines]
@@ -782,6 +788,11 @@ def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None,
     files = {TOOL: Path(__file__).read_bytes(), KEY:keyring,
              APT:f'DPkg::Pre-Install-Pkgs {{ "{program} before"; }};\nDPkg::Post-Invoke {{ "{program} finish"; }};\n'.encode(),
              DPKG:f'pre-invoke={program} dpkg-before\nstatus-logger={program} status\npost-invoke={program} dpkg-finish\n'.encode()}
+    bootstrap = Path(__file__).with_name(FIRST_TOOL.name)
+    if scoped and bootstrap.exists():
+        data = bootstrap.read_bytes()
+        need(hashlib.sha256(data).hexdigest() == FIRST_SHA, 'unexpected RP1 first-install tool')
+        files[FIRST_TOOL] = data
     if scoped:
         del files[KEY]
     if not existing or str(OLD_UNITS/REBOOT_UNIT) in existing.get('files', {}):
@@ -1852,6 +1863,72 @@ def check_provider_transition(candidate):
          'finish recovery and remove RP1 1.x through its original owner first')
 
 
+def initial_provider_allowed(tx):
+    # Reinstalling a retained station is not fresh provisioning. Recheck
+    # the saved service authority before both admission and acceptance.
+    return tx.get('newStation') is True or (
+        tx.get('returningStation') is True and CORE in tx['targets']
+        and DRIVER in tx['targets'] and CORE in removed_services())
+
+
+def first_provider_command(action, tx, config):
+    first = tx['firstProvider']
+    need(initial_provider_allowed(tx) and re.fullmatch(r'first-[0-9a-f]{32}', first['directory'])
+         and config['files'].get(str(FIRST_TOOL)) == FIRST_SHA
+         and file_digest(FIRST_TOOL) == FIRST_SHA, 'unverified RP1 first-install tool')
+    require_active_driver_policy(config)
+    subprocess.run(['/usr/bin/python3', '-IB', FIRST_TOOL, action, ROOT/first['directory'],
+                    first['plan'], tx['targets'][DRIVER]['sha']], check=True)
+
+
+def prepare_first_provider(tx, config, lines):
+    # Only a signed joint install with an absent provider may create ownership.
+    if not initial_provider_allowed(tx) or config['rp1'] == 'disabled' or offline_image():
+        return
+    if not Path('/proc/device-tree/model').read_bytes().startswith(
+            (b'Raspberry Pi 5', b'Raspberry Pi Compute Module 5')):
+        return
+    targets = tx['targets']
+    if DRIVER not in targets:
+        need(inactive_provider(), 'fresh RP1 requires a new provider in the same transaction')
+        return
+    with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
+        policy = incoming_provider_policy(Path(temporary), targets, lines)
+        verify_file(policy)
+        result = run('/usr/bin/python3', '-IB', policy, 'policy')
+        if result == 'inactive':
+            return
+        need(result == 'eligible', 'unexpected first-install driver policy')
+    need(not os.path.lexists('/usr/libexec/rp1-gpclk-dkms/package_preflight.py'),
+         'existing provider requires review')
+    need(not any(Path('/var/lib/wsprrypi').glob('rp1-apt-*.json')),
+         'complete RP1 retirement or recovery before reinstalling')
+    require_active_driver_policy(config)
+    need(config['files'].get(str(FIRST_TOOL)) == FIRST_SHA, 'enroll the RP1 first-install tool')
+    state = ROOT/('first-'+uuid.uuid4().hex)
+    state.mkdir(mode=0o700)
+    try:
+        # Use the incoming authenticated core, never a stale installer helper.
+        archive = state/'core.deb'
+        matches = [Path(line.rstrip('\n')) for line in lines
+                   if file_digest(Path(line.rstrip('\n'))) == targets[CORE]['sha']]
+        need(len(matches) == 1, 'missing first-install core archive')
+        shutil.copyfile(matches[0], archive)
+        need(file_digest(archive) == targets[CORE]['sha'], 'core archive changed')
+        subprocess.run(['dpkg-deb','-x',archive,state/'core'], check=True)
+        helper = state/'core/usr/lib/wsprrypi/rp1_gpclk_dkms_install.py'
+        verify_file(helper)
+        version = DRIVER_RELEASE.fullmatch(targets[DRIVER]['version'])
+        need(version, 'unsupported initial RP1 release')
+        subprocess.run(['/usr/bin/python3','-EsB',helper,'prepare','--state-dir',state,
+                        '--source','release:v'+version[1],'--wsprry-source','release','--install','true'],check=True)
+        tx['firstProvider'] = dict(directory=state.name,plan=json.loads(contents(state/'client.json'))['planSha256'])
+        first_provider_command('admit', tx, config)
+    except BaseException:
+        shutil.rmtree(state)
+        raise
+
+
 def before(lines):
     lines = list(lines)
     targets = candidates(lines)
@@ -1954,8 +2031,12 @@ def before(lines):
             need(not RESUME.exists(), 'service restoration pending')
             executable = OLD_BINARY if legacy is not None else Path('/usr/bin/wsprrypi')
             tx = dict(targets=targets, phase='checking', active=[u for u in UNITS if unit_state(u, executable)], unpacked=[], configured=[])
-            if legacy is None and CORE in targets and not os.path.lexists(executable) and CORE not in removed_services():
-                tx['newStation'] = True
+            if legacy is None and CORE in targets and not os.path.lexists(executable):
+                if CORE in removed_services():
+                    tx['returningStation'] = True
+                else:
+                    tx['newStation'] = True
+                prepare_first_provider(tx, config, lines)
             if legacy is not None:
                 tx.update(predecessor=legacy, services=legacy_services(), completed_route=completed_route)
                 if installer_provider is not None:
@@ -2175,6 +2256,8 @@ def finish(*, boot_only=False):
             need(value == f"install ok installed {item['version']} {item['arch']}",
                  f'configured package changed during handback: {name}')
         application_ownership()
+        if pending and 'firstProvider' in tx:
+            first_provider_command('accept', tx, json.loads(contents(CONFIG)))
         if 'unchanged' in tx:
             verify_station_hold(tx)
         if 'predecessor' in tx:
@@ -2522,6 +2605,24 @@ def service_binary(unit):
     return Path('/usr/bin/wsprrypi-log' if unit == 'wsprrypi-log.service' else '/usr/bin/wsprrypi')
 
 
+def restore_returning_route(tx, services):
+    # A same-boot reinstall can reuse a completed reboot checkpoint. Only
+    # the provider's new neutral installation can authorize this handback.
+    if not (tx.get('returningStation') and 'firstProvider' in tx
+            and services[UNITS[1]]['active'] and unit_state(UNITS[1])):
+        return
+    coordinator, system = package_runtime()
+    if system.backend(wait_for_backend=True) != 'rp1-gpclk':
+        return
+    if system.installation_editing_state() not in ('ready', 'output_recovery'):
+        return
+    journal = system.activation_journal('activation.json')
+    if (journal and journal.get('phase') == 'complete-neutral'
+            and journal['plan']['bootId'] == system.boot()
+            and coordinator.initial_route_pending(system, journal, system.ownership()['runtime'])):
+        print(coordinator.restore_installation(system))
+
+
 def restore_removed(tx):
     removed = removed_services()
     for name in (CORE, WEB):
@@ -2535,6 +2636,8 @@ def restore_removed(tx):
             if policy['active'] and service_permitted(unit,'start') and not unit_state(unit, service_binary(unit)):
                 subprocess.run(['systemctl','start',unit], check=True)
                 verify_running_image(unit, service_binary(unit), starting=True)
+        if name == CORE:
+            restore_returning_route(tx, removed[name]['services'])
         if name == WEB:
             reload_apache()
         del removed[name]
