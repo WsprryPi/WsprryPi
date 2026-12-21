@@ -26,6 +26,18 @@ Use separate writable QEMU snapshots of the Phase 4 systemd fixtures for every c
 - Use `interrupt` instead of combined for a failed APT run after actual unpack, followed by configuration, removal, purge, and return. Use `takeover` only on the populated RC.2.2 fixtures with the independently verified RC.2.3 executable in `release`. The protected joint transaction requires unrelated dependencies to be satisfied first.
 - Use `profile=trust` on a clean client for independent list directories, signature and hash failures, key succession, and retained shared enrollment. Require each expected PASS marker and successful service exit. Preserve the serial log, hop records, manifests, and snapshot IDs. Never count a QEMU exit code alone as success.
 
+### Frozen prerelease guests
+
+Use the same disposable systemd harness with an empty station and a fresh snapshot per case. Keep the frozen application, provider, and picotool bytes. Check the public keyring inside the bootstrap package for the approved primary, signing subkey, and a second live signing subkey before signing. If the keyring is unusable, preserve the original archive and record the replacement test bootstrap, approval, and snapshot identities separately.
+
+Supply snapshot identifiers in `old` (lower local build with predecessor provider), `provider` (same build with current provider), `new` (frozen RC with current provider), and `untrusted` (foreign test authority), plus an exact `version-<suite>` file. Use the same signed trust chain for the first three. Include the helper scripts, station state probe, synthetic station.ini, and package inputs described above. Use `profile=core` or `profile=full` and verify the final guest success marker alongside the case markers.
+
+- `releasecase fresh negatives hooks` tests clean trust refusals, unversioned installation, identical reinstall, package hashes, and opted-out hook replay. Use `releasecase fresh distrohooks` separately for the distribution image and header packages.
+- `releasecase` installs the exact predecessor, upgrades only the provider, and then runs ordinary upgrade restricted to the project source. Add `interrupt nativefault` for unpack, configure, repair, removal, and purge checks.
+- `releasecase developer` starts with the final provider so the local hold receipt stays current through developer return. A separate provider transaction after holding changes dpkg state and requires review.
+- `releasecase schedulecase scheduled` uses simulated output for enabled scheduling through joint upgrade.
+- `takeover seedrc migratecut` requires network access to the public script installer and published RC.2.2 and RC.2.3 binaries. Supply the independently verified RC.2.3 file as `wsprrypi-<cpu>-<suite>` (aarch64 or armv6). Stage dkms and picotool separately and include gcc-aarch64-linux-gnu on armhf before the protected takeover. The fixture replaces only newly initialized guest data before testing direct refusal and the bridge. Never use a populated operator disk.
+
 ### Additional disposable guest cases
 
 Use separate snapshots for each kernel command line below. Include all `guest_*.sh` files in the read-only input image. Use only synthetic station data and test keys. These cases deliberately interrupt transactions or alter guest filesystems.

@@ -25,7 +25,7 @@ Cross-cutting gates include the existing Insights coexistence matrix in Phases 3
 
 ## Phase 5 isolated signed repository
 
-⏳ 2026-12-20 · In progress on `codex/apt-packaging` at `a747fb9b2e823294078b6869cd84db4517102eb7` plus the working-tree enrollment and [qualification harness](../../scripts/apt/README.md). The maintainer deferred physical checks. No promotion, production keys, DNS changes, live Pi operations, issue update, or Phase 6 work.
+⏳ 2026-12-21 · In progress on `codex/apt-packaging` at `a024fcddde3d198df331a6304ffc075982fae213` plus the working-tree enrollment and [qualification harness](../../scripts/apt/README.md). The maintainer deferred physical checks. No promotion, production keys, DNS changes, live Pi operations, issue update, or Phase 6 work.
 
 ### Input and evidence boundary
 
@@ -67,9 +67,29 @@ Local evidence under `~/Release-Evidence/WsprryPi/phase5/` uses disposable ARM64
 | D09, D11, D12 | Both `vm/work2-*` runs passed 22 retry and reboot tests each against the installed reconciliation worker and byte-matched enrollment source. Injected transient, timeout, and immediate failures exercised policy. The reinstall test now explicitly selects both inactive-provider answers instead of consulting the guest through a dpkg-only stub. These are controlled worker tests. |
 | D10, D12 | `recovery/g-trixie` full and `g2.browser` exercised two Chrome sessions during signed joint upgrade and recovery. A disconnected draft survived. Accepted grid changes EM18II and then EM18IJ persisted in order through final readback. A refused write is not evidence of an accepted edit. |
 
+### RC.2.7 private guest qualification · 2026-12-21
+
+Evidence under `~/Release-Evidence/WsprryPi/phase5/` preserves the original `rc27-a024fcdd` freeze separately from `item2/frozen`, `item2/logs`, and the working-tree enrollment and guest scripts. The original snapshot `d344b31428933e2dcdc02d4452b438b687fdcfb5e7b05baf0e919f74769b1a7e` had a valid signature but only one signing subkey. Enrollment refused it. Candidate assembly now checks the packaged keyring itself. The original failed that check and the new disposable keyring `1~test28` passed. Do not promote the original bootstrap.
+
+The replacement test authority `64E3D0647785FB1C37CBEA57FA566854DC16FF3F` signed through its routine subkey with a separate reserve. Snapshot `3054d6f4dc339153fae00481dd09e40bce6d1c79d825bd26c059de0d412bf15c` passed independent signature, index, by-hash, compressed index, and pool verification. All 13 application, provider, and picotool package digests match the original approval. Only the bootstrap and repository metadata changed. The target is `4.0.0~rc.2.7-1+<suite>.1` in testing with RP1 `2.0.3-1` and project picotool 2.3.1. Lower local fixture `4.0.0~rc.2.4-1+<suite>.local1797808032588566840` starts with RP1 `2.0.2-1` in `4493fa43f99ad913c7e214ec25548a19eddcd00ff21cf192bf7b5e39c7d9085a`. Snapshot `de6d2f399161adf591f2dd3f4c29ad8bcce8c3f0bc4efc5c5f83fc2e44a2e4cc` changes only the provider.
+
+The systemd guests use Raspberry Pi OS Bookworm and Trixie with arm64 and armhf userspace, a virtual ARM64 kernel, a synthetic Pi 4 identity, and disabled RP1. Developer return now accepts a positive suite revision while retaining downgrade, suite, and hold checks. Bookworm migration accepts the merged-/usr logging fragment only when it resolves to the verified vendor unit. An interrupted full unpack can leave the metapackage current with broken dependencies. The recovery fixture repairs that state using `apt-get --fix-broken --no-remove install` without reselecting the metapackage.
+
+**Item 2 · 40/40 isolated systemd cases passed.** Each row below passed on all four platforms. The final log manifest `item2/cases.sha256` verified 40 distinct logs with case-specific markers and guest completion. Earlier failed probes remain separate. The offline signing rehearsal passed nine tests and the local regression driver passed groups of 10, 32, 6, and 183 tests.
+
+| Cases per platform | Result and evidence |
+| --- | --- |
+| 2 fresh | `clean` and `cleanfull` rejected unrelated trust, unsigned metadata, corrupt indexes, a foreign signer, and corrupt payloads. Stable excluded the RC. Unversioned testing installs, identical reinstall with unchanged daemon PID, captured package hashes, and hook replay passed. |
+| 2 developer | `dev2` core and `devfull` full returned from held local builds to the exact RC with holds released and station records preserved. Separate changed-dpkg-state attempts refused automatic unhold. |
+| 2 populated | `populate` armhf and Bookworm arm64 full, `fix2` Bookworm arm64 core, and `seed2` Trixie arm64 passed direct RC.2.2 refusal, published RC.2.3 bridge, changed-binary rejection, interrupted custody, retry, and retained records. Armhf required staging gcc-aarch64-linux-gnu before the protected transaction. |
+| 1 ordinary | `ordinary` core passed exact lower installation, separate provider upgrade with unchanged executable, project-source APT upgrade, and reinstall. |
+| 1 recovery | `fix2` full passed the separate provider upgrade, unpack and configure failures, interruption after unpack, recovery, removal and return, purge and return, and reinstall. The earlier `joint` runs failed before the dependency repair correction. |
+| 1 scheduling | `check3` arm64 and `sched` armhf core preserved enabled scheduling with boot policy Never through identical reinstall and simultaneous provider and application upgrade on the simulated backend. |
+| 1 kernel | `kern1` arm64 and `check3` Trixie armhf used v8 packages. `native4` Bookworm armhf used v7l because v8 headers require unavailable gcc-12:arm64. Distribution image and header transactions and both DKMS hooks passed with no RP1 registration, module, or activation. No guest booted the installed Pi kernel. |
+
 ### Open acceptance
 
-Keep Phase 5 open. Reconcile release-eligible inputs, test the frozen set and supported local-to-official return, and complete remaining populated migration variants. The modeled runs do not establish real active-driver handback, interrupted slot timing, every concurrent operator action, or all correction and reboot combinations on final packages. Earlier Phase 2 and Phase 4 results remain scoped to their original artifacts. Complete distribution kernel/header hooks, eligible module checks, and deferred ARMv6, older-board, and Pi 5/CM5 physical coverage, including mixed architectures. Public mappings, actual operator keys, public delivery, and operator cutover remain outside this isolated run.
+Keep Phase 5 open. Preserve the replacement test bootstrap boundary and verify the public bootstrap separately. Bookworm armhf v8 header installation remains unqualified. The modeled runs do not establish real active-driver handback, interrupted slot timing, every concurrent operator action, or all correction and reboot combinations on final packages. Earlier Phase 2 and Phase 4 results remain scoped to their original artifacts. Complete eligible module checks and deferred ARMv6, older-board, and Pi 5/CM5 physical coverage, including mixed architectures. Public mappings, actual operator keys, public delivery, and operator cutover remain outside this isolated run.
 
 ## Phase 4 local lifecycle qualification
 
