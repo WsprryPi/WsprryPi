@@ -4,7 +4,7 @@ This harness accepts the frozen Phase 4 test artifacts, including local revision
 
 ## Build and review
 
-1. Start with an empty directory named by `OUT`. Copy independently reviewed application trios for both suites and architectures, picotool 2.3.1 for each cell, and the published RP1 2.0.2-1 and 2.0.3-1 packages into `$OUT/inputs`. Prepare `$OUT/reviewed.sha256` from the accepted manifests, using paths relative to OUT beginning with `inputs/`. Compare the source, version, architecture, provenance, and every digest before authorizing a build. Withhold approval on any difference.
+1. Start with an empty directory named by `OUT`. Copy independently reviewed application trios for both suites and architectures, picotool 2.3.1 for each cell, and the published RP1 2.0.3-1 and 2.0.4-1 packages into `$OUT/inputs`. Prepare `$OUT/reviewed.sha256` from the accepted manifests, using paths relative to OUT beginning with `inputs/`. Compare the source, version, architecture, provenance, and every digest before authorizing a build. Withhold approval on any difference.
 2. In a network-disabled Debian container with Python 3, dpkg, GnuPG, coreutils, and diffutils, run the following from the checkout. The fixture generates approvals only for the test sequence and uses a new temporary key store. Keep the output private. The primary, routine, emergency, and restored key material share a test container, so this only simulates separation of custody.
 
 ```sh

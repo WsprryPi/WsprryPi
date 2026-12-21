@@ -46,7 +46,7 @@ if ! grep -qw fresh /proc/cmdline;then
  fi
  state >/run/start
  if ! grep -qw developer /proc/cmdline;then
-  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.2-1
+  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.3-1
   cp /input/provider /run/snapshot
   refresh
   before=$(sha256sum /usr/bin/wsprrypi)
@@ -74,7 +74,7 @@ else
  echo PASS-fresh
 fi
 for app in "${apps[@]}";do test "$(dpkg-query -W -f='${Version}' "$app")" = "$expected";done
-test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.3-1
+test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
 systemctl is-active wsprrypi
 systemctl is-active wsprrypi-maintenance
 if [[ $profile == full ]];then systemctl is-active wsprrypi-web;fi

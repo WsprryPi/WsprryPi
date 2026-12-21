@@ -109,7 +109,7 @@ observe identical
 cp /input/new /run/snapshot
 refresh
 apt-get -y --only-upgrade install "$target" rp1-gpclk-dkms
-test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.3-1
+test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
 test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" != "$old"
 observe after
 python3 - <<'PY'
