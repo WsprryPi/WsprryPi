@@ -58,6 +58,11 @@ if ! grep -qw fresh /proc/cmdline;then
  cp /input/new /run/snapshot
  refresh
  test "$(policy wsprrypi-core)" = "$expected"
+ if grep -qw servicepolicy /proc/cmdline;then
+  old=$candidate
+  hash=$(sha256sum /usr/bin/wsprrypi)
+  source /input/guest_policy.sh
+ fi
  if grep -qw developer /proc/cmdline;then
   for app in "${apps[@]}";do apt-mark showhold |grep -Fx "$app";done
   "${tool[@]}" developer-return --profile "$profile" --version "$expected"
@@ -75,6 +80,12 @@ else
 fi
 for app in "${apps[@]}";do test "$(dpkg-query -W -f='${Version}' "$app")" = "$expected";done
 test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
+if grep -qw servicepolicy /proc/cmdline;then
+ source /input/guest_verify.sh
+ source /input/guest_postcheck.sh
+ echo PASS-release
+ return
+fi
 systemctl is-active wsprrypi
 systemctl is-active wsprrypi-maintenance
 if [[ $profile == full ]];then systemctl is-active wsprrypi-web;fi
@@ -84,4 +95,5 @@ apt-get -y --reinstall install "${apps[@]}" >/run/reinstall 2>&1 || { tail -20 /
 test "$pid" = "$(systemctl show -p MainPID --value wsprrypi)"
 echo PASS-reinstall
 source /input/guest_verify.sh
+source /input/guest_postcheck.sh
 echo PASS-release
