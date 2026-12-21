@@ -29,6 +29,131 @@ def identity(version='12.34.56-rc.2+developer'):
             'compatibilityIdentities':{route:'v'+version+'-rp1-'+route for route in ['gpio4','gpio20']}}
 
 
+class RetirementTests(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        for name, value in [('STATION',root), ('APT_ROOT',root), ('PROVIDER_RECORD',root/'owner'),
+                            ('RECONCILE_LOCK',root/'lock'), ('ACTIVE_FACADE',root/'facade')]:
+            stack.enter_context(patch.object(client, name, value))
+        self.root = root
+        self.ticket = root/'apt-handoff.json'
+        self.journal = root/'rp1-apt-retirement.json'
+        self.intent = dict(state='/plan', digest='a'*64)
+        self.attempt = dict(digest='a'*64, archiveSha256='b'*64,
+                            nonce='63d21ef1-0bcf-4ba2-873d-b2455f39c354')
+        self.complete = dict(phase='complete', state='/plan', plan='a'*64,
+                             successor=dict(client='WsprryPi/WsprryPi',manifest=dict(package=dict(sha256='b'*64))))
+        client.atomic_json(self.ticket, self.complete)
+        for key in client.HANDOFF_NAMES:
+            value = 'selection' if key == 'handback' else self.intent if key.startswith('package') else self.attempt
+            client.atomic_json(root/f'rp1-apt-{key}.json', value)
+        self.settings = root/'hardware-setup.json'
+        self.settings.write_text('unchanged')
+
+    def test_resume_only_matching_records_after_interruption(self):
+        original = client.retirement_snapshot()
+        self.ticket.unlink()
+        (self.root/'rp1-apt-attempt.json').unlink()
+        self.assertEqual(client.retirement_snapshot(), original)
+        client.finish_retirement(original)
+        self.assertFalse(list(self.root.glob('rp1-apt-*')))
+        self.assertEqual(self.settings.read_text(), 'unchanged')
+        self.assertIsNone(client.retirement_snapshot())
+
+    def test_incomplete_or_untrusted_records_stop_before_removal(self):
+        for name in ['transaction.json','rp1-apt-takeover.json','handback','rp1-apt-unknown.json']:
+            path = self.root/name
+            path.touch()
+            with self.assertRaises(client.ContractError):
+                client.retirement_snapshot()
+            path.unlink()
+        path = self.root/'rp1-apt-seen.json'
+        path.unlink()
+        with self.assertRaises(client.ContractError):
+            client.retirement_snapshot()
+        path.symlink_to(self.settings)
+        with self.assertRaises(client.ContractError):
+            client.retirement_snapshot()
+        path.unlink()
+        client.atomic_json(path, dict(self.attempt, digest='c'*64))
+        with self.assertRaises(client.ContractError):
+            client.retirement_snapshot()
+        self.assertFalse(self.journal.exists())
+
+    def test_prior_client_orphan_requires_absent_owner(self):
+        self.ticket.unlink()
+        client.PROVIDER_RECORD.touch()
+        with self.assertRaises(client.ContractError):
+            client.retirement_snapshot()
+        client.PROVIDER_RECORD.unlink()
+        self.assertIsNotNone(client.retirement_snapshot(persist=False))
+        self.assertFalse(self.journal.exists())
+
+    def test_old_orphan_cleanup_still_requires_verified_absence(self):
+        self.ticket.unlink()
+        args = client.parser().parse_args(['remove','--remove','true'])
+        with patch.object(client,'bootstrap',return_value=(Path('/verified/provider.py'),'devel')), \
+             patch.object(client,'retirement_guard',contextlib.nullcontext), \
+             patch.object(client,'invoke') as invoke:
+            status = {'retirementPending':False}
+            plan = {'planSha256':'a'*64}
+            invoke.side_effect = [status, plan, {'postconditions':dict(providerAbsent=1,transmissionAuthorized=0)}]
+            with self.assertRaisesRegex(client.ContractError,'prove absence'):
+                client.execute_client(args)
+            self.assertTrue((self.root/'rp1-apt-handback.json').exists())
+            invoke.side_effect = [status, plan, {'postconditions':dict(providerAbsent=True,transmissionAuthorized=False)}]
+            client.execute_client(args)
+        self.assertFalse(list(self.root.glob('rp1-apt-*')))
+
+    def test_ticket_binding_and_changed_evidence(self):
+        client.atomic_json(self.ticket, dict(phase='complete', state='/other', plan='a'*64))
+        with self.assertRaises(client.ContractError):
+            client.retirement_snapshot()
+        client.atomic_json(self.ticket, self.complete)
+        snapshot = client.retirement_snapshot()
+        with self.assertRaises(client.ContractError):
+            client.finish_retirement(snapshot)
+        self.ticket.unlink()
+        client.atomic_json(self.root/'rp1-apt-applied.json', dict(self.attempt, archiveSha256='d'*64))
+        with self.assertRaises(client.ContractError):
+            client.finish_retirement(snapshot)
+        self.assertTrue(self.journal.exists())
+        self.assertTrue((self.root/'rp1-apt-attempt.json').exists())
+
+    def test_opt_out_and_invalid_ticket_preserve_records(self):
+        args = client.parser().parse_args(['remove','--remove','false'])
+        with patch.object(client,'invoke') as invoke:
+            client.execute_client(args)
+            invoke.assert_not_called()
+        for invalid in [dict(self.complete,phase='releasing'),dict(self.complete,plan='e'*64)]:
+            client.atomic_json(self.ticket, invalid)
+            with self.assertRaises(client.ContractError):
+                client.retirement_snapshot()
+        self.assertFalse(self.journal.exists())
+        self.assertTrue((self.root/'rp1-apt-handback.json').exists())
+
+    def test_failed_removal_and_retry_through_public_client(self):
+        args = client.parser().parse_args(['remove','--remove','true'])
+        client.ACTIVE_FACADE.touch()
+        with patch.object(client,'retained_facade',return_value=Path('/verified/provider.py')), \
+             patch.object(client,'bootstrap',return_value=(Path('/verified/provider.py'),'devel')), \
+             patch.object(client,'retirement_guard',contextlib.nullcontext), \
+             patch.object(client,'invoke') as invoke:
+            status = {'retirementPending':False}
+            plan = {'planSha256':'a'*64}
+            invoke.side_effect = [status, plan, {}]
+            with self.assertRaisesRegex(client.ContractError,'prove absence'):
+                client.execute_client(args)
+            self.assertTrue((self.root/'rp1-apt-handback.json').exists())
+            self.ticket.unlink()
+            client.ACTIVE_FACADE.unlink()
+            invoke.side_effect = [status, plan, {'postconditions':dict(providerAbsent=True,transmissionAuthorized=False)}]
+            client.execute_client(args)
+            self.assertFalse(list(self.root.glob('rp1-apt-*')))
+
+
 class Tests(unittest.TestCase):
     def test_api_redirect_stops_before_a_second_request(self):
         from email.message import Message
@@ -271,6 +396,39 @@ class Tests(unittest.TestCase):
                             self.assertFalse(output.exists())
                         else:client.execute_client(args)
             self.assertEqual(json.loads(output.read_text()),{'schemaVersion':1,'contract':'wsprrypi-rp1-provider-removal-v1','outcome':'absent'})
+
+    def test_retirement_excludes_restart_worker_and_releases_on_error(self):
+        import runtime_reconcile as worker
+        self.assertEqual(client.RECONCILE_LOCK, worker.LOCK)
+        real_stat = os.fstat
+        def root_stat(fd):
+            fields = list(real_stat(fd))
+            fields[4] = 0
+            return os.stat_result(fields)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            lock = Path(tmp)/'lock'
+            stack.enter_context(patch.object(client, 'RECONCILE_LOCK', lock))
+            stack.enter_context(patch.object(worker, 'LOCK', lock))
+            stack.enter_context(patch.object(os, 'fstat', side_effect=root_stat))
+            stack.enter_context(patch.object(client, 'ACTIVE_FACADE', Path(tmp)))
+            stack.enter_context(patch.object(client, 'retained_facade', return_value=Path(tmp)/'facade'))
+            args = client.parser().parse_args(['prepare-runtime-removal'])
+            def effect(entry, command, *args):
+                if command == 'removal-plan':
+                    return {'planSha256':'b'*64}
+                self.assertEqual(command, 'prepare-runtime-removal')
+                with self.assertRaises(worker.ReconciliationBusy), worker.Linux().lock():
+                    self.fail('restart entered during retirement')
+                raise client.ContractError('failed retirement')
+            stack.enter_context(patch.object(client, 'invoke', side_effect=effect))
+            with self.assertRaisesRegex(client.ContractError, 'failed retirement'):
+                client._execute_client(args)
+            with worker.Linux().lock():
+                with self.assertRaisesRegex(client.ContractError, 'busy'):
+                    client._execute_client(args)
+            lock.chmod(0o644)
+            with self.assertRaisesRegex(client.ContractError, 'unsafe'):
+                client._execute_client(args)
 
     def test_absent_provider_preparation_and_repeat_removal_are_noops(self):
         for command in ['prepare-runtime-removal','remove']:
