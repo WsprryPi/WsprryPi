@@ -27,7 +27,12 @@ DPkg::Pre-Install-Pkgs { "xargs -r -d '\n' sha256sum >>/run/fetched"; };
 HOOK
 if grep -qw fresh /proc/cmdline;then
  if grep -qw negatives /proc/cmdline;then source /input/guest_trust.sh;fi
- sudo apt install -y "$target" >/run/install 2>&1 || { tail -20 /run/install;exit 1; }
+ if grep -qw bootstrap /proc/cmdline;then
+  install_command=(python3 -EsB /usr/local/lib/wsprrypi-apt/enrollment.py fresh-install --profile "$profile")
+ else
+  install_command=(sudo apt install -y "$target")
+ fi
+ "${install_command[@]}" >/run/install 2>&1 || { tail -20 /run/install;exit 1; }
 elif grep -qw developer /proc/cmdline;then
  tool=(python3 -EsB /usr/local/lib/wsprrypi-apt/enrollment.py)
  "${tool[@]}" developer-install --profile "$profile" --version "$candidate" --hold

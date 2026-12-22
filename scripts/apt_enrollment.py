@@ -1914,24 +1914,110 @@ def first_provider_command(action, tx, config):
                     first['plan'], tx['targets'][DRIVER]['sha']], check=True)
 
 
+def first_provider_board(config):
+    return (config['rp1'] != 'disabled' and not offline_image() and
+            Path('/proc/device-tree/model').read_bytes().startswith(
+                (b'Raspberry Pi 5', b'Raspberry Pi Compute Module 5')))
+
+
+def eligible_provider(work, targets, lines):
+    policy = incoming_provider_policy(work, targets, lines)
+    verify_file(policy)
+    result = run('/usr/bin/python3', '-IB', policy, 'policy')
+    need(result in ('eligible', 'inactive'), 'unexpected first-install driver policy')
+    return result == 'eligible'
+
+
+def missing_provider_packages(packages):
+    missing = []
+    for package in packages:
+        status = subprocess.run(['dpkg-query', '-W', '-f=${db:Status-Status}', package],
+                                capture_output=True, text=True)
+        need(status.returncode in (0, 1), 'cannot query prerequisite '+package)
+        if status.returncode or status.stdout != 'installed':
+            missing.append(package)
+    return missing
+
+
+def verify_build_tree(release):
+    headers = Path('/usr/src')/('linux-headers-'+release)
+    build = Path('/lib/modules')/release/'build'
+    need(build.resolve() == headers.resolve() and (build/'Makefile').is_file(),
+         'missing matching RP1 kernel build tree for '+release)
+
+
+def bootstrap_provider(config):
+    # Download only. The actual station transaction repeats authentication
+    # and policy against the archives APT ultimately selects.
+    with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
+        work = Path(temporary)
+        subprocess.run(['apt-get', 'download', DRIVER], cwd=work, check=True)
+        lines = [str(path) for path in work.glob('*.deb')]
+        targets = candidates(lines)
+        need(set(targets) == {DRIVER}, 'missing RP1 policy archive')
+        authenticate(targets, config)
+        if not eligible_provider(work, targets, lines):
+            return
+    require_active_driver_policy(config)
+    need(config['files'].get(str(FIRST_TOOL)) == FIRST_SHA and file_digest(FIRST_TOOL) == FIRST_SHA,
+         're-enroll with the verified RP1 apt_first_install.py helper')
+    need(not any(os.path.lexists(path) for path in (
+        '/usr/libexec/rp1-gpclk-dkms/package_preflight.py',
+        '/var/lib/rp1-gpclk-dkms/provider-installation.json',
+        '/var/lib/rp1-gpclk-dkms/apt-handoff.json'))
+        and not any(Path('/var/lib/wsprrypi').glob('rp1-apt-*.json')),
+        'existing provider or unfinished RP1 recovery requires review')
+    # Match the installer build requirements plus Git for release preparation.
+    release = os.uname().release
+    need(re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.+:~-]*', release), 'invalid running kernel release')
+    packages = ('build-essential', 'dkms', 'device-tree-compiler', 'kmod', 'git', 'linux-headers-'+release)
+    try:
+        missing = missing_provider_packages(packages)
+        if missing:
+            subprocess.run(['apt-get', '-y', '--no-remove', 'install', *missing], check=True)
+            remaining = missing_provider_packages(packages)
+            need(not remaining, 'unconfigured RP1 prerequisites: '+', '.join(remaining))
+        verify_build_tree(release)
+        subprocess.run(['dkms', 'status', '-m', DRIVER], check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError('DKMS prerequisite or inventory failed before station install: '+str(error)) from error
+
+
+def check_bootstrap_station(config, profile):
+    need(platform() == (config['suite'], config['arch']), 'station platform changed')
+    need(not (config.get('predecessor') or installed_application() or removed_services()
+              or PENDING.exists() or RESUME.exists()), 'fresh station required')
+    application_ownership()
+    check_fresh_station(config, developer_packages(profile))
+
+
+def fresh_install(profile):
+    # Explicit top-level operation only. Never hold the hook lock across APT.
+    need(not os.environ.get('DPKG_FRONTEND_LOCKED') and not os.environ.get('DPKG_MAINTSCRIPT_PACKAGE'),
+         'fresh install must run outside package transactions')
+    config = json.loads(contents(CONFIG))
+    verify_enrollment(config)
+    check_bootstrap_station(config, profile)
+    if first_provider_board(config):
+        bootstrap_provider(config)
+        need(json.loads(contents(CONFIG)) == config, 'enrollment changed during bootstrap')
+        verify_enrollment(config)
+        check_bootstrap_station(config, profile)
+    subprocess.run(['apt-get', '-y', '--no-remove', 'install',
+                    'wsprrypi' if profile == 'full' else CORE], check=True)
+
+
 def prepare_first_provider(tx, config, lines):
     # Only a signed joint install with an absent provider may create ownership.
-    if not initial_provider_allowed(tx) or config['rp1'] == 'disabled' or offline_image():
-        return
-    if not Path('/proc/device-tree/model').read_bytes().startswith(
-            (b'Raspberry Pi 5', b'Raspberry Pi Compute Module 5')):
+    if not initial_provider_allowed(tx) or not first_provider_board(config):
         return
     targets = tx['targets']
     if DRIVER not in targets:
         need(inactive_provider(), 'fresh RP1 requires a new provider in the same transaction')
         return
     with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
-        policy = incoming_provider_policy(Path(temporary), targets, lines)
-        verify_file(policy)
-        result = run('/usr/bin/python3', '-IB', policy, 'policy')
-        if result == 'inactive':
+        if not eligible_provider(Path(temporary), targets, lines):
             return
-        need(result == 'eligible', 'unexpected first-install driver policy')
     need(not os.path.lexists('/usr/libexec/rp1-gpclk-dkms/package_preflight.py'),
          'existing provider requires review')
     need(not any(Path('/var/lib/wsprrypi').glob('rp1-apt-*.json')),
@@ -2861,6 +2947,7 @@ def main():
     need(os.geteuid()==0,'root required')
     parser=argparse.ArgumentParser()
     commands=parser.add_subparsers(dest='action', required=True)
+    commands.add_parser('fresh-install').add_argument('--profile', choices=('core','full'), required=True)
     enroll=commands.add_parser('enroll')
     enroll.add_argument('--repo', required=True)
     enroll.add_argument('--key', type=Path)
@@ -2886,6 +2973,8 @@ def main():
     for action in hooks:
         commands.add_parser(action).add_argument('package', choices=(CORE, WEB))
     args=parser.parse_args()
+    if args.action == 'fresh-install':
+        return fresh_install(args.profile)
     if args.action in ('remove-web','remove-station'):
         return remove_station(args.action == 'remove-web', prepare_rp1=getattr(args, 'prepare_rp1', False))
     if args.action in hooks:
