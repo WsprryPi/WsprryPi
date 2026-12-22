@@ -1,6 +1,43 @@
 # Isolated Raspberry Pi OS archive rehearsal
 
+## Production bootstrap inputs
+
+Run `python3 -B scripts/apt/check_expiry.py` before signing. Follow the [maintainer signing and recovery procedure](../../docs/development/apt-signing-recovery.md) for alerts, hardware signing, renewal, and recovery.
+
+Build separately from disposable fixtures with `python3 -B scripts/apt/build_keyring.py OUTPUT_DIRECTORY` in Debian with dpkg-deb. The directory must exist and the output must be new. Version 1 contains only the reviewed binary public export. The builder refuses changed input or output hashes.
+
+Preserve `apt/wsprrypi-archive-keyring.gpg` relative to `apt_enrollment.py` in the authenticated bootstrap bundle. Enrollment at `https://apt.wsprrypi.net` takes `--archive-keyring PATH` and uses built-in pins. Validate the bootstrap independently before execution. Run `bash scripts/apt/keyring_test.sh` only inside a fresh offline Debian arm64 or armhf Docker container with Python, dpkg, and GnuPG. The test modifies container enrollment and package state.
+
+## Limited prerelease distribution
+
+Use `distribution.py` only for the frozen RC.2.7 revision 3 testing set at `3b75fe13c057906248e3f91e1c12764d0e88873e`. It never signs, uploads, commits, or changes service settings. Run from the WsprryPi checkout in the same offline Debian environment throughout so dpkg and gzip render identical metadata. Use a private working directory outside Git. Populate `/inputs` with exactly the 13 files in [the frozen SHA-256 manifest](rc27-r3.sha256) and the pinned production keyring package version 1. Compare the manifest against independently retained qualification evidence. Requalify any replacement inputs. Never use a disposable feed as the publication source.
+
+1. Choose an unused immutable distribution tag. Run `python3 -B scripts/apt/distribution.py prepare /inputs TAG /out/STAGE` with a new directory name. Review `review.json`, both seven-day Release files, and all package names and hashes. Retain the printed review SHA-256 separately. A preview is not publication approval.
+2. Run `python3 -B scripts/apt/distribution.py verify /out/STAGE DIGEST` before signing. Obtain separate approval. Follow the [Mac signing procedure](../../docs/development/apt-signing-recovery.md) on isolated copies of each `unsigned/dists/SUITE/Release`. Place only the resulting InRelease files under `signed/dists/SUITE/` in the stage. Leave the unsigned tree intact. Regenerate and review stale metadata before signing. Schedule refresh well before expiry.
+3. Under separate publication authority, verify the repository identity and prior state. Attach exactly the files from `assets/` to the immutable WsprryPi/apt release named TAG. Check filenames including plus and tilde characters. Retain older releases. Independently download every asset into a separate empty directory through the intended package route. Record the actual redirect chain and tag. Offline byte comparison alone cannot establish network provenance.
+4. Run `python3 -B scripts/apt/distribution.py assemble /out/STAGE DIGEST /downloads /out/PAGES --first` only for an empty archive. For updates replace `--first` with `--previous /previous/docs --previous-digest PREVIOUS_SHA256` using the retained Pages digest. Use `--role emergency` only for authorized reserve signing. Archive the new Pages digest independently. The output includes current indexes, signed InRelease files, retained by-hash indexes, and .nojekyll. Reject partial outputs after any error.
+5. Only with deployment approval, copy the resulting contents into the distribution checkout’s `docs/` on main. Review the complete file list against the generated output. Keep all other stage files outside Git. Verify live Pages and proxied APT downloads before enrollment. On interruption leave existing metadata in place. For rollback reassemble a still-trusted unexpired prior stage against the current Pages tree to preserve cached indexes. For an initial failure keep enrollment closed.
+
+### Offline distribution regression
+
+Run on Debian with GnuPG, dpkg, OpenSSL, APT, and Python. Mount the exact input directory read-only. The test creates only ephemeral signing and TLS keys, uses loopback HTTPS, and checks stable exclusion and testing/development downloads. No station packages are installed.
+
+```sh
+docker run --rm --network none --tmpfs /keys:mode=0700 \
+  -e GNUPGHOME=/keys -e PYTHONDONTWRITEBYTECODE=1 \
+  -v "$PWD:/src:ro" -v "$INPUTS:/inputs:ro" -w /src \
+  wspr-apt-enrollment:test python3 scripts/apt/distribution_test.py -v
+```
+
+## Disposable qualification
+
 This harness accepts the frozen Phase 4 test artifacts, including local revision suffixes, disposable archive-keyring packages, and inert channel fixtures. It has no public upload step. Never promote the resulting feed, keys, or approval files. The [tracker](../../docs/development/raspberry-pi-os-apt-phase-1-results.md#phase-5-isolated-signed-repository) identifies the exact inputs and remaining release gates.
+
+## Release paths
+
+Each approval must include a top-level `release_tag` alongside `authorized`, `primary`, `signer`, and `packages`. Use a distinct WsprryPi/apt release tag such as `apt-20261222.1` for each complete package set. The tag starts with `apt-` and digits, optionally followed by dot- or hyphen-separated lowercase alphanumeric segments. Maximum length is 100 characters. The suffix `.lock` is forbidden. Duplicate JSON keys and missing tags are rejected.
+
+The signed indexes and inventory identify each file as `pool/<release-tag>/<filename>.deb`. Preserve the exact filename including `+` and `~`. Keep the private `release-sets/` and `package-digests/` records with the staging root across builds. They prevent adding or dropping assets under a reused tag and changing bytes for a previously staged package filename. Reuse the same tag for metadata renewal only with an identical package set. Keep previous tagged paths available for cached indexes and rollback. Never upload private staging records.
 
 ## Build and review
 
