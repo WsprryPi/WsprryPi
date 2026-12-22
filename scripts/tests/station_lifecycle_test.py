@@ -395,6 +395,113 @@ class Handoff(unittest.TestCase):
             self.assertFalse(apt.identical_application(target,[]))
 
 
+class StationRetirement(unittest.TestCase):
+    def setUp(self):
+        def mock(name, **kw):
+            context = patch.object(apt, name, **kw)
+            self.addCleanup(context.stop)
+            return context.start()
+
+        exists = patch.object(apt.os.path, 'lexists', return_value=False)
+        self.addCleanup(exists.stop)
+        self.exists = exists.start()
+        mock('verify_enrollment')
+        mock('contents', side_effect=lambda path: b'{}' if path == apt.CONFIG else
+             apt.json_bytes(dict(phase='removing', package=None)))
+        mock('run')
+        mock('verify_application_member')
+        self.system = mock('package_runtime')
+        self.system.return_value = (None, self.system)
+        self.system.configuration.return_value = {'transmit':False}
+        self.removed = mock('removed_services', return_value={})
+        mock('file_digest', return_value='hash')
+        self.saved = mock('write')
+        self.active = mock('unit_state', return_value=False)
+        self.retired = mock('require_retired_runtime')
+        process = mock('subprocess')
+        self.invoke = process.run
+        self.daemon = apt.UNITS[1]
+        self.services = {self.daemon:dict(active=True,enabled=False)}
+
+    def test_stop_before_retirement_and_preserve_original_policy(self):
+        def effect(command, **kwargs):
+            self.assertTrue(kwargs['check'])
+            self.saved.assert_called_once()
+            self.assertEqual(json.loads(self.saved.call_args.args[1])[apt.CORE]['services'], self.services)
+        self.invoke.side_effect = effect
+        apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.assertEqual([c.args[0][-1] for c in self.invoke.call_args_list],
+                         [self.daemon, 'prepare-runtime-removal'])
+        self.assertEqual(self.invoke.call_args_list[0].args[0], ['systemctl','stop',self.daemon])
+        self.retired.assert_called_once()
+
+    def test_inactive_retry_does_not_overwrite_or_start(self):
+        self.services[self.daemon]['active'] = False
+        self.removed.return_value = {apt.CORE:object()}
+        apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.saved.assert_not_called()
+        self.invoke.assert_called_once()
+        self.assertEqual(self.invoke.call_args.args[0][-1], 'prepare-runtime-removal')
+
+    def test_no_provider_call_if_stop_did_not_settle(self):
+        self.active.return_value = True
+        with self.assertRaisesRegex(ValueError, 'still active'):
+            apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.invoke.assert_called_once()
+
+    def test_refuse_restart_and_retain_policy(self):
+        self.active.side_effect = [False, False, True]
+        with self.assertRaisesRegex(ValueError, 'restarted'):
+            apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.saved.assert_called_once()
+
+    def test_provider_runs_after_barrier_with_lock_still_held(self):
+        with patch.object(apt, 'installed_application', return_value={apt.CORE:'1'}), \
+             patch.object(apt, 'run', side_effect=['','Remv '+apt.CORE, 'checksums']), \
+             patch.object(apt, 'lock') as lock, patch.object(apt, 'removal_barrier') as barrier, \
+             patch.object(apt, 'application_ownership'), \
+             patch.object(apt, 'remove_check', return_value=self.services):
+            def effect(command, **kwargs):
+                if command[-1] == 'prepare-runtime-removal':
+                    barrier.return_value.__exit__.assert_called_once()
+                    lock.return_value.__exit__.assert_not_called()
+                    raise ValueError('retirement refused')
+            self.invoke.side_effect = effect
+            with self.assertRaisesRegex(ValueError, 'retirement refused'):
+                apt.remove_station(False, prepare_rp1=True)
+            self.assertEqual(self.invoke.call_count, 2)
+            self.saved.assert_called_once()
+
+    def test_pending_handback_before_stop(self):
+        self.exists.return_value = True
+        with self.assertRaisesRegex(ValueError, 'finish station handback'):
+            apt.prepare_station_retirement(self.services)
+        self.saved.assert_not_called()
+        self.invoke.assert_not_called()
+
+    def test_hold_and_unexpected_plan_before_stop(self):
+        with patch.object(apt, 'installed_application', return_value={apt.CORE:'1'}), \
+             patch.object(apt, 'run') as run:
+            run.return_value = apt.CORE
+            with self.assertRaisesRegex(ValueError, 'holds'):
+                apt.remove_station(False, prepare_rp1=True)
+            run.side_effect = ['', 'Remv '+apt.CORE+'\nRemv unrelated']
+            with self.assertRaisesRegex(ValueError, 'unexpected APT'):
+                apt.remove_station(False, prepare_rp1=True)
+        self.invoke.assert_not_called()
+
+    def test_unsafe_requests_have_no_effects(self):
+        with self.assertRaises(ValueError):
+            apt.remove_station(True, prepare_rp1=True)
+        with self.assertRaises(ValueError):
+            apt.remove_check(apt.CORE, prepare_rp1=True)
+        self.system.configuration.return_value = {'transmit':True}
+        with self.assertRaisesRegex(ValueError, 'disable transmission'):
+            apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.saved.assert_not_called()
+        self.invoke.assert_not_called()
+
+
 class Reset(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

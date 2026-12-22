@@ -2505,8 +2505,9 @@ def require_retired_runtime():
         need(isinstance(ownership, dict) and 'runtime' not in ownership, message)
 
 
-def remove_check(name, *, preview=False):
-    if name == CORE:
+def remove_check(name, *, preview=False, prepare_rp1=False):
+    need(not prepare_rp1 or (preview and name == CORE), 'invalid RP1 removal preview')
+    if name == CORE and not prepare_rp1:
         require_retired_runtime()
     verify_file(AUTHORITY)
     removed = removed_services()
@@ -2545,7 +2546,7 @@ def remove_check(name, *, preview=False):
     elif not preview:
         need(not os.path.lexists(VENDOR/UNITS[2]), 'remove station web first')
     if preview:
-        return
+        return services
     # Save the original service choices before any stop, including on retry.
     removed.setdefault(name, dict(authority=file_digest(AUTHORITY), services=services))
     write(REMOVED, json_bytes(removed))
@@ -2572,23 +2573,62 @@ def reload_apache():
         subprocess.run(['systemctl','reload','apache2.service'], check=True)
 
 
-def remove_station(web_only):
+def prepare_station_retirement(services):
+    # RP1 restores a previously running application after releasing its route.
+    # Stop it first under the station startup barrier, retaining reinstall policy.
+    need(not os.path.lexists(RESUME), 'finish station handback before RP1 retirement')
+    verify_enrollment(json.loads(contents(CONFIG)))
+    need(contents(PENDING) == json_bytes(dict(phase='removing', package=None)),
+         'station removal barrier missing')
+    helper = Path('/usr/lib/wsprrypi/rp1_gpclk_dkms_install.py')
+    checksums = run('dpkg-query','--control-show',CORE,'md5sums')
+    for path in (helper, helper.with_name('rp1-provider-requirements.json')):
+        verify_application_member(path, checksums, CORE)
+    _, system = package_runtime()
+    need(system.configuration()['transmit'] is False, 'disable transmission before RP1 removal')
+    daemon = UNITS[1]
+    if services[daemon]['active']:
+        removed = removed_services()
+        if CORE not in removed:
+            removed[CORE] = dict(authority=file_digest(AUTHORITY), services=services)
+            write(REMOVED, json_bytes(removed))
+        subprocess.run(['systemctl','stop',daemon], check=True)
+    need(not unit_state(daemon), 'daemon still active before RP1 retirement')
+    return helper
+
+
+def retire_station_runtime(helper):
+    # The RP1 client rejects any pending APT marker. Keep the station lock
+    # across both phases, but end the stop barrier before calling the owner.
+    daemon = UNITS[1]
+    need(not unit_state(daemon), 'daemon active before RP1 retirement')
+    subprocess.run(['/usr/bin/python3','-EsB',str(helper),'prepare-runtime-removal'], check=True)
+    need(not unit_state(daemon), 'daemon restarted during RP1 retirement')
+    require_retired_runtime()
+
+
+def remove_station(web_only, *, prepare_rp1=False):
+    need(not (web_only and prepare_rp1), 'RP1 retirement requires full station removal')
     installed = installed_application()
     need(CORE in installed and (not web_only or WEB in installed), 'profile not installed')
-    with lock(), removal_barrier():
-        application_ownership()
-        # Check the whole request before the first mark or removal, then
-        # repeat inside each maintainer script under dpkg custody.
-        if WEB in installed:
-            remove_check(WEB, preview=True)
-        if not web_only:
-            remove_check(CORE, preview=True)
     selected = [p for p in APPLICATION if p in installed and (not web_only or p != CORE)]
     need(not set(installed).intersection(run(*MARK, 'showhold').splitlines()), 'review package holds first')
     command = ['apt-get', '-y', 'remove', *selected]
     plan = run('env','LC_ALL=C', *command[:1], '-s', *command[1:])
     removals = re.findall(r'^Remv (\S+)', plan, re.M)
     need(set(removals) == set(selected) and not re.search(r'^Inst ', plan, re.M), 'unexpected APT transaction')
+    with lock():
+        with removal_barrier():
+            need(installed_application() == installed, 'station changed during removal planning')
+            application_ownership()
+            if WEB in installed:
+                remove_check(WEB, preview=True)
+            if not web_only:
+                services = remove_check(CORE, preview=True, prepare_rp1=prepare_rp1)
+                if prepare_rp1:
+                    helper = prepare_station_retirement(services)
+        if prepare_rp1:
+            retire_station_runtime(helper)
     if web_only:
         subprocess.run(['apt-mark','manual',CORE], check=True)
     subprocess.run(command, check=True)
@@ -2841,13 +2881,13 @@ def main():
         if action == 'developer-install':
             developer.add_argument('--hold', action='store_true')
     commands.add_parser('remove-web')
-    commands.add_parser('remove-station')
+    commands.add_parser('remove-station').add_argument('--prepare-rp1', action='store_true')
     hooks = ('remove-check', 'remove-finish', 'purge-finish')
     for action in hooks:
         commands.add_parser(action).add_argument('package', choices=(CORE, WEB))
     args=parser.parse_args()
     if args.action in ('remove-web','remove-station'):
-        return remove_station(args.action == 'remove-web')
+        return remove_station(args.action == 'remove-web', prepare_rp1=getattr(args, 'prepare_rp1', False))
     if args.action in hooks:
         return removal_hook(args.action, args.package)
     if args.action.startswith('developer-'):
