@@ -697,6 +697,10 @@ def adopt_services(tx):
 
 
 ARCHIVE_KEY = Path('/usr/share/keyrings/wsprrypi-archive-keyring.gpg')
+PRODUCTION_REPO = 'https://apt.wsprrypi.net'
+PRODUCTION_PRIMARY = '4AF5999703D84086E3881119F1FC18BB1890DC46'
+PUBLIC_SHA256 = 'f3813b0f31b426fca8364a88105c65997789d88dd0e302df1096681e9b34ca95'
+BOOTSTRAP_SHA256 = 'ed3c3d2b304ff90f3a0d2cdfbda5b731229273be95282846d36671c933be8fec'
 CHANNELS = {'stable': (), 'testing': ('testing',), 'development': ('testing','development')}
 
 
@@ -714,12 +718,24 @@ def install_archive_key(path, digest, public, fingerprint):
         subprocess.run(['dpkg-deb','-x',archive,stage],check=True)
         need((stage/ARCHIVE_KEY.relative_to('/')).read_bytes() == public, 'bootstrap key mismatch')
         if not os.path.lexists(ARCHIVE_KEY):
+            # A missing payload does not prove this is a first installation.
+            # Never restore retired trust over a newer package record.
+            query = subprocess.run(['dpkg-query', '-W', '-f=${Version}', 'wsprrypi-archive-keyring'],
+                                   capture_output=True, text=True)
+            need(query.returncode == 1 or (query.returncode == 0 and
+                 subprocess.run(['dpkg', '--compare-versions', query.stdout, 'le',
+                                 run('dpkg-deb', '-f', archive, 'Version')]).returncode == 0),
+                 'cannot replace newer archive keyring')
             subprocess.run(['dpkg','-i',archive],check=True)
         # A later authenticated archive-keyring upgrade may have removed the
         # bootstrap signer. Never replace it with the older trust on a repeat.
         installed = contents(ARCHIVE_KEY)
+        version = run('dpkg-query','-W','-f=${Version}','wsprrypi-archive-keyring')
+        if fingerprint == PRODUCTION_PRIMARY:
+            need(subprocess.run(['dpkg', '--compare-versions', version, 'ge',
+                                 run('dpkg-deb', '-f', archive, 'Version')]).returncode == 0,
+                 'obsolete production keyring package')
         if installed != public:
-            version = run('dpkg-query','-W','-f=${Version}','wsprrypi-archive-keyring')
             need(subprocess.run(['dpkg','--compare-versions',version,'gt',
                                  run('dpkg-deb','-f',archive,'Version')]).returncode == 0,
                  'unexpected archive keyring replacement')
@@ -753,6 +769,21 @@ def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None,
          ((url.scheme == 'https' and url.hostname) or (url.scheme == 'file' and not url.netloc and url.path.startswith('/'))),
          'expected an HTTPS repository or an absolute local repository URI')
     repo = repo.rstrip('/')
+    # Never accept operator-supplied trust for the public archive. Reject
+    # alternate ports, paths, and spellings rather than treating them as fixtures.
+    production = repo == PRODUCTION_REPO
+    if production:
+        need(archive is not None, 'production keyring package required')
+        need(fingerprint is None or fingerprint.upper() == PRODUCTION_PRIMARY,
+             'production fingerprint override')
+        need(digest is None or digest == BOOTSTRAP_SHA256, 'production package override')
+        fingerprint, digest = PRODUCTION_PRIMARY, BOOTSTRAP_SHA256
+        if key is None:
+            key = Path(__file__).with_name('apt')/ARCHIVE_KEY.name
+    else:
+        need((url.hostname or '').rstrip('.') != urlsplit(PRODUCTION_REPO).hostname and '%' not in url.netloc,
+             'noncanonical production repository')
+        need(key is not None and fingerprint, 'explicit trust required for other repositories')
     fingerprint = fingerprint.upper()
     need(re.fullmatch('[A-F0-9]{40}|[A-F0-9]{64}', fingerprint), 'invalid primary fingerprint')
     scoped = archive is not None
@@ -764,6 +795,8 @@ def enrollment(repo, key, fingerprint, web=None, rp1=None, predecessor=None,
         need(existing or not os.path.lexists(SOURCE), 'unmanaged repository source')
         need(not PENDING.exists() and not RESUME.exists(), 'package recovery pending')
     public = key.read_bytes()
+    if production:
+        need(hashlib.sha256(public).hexdigest() == PUBLIC_SHA256, 'production keyring mismatch')
     with tempfile.TemporaryDirectory() as home:
         gpg = ['gpg','--homedir',home,'--batch','--no-options']
         subprocess.run([*gpg,'--import'], input=public, check=True)
@@ -2790,8 +2823,8 @@ def main():
     commands=parser.add_subparsers(dest='action', required=True)
     enroll=commands.add_parser('enroll')
     enroll.add_argument('--repo', required=True)
-    enroll.add_argument('--key', type=Path, required=True)
-    enroll.add_argument('--fingerprint', required=True)
+    enroll.add_argument('--key', type=Path)
+    enroll.add_argument('--fingerprint')
     enroll.add_argument('--rp1-predecessor-manifest',type=Path,help='root-owned reviewed SHA-256 manifest for the installer binary and service fragments')
     enroll.add_argument('--archive-keyring',type=Path)
     enroll.add_argument('--archive-sha256')
