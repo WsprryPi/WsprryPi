@@ -34,7 +34,7 @@ for stage in ['old','provider','new','emergency']:
    packages[f.name]=hashlib.sha256(f.read_bytes()).hexdigest()
   else:
    packages[f.name]=pins[str(f)]
- p(stage+'.json').write_text(json.dumps(dict(primary=fp,signer=b if stage=='emergency' else a,authorized=True,packages=packages),sort_keys=True))
+ p(stage+'.json').write_text(json.dumps(dict(release_tag="apt-1-"+stage,primary=fp,signer=b if stage=='emergency' else a,authorized=True,packages=packages),sort_keys=True))
 PY
 for name in old provider new emergency;do
  signer=$(sed -n '2p' roles);if [[ $name == emergency ]];then signer=$(sed -n '3p' roles);fi

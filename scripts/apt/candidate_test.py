@@ -8,11 +8,19 @@ import subprocess
 import tempfile
 import unittest
 
-from candidate import check_authority, build, sha, immutable
+from candidate import release_tag, check_authority, build, sha, immutable
 from select_snapshot import select
 
 
 class Authority(unittest.TestCase):
+    def test_tag(self):
+        for bad in (None, 2, '', 'latest', 'apt-latest', 'apt-1..2', 'apt-1.lock',
+                    'apt-1/x', '../apt-1', 'apt-1%2fx', 'apt-1?x', 'apt-1#x',
+                    'apt-1\n', 'apt-1 ', 'apt-1\\x', 'apt-1' + '0'*96):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'invalid release tag'):
+                release_tag({'release_tag': bad})
+        self.assertEqual(release_tag({'release_tag': 'apt-20261222.1'}), 'apt-20261222.1')
+
     def test_rotation(self):
         rows = ['pub:u::::1:90000000:::::c:', 'fpr:::::::::P:',
                 'sub:u::::1:30000000:::::s:', 'fpr:::::::::S:']
@@ -48,6 +56,53 @@ class Archive(unittest.TestCase):
         f = self.tmp/'approval.json'
         f.write_text(json.dumps(self.review))
         build(self.root/'inputs', self.tmp/'repository', f, self.review['primary'], self.review['signer'])
+
+    def test_duplicate_tag(self):
+        f = self.tmp/'approval.json'
+        f.write_text('{"release_tag":"apt-99",' + json.dumps(self.review)[1:])
+        with self.assertRaisesRegex(ValueError, 'duplicate approval field'):
+            build(self.root/'inputs', self.tmp/'repository', f, self.review['primary'], self.review['signer'])
+
+    def test_unreviewed_tag(self):
+        del self.review['release_tag']
+        with self.assertRaisesRegex(ValueError, 'invalid release tag'):
+            self.attempt()
+        self.assertFalse((self.tmp/'repository').exists())
+
+    def test_tag_reuse(self):
+        self.attempt()
+        del self.review['packages'][next(k for k in self.review['packages'] if k.startswith('station-demo_'))]
+        with self.assertRaisesRegex(ValueError, 'changed immutable'):
+            self.attempt()
+
+    def test_cross_release_identity(self):
+        self.review['release_tag'] = 'apt-99'
+        name = next(iter(self.review['packages']))
+        prior = self.tmp/'repository/package-digests'/name
+        immutable(prior, b'0'*64)
+        with self.assertRaisesRegex(ValueError, 'changed package identity'):
+            self.attempt()
+        self.assertFalse((self.tmp/'repository/pool').exists())
+
+    def test_paths(self):
+        feed = self.client/'feed'
+        for stage in ('old', 'provider', 'new', 'emergency'):
+            snapshot = feed/'snapshots'/(self.client/stage).read_text().strip()
+            inventory = json.loads((snapshot/'inventory.json').read_text())
+            tag = 'apt-1-' + stage
+            self.assertEqual(inventory['release_tag'], tag)
+            for suite in ('bookworm', 'trixie'):
+                for cpu in ('arm64', 'armhf'):
+                    paths = [line.split(' ', 1)[1]
+                             for index in (snapshot/'dists'/suite).glob(f'*/binary-{cpu}/Packages')
+                             for line in index.read_text().splitlines() if line.startswith('Filename: ')]
+                    rows = [r for r in inventory['packages'] if r['suite']==suite and r['cpu']==cpu]
+                    self.assertTrue(paths)
+                    self.assertCountEqual(paths, [r['file'] for r in rows])
+                    for row in rows:
+                        path = row['file']
+                        self.assertEqual(path, f'pool/{tag}/{Path(path).name}')
+                        self.assertEqual(sha((feed/path).read_bytes()), row['sha256'])
 
     def test_withheld(self):
         self.review['authorized'] = False
@@ -86,6 +141,31 @@ class Archive(unittest.TestCase):
             immutable(f,b'second')
         self.assertEqual(f.read_bytes(),b'first')
 
+    def test_redirect_audit(self):
+        from audit_guest import verify
+        f = self.client/'feed/snapshots'/(self.client/'new').read_text().strip()/'inventory.json'
+        inventory = json.loads(f.read_bytes())
+        lines = ['trixie arm64 test', 'PASS-GUEST', 'candidate.invalid dists/trixie/InRelease valid',
+                 'objects.invalid dists/trixie/InRelease valid']
+        lines.extend('PASS-' + s for s in 'stable testing development install fresh upgrade rollback'.split())
+        for path, digest in inventory['hashes'].items():
+            if path.startswith('trixie/') and path.endswith('/binary-arm64/Packages'):
+                lines.append(f'objects.invalid dists/{Path(path).parent}/by-hash/SHA256/{digest} valid')
+        for name in ('wsprrypi-core', 'picotool', 'rp1-gpclk-dkms'):
+            row = next(r for r in inventory['packages'] if r['suite']=='trixie' and r['cpu']=='arm64'
+                       and Path(r['file']).name.startswith(name+'_'))
+            path = row['file']
+            lines.extend([f'candidate.invalid {path} valid',
+                          f'objects.invalid WsprryPi/apt/releases/download/{path[5:]} valid',
+                          f"PASS-bytes {name} {row['version']} {row['arch']} {row['sha256']}"])
+        log = self.tmp/'guest.log'
+        args = log, f, sha(f.read_bytes()), 'trixie', 'arm64', 'core'
+        log.write_text('\n'.join(lines)+'\n')
+        verify(*args)
+        log.write_text(log.read_text().replace('download/apt-1-new/', 'download/apt-1-old/'))
+        with self.assertRaisesRegex(ValueError, 'missing hop'):
+            verify(*args)
+
     def test_interruption(self):
         root = self.tmp/'repo'
         shutil.copytree(self.client/'feed', root)
@@ -97,7 +177,7 @@ class Archive(unittest.TestCase):
             self.assertEqual(ptr.read_text().strip(),snapshot)
         switch('old')
         old = ptr.read_bytes()
-        path = next((root/'pool').glob('wsprrypi-core*179752839*'))
+        path = next((root/'pool'/self.review['release_tag']).glob('wsprrypi-core*179752839*'))
         saved = path.read_bytes()
         path.unlink()
         with self.assertRaises(FileNotFoundError):

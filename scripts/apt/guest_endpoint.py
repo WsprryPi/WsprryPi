@@ -13,17 +13,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         host = self.headers['Host']
         path = unquote(self.path).lstrip('/')
-        if '..' in path or not path.startswith(('pool/', 'dists/')):
+        assets = 'WsprryPi/apt/releases/download/'
+        if '..' in path or not path.startswith(('pool/', 'dists/', assets)):
             return self.send_error(404)
         mode = Path('/run/mode').read_text().strip()
         print(host, path, mode, flush=True)
         if host == 'candidate.invalid':
+            if path.startswith(assets):
+                return self.send_error(404)
+            if path.startswith('pool/'):
+                path = assets + path.removeprefix('pool/')
             self.send_response(302)
             self.send_header("Content-Length","0")
             scheme = 'http' if mode == 'downgrade' else 'https'
             self.send_header('Location', f'{scheme}://objects.invalid/{path}')
             self.end_headers()
             return
+        if path.startswith('pool/'):
+            return self.send_error(404)
+        if path.startswith(assets):
+            path = 'pool/' + path.removeprefix(assets)
         root = Path('/input/feed')
         if path.startswith('dists/') and '/by-hash/' not in path:
             root = root/'snapshots'/Path('/run/snapshot').read_text().strip()

@@ -15,7 +15,9 @@ for name in ('wsprrypi-core','rp1-gpclk-dkms','picotool') + (() if sys.argv[1]==
  version=subprocess.check_output(['dpkg-query','-W','-f=${Version}',name],text=True)
  arch=subprocess.check_output(['dpkg-query','-W','-f=${Architecture}',name],text=True)
  f=P('/input/feed/snapshots')/P('/input/new').read_text().strip()/'inventory.json'
- expected={i['sha256'] for i in json.loads(f.read_text())['packages'] if i['file']==f'pool/{name}_{version}_{arch}.deb'}
+ inventory=json.loads(f.read_text())
+ tag=inventory['release_tag']
+ expected={i['sha256'] for i in inventory['packages'] if i['file']==f'pool/{tag}/{name}_{version}_{arch}.deb'}
  assert len(expected)==1 and expected<=hashes,(name,version,arch)
  print('PASS-bytes',name,version,arch,*expected)
 PYEND

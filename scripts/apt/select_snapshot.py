@@ -10,7 +10,7 @@ import re
 import tempfile
 import time
 
-from candidate import require, run, sha
+from candidate import release_tag, require, run, sha
 
 
 def select(root, pointer, snapshot, expected, public, primary):
@@ -20,7 +20,10 @@ def select(root, pointer, snapshot, expected, public, primary):
     require(sha(data) == expected, 'unreviewed inventory')
     inventory = json.loads(data)
     require(inventory['snapshot'] == snapshot and inventory['primary'] == primary, 'wrong snapshot identity')
+    tag = release_tag(inventory)
     for item in inventory['packages']:
+        name = Path(item['file']).name
+        require(item['file'] == f'pool/{tag}/{name}' and name.endswith('.deb'), 'wrong pool path')
         data = (root/item['file']).read_bytes()
         require(len(data) == item['size'] and sha(data) == item['sha256'], 'incomplete pool')
     with tempfile.TemporaryDirectory() as home:

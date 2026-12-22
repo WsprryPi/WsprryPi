@@ -60,6 +60,7 @@ def snapshots(out, primary, routine, emergency):
         f = inputs/f'wsprrypi-archive-keyring_{version}_all.deb'
         review['packages'][f.name] = sha(f.read_bytes())
         review['signer'] = signer
+        review['release_tag'] = 'apt-2-' + name
         approval = out/(name+'.json')
         approval.write_text(json.dumps(review, sort_keys=True))
         snapshot = build(inputs,root/'feed',approval,primary,signer)

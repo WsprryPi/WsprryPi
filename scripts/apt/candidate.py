@@ -146,11 +146,26 @@ def check_bootstrap(archive, primary, signer):
     check_authority(rows, primary, signer, dt.datetime.now(dt.timezone.utc).timestamp())
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), 'duplicate approval field')
+    return fields
+
+
+def release_tag(record):
+    require(isinstance(record, dict), 'invalid review')
+    tag = record.get('release_tag')
+    require(isinstance(tag, str) and len(tag) <= 100 and not tag.endswith('.lock') and
+            re.fullmatch(r'apt-[0-9]+(?:[.-][a-z0-9]+)*', tag), 'invalid release tag')
+    return tag
+
+
 def build(inputs, root, approval, fingerprint, signer):
     # Bind snapshot identity to the exact approval that passed review.
     authorization = approval.read_bytes()
-    review = json.loads(authorization)
-    require(set(review) == {'authorized', 'primary', 'signer', 'packages'}
+    review = json.loads(authorization, object_pairs_hook=unique_fields)
+    tag = release_tag(review)
+    require(set(review) == {'release_tag', 'authorized', 'primary', 'signer', 'packages'}
             and isinstance(review['packages'], dict) and review['packages'], 'invalid review')
     require(re.fullmatch('[A-F0-9]{40}', fingerprint), 'invalid primary')
     require(review['authorized'] is True and review['signer'] == signer and
@@ -174,8 +189,7 @@ def build(inputs, root, approval, fingerprint, signer):
                     subprocess.run(['dpkg', '--compare-versions', version, 'gt', bootstrap[0]]).returncode == 0):
                 bootstrap = (version, f)
             channel = component(name, version)
-            pool = 'pool/' + filename
-            immutable(root/pool, data)
+            pool = f'pool/{tag}/{filename}'
             stanza = f'{raw}\nFilename: {pool}\nSize: {len(data)}\nSHA256: {digest}\n\n'
             used = False
             for (suite, cpu), cell in cells.items():
@@ -187,8 +201,21 @@ def build(inputs, root, approval, fingerprint, signer):
             require(used, 'package not indexed')
         if bootstrap is not None:
             check_bootstrap(bootstrap[1], fingerprint, signer)
-    for cell in cells.values():
-        validate(cell)
+        for cell in cells.values():
+            validate(cell)
+        # Keep one immutable package set per tag, even across metadata renewals.
+        packages = review['packages']
+        for filename, digest in packages.items():
+            prior = root/'package-digests'/filename
+            legacy = root/'pool'/filename
+            if legacy.is_file():
+                require(sha(legacy.read_bytes()) == digest, 'changed legacy package')
+            if prior.exists():
+                require(prior.read_bytes() == digest.encode('ascii'), 'changed package identity')
+        immutable(root/'release-sets'/(tag+'.json'), json.dumps(packages, sort_keys=True).encode())
+        for filename, digest in packages.items():
+            immutable(root/'package-digests'/filename, digest.encode('ascii'))
+            immutable(root/'pool'/tag/filename, (Path(work)/filename).read_bytes())
     stamp = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     date = lambda days: email.utils.format_datetime(stamp + dt.timedelta(days=days), usegmt=True)
     snapshot = sha(authorization + date(0).encode())
@@ -218,7 +245,7 @@ def build(inputs, root, approval, fingerprint, signer):
         status = run('gpg','--status-fd=1','--verify',signed)
         require('VALIDSIG '+signer+' ' in status, 'signature failed')
         hashes[suite+'/InRelease'] = sha(signed.read_bytes())
-    (stage/'inventory.json').write_text(json.dumps(dict(snapshot=snapshot, signer=signer,
+    (stage/'inventory.json').write_text(json.dumps(dict(snapshot=snapshot, release_tag=tag, signer=signer,
         primary=fingerprint, hashes=hashes, packages=inventory),indent=2)+'\n')
     return snapshot
 
