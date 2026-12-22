@@ -47,6 +47,8 @@ These 14 decisions govern Phases 3–6. They refine the original ownership inven
 
 ## Hosting and support boundaries
 
+Set `Valid-Until` to 180 days after `Date` for new Bookworm and Trixie metadata. Preserve existing signed deadlines on rollback. Check both live InRelease signatures, suite identities, and dates daily and on manual dispatch. Warn at 30, 14, and 7 days remaining, repeating the most urgent warning daily until renewal. Fail the monitoring job for warnings, expiry, invalid data, and retrieval failures. Verify scheduled execution and maintainer notification delivery before enrollment. Follow the [signing runbook](apt-signing-recovery.md#monitor-repository-metadata) for an authorized metadata refresh without replacing immutable package assets.
+
 Follow the [Support Inbox handoff](https://github.com/lbussy/Support-Inbox/blob/main/docs/development/wsprrypi-apt-handoff.md) and [ADR-021](https://github.com/lbussy/Support-Inbox/blob/main/docs/decisions/ADR-021.md). Use the dedicated `WsprryPi/apt` repository with GitHub Pages for indexes and immutable GitHub Releases for packages. Before public enrollment, verify incoming URL normalization and these HTTPS 302 wildcard redirects in order with query preservation off. APT sends percent-encoded tilde and plus characters. Confirm `%7e` matches the literal tilde and `%2b` reaches GitHub as an encoded plus.
 
 - `https://apt.wsprrypi.net/dists/*` → `https://wsprrypi.github.io/apt/dists/${1}` for signed metadata, indexes, and by-hash objects.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Exercise disposable release and failure cases with real dpkg and GnuPG."""
 from pathlib import Path
+from email.utils import parsedate_to_datetime
 import json
 import os
 import shutil
@@ -92,6 +93,10 @@ class Archive(unittest.TestCase):
             tag = 'apt-1-' + stage
             self.assertEqual(inventory['release_tag'], tag)
             for suite in ('bookworm', 'trixie'):
+                signed = (snapshot/'dists'/suite/'InRelease').read_text()
+                dates = [parsedate_to_datetime(line.split(': ', 1)[1]) for line in signed.splitlines()
+                         if line.startswith(('Date: ', 'Valid-Until: '))]
+                self.assertEqual((dates[1] - dates[0]).total_seconds(), 180 * 86400)
                 for cpu in ('arm64', 'armhf'):
                     paths = [line.split(' ', 1)[1]
                              for index in (snapshot/'dists'/suite).glob(f'*/binary-{cpu}/Packages')

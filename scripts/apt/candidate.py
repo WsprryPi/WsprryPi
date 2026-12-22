@@ -16,6 +16,9 @@ import tempfile
 import warnings
 
 
+VALIDITY_DAYS = 180
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -225,7 +228,7 @@ def build(inputs, root, approval, fingerprint, signer):
     for suite in ('bookworm','trixie'):
         dist = stage/'dists'/suite
         release = (f'Origin: WsprryPi-Candidate\nLabel: WsprryPi-Candidate\nSuite: {suite}\nCodename: {suite}\n'
-                   f'Date: {date(0)}\nValid-Until: {date(7)}\nArchitectures: armhf arm64\n'
+                   f'Date: {date(0)}\nValid-Until: {date(VALIDITY_DAYS)}\nArchitectures: armhf arm64\n'
                    'Components: main testing development insights-testing insights-development\nAcquire-By-Hash: yes\nSHA256:\n')
         for arch in ('arm64','armhf'):
             for comp in ('main','testing','development','insights-testing','insights-development'):

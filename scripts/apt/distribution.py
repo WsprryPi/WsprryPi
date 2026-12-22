@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from candidate import component, package, release_tag, require, run, selected, sha, validate
+from candidate import VALIDITY_DAYS, component, package, release_tag, require, run, selected, sha, validate
 from check_expiry import KEYRING, ROLES, assess, inspect_export
 from apt_enrollment import BOOTSTRAP_SHA256, PRODUCTION_PRIMARY
 
@@ -21,7 +21,7 @@ BOOT = 'wsprrypi-archive-keyring_1_all.deb'
 SUITES = ('bookworm', 'trixie')
 CPUS = ('arm64', 'armhf')
 COMPONENTS = ('main', 'testing', 'development')
-LIFETIME = 7 * 86400
+LIFETIME = VALIDITY_DAYS * 86400
 
 
 def pins():
@@ -73,7 +73,7 @@ def check_assets(directory, *, github=False):
         require(sha(path.read_bytes()) == expected[name], 'wrong asset ' + name)
 
 
-def indexes(assets, tag, stamp):
+def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
     cells = {(s, a): [] for s in SUITES for a in CPUS}
     for name, digest in sorted(pins().items()):
         path = assets/name
@@ -92,7 +92,7 @@ def indexes(assets, tag, stamp):
         prefix = f'dists/{suite}/'
         release = (f'Origin: WsprryPi\nLabel: WsprryPi\nSuite: {suite}\nCodename: {suite}\n'
                    f'Date: {email.utils.formatdate(stamp, usegmt=True)}\n'
-                   f'Valid-Until: {email.utils.formatdate(stamp + LIFETIME, usegmt=True)}\n'
+                   f'Valid-Until: {email.utils.formatdate(stamp + lifetime, usegmt=True)}\n'
                    f'Architectures: {" ".join(CPUS)}\nComponents: {" ".join(COMPONENTS)}\n'
                    'Acquire-By-Hash: yes\nSHA256:\n')
         for cpu in CPUS:
@@ -143,7 +143,12 @@ def verify(stage, digest, now):
     require(type(stamp) is int and stamp <= now < stamp + LIFETIME, 'future or expired snapshot')
     check_assets(stage/'assets')
     expected = indexes(stage/'assets', tag, stamp)
-    require(review(tag, stamp, expected) == data, 'manifest mismatch')
+    if review(tag, stamp, expected) != data:
+        # Preserve rollback to a reviewed pre-transition snapshot only until its original deadline.
+        previous_lifetime = 7 * 86400
+        expected = indexes(stage/'assets', tag, stamp, lifetime=previous_lifetime)
+        require(review(tag, stamp, expected) == data, 'manifest mismatch')
+        require(now < stamp + previous_lifetime, 'expired snapshot')
     unsigned = files(stage/'unsigned')
     require(unsigned.keys() == expected.keys(), 'unexpected metadata set')
     for key, content in expected.items():
@@ -152,6 +157,10 @@ def verify(stage, digest, now):
 
 
 def verify_signature(data, release, keyring, primary, signer):
+    require(verified_signer(data, release, keyring, primary) == signer, 'wrong signer')
+
+
+def verified_signer(data, release, keyring, primary):
     require(data.startswith(b'-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n' + release
                             + b'-----BEGIN PGP SIGNATURE-----\n')
             and data.endswith(b'-----END PGP SIGNATURE-----\n')
@@ -165,10 +174,13 @@ def verify_signature(data, release, keyring, primary, signer):
                                '--status-fd', '1', '--output', str(home/'message'), '--decrypt'],
                               input=data, stdout=subprocess.PIPE, check=True)
         rows = proc.stdout.decode().splitlines()
+        require(not any(row.startswith(('[GNUPG:] EXPKEYSIG ', '[GNUPG:] EXPSIG ', '[GNUPG:] REVKEYSIG '))
+                        for row in rows), 'expired or revoked signature')
         valid = [r.split() for r in rows if r.startswith('[GNUPG:] VALIDSIG ')]
-        require(len(valid) == 1 and valid[0][2] == signer and valid[0][-1] == primary
+        require(len(valid) == 1 and valid[0][-1] == primary
                 and valid[0][9] == '8' and (home/'message').read_bytes() == release,
                 'wrong signer, digest or signed content')
+        return valid[0][2]
 
 
 def tree_digest(objects):

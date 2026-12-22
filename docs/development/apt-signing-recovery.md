@@ -24,6 +24,14 @@ Run `python3 -B scripts/apt/check_expiry.py` from the repository root before eve
 
 The [read-only workflow](../../.github/workflows/apt-key-expiry.yml) runs daily at 07:23 UTC on the default branch, on relevant pushes, and by manual dispatch. After approved integration, enable failure notifications for the responsible maintainer, verify a scheduled run and notification delivery with a controlled test, and record the run URL. Keep independent calendar reminders ahead of each printed deadline. Check monthly for missed runs and after branch changes. GitHub can [disable inactive schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). A missing run is a monitoring gap. Run the local check and restore scheduling.
 
+## Monitor repository metadata
+
+New Bookworm and Trixie Release files expire 180 days after their UTC Date. This lifetime is independent of the key renewal window. Run `python3 -B scripts/apt/metadata_expiry.py` from the repository root to verify the live InRelease files through `https://apt.wsprrypi.net` against the pinned archive keyring. The daily and manually dispatched workflow runs check both suites. Push runs exercise the offline tests only for metadata.
+
+The monitor reports the most urgent inclusive threshold per suite on every run. At 30 days schedule signing, at 14 days prioritize renewal, and at 7 days treat renewal as urgent. Exit 0 means both suites have more than 30 days left. Exit 1 produces a warning and fails the job for notification. Exit 2 indicates an expired, unavailable, or invalid release and requires investigation. Check both suites even when one fails. Confirm Actions failure notifications and monitor missed schedules independently.
+
+Follow the [distribution procedure](../../scripts/apt/README.md#limited-prerelease-distribution) to prepare, review, sign, and deploy fresh metadata under separate authorization. Preserve unchanged immutable assets and retained indexes. Verify the live deadlines after deployment. Never extend an old signature or disable client expiry checks.
+
 ## Sign an approved Release file
 
 1. Verify release authority, suite, channel, source revisions, package SHA-256 inventory, index hashes, by-hash objects, Date, Valid-Until, and rollback snapshot. Compare the production primary through independent GitHub and documentation channels. Stop on differences. Keep the offline image unmounted and the backup signer stored separately.

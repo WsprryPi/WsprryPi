@@ -15,6 +15,7 @@ import time
 import unittest
 
 import distribution as d
+import metadata_expiry as monitor
 
 INPUTS = Path('/inputs')
 TAG = 'apt-20261222.1'
@@ -94,6 +95,26 @@ class Distribution(unittest.TestCase):
             path.write_bytes(subprocess.check_output(gpg+['--local-user', cls.signer+'!',
                              '--digest-algo', 'SHA256', '--clearsign'], input=cls.metadata[base+'Release']))
             cls.signatures[base+'InRelease'] = path
+
+    def test_metadata_lifetime(self):
+        for suite in d.SUITES:
+            release = self.metadata[f'dists/{suite}/Release']
+            expected = d.email.utils.formatdate(self.now + 180 * 86400, usegmt=True)
+            self.assertEqual(monitor.assess(release, suite, self.now), (None, expected))
+        d.verify(self.stage, self.digest, self.now + 180 * 86400 - 1)
+
+    def test_previous_deadline(self):
+        stage = self.root/'previous-weekly'
+        shutil.copytree(self.stage, stage)
+        weekly = d.indexes(stage/'assets', TAG, self.now, lifetime=7 * 86400)
+        for name, content in weekly.items():
+            (stage/'unsigned'/name).write_bytes(content)
+        manifest = d.review(TAG, self.now, weekly)
+        (stage/'review.json').write_bytes(manifest)
+        deadline = self.now + 7 * 86400
+        self.assertEqual(d.verify(stage, d.sha(manifest), deadline - 1), weekly)
+        with self.assertRaisesRegex(ValueError, 'expired snapshot'):
+            d.verify(stage, d.sha(manifest), deadline)
 
     def test_pins(self):
         with self.assertRaises(ValueError):
