@@ -1,0 +1,29 @@
+name: APT signing key expiry
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/apt-key-expiry.yml'
+      - 'scripts/apt/*expiry*.py'
+      - 'scripts/apt/wsprrypi-archive-keyring.gpg'
+      - 'scripts/apt_enrollment.py'
+
+permissions:
+  contents: read
+
+jobs:
+  public-keyring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check public archive primary and both signing keys
+        run: python3 -B scripts/apt/check_expiry.py
+      - name: Test renewal and refusal boundaries
+        if: always()
+        run: python3 -B scripts/apt/expiry_test.py
