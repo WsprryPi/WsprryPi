@@ -155,14 +155,19 @@ class Archive(unittest.TestCase):
             row = next(r for r in inventory['packages'] if r['suite']=='trixie' and r['cpu']=='arm64'
                        and Path(r['file']).name.startswith(name+'_'))
             path = row['file']
+            asset = path[5:].replace('~rc.', '.rc.')
             lines.extend([f'candidate.invalid {path} valid',
-                          f'objects.invalid WsprryPi/apt/releases/download/{path[5:]} valid',
+                          f'objects.invalid WsprryPi/apt/releases/download/{asset} valid',
                           f"PASS-bytes {name} {row['version']} {row['arch']} {row['sha256']}"])
         log = self.tmp/'guest.log'
         args = log, f, sha(f.read_bytes()), 'trixie', 'arm64', 'core'
         log.write_text('\n'.join(lines)+'\n')
         verify(*args)
-        log.write_text(log.read_text().replace('download/apt-1-new/', 'download/apt-1-old/'))
+        good = log.read_text()
+        log.write_text(good.replace('.rc.', '~rc.'))
+        with self.assertRaisesRegex(ValueError, 'missing hop'):
+            verify(*args)
+        log.write_text(good.replace('download/apt-1-new/', 'download/apt-1-old/'))
         with self.assertRaisesRegex(ValueError, 'missing hop'):
             verify(*args)
 

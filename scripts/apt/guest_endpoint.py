@@ -22,7 +22,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith(assets):
                 return self.send_error(404)
             if path.startswith('pool/'):
-                path = assets + path.removeprefix('pool/')
+                path = assets + path.removeprefix('pool/').replace('~rc.', '.rc.', 1)
             self.send_response(302)
             self.send_header("Content-Length","0")
             scheme = 'http' if mode == 'downgrade' else 'https'
@@ -32,7 +32,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('pool/'):
             return self.send_error(404)
         if path.startswith(assets):
-            path = 'pool/' + path.removeprefix(assets)
+            # The guest stores the original signed pool, unlike GitHub.
+            tag, _, name = path.removeprefix(assets).partition('/')
+            if not tag or '/' in name or '~rc.' in name:
+                return self.send_error(404)
+            path = f'pool/{tag}/' + name.replace('.rc.', '~rc.', 1)
         root = Path('/input/feed')
         if path.startswith('dists/') and '/by-hash/' not in path:
             root = root/'snapshots'/Path('/run/snapshot').read_text().strip()

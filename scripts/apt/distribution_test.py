@@ -3,6 +3,7 @@
 """Use only in the offline disposable container described in README.md."""
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
+import re
 import ssl
 import threading
 from urllib.parse import unquote
@@ -19,6 +20,23 @@ INPUTS = Path('/inputs')
 TAG = 'apt-20261222.1'
 
 
+def pool_target(path):
+    # Model incoming URL normalization for the two escapes emitted by APT.
+    # Only tilde is unreserved. Keep plus encoded through the wildcard match.
+    path = re.sub('%7[eE]', '~', path)
+    path = path.replace('%2b', '%2B')
+    match = re.fullmatch(r'/pool/([^/]+)/([^/]+)~rc\.([^/]+)\.deb', path)
+    if match:
+        return match.expand(r'/WsprryPi/apt/releases/download/\1/\2.rc.\3.deb')
+    return '/WsprryPi/apt/releases/download/' + path.removeprefix('/pool/')
+
+
+def copy_downloads(target):
+    target.mkdir()
+    for asset, name in d.github_names(d.pins()).items():
+        shutil.copyfile(INPUTS/name, target/asset)
+
+
 class Redirect(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -30,7 +48,7 @@ class Redirect(SimpleHTTPRequestHandler):
         path = self.path
         if path.startswith(('/pool/', '/dists/')):
             target = ('/apt' + path if path.startswith('/dists/') else
-                      '/WsprryPi/apt/releases/download/' + path.removeprefix('/pool/'))
+                      pool_target(path))
             self.send_response(302)
             self.send_header('Content-Length', '0')
             self.send_header('Location', 'https://127.0.0.1:' + str(self.server.server_port) + target)
@@ -39,7 +57,7 @@ class Redirect(SimpleHTTPRequestHandler):
         if path.startswith('/apt/dists/'):
             self.path = path.removeprefix('/apt')
         elif path.startswith('/WsprryPi/apt/releases/download/'):
-            self.path = '/pool/' + path.removeprefix('/WsprryPi/apt/releases/download/')
+            self.path = '/downloads/' + path.removeprefix('/WsprryPi/apt/releases/download/')
             self.server.assets.add(unquote(self.path))
         else:
             return self.send_error(404)
@@ -109,11 +127,47 @@ class Distribution(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'wrong asset'):
             d.check_assets(copy)
 
+    def test_release_names(self):
+        names = d.github_names(d.pins())
+        self.assertEqual(len(names), 14)
+        self.assertEqual(sum(a != n for a, n in names.items()), 8)
+        with self.assertRaisesRegex(ValueError, 'collision'):
+            d.github_names(['x_1~rc.1_all.deb', 'x_1.rc.1_all.deb'])
+        for unsupported in ('x_1~~dev.1_all.deb', 'x_1~rc.1~rc.2_all.deb'):
+            with self.assertRaisesRegex(ValueError, 'unsupported'):
+                d.github_names([unsupported])
+        for marker in ('~', '%7E', '%7e'):
+            for plus in ('+', '%2B', '%2b'):
+                path = f'/pool/{TAG}/wsprrypi_4.0.0{marker}rc.2.7-1{plus}trixie.3_all.deb'
+                self.assertEqual(unquote(pool_target(path)),
+                                 f'/WsprryPi/apt/releases/download/{TAG}/wsprrypi_4.0.0.rc.2.7-1+trixie.3_all.deb')
+        for name in d.pins():
+            self.assertEqual(pool_target(f'/pool/{TAG}/{name}'),
+                             f'/WsprryPi/apt/releases/download/{TAG}/' + name.replace('~', '.'))
+
+    def test_release_downloads(self):
+        copies = self.root/'github'
+        copy_downloads(copies)
+        d.check_assets(copies, github=True)
+        with self.assertRaises(ValueError):
+            d.check_assets(copies)
+        with self.assertRaises(ValueError):
+            d.check_assets(INPUTS, github=True)
+        rc = next(copies.glob('*.rc.*'))
+        alias = copies/rc.name.replace('.rc.', '~rc.')
+        shutil.copyfile(rc, alias)
+        with self.assertRaises(ValueError):
+            d.check_assets(copies, github=True)
+        alias.unlink()
+        rc.write_bytes(b'wrong package')
+        with self.assertRaisesRegex(ValueError, 'wrong asset'):
+            d.check_assets(copies, github=True)
+
     def test_production_refusal(self):
         stage = self.root/'rehearsal'
         downloads = self.root/'independent'
         shutil.copytree(self.stage, stage)
-        shutil.copytree(INPUTS, downloads)
+        copy_downloads(downloads)
         output = self.root/'public'
         for name, path in self.signatures.items():
             d.write(stage/'signed'/name, path.read_bytes())
@@ -169,7 +223,8 @@ class Distribution(unittest.TestCase):
         # Isolated APT clients use the disposable public key, never production trust.
         repo = Path('/tmp/apt-test')
         shutil.copytree(pages, repo)
-        shutil.copytree(INPUTS, repo/'pool'/TAG)
+        (repo/'downloads').mkdir()
+        copy_downloads(repo/'downloads'/TAG)
         d.write(repo/'test.gpg', self.key)
         cert = repo/'cert'
         key = self.root/'tls-key'
@@ -189,7 +244,7 @@ class Distribution(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join()
-            self.assertEqual(server.assets, {f'/pool/{TAG}/{name}' for name in d.pins()})
+            self.assertEqual(server.assets, {f'/downloads/{TAG}/{name}' for name in d.github_names(d.pins())})
 
 
 if __name__ == '__main__':

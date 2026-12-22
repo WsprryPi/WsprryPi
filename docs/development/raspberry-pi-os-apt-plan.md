@@ -47,9 +47,10 @@ These 14 decisions govern Phases 3–6. They refine the original ownership inven
 
 ## Hosting and support boundaries
 
-Follow the [Support Inbox handoff](https://github.com/lbussy/Support-Inbox/blob/main/docs/development/wsprrypi-apt-handoff.md) and [ADR-021](https://github.com/lbussy/Support-Inbox/blob/main/docs/decisions/ADR-021.md). Use the dedicated `WsprryPi/apt` repository with GitHub Pages for indexes and immutable GitHub Releases for packages. Before public enrollment, verify both HTTPS 302 wildcard redirects with query preservation off.
+Follow the [Support Inbox handoff](https://github.com/lbussy/Support-Inbox/blob/main/docs/development/wsprrypi-apt-handoff.md) and [ADR-021](https://github.com/lbussy/Support-Inbox/blob/main/docs/decisions/ADR-021.md). Use the dedicated `WsprryPi/apt` repository with GitHub Pages for indexes and immutable GitHub Releases for packages. Before public enrollment, verify incoming URL normalization and these HTTPS 302 wildcard redirects in order with query preservation off. APT sends percent-encoded tilde and plus characters. Confirm `%7e` matches the literal tilde and `%2b` reaches GitHub as an encoded plus.
 
 - `https://apt.wsprrypi.net/dists/*` → `https://wsprrypi.github.io/apt/dists/${1}` for signed metadata, indexes, and by-hash objects.
+- `https://apt.wsprrypi.net/pool/*/*~rc.*.deb` → `https://github.com/WsprryPi/apt/releases/download/${1}/${2}.rc.${3}.deb` for GitHub’s normalized RC asset names. Keep the signed filenames and Debian versions unchanged.
 - `https://apt.wsprrypi.net/pool/*/*` → `https://github.com/WsprryPi/apt/releases/download/${1}/${2}` for the reviewed release tag and exact Debian filename.
 
 Bind one [reviewed release tag](../../scripts/apt/README.md#release-paths) to each complete asset set. Verify every downloaded asset name, size, and SHA-256 before switching metadata. Keep old tags and by-hash objects reachable for clients with cached indexes and rollback. Verify the full HTTPS chain with APT on all four platforms. Exclude generic release pages and moving latest assets. Verify hosting limits and shared Cloudflare usage at $0 incremental recurring cost. If native rules cannot serve the layout, revisit the decision before adding compute or paid services. No zone transfer is planned.

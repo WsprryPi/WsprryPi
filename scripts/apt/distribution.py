@@ -50,9 +50,24 @@ def write(path, data):
         stream.write(data)
 
 
-def check_assets(directory):
+def github_names(packages):
+    """Map reviewed Debian names to the flat asset namespace of one release."""
+    names = {}
+    for name in packages:
+        asset = name.replace('~rc.', '.rc.', 1)
+        require('~' not in asset, 'unsupported release filename ' + name)
+        require(asset not in names, 'GitHub asset collision ' + asset)
+        names[asset] = name
+    return names
+
+
+def check_assets(directory, *, github=False):
     objects = files(directory)
     expected = pins()
+    # Staging and signed indexes always retain the original Debian names.
+    mapping = github_names(expected)
+    if github:
+        expected = {asset: expected[name] for asset, name in mapping.items()}
     require(objects.keys() == expected.keys(), 'incomplete or extra assets')
     for name, path in objects.items():
         require(sha(path.read_bytes()) == expected[name], 'wrong asset ' + name)
@@ -215,7 +230,7 @@ def main():
         require(bool(args.previous) == bool(args.previous_digest), 'previous tree and digest must match')
         previous = (args.previous, args.previous_digest) if args.previous else None
         require(not args.downloads.samefile(args.stage/'assets'), 'need separate downloads')
-        check_assets(args.downloads)
+        check_assets(args.downloads, github=True)
         signer = next(k for k, role in ROLES.items() if role == args.role)
         signatures = files(args.stage/'signed')
         require(set(signatures) == {f'dists/{suite}/InRelease' for suite in SUITES}, 'signature set')

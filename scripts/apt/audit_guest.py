@@ -38,7 +38,7 @@ def verify(log, manifest, digest, suite, cpu, profile):
                if row['suite'] == suite and row['cpu'] == cpu}
     for name, version, arch, checksum in re.findall(r'PASS-bytes (\S+) (\S+) (\S+) ([a-f0-9]{64})', output):
         path = f'pool/{inventory["release_tag"]}/{name}_{version}_{arch}.deb'
-        asset = 'WsprryPi/apt/releases/download/' + path.removeprefix('pool/')
+        asset = 'WsprryPi/apt/releases/download/' + path.removeprefix('pool/').replace('~rc.', '.rc.', 1)
         if (name not in expected or entries.get(path, {}).get("sha256") != checksum or
                 ('candidate', path) not in requests or ('objects', asset) not in requests):
             raise ValueError('unexpected package or missing hop ' + path)

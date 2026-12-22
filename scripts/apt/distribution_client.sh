@@ -23,7 +23,8 @@ for suite in bookworm trixie; do
    else
     for pkg in wsprrypi-core wsprrypi-web wsprrypi rp1-gpclk-dkms picotool wsprrypi-archive-keyring; do
      apt-get "${opts[@]}" download "$pkg" >"$dir/download.log"
-     cmp "${pkg}"_*.deb "$repo/pool/$tag/$(basename "${pkg}"_*.deb)"
+     file=$(basename "${pkg}"_*.deb)
+     cmp "$file" "$repo/downloads/$tag/${file/\~rc./.rc.}"
     done
     test "$(dpkg-deb -f wsprrypi-core_*.deb Architecture)" = "$arch"
     test "$(dpkg-deb -f wsprrypi-core_*.deb Version)" = "4.0.0~rc.2.7-1+$suite.3"
