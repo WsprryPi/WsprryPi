@@ -80,6 +80,40 @@ class Tests(unittest.TestCase):
             app.state(wait_for_backend=True)
         run.assert_called_once()
 
+    def test_armv6_package_read_budget_preserves_failures(self):
+        for packaged, cpu, limit in ((True, 'armv6l', 60), (True, 'aarch64', 10),
+                                     (False, 'armv6l', 10)):
+            with self.subTest(packaged=packaged, cpu=cpu), patch.object(app, 'PACKAGED', packaged), \
+                    patch.object(app.os, 'uname') as uname, \
+                    patch.object(app, 'trusted', return_value=(b'--route-maintenance', None)), \
+                    patch.object(app.subprocess, 'check_output', return_value='invalid') as show, \
+                    patch.object(app.subprocess, 'run', side_effect=subprocess.TimeoutExpired('read', limit)) as run:
+                uname.return_value.machine = cpu
+                with self.assertRaises(ValueError):
+                    app.inspect_service_command()
+                self.assertEqual(show.call_args.kwargs['timeout'], limit)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    app.state()
+                run.assert_called_once()
+                self.assertAlmostEqual(run.call_args.kwargs['timeout'], limit, delta=1)
+                run.reset_mock()
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    app.state('gpio4')
+                self.assertEqual(run.call_args.kwargs['timeout'], 30)
+
+    def test_armv6_stopped_read_has_separate_deadline(self):
+        unavailable = subprocess.CompletedProcess([], 3)
+        success = subprocess.CompletedProcess([], 0, json.dumps(self.snapshot()).encode())
+        with patch.object(app, 'PACKAGED', True), patch.object(app.os, 'uname') as uname, \
+                patch.object(app, 'trusted', return_value=(b'--route-maintenance', None)), \
+                patch.object(app.subprocess, 'run', side_effect=[unavailable, success]) as run:
+            uname.return_value.machine = 'armv6l'
+            self.assertEqual(app.state(), self.snapshot())
+            stopped = run.call_args_list[1]
+            self.assertEqual(stopped.kwargs['timeout'], 60)
+            self.assertTrue(stopped.kwargs['check'])
+            self.assertNotIn('--configure-route', stopped.args[0])
+
     def test_installed_service_layouts_and_old_binary_rejection(self):
         for suffix in ('', ' --no-web', ' --history-observation',
                        ' --no-web --history-observation', ' --history-observation --no-web'):

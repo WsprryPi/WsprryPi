@@ -96,9 +96,14 @@ def validate_service_arguments(arguments):
             raise ValueError('ambiguous installed confirmation argument')
 
 
+def startup_timeout(default):
+    # On ARMv6 a concurrent APT inventory can evict even systemctl from RAM.
+    return 60 if PACKAGED and os.uname().machine == 'armv6l' else default
+
+
 def inspect_service_command():
     output = subprocess.check_output(['/usr/bin/systemctl', 'show', 'wsprrypi.service',
-        '--property=ExecStart', '--value'], text=True, timeout=10)
+        '--property=ExecStart', '--value'], text=True, timeout=startup_timeout(10))
     # systemd's fixed argv[] representation; reject alternate configs, command
     # chains and CLI output overrides instead of guessing which file to edit.
     match = re.fullmatch(rf'\{{ path={re.escape(str(BINARY))} ; argv\[\]=([^;]+) ; [^{{}}]*\}}\s*', output)
@@ -121,12 +126,13 @@ def state(route=None, *, wait_for_backend=False):
     binary, unused = trusted(BINARY)
     if b'--route-maintenance' not in binary:
         raise ValueError('installed application lacks saved-state route maintenance')
+    del binary  # Release the verified executable before launching its subprocess.
     arguments = [str(BINARY), '--route-maintenance', '--state-directory', str(STATE)]
     if route is not None:
         arguments += ['--configure-route', route]
         result = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=True)
     else:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + (10 if wait_for_backend else startup_timeout(10))
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -139,7 +145,7 @@ def state(route=None, *, wait_for_backend=False):
         if result.returncode == 3:
             # Only explicit backend unavailability selects stopped maintenance.
             # Its exclusive backend admission still refuses a startup race.
-            result = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=True)
+            result = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, timeout=startup_timeout(30), check=True)
         else:
             result.check_returncode()
     if len(result.stdout) > 4096:
