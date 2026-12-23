@@ -1491,6 +1491,24 @@ def pre_rp1_board():
             chips[0] in (b'brcm,bcm2711', b'brcm,bcm2837', b'brcm,bcm2836', b'brcm,bcm2835'))
 
 
+def startup_daemon_restarting(error):
+    """Defer a read-only storage race only to a scheduled systemd replacement."""
+    if (error.returncode != 2 or error.cmd != [str(companion.BINARY), '--route-maintenance',
+                                              '--state-directory', str(companion.STATE)]):
+        return False
+    # During failed readiness the control socket closes before the daemon
+    # releases exclusive storage. Its replacement runs ExecStartPost again.
+    for attempt in range(11):
+        state = subprocess.check_output(['/usr/bin/systemctl', 'show', 'wsprrypi.service',
+            '--property=MainPID,SubState'], text=True, timeout=2)
+        status = dict(line.split('=', 1) for line in state.splitlines())
+        if status.get('SubState') == 'auto-restart' and status.get('MainPID') == '0':
+            return True
+        if attempt < 10:
+            time.sleep(0.2)
+    return False
+
+
 def main():
     require(os.geteuid() == 0, 'root required')
     if len(sys.argv) == 3 and sys.argv[1] == 'select-si5351':
@@ -1554,16 +1572,21 @@ def main():
     else:
         # A Type=simple backend can hold exclusive storage before its
         # socket opens. Known pre-RP1 boards need no backend query here.
-        if pre_rp1_board() or system.backend() != 'rp1-gpclk':
-            print('not-applicable')
-            return
-        # Type=simple starts before application config loading; wait only for
-        # the existing idle startup override to take effect, never edit policy.
-        for attempt in range(40):
-            if system.configuration()['transmit'] is False:
-                break
-            time.sleep(0.25)
-        print(reconcile(system))
+        try:
+            if pre_rp1_board() or system.backend() != 'rp1-gpclk':
+                print('not-applicable')
+                return
+            # Type=simple starts before application config loading; wait only for
+            # the existing idle startup override to take effect, never edit policy.
+            for attempt in range(40):
+                if system.configuration()['transmit'] is False:
+                    break
+                time.sleep(0.25)
+            print(reconcile(system))
+        except subprocess.CalledProcessError as error:
+            if not startup_daemon_restarting(error):
+                raise
+            print('RP1 observation deferred to the scheduled daemon restart')
 
 
 if __name__ == '__main__':

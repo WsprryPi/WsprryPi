@@ -91,7 +91,10 @@ void launchRuntimeRouteOperation(const std::string &operation,
 }
 
 nlohmann::json socketRequest(const nlohmann::json &request) {
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+  // RP1 lock admission alone can take 15 seconds. Leave room for one
+  // read-only observation inside the 30-second restoration window.
+  const int seconds = request.at("operation") == "application-ready" ? 18 : 3;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{seconds};
   const std::string payload = request.dump() + "\n";
   const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd < 0)
@@ -102,7 +105,7 @@ nlohmann::json socketRequest(const nlohmann::json &request) {
     throw std::runtime_error(
         "Could not secure the RP1 GPCLK route-manager socket.");
   }
-  const timeval timeout{3, 0};
+  const timeval timeout{seconds, 0};
   if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
       ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))) {
     ::close(fd);
@@ -421,10 +424,44 @@ bool Rp1GpclkRouteService::acknowledgeRestoration(const std::string &token,
   const int gpio = operations_.persisted_gpio();
   if (gpio != 4 && gpio != 20)
     return false;
-  const auto reply = request({{"schemaVersion", 1}, {"operation", "application-ready"},
-      {"route", gpio == 4 ? "gpio4" : "gpio20"}, {"token", token},
-      {"pid", static_cast<int>(::getpid())}, {"transmit", false}});
-  return field(reply, "status") == "ok";
+  const std::string route = gpio == 4 ? "gpio4" : "gpio20";
+  const int pid = static_cast<int>(::getpid());
+  if (token.empty() || field(startup_idle_, "route") != route)
+    return false;
+  try {
+    nlohmann::json reply;
+    std::string operation = "application-ready";
+    try {
+      reply = operations_.request({{"schemaVersion", 1}, {"operation", operation},
+          {"route", route}, {"token", token}, {"pid", pid}, {"transmit", false}});
+    } catch (const std::runtime_error &) {
+      // The manager may have committed before the connection closed.
+      // Never resend the mutation or reinterpret an explicit refusal.
+      operation = "query";
+      reply = operations_.request({{"operation", operation}});
+    }
+    const auto &state = reply.at("state");
+    const auto &app = state.at("application");
+    const auto &ready = app.at("ready");
+    const auto &controller = startup_idle_.at("controller");
+    const auto binding = operations_.owned_binding();
+    return reply.at("schemaVersion").is_number_integer() && reply.at("schemaVersion") == 1 &&
+        reply.at("contract") == kRuntimeContract && reply.at("operation") == operation &&
+        reply.at("status") == "ok" && !reply.contains("error") &&
+        state.at("profile") == "runtime" && state.at("outputEnabled") == false &&
+        state.at("qualification") == false && state.at("applicationInhibited") == false &&
+        state.at("applicationRestoration") == true && state.at("activeRoute") == route &&
+        state.at("bindingSha256") == binding && startup_idle_.at("bindingSha256") == binding &&
+        app.at("binding") == binding && app.at("boot") == startup_idle_.at("bootId") &&
+        state.at("bootId") == app.at("boot") && state.at("controller") == controller &&
+        app.at("controller") == controller && app.at("operation") == "switch" &&
+        (app.at("phase") == "start-intent" || app.at("phase") == "restored") &&
+        app.at("token") == token && app.at("route") == route &&
+        ready.at("pid").is_number_integer() && ready.at("pid") == pid &&
+        ready.at("route") == route && operations_.persisted_gpio() == gpio && idle();
+  } catch (const std::exception &) {
+    return false;
+  }
 }
 
 bool Rp1GpclkRouteService::handbackAvailable() const {
@@ -762,6 +799,7 @@ nlohmann::json Rp1GpclkRouteService::reconcileRuntime(
     return failure("runtime_reconciliation_failed", error.value("message",
         std::string("Runtime route reconciliation failed; output remains inhibited.")));
   }
+  if (!development) startup_idle_ = output;
   auto result = failure("runtime_reconciled", "Runtime route reconciled; existing operation authorization is still required.");
   result.update({{"ok",true},{"reconciled",true},{"compatible",true},
       {"requested",route},{"persisted",route},{"configured",route},{"active",route},
@@ -817,6 +855,7 @@ static bool neutralUpgradeQuery(const nlohmann::json &reply) {
 nlohmann::json Rp1GpclkRouteService::reconcileIdleStartup(
     const std::string &route, bool upgrade_hold) {
   std::lock_guard<std::mutex> guard(mutex_);
+  startup_idle_ = nullptr;
   invalidateRp1WsprFrame();
   operations_.set_transmission_inhibited(
       true, "RP1 GPCLK idle startup reconciliation is pending");
@@ -999,7 +1038,7 @@ Rp1GpclkRouteService &productionRp1GpclkRouteService() {
          } catch (const std::exception &) {
            return false;
          }
-       }});
+       }, ownedRuntimeBinding});
   return service;
 }
 #endif

@@ -1610,6 +1610,38 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(recovery.installer.ContractError): recovery.reconcile(system)
                 self.assertFalse(any(name.endswith('-ensure') for name, unused in system.calls))
 
+    def test_exiting_daemon_only_defers_read_only_observation_to_auto_restart(self):
+        command = [str(recovery.companion.BINARY), '--route-maintenance',
+                   '--state-directory', str(recovery.companion.STATE)]
+        for code, extra, substate, pid, deferred in (
+                (2, [], 'auto-restart', 0, True), (2, [], 'running', 23, False),
+                (2, [], 'auto-restart', 23, False), (2, [], 'failed', 0, False),
+                (2, ['--configure-route', 'gpio4'], 'auto-restart', 0, False),
+                (1, [], 'auto-restart', 0, False)):
+            error = subprocess.CalledProcessError(code, command + extra)
+            states = ['MainPID=23\nSubState=running'] + [f'MainPID={pid}\nSubState={substate}'] * 10
+            with self.subTest(code=code, extra=extra, state=substate, pid=pid), patch.object(
+                    subprocess, 'check_output', side_effect=states), patch.object(recovery.time, 'sleep'):
+                self.assertEqual(recovery.startup_daemon_restarting(error), deferred)
+
+    def test_post_start_rechecks_can_race_shutdown(self):
+        command = [str(recovery.companion.BINARY), '--route-maintenance',
+                   '--state-directory', str(recovery.companion.STATE)]
+        for read in (0, 1):
+            station = System()
+            error = subprocess.CalledProcessError(2, command)
+            with (patch.object(recovery, 'Linux', return_value=station),
+                  patch.object(recovery.os, 'geteuid', return_value=0),
+                  patch.object(recovery.sys, 'argv', ['runtime_reconcile.py', 'reconcile']),
+                  patch.object(recovery, 'pre_rp1_board', return_value=False),
+                  patch.object(station, 'backend', side_effect=['rp1-gpclk'] * read + [error]),
+                  patch.object(subprocess, 'check_output', return_value='MainPID=0\nSubState=auto-restart'),
+                  patch('sys.stdout', new_callable=io.StringIO) as output):
+                recovery.main()
+                self.assertIn('deferred', output.getvalue())
+                self.assertFalse(station.calls)
+                self.assertIsNone(station.saved)
+
     def test_return_to_pi4_skips_saved_rp1_route_before_provider_access(self):
         system = System()
         with patch.object(recovery, 'Linux', return_value=system), \

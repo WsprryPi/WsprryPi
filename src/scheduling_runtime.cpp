@@ -1034,7 +1034,7 @@ bool wspr_loop()
             config.transmit_backend != TransmitBackendKind::RP1_GPCLK ||
             !acknowledge_rp1_restoration(restoration, config.transmit))
         {
-            llog.logS(ERROR, "Route restoration could not acknowledge idle application readiness.");
+            llog.logS(ERROR, "RP1 idle readiness unconfirmed. Keep transmission disabled. Inspect the current route and service PID. For a pending APT handback, resume enrollment.py finish after resolving provider errors.");
             stop_runtime_components_for_process_exit();
             return false;
         }
