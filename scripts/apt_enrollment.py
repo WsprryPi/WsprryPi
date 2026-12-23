@@ -1971,12 +1971,17 @@ def bootstrap_provider(config):
     release = os.uname().release
     need(re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.+:~-]*', release), 'invalid running kernel release')
     packages = ('build-essential', 'dkms', 'device-tree-compiler', 'kmod', 'git', 'linux-headers-'+release)
+    # Trixie armhf headers pull in versioned GCC, but RP1 invokes the unversioned driver.
+    if config['arch'] == 'armhf':
+        packages += ('gcc-aarch64-linux-gnu',)
     try:
         missing = missing_provider_packages(packages)
         if missing:
             subprocess.run(['apt-get', '-y', '--no-remove', 'install', *missing], check=True)
             remaining = missing_provider_packages(packages)
             need(not remaining, 'unconfigured RP1 prerequisites: '+', '.join(remaining))
+        if config['arch'] == 'armhf':
+            need(shutil.which('aarch64-linux-gnu-gcc'), 'missing aarch64-linux-gnu-gcc for RP1')
         verify_build_tree(release)
         subprocess.run(['dkms', 'status', '-m', DRIVER], check=True)
     except (OSError, subprocess.CalledProcessError) as error:
