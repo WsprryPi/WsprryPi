@@ -16,6 +16,9 @@ inline const char *rp1RebootDiagnostic(const char *phase, const char *reboot_idl
   if (std::string_view(phase) == "activation" && reboot_idle &&
       std::string_view(reboot_idle) == "1" && !upgrade_idle && domain == "manager-socket-absent")
     return "RP1 GPCLK provider activation pending after reboot. Transmission remains inhibited.";
+  if (std::string_view(phase) == "removed" && upgrade_idle &&
+      std::string_view(upgrade_idle) == "1" && !reboot_idle && domain == "upgrade-pending")
+    return "RP1 GPCLK route intentionally removed. Transmission remains inhibited until explicit restoration.";
   if (std::string_view(phase) == "route" && upgrade_idle &&
       std::string_view(upgrade_idle) == "1" && !reboot_idle && domain == "upgrade-pending")
     return "Awaiting RP1 GPCLK route restoration after reboot. Transmission remains inhibited.";

@@ -69,11 +69,14 @@ def strict_json(data):
 
 
 def validate_checkpoint(value):
-    require(isinstance(value, dict) and set(value) ==
-        {'schema', 'bootId', 'bindingSha256', 'route', 'activationPlanSha256', 'phase'},
+    fields = {'schema', 'bootId', 'bindingSha256', 'route', 'activationPlanSha256', 'phase'}
+    require(isinstance(value, dict) and set(value) in (fields, fields | {'removedRoute'}),
         'invalid reboot reconciliation checkpoint')
     require(value['schema'] == SCHEMA and value['phase'] in ('pending', 'complete'),
             'unsupported reboot reconciliation checkpoint')
+    if 'removedRoute' in value:
+        require(value['route'] is None and value['removedRoute'] in ('gpio4', 'gpio20'),
+                'conflicting neutral reboot checkpoint')
     uuid.UUID(value['bootId'])
     require(value['route'] in (None, 'gpio4', 'gpio20'), 'invalid saved reboot route')
     for name in ('bindingSha256', 'activationPlanSha256'):
@@ -1129,6 +1132,16 @@ def prepare_environment(system):
     pending = bool(checkpoint and checkpoint['phase'] == 'pending')
     historical = bool(journal and journal['plan']['bootId'] != system.boot())
     application = system.activation_journal('application.json')
+    if (journal and intentional_neutral(system, journal, application, checkpoint, record['runtime'])):
+        # No controller exists before reboot activation. Once activated, use
+        # query-only startup until a new switch supplies its own idle token.
+        if historical:
+            system.environment(True, reboot_pending='activation')
+        else:
+            # Earlier daemons treat unknown diagnostic phases as faults.
+            supported = b'RP1 GPCLK route intentionally removed.' in companion.trusted(companion.BINARY)[0]
+            system.environment(True, reinstall=True, reboot_pending='removed' if supported else None)
+        return
     if (historical and checkpoint and checkpoint['phase'] == 'complete' and
             prior_route_restored(system, journal, application, checkpoint, record['runtime'])):
         system.environment(True, reboot_pending='activation')
@@ -1151,6 +1164,93 @@ def prepare_environment(system):
         system.environment(True, reinstall=True, reboot_pending='route')
         return
     system.environment(historical or neutral_activation or (pending and not current_route_restoration))
+
+
+def empty_history(records):
+    return records == {'application.json': None, 'manager.json': None, 'transaction.json': None}
+
+
+def intentional_neutral(system, journal, app, checkpoint, runtime):
+    """Recognize an owned removal without taking the provider mutation lock."""
+    plan = journal['plan']
+    boot = plan['bootId']
+    binding = runtime['bindingSha256']
+    if (journal.get('phase') not in ('complete-neutral', 'application-restore-intent') or
+            plan.get('operation') != 'neutral-activation' or
+            plan.get('bindingSha256') != binding or
+            plan.get('artifactSetSha256') != runtime['artifactSetSha256'] or
+            journal.get('planSha256') != installer.sha256_bytes(installer.canonical(plan))):
+        return False
+    if plan.get('activationContext') == 'initial':
+        if journal['planSha256'] != runtime['activationPlanSha256']:
+            return False
+    elif (plan.get('activationContext') != 'post-reboot' or not checkpoint or
+          not reboot_plan_matches(plan, journal['planSha256'], checkpoint, runtime)):
+        return False
+
+    tx = system.activation_journal('transaction.json')
+    manager = system.activation_journal('manager.json')
+    origin = journal.get('controller')
+    if app is None:
+        # Activation retires the old journals into the reviewed reboot plan.
+        if (tx is not None or manager is not None or plan['activationContext'] != 'post-reboot'
+                or checkpoint['route'] is not None):
+            return False
+        evidence = plan['rebootEvidence']
+        boot, origin = evidence['bootId'], evidence.get('controller')
+        records = evidence['transactions']
+        # Later boots have no route journals. Only carry forward a previously
+        # verified removal through a linked, empty provider transaction set.
+        if empty_history(records) and checkpoint.get('removedRoute') in ('gpio4', 'gpio20'):
+            return system.configuration() == dict(backend='rp1-gpclk',
+                route=checkpoint['removedRoute'], transmit=False)
+        app, tx, manager = (records.get(name + '.json') for name in
+                            ('application', 'transaction', 'manager'))
+    elif journal['phase'] != 'complete-neutral':
+        return False
+    if (not isinstance(origin, dict) or
+            any(not isinstance(item, dict) or item.get('boot') != boot or
+                item.get('binding') != binding for item in (app, tx, manager))):
+        return False
+    active, masked = app.get('wasActive'), app.get('administratorMasked')
+    if type(active) is not bool or type(masked) is not bool or (active and masked):
+        return False
+    terminal = ('neutral-restored' if active else
+                'neutral-administrator-masked' if masked else 'neutral-stopped')
+    starting = active and boot == system.boot() and app.get('phase') == 'neutral-start-intent'
+    route = app.get('route')
+    target = tx.get('target')
+    controller = tx.get('observation')
+    if (app.get('operation') != 'remove' or (not starting and app.get('phase') != terminal) or
+            app.get('ready', False) is not None or app.get('controller', False) is not None or
+            type(target) is not int or target not in (1, 2) or route != {1: 'gpio4', 2: 'gpio20'}[target] or
+            tx.get('phase') != 'recovered-inhibited' or not isinstance(controller, dict) or
+            any(type(controller.get(k)) is not int or controller[k] != 0
+                for k in ('id', 'error', 'flags', 'route')) or
+            type(controller.get('generation')) is not int or controller['generation'] <= 0 or
+            type(tx.get('session')) is not int or tx['session'] <= 0 or
+            not (tx['session'] == origin.get('session') == controller.get('session'))):
+        return False
+    response = manager.get('response')
+    state = response.get('state') if isinstance(response, dict) else None
+    if not isinstance(state, dict):
+        return False
+    capture = state.get('application')
+
+    def intent(record):
+        return {k: v for k, v in record.items() if k not in ('phase', 'error', 'inhibitionError')}
+
+    return (manager.get('complete') is True and manager.get('actor') == 'runtime-route-client' and
+            isinstance(app.get('requestId'), str) and app['requestId'] and manager.get('requestId') == app['requestId'] and
+            response.get('operation') == 'recover' and response.get('status') == tx['phase'] and
+            state.get('bootId') == boot and state.get('bindingSha256') == binding and
+            state.get('applicationInhibited') is True and state.get('applicationRestoration') is True and
+            state.get('controller') == manager.get('controller') == controller and
+            state.get('pendingTransaction') == tx and state.get('outputEnabled') is False and
+            state.get('activeRoute', False) is None and state.get('configuredRoute', False) is None and
+            isinstance(capture, dict) and capture.get('phase') == 'captured' and
+            intent(capture) == intent(app) and
+            system.configuration() == dict(backend='rp1-gpclk', route=route, transmit=False))
 
 
 def prior_route_restored(system, journal, application, checkpoint, runtime):
@@ -1219,7 +1319,8 @@ def initial_route_pending(system, journal, runtime):
             plan.get('bindingSha256') != runtime['bindingSha256'] or
             journal.get('planSha256') != runtime['activationPlanSha256'] or
             installer.sha256_bytes(installer.canonical(plan)) != runtime['activationPlanSha256'] or
-            system.activation_journal('transaction.json') is not None):
+            system.activation_journal('transaction.json') is not None or
+            system.activation_journal('manager.json') is not None):
         return False
     application = plan.get('application')
     saved = application.get('companion') if isinstance(application, dict) else None
@@ -1306,9 +1407,17 @@ def reconcile(system):
             require(plan['bootId'] == boot and plan['bindingSha256'] == record['runtime']['bindingSha256'] and
                     plan['artifactSetSha256'] == record['runtime']['artifactSetSha256'],
                     'activation plan differs from current owned boot')
+            previous = system.checkpoint()
             checkpoint = {'schema': SCHEMA, 'bootId': boot,
                 'bindingSha256': plan['bindingSha256'], 'route': route,
                 'activationPlanSha256': digest, 'phase': 'pending'}
+            if (route is None and previous and previous['phase'] == 'complete' and
+                    previous['route'] is None and previous['bootId'] == plan['rebootEvidence']['bootId'] and
+                    empty_history(plan['rebootEvidence']['transactions']) and
+                    plan.get('previousActivationSha256') == installer.sha256_bytes(installer.canonical(journal)) and
+                    intentional_neutral(system, journal, system.activation_journal('application.json'),
+                                        previous, record['runtime'])):
+                checkpoint['removedRoute'] = config['route']
             system.save(checkpoint)
         require(checkpoint['route'] in (None, config['route']),
                 'persisted route changed during reboot reconciliation')
@@ -1332,6 +1441,17 @@ def reconcile(system):
         if checkpoint['route'] is not None:
             current = system.configuration()
             require(current == config, 'application route or output changed during recovery')
+            # A later removal supersedes an interrupted reboot handback.
+            app = system.activation_journal('application.json')
+            tx = system.activation_journal('transaction.json')
+            if ((app and app.get('operation') == 'remove') or
+                    (tx and tx.get('phase') == 'recovered-inhibited')):
+                require(inspected['result'] == 'neutral_ready' and
+                        intentional_neutral(system, journal, app, checkpoint, record['runtime']) and
+                        app and app.get('phase') != 'neutral-start-intent',
+                        'route removal incomplete or unverified; preserve checkpoint')
+                system.save(dict(checkpoint, phase='complete'))
+                return 'intentional-neutral'
             route = checkpoint['route']
             args = ['--route', route, '--requested-route', route,
                     '--configured-route', route, '--persisted-route', route]

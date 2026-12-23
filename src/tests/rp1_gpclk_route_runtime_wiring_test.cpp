@@ -18,6 +18,9 @@ int main() {
     using wsprrypi::rp1RebootDiagnostic;
     const std::string missing = std::string("Could not open canonical RP1 GPCLK provider: ") +
                                 std::strerror(ENOENT);
+    assert(rp1RebootDiagnostic("removed", nullptr, "1", "upgrade-pending", missing));
+    assert(!rp1RebootDiagnostic("removed", nullptr, "1", "runtime_recovery", missing));
+    assert(!rp1RebootDiagnostic("removed", nullptr, "1", "upgrade-pending", "Permission denied"));
     for (bool activation : {true, false}) {
         const auto phase = activation ? "activation" : "route";
         const auto reboot = activation ? "1" : nullptr;
