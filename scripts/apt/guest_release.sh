@@ -51,7 +51,7 @@ if ! grep -qw fresh /proc/cmdline;then
  fi
  state >/run/start
  if ! grep -qw developer /proc/cmdline;then
-  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.3-1
+  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
   cp /input/provider /run/snapshot
   refresh
   before=$(sha256sum /usr/bin/wsprrypi)
@@ -84,7 +84,7 @@ else
  echo PASS-fresh
 fi
 for app in "${apps[@]}";do test "$(dpkg-query -W -f='${Version}' "$app")" = "$expected";done
-test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
+test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
 if grep -qw servicepolicy /proc/cmdline;then
  source /input/guest_verify.sh
  source /input/guest_postcheck.sh

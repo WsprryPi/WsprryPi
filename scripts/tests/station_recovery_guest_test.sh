@@ -36,7 +36,7 @@ pkgs=(wsprrypi-core)
 units=(wsprrypi-maintenance wsprrypi)
 if [[ $web == enabled ]];then pkgs+=(wsprrypi-web wsprrypi);units+=(wsprrypi-web);fi
 candidate_provider=$(dpkg-deb -f /input/rp1-gpclk-dkms_*.deb Version)
-test "$candidate_provider" = 2.0.4-1
+test "$candidate_provider" = 2.0.5-1
 check_provider(){
  test "$(dpkg-query -W -f='${Status} ${Version}' rp1-gpclk-dkms)" = "install ok installed $candidate_provider"
  test "$(python3 -I /usr/libexec/rp1-gpclk-dkms/package_preflight.py policy)" = inactive
@@ -453,7 +453,7 @@ echo PASS-final-takeover
 exit 0
 fi
 if grep -qw joint /proc/cmdline;then
- release=/input/providers/rp1-gpclk-dkms_2.0.3-1_all.deb
+ release=/input/providers/rp1-gpclk-dkms_2.0.4-1_all.deb
  sha256sum "$release"
  apt-get -y --no-install-recommends install "$release"
 fi
@@ -589,7 +589,7 @@ check "$prior" before
 echo PASS-seed
 feed new
 if grep -qw joint /proc/cmdline;then
- test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.3-1
+ test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
  if grep -qw driveronly /proc/cmdline;then
   pid=$(systemctl show --value -p MainPID wsprrypi)
   apt-get -y --no-install-recommends install rp1-gpclk-dkms

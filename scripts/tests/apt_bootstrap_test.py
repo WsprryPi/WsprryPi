@@ -54,12 +54,12 @@ class Bootstrap(unittest.TestCase):
 
     def output(self, *args):
         if args[0] == 'dpkg-deb':
-            return {'Package':apt.DRIVER, 'Version':'2.0.4-1', 'Architecture':'all'}[args[-1]]
+            return {'Package':apt.DRIVER, 'Version':'2.0.5-1', 'Architecture':'all'}[args[-1]]
         if args[:2] == ('apt-get', 'indextargets'):
             return (f"{self.config['repo']}/dists/trixie/testing/binary-{self.config['arch']}"
                     "/Packages /index yes")
         if args == ('/usr/lib/apt/apt-helper', 'cat-file', '/index'):
-            return (f'Package: {apt.DRIVER}\nVersion: 2.0.4-1\nArchitecture: all\n'
+            return (f'Package: {apt.DRIVER}\nVersion: 2.0.5-1\nArchitecture: all\n'
                     f'SHA256: {self.index_digest}\n')
         self.assertEqual(args[-1], 'policy')
         return self.policy
@@ -71,7 +71,7 @@ class Bootstrap(unittest.TestCase):
         self.assertTrue(kwargs['check'])
         if args[:2] == ['apt-get', 'download']:
             self.assertEqual(args[2:], [apt.DRIVER])
-            (Path(kwargs['cwd'])/'rp1-gpclk-dkms_2.0.4-1_all.deb').write_bytes(self.archive)
+            (Path(kwargs['cwd'])/'rp1-gpclk-dkms_2.0.5-1_all.deb').write_bytes(self.archive)
             event = 'download'
         elif args[:2] == ['dpkg-deb', '-x']:
             self.assertEqual(apt.file_digest(args[2]), self.index_digest)

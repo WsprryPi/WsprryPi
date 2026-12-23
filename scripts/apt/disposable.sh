@@ -29,7 +29,7 @@ for stage in ['old','provider','new','emergency']:
  packages={}
  for f in p('inputs').glob('*.deb'):
   if stage in ('old','provider') and '179752839' in f.name:continue
-  if stage=='old' and '2.0.4-1' in f.name:continue
+  if stage=='old' and '2.0.5-1' in f.name:continue
   if f.name.startswith(('station-demo_', 'insights-demo_', 'wsprrypi-archive-keyring_')):
    packages[f.name]=hashlib.sha256(f.read_bytes()).hexdigest()
   else:
