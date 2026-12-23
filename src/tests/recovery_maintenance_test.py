@@ -410,12 +410,19 @@ def run(fixture, helper, fault_phase=None):
             # Actual owner try-lock contention is an explicit busy result. A new
             # operator admission uses a new request ID; unknown jobs never replay.
             interrupted_id = None
-            for attempt in range(12):
+            backup_attempts = range(12)
+            for attempt in backup_attempts:
                 if attempt == 0:
                     status, data = 200, create_backup(phrase)
                 else:
                     status, _, data = request('POST', '/api/recovery/jobs', {'kind': 'backup', 'request_id': f'{attempt+1:032x}',
                                                                          'passphrase': phrase, 'confirmation': phrase})
+                    # Only a definite pre-admission refusal can consume another
+                    # attempt. Keep unknown outcomes and exhaustion fatal.
+                    if status == 409 and json.loads(data) == {'error': 'busy'}:
+                        assert attempt != backup_attempts[-1], (status, data)
+                        time.sleep(.05)
+                        continue
                 assert status == 200, (status, data)
                 job = json.loads(data)
                 deadline = time.monotonic() + 30
