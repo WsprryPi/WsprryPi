@@ -39,7 +39,7 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 
 ### 4. ⏳ Complete RP1 acceptance for [#412](https://github.com/WsprryPi/WsprryPi/issues/412)
 
-- The [installer](../scripts/rp1_gpclk_dkms_install.py) selects [RP1 v2.0.5](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.5) at `39ee92fa4cbac10c5bfe265e050d597848a1b725`. Verify the published package, provenance, interfaces, and production selection. Document where the older [qualification metadata](rp1-qualification-lock.json) applies and where new evidence is needed.
+- The [installer](../scripts/rp1_gpclk_dkms_install.py) selects [RP1 v2.0.6](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.6) at `71ea451fcae9047b3bd14296b907166232f0e37d`. Verify the published package, provenance, interfaces, and production selection. Document where the older [qualification metadata](rp1-qualification-lock.json) applies and where new evidence is needed.
 - Follow the [RP1 dependency order](#rp1-dependency-order). Require the [drive-selection record](../docs/rp1-provider-acceptance.md) for GPIO4 and GPIO20 at 2, 4, 8, and 12 mA in the UI, CLI, and provider. Verify the provider tag and package digest and recheck the Pi commit and tree after the final freeze.
 - Resolve the [#429](https://github.com/WsprryPi/WsprryPi/issues/429) handoff in #412. Verify that correction guidance explains internal chipset defaults, additional manual or Chrony correction, and how to avoid double application. Cite fixes and validation for provider-rejection exception containment and the eight-second finite-TONE failure. Two-second checks alone are insufficient. Track any remaining defect and resolve its release impact.
 

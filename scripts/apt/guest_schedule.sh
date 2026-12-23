@@ -214,7 +214,8 @@ else
  apt-get -y --only-upgrade install "$target" rp1-gpclk-dkms
 fi
 
-test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
+test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.6-1
+verify_provider_bytes 2.0.6-1
 test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" != "$old"
 observe after
 python3 - <<'PY'

@@ -16,6 +16,8 @@ expected=$(cat /input/version-"$VERSION_CODENAME")
 candidate=$(policy wsprrypi-core)
 if grep -qw fresh /proc/cmdline;then
  test "$candidate" = "$expected"
+elif grep -qw revision4 /proc/cmdline;then
+ test "$candidate" = "4.0.0~rc.2.7-1+$VERSION_CODENAME.4"
 else
  [[ $candidate == *"+$VERSION_CODENAME.local"* ]]
 fi
@@ -41,6 +43,10 @@ else
 fi
 test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" = "$candidate"
 if ! grep -qw fresh /proc/cmdline;then
+ if ! grep -qw developer /proc/cmdline;then
+  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
+  verify_provider_bytes 2.0.5-1
+ fi
  state(){ python3 /input/station_state_probe.py |grep -E '^(metadata|records|record_versions)'; }
  if grep -qw schedulecase /proc/cmdline;then
   release_version=$expected
@@ -51,13 +57,14 @@ if ! grep -qw fresh /proc/cmdline;then
  fi
  state >/run/start
  if ! grep -qw developer /proc/cmdline;then
-  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
   cp /input/provider /run/snapshot
   refresh
   before=$(sha256sum /usr/bin/wsprrypi)
   apt-get -y --only-upgrade install rp1-gpclk-dkms
   test "$before" = "$(sha256sum /usr/bin/wsprrypi)"
   test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" = "$candidate"
+  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.6-1
+  verify_provider_bytes 2.0.6-1
   echo PASS-provider
  fi
  cp /input/new /run/snapshot
@@ -84,7 +91,8 @@ else
  echo PASS-fresh
 fi
 for app in "${apps[@]}";do test "$(dpkg-query -W -f='${Version}' "$app")" = "$expected";done
-test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
+test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.6-1
+verify_provider_bytes 2.0.6-1
 if grep -qw servicepolicy /proc/cmdline;then
  source /input/guest_verify.sh
  source /input/guest_postcheck.sh

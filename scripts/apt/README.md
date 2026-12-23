@@ -41,7 +41,7 @@ The signed indexes and inventory identify each file as `pool/<release-tag>/<file
 
 ## Build and review
 
-1. Start with an empty directory named by `OUT`. Copy independently reviewed application trios for both suites and architectures, picotool 2.3.1 for each cell, and the published RP1 2.0.4-1 and 2.0.5-1 packages into `$OUT/inputs`. Prepare `$OUT/reviewed.sha256` from the accepted manifests, using paths relative to OUT beginning with `inputs/`. Compare the source, version, architecture, provenance, and every digest before authorizing a build. Withhold approval on any difference.
+1. Start with an empty directory named by `OUT`. Copy independently reviewed application trios for both suites and architectures, picotool 2.3.1 for each cell, and the published RP1 2.0.5-1 and 2.0.6-1 packages into `$OUT/inputs`. Prepare `$OUT/reviewed.sha256` from the accepted manifests, using paths relative to OUT beginning with `inputs/`. Compare the source, version, architecture, provenance, and every digest before authorizing a build. Withhold approval on any difference.
 2. In a network-disabled Debian container with Python 3, dpkg, GnuPG, coreutils, and diffutils, run the following from the checkout. The fixture generates approvals only for the test sequence and uses a new temporary key store. Keep the output private. The primary, routine, emergency, and restored key material share a test container, so this only simulates separation of custody.
 
 ```sh
@@ -66,6 +66,8 @@ Use separate writable QEMU snapshots of the Phase 4 systemd fixtures for every c
 ### Frozen prerelease guests
 
 Use the same disposable systemd harness with an empty station and a fresh snapshot per case. Keep the frozen application, provider, and picotool bytes. Check the public keyring inside the bootstrap package for the approved primary, signing subkey, and a second live signing subkey before signing. If the keyring is unusable, preserve the original archive and record the replacement test bootstrap, approval, and snapshot identities separately.
+
+For revision 5 upgrades, add `revision4` to `releasecase` to require the frozen revision 4 station predecessor. Index only RP1 2.0.5-1 in `old` and only 2.0.6-1 in later snapshots. Keep the explicit 2.0.4 recovery fixture separate.
 
 Supply snapshot identifiers in `old` (lower local build with predecessor provider), `provider` (same build with current provider), `new` (frozen RC with current provider), and `untrusted` (foreign test authority), plus an exact `version-<suite>` file. Use the same signed trust chain for the first three. Include the helper scripts, station state probe, synthetic station.ini, and package inputs described above. Use `profile=core` or `profile=full` and verify the final guest success marker alongside the case markers.
 
@@ -99,7 +101,7 @@ On a missed overlap, authenticate the replacement keyring package on independent
 
 ## Private Pi 5 first installation
 
-Verify the [RP1 v2.0.5](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.5) asset `apt_first_install.py` against `SHA256SUMS`, `release-metadata.json`, and `scripts/apt_first_install.py` at `39ee92fa4cbac10c5bfe265e050d597848a1b725`. Stage that asset beside `apt_enrollment.py` before scoped enrollment. Confirm its SHA-256 matches `FIRST_SHA`. The private hook needs Git, HTTPS access to the provider release, and the existing provider build prerequisites before unpack. This separate test tool is outside the frozen packages. Use a disconnected test station with transmission disabled and no retained station or provider state for a fresh install.
+Verify the [RP1 v2.0.6](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.6) asset `apt_first_install.py` against `SHA256SUMS`, `release-metadata.json`, and `scripts/apt_first_install.py` at `71ea451fcae9047b3bd14296b907166232f0e37d`. Stage that asset beside `apt_enrollment.py` before scoped enrollment. Confirm its SHA-256 matches `FIRST_SHA`. The private hook needs Git, HTTPS access to the provider release, and the existing provider build prerequisites before unpack. This separate test tool is outside the frozen packages. Use a disconnected test station with transmission disabled and no retained station or provider state for a fresh install.
 
 Before counting a reused disposable card as a clean bootstrap test, compare the package inventory and boot configuration with the pretest baseline. Check for retained enrollment, station and provider state, DKMS registrations, and the root account’s hidden `.wsprrypi-*` directories, including pairing, recurrence, controller retirements, and output history. A package purge can leave device-owned state that blocks fresh initialization. If any remains, stop and use a clean image or an explicitly authorized test reset. Preserve operator data. To exercise prerequisite installation, verify that DKMS, matching headers, and the armhf cross-compiler are absent before enrollment.
 

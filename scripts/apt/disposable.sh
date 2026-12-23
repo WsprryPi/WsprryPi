@@ -25,11 +25,15 @@ import json,hashlib,pathlib
 p=pathlib.Path
 fp,a,b=p('roles').read_text().splitlines()
 pins={name: digest for digest, name in (line.split() for line in p('reviewed.sha256').read_text().splitlines())}
+providers={'rp1-gpclk-dkms_2.0.5-1_all.deb':'d086c95da5c785f4ceef0b732d2f27213b7a695bc0b51747848e73956fb600fd',
+           'rp1-gpclk-dkms_2.0.6-1_all.deb':'11944bde8f91903333ea523368235c9a09dcffc84ea04e32d1b8659dbe059325'}
+if {p(n).name:d for n,d in pins.items() if p(n).name.startswith('rp1-gpclk-dkms_')} != providers:
+ raise ValueError('expected the two reviewed provider archives')
 for stage in ['old','provider','new','emergency']:
  packages={}
  for f in p('inputs').glob('*.deb'):
   if stage in ('old','provider') and '179752839' in f.name:continue
-  if stage=='old' and '2.0.5-1' in f.name:continue
+  if f.name in providers and (stage=='old') != (f.name=='rp1-gpclk-dkms_2.0.5-1_all.deb'):continue
   if f.name.startswith(('station-demo_', 'insights-demo_', 'wsprrypi-archive-keyring_')):
    packages[f.name]=hashlib.sha256(f.read_bytes()).hexdigest()
   else:

@@ -31,6 +31,15 @@ refresh(){
  apt-get -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update
 }
 policy(){ apt-cache policy "$1" | awk '/Candidate:/{print $2}'; }
+verify_provider_bytes(){
+ local digest
+ case "$1" in
+  2.0.5-1) digest=d086c95da5c785f4ceef0b732d2f27213b7a695bc0b51747848e73956fb600fd;;
+  2.0.6-1) digest=11944bde8f91903333ea523368235c9a09dcffc84ea04e32d1b8659dbe059325;;
+  *) return 1;;
+ esac
+ grep -q "^$digest " /run/fetched
+}
 if grep -qw takeover /proc/cmdline;then source /input/guest_takeover.sh;exit 0;fi
 test ! -e "$src"
 test ! -e /var/lib/wsprrypi-controller-install
@@ -93,11 +102,13 @@ dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' wsprrypi-co
 systemctl is-active wsprrypi wsprrypi-maintenance
 if [[ $target == wsprrypi ]];then systemctl is-active wsprrypi-web;fi
 if grep -qw fresh /proc/cmdline;then
- test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
+ test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.6-1
+ verify_provider_bytes 2.0.6-1
  echo PASS-fresh
 else
 test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" = "$old"
-test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
+test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
+verify_provider_bytes 2.0.5-1
 if grep -qw schedulecase /proc/cmdline;then source /input/guest_schedule.sh;exit 0;fi
 hash=$(sha256sum /usr/bin/wsprrypi)
 apt-get -y --reinstall install "$target=$old" "wsprrypi-core=$old" >/run/reinstall 2>&1 || { tail -15 /run/reinstall;exit 1; }
@@ -113,11 +124,13 @@ if grep -qw combined /proc/cmdline;then
  # this upgrade to the signed project repository to exclude OS churn.
  apt-get -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -y upgrade >/run/upgrade 2>&1 || { tail -25 /run/upgrade;exit 1; }
  grep -E 'Unpacking |Setting up ' /run/upgrade |tail -10
- test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
+ test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.6-1
+ verify_provider_bytes 2.0.6-1
  echo PASS-combined
 else
 upgrade rp1-gpclk-dkms
-test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.5-1
+test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.6-1
+verify_provider_bytes 2.0.6-1
 test "$hash" = "$(sha256sum /usr/bin/wsprrypi)"
 echo PASS-provider
 cp /input/new /run/snapshot

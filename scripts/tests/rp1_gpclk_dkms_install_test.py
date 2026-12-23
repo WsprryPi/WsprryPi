@@ -216,14 +216,15 @@ class Tests(unittest.TestCase):
                 os.chdir(before)
 
     def test_published_installer_and_ci_default(self):
-        self.assertEqual(client.default_release(), ('v2.0.5', '39ee92fa4cbac10c5bfe265e050d597848a1b725'))
+        self.assertEqual(client.default_release(), ('v2.0.6', '71ea451fcae9047b3bd14296b907166232f0e37d'))
 
     def test_auto_rejects_substituted_sources_under_pinned_tag_before_execution(self):
-        release = dict(tag_name='v2.0.5', draft=False, prerelease=False, published_at='2026-12-22',
+        release = dict(tag_name='v2.0.6', draft=False, prerelease=False, published_at='2026-12-23',
                        assets=[{'name': name} for name in ('SHA256SUMS', 'rp1-gpclk-dkms-installation-manifest-v1.json')])
         authority = dict(id=client.REPOSITORY_ID, full_name=client.REPOSITORY)
         for fixture in ('17012b0f530ae19b316456257f9fa881c066bab5',  # Phase 2A fixture
-                        '9a7b24f6ca141ac64235aec26c406480995558d6'):  # Previous release
+                        '9a7b24f6ca141ac64235aec26c406480995558d6',
+                        '39ee92fa4cbac10c5bfe265e050d597848a1b725'):  # Previous release
             for policy in ('development', 'production'):
                 with self.subTest(policy=policy, source=fixture), tempfile.TemporaryDirectory() as tmp, \
                      patch.object(client, 'fetch_json', side_effect=[authority, release]), \
