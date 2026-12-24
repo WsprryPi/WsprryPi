@@ -2,7 +2,7 @@
 
 ## Packaging acceptance tracker
 
-The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decisions) settle policy. Each row tracks outstanding evidence. Phase 3 is complete. [Phase 4](#phase-4-local-lifecycle-qualification) is complete. [Phase 5](#phase-5-isolated-signed-repository) is in progress. See [local qualification](#phase-3-local-package-qualification). The [phase status](raspberry-pi-os-apt-plan.md#phase-status) tracks execution separately. Append results here with exact inputs, commands, outcomes, limitations, and evidence links. Preserve earlier results for their original inputs.
+The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decisions) settle policy. Each row tracks outstanding evidence. Phase 3 is complete. [Phase 4](#phase-4-local-lifecycle-qualification) is complete. [Phase 5](#phase-5-isolated-signed-repository) is complete. [Phase 6 handoff](#phase-6-handoff) prepared. Phase 6 has not started. See [local qualification](#phase-3-local-package-qualification). The [phase status](raspberry-pi-os-apt-plan.md#phase-status) tracks execution separately. Append results here with exact inputs, commands, outcomes, limitations, and evidence links. Preserve earlier results for their original inputs.
 
 | Decision | First qualification | Required follow-through |
 | --- | --- | --- |
@@ -12,29 +12,29 @@ The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decis
 | ✅ 4 D | 3 · Live configuration and deferred boot with retry passed in four guests | 4 · Interruption recovery and activation guards passed. |
 | ✅ 5 D | 3 · Private state, stale preferences, and conflict refusals passed in four guests | 4 · Newer intent and purge boundaries passed. |
 | ⏳ 6 D | 3 · Unprivileged clean and edited release and debug builds passed in four cells | 6 · Verify compatible installer dispatch. |
-| ⏳ 7 D | 3 · Local ordering, concurrent allocation, and selective holds passed in four cells | 4 · Local return and refusal checks passed. 5–6 · Verify official channel transitions. |
-| ⏳ 8 D | 4 · Legacy install, uninstall, and checkout update refused on all four package platforms | 5 · Test enrollment alone. 6 · Verify thin installer and script-independent maintenance. |
+| ⏳ 7 D | 3 · Local ordering, concurrent allocation, and selective holds passed in four cells | 4 · Local return and refusal checks passed. 5 · Private transitions passed. 6 · Verify public channel transitions. |
+| ⏳ 8 D | 4 · Legacy install, uninstall, and checkout update refused on all four package platforms | 5 · Repository-only enrollment passed. 6 · Verify thin installer and script-independent maintenance. |
 | ✅ 9 D | 3 · Masks, startup policy, and disabled-but-running upgrade passed in four guests | 4 · Service policy, foreign overrides, and unrelated failure checks passed. |
 | ⏳ 10 D amended | 4 · Four-platform removal, purge, reinstall, and separate reset passed with bundle exceptions | 5 · Signed lifecycle passed. 6 · Verify published instructions. |
-| ⏳ 11 D | 5 · Verify channel isolation, version order, and exact installs | 6 · Repeat against public repository. |
-| ⏳ 12A D | 5 · Test [GitHub path mappings](raspberry-pi-os-apt-plan.md#hosting-and-support-boundaries), HTTPS redirects, integrity failures, cache consistency, and snapshot recovery on isolated APT clients. | 6 · Verify live mappings, quotas, $0 incremental cost, and prior and current downloads on every supported suite, architecture, and channel before public enrollment. |
-| ⏳ 12B C + D | 5 · Rehearse signing, custody, and emergency procedure with test material | 6 · Verify production custody and signing evidence, including independent restoration from OneDrive Personal Vault and the Dashlane attachment (backup option C), and routine signing without recovery storage. |
-| ⏳ 12C D | 5 · Bootstrap, rotate, revoke, and repair isolated clients | 6 · Verify independent trust sources, public keyring, and expiry monitoring. |
+| ⏳ 11 D | 5 · Channel isolation, version order, and exact installs passed | 6 · Repeat against public repository. |
+| ⏳ 12A D | 5 · Verified [GitHub path mappings](raspberry-pi-os-apt-plan.md#hosting-and-support-boundaries), HTTPS redirects, integrity failures, cache consistency, and snapshot recovery on isolated APT clients. | 6 · Verify live mappings, quotas, $0 incremental cost, and prior and current downloads on every supported suite, architecture, and channel before public enrollment. |
+| ⏳ 12B C + D | 5 · Rehearsed signing, custody, and emergency procedure with test material | 6 · Verify production custody and signing evidence, including independent restoration from OneDrive Personal Vault and the Dashlane attachment (backup option C), and routine signing without recovery storage. |
+| ⏳ 12C D | 5 · Isolated bootstrap, rotation, retirement, and repair passed | 6 · Verify independent trust sources, public keyring, and expiry monitoring. |
 
 Cross-cutting gates include the existing Insights coexistence matrix in Phases 3–4, supported Phase 2 recovery cases in Phases 4–5, and non-Pi script continuity through Phase 6. A test fixture cannot qualify production custody, a public feed, or physical hardware.
 
 ## Phase 5 isolated signed repository
 
-⏳ Phase 5 is qualifying private revision 6 from `dbcf60dd`. The original frozen candidate used `a024fcddde3d198df331a6304ffc075982fae213`. Earlier results below are historical evidence. Public enrollment remains closed. Phase 6 has not started.
+✅ Phase 5 qualified private revision 7 from `b81628d8`. The original frozen candidate used `a024fcddde3d198df331a6304ffc075982fae213`. Earlier results below are historical evidence. Public enrollment remains closed. Phase 6 has not started.
 
 | Phase 5 closeout | Evidence or next action |
 | --- | --- |
 | ✅ Representative boards and bootstrap | wspr1 ARMv6, wspr4 older non-RP1, wspr5 native ARM64, and wspr5a mixed armhf with AArch64 kernel. See revision 4 and 5 results below. |
 | ✅ Provider and station fixes | Published RP1 2.0.6 accepted. Provider-only upgrade, replay checks, reboot, interrupted handback, P5-RP1-1, and P5-RP1-2 passed in their recorded configurations. |
-| ✅ Steps 1–2 | Four revision 6 builds frozen and signed privately with RP1 2.0.6. |
-| ✅ Step 3 | [36/36 isolated systemd cases](#revision-6-installed-qualification) passed across all four platforms. |
-| ⏳ Step 4 | [wspr5 hardware checks](#revision-6-physical-qualification) completed. Frozen revision 6 failed stop during readiness. Local 6+stop1 passed. A replacement release candidate still needs affected checks. |
-| ▧ Step 5 | Reconcile the acceptance cases with evidence, record any actual gaps, and prepare the Phase 6 handoff. |
+| ✅ Steps 1–2 | [Four revision 7 builds frozen](#revision-7-candidate-freeze-and-private-signing) with RP1 2.0.6 and privately signed repository metadata. |
+| ✅ Step 3 | [36/36 revision 7 cases](#final-evidence-reconciliation) passed across all four platforms, including upgrades from frozen revision 6. |
+| ✅ Step 4 | [Frozen revision 7 passed the affected wspr5 checks](#revision-7-physical-qualification), including two forced stops during startup. Revision 6 remains withheld. |
+| ✅ Step 5 | [Evidence reconciled](#final-evidence-reconciliation) and [handoff prepared](#phase-6-handoff). No publication or enrollment authorization. |
 
 ### Decision 12A — Offline distribution preparation
 
@@ -195,7 +195,7 @@ The uncommitted WsprryPi client (`a38d5e460306725bb9fa307c004853a8cb31e02d7f1f4a
 
 ### Limited prerelease distribution
 
-- ✅ [Limited prerelease exception](raspberry-pi-os-apt-plan.md) approved for planning. Phase 5 remains open. Initial hardware scope is wspr5-class Pi 5 Model B, Trixie arm64, transmission disabled. Revision 3 passed the private rehearsal and the focused live test below.
+- ✅ [Limited prerelease exception](raspberry-pi-os-apt-plan.md) approved for planning while Phase 5 was open. Initial hardware scope is wspr5-class Pi 5 Model B, Trixie arm64, transmission disabled. Revision 3 passed the private rehearsal and the focused live test below.
 - ✅ **Local production trust, 2026-12-22.** Primary `4AF5999703D84086E3881119F1FC18BB1890DC46`. Both hardware signers required PIN and touch. The operator verified the local recovery rehearsal and both downloaded archive checksums. Routine signer `02F24037ECC775EC99755A4CEB6D6A4B63063E32` expires 2028-06-22 and reserve `B79AACD948BD04B07DAFCA571A068FAD97F3FD53` expires 2028-12-22.
 - ✅ **Production keyring candidate.** `wsprrypi-archive-keyring_1_all.deb` SHA-256 `ed3c3d2b304ff90f3a0d2cdfbda5b731229273be95282846d36671c933be8fec`, public payload SHA-256 `f3813b0f31b426fca8364a88105c65997789d88dd0e302df1096681e9b34ca95`. Identical builds, installation, verification, both hardware signature fixtures, modified-message rejection, and purge passed in Bookworm and Trixie armhf and arm64 containers. Offline enrollment separately checked pinned trust, stable default, explicit testing, reruns, substitution refusal, and rollback protection. Public export under `~/Release-Evidence/WsprryPi/production-keyring/`. Package, checksum, and validation log under `~/GitHub/WsprryPi/build/production-keyring/`.
 - ✅ **Local expiry monitor and [signing runbook](apt-signing-recovery.md).** The digest-pinned export passed on macOS and in an offline Debian container. Nine tests cover all three 180-day boundaries, malformed and inactive keys, altered bytes, and failed inspection. Start renewal by 2027-12-25 17:00 UTC (routine), 2028-06-25 18:00 UTC (reserve), and 2036-06-22 12:09:25 UTC (primary). Disposable signing and exact signer and content checks passed, including changed-content rejection.
@@ -210,9 +210,9 @@ The uncommitted WsprryPi client (`a38d5e460306725bb9fa307c004853a8cb31e02d7f1f4a
 - ✅ **Live bootstrap and recovery, 2026-12-22.** Bookworm armhf, Bookworm arm64, and Trixie armhf systemd snapshots passed against the refreshed public repository with the enrollment helper at `2500c147`, synthetic Pi 4 identity, and RP1 disabled. All rejected a wrong fingerprint, excluded the RC on stable, installed the full testing station at RC.2.7 revision 3, matched all five package hashes per guest, and retained the daemon PID on reinstall. Removing the scoped keyring blocked refresh. Reinstalling the independently pinned keyring restored authenticated updates with unchanged sources, enrollment, executable, station records, and PID. All three station services were active and dpkg audits were clean. The guests lacked autofs support and Trixie reported an unrelated loop-backed swap setup failure. Evidence is in `phase5/refresh.XzXk2gx0/guest-qualification`. No physical hardware or RF was involved.
 - ▧ Phase 6. Document tester scope and recovery instructions and obtain separate enrollment approval. Public availability alone does not authorize enrollment.
 
-### Open acceptance
+### Qualification history
 
-Only Steps 4 and 5 in the [closeout table](#phase-5-isolated-signed-repository) remain. The results below document prior qualification.
+The [closeout table](#phase-5-isolated-signed-repository) records the final disposition. The results below document prior qualification.
 
 **Physical testing channel checks, 2026-12-22.** All three hosts were disposable, with transmitters disconnected and transmission disabled. No RF or timing qualification.
 
@@ -316,9 +316,47 @@ Evidence under `~/Release-Evidence/WsprryPi/phase5/rc27-r6-rp206/guests` include
 - ❌ Frozen revision 6 failed a rapid stop during readiness. SIGTERM sets the stopping flag, so the final idle check correctly refused readiness but startup returned an error for the requested stop. Reproduced by delaying manager dispatch four seconds and stopping the daemon during the request. The initial recovery attempt unmasked the service too early. The provider refused restoration until the captured masked policy was reinstated. Cleared only that failed test request unit and restored normal policy.
 - ✅ A separate private Trixie arm64 build `4.0.0~rc.2.7-1+trixie.6+stop1` from `dbcf60dd` with uncommitted changes passed the stopped, masked, and running matrix and two forced SIGTERM reproductions. Cancellation tears down startup without granting readiness. Delays before and after persistence, both dropped-reply cases, and a 19-second withheld reply passed. Without SIGTERM, missing proof still prevented readiness. Both kernel hooks, neutral reboot, explicit restoration, and final integrity checks passed again. No failed units, unchanged station settings, idle GPIO4, no owner or lease, and quiescent clock, GPIO, and DMA. No RF qualification.
 - ✅ Restored the original manager and revision 6 private enrollment, keyring, and feed. The higher local trial remains installed on wspr5. Evidence under `~/Release-Evidence/WsprryPi/phase5/rc27-r6-rp206/wspr5` includes the fault traces, source patch, trial build, and checks. Verified `evidence.sha256` digest `6ec91062bd5f21605187dbcb58c5d5506ef8da566649f3b04748488ea75130f3`. The original freeze still passed `bash recheck`.
-- ⏳ Keep revision 6 frozen and withheld. Build a separately versioned candidate from the committed correction and repeat affected checks before final reconciliation. The earlier 36/36 result belongs to revision 6.
+- ✅ Revision 6 remains frozen and withheld. Revision 7 passed the affected checks with the committed correction. The earlier 36/36 result belongs to revision 6.
 
-**General availability gate.** Keep Phase 5 open through replacement candidate qualification and final evidence review. The representative physical matrix above supersedes the original board deferrals. Bookworm armhf keeps RP1 inactive by design. Synthetic guests do not establish eligible hardware behavior. Public enrollment and installer cutover remain separate.
+### Revision 7 candidate freeze and private signing
+
+- ✅ On 2026-12-24 UTC, built `4.0.0~rc.2.7-1+bookworm.7` and `4.0.0~rc.2.7-1+trixie.7` for arm64 and ARMv6 hard-float armhf from clean `codex/apt-packaging` commit `b81628d891708693c45840319c8995cccbd53ac4`. Verified embedded source identity, SIGTERM correction marker, architecture, version ordering including the 6+stop1 trial, provider pin, and helper integrity.
+- ✅ Prepared separate revision 6 baseline and revision 7 candidate snapshots with 14 packages each, including published RP1 `2.0.6-1`, picotool 2.3.1, and a private test keyring. Signed both suites offline with a disposable key. The four signed metadata files reach Valid-Until on 2027-06-22 at 12:59:53 UTC.
+- ✅ In `~/Release-Evidence/WsprryPi/phase5/rc27-r7-rp206`, ran `bash prepare`, `python3 freeze.py`, and `bash recheck`. Verified 312 files, signatures, package selection, signed indexes, by-hash copies, and pool digests. Both snapshots rejected altered package, index, and InRelease copies. SHA256SUMS digest `b5937fa93e8d1f5f294551e6be7a78cf1025ce5ce39a5fe64ecdd440dccae387`. No publication or station installation occurred.
+
+
+### Revision 7 physical qualification
+
+- ✅ On 2026-12-24 UTC, disconnected wspr5 (Pi 5, Trixie arm64, `6.18.65+rpt-rpi-2712`) upgraded the three station packages from `4.0.0~rc.2.7-1+trixie.6+stop1` to frozen `4.0.0~rc.2.7-1+trixie.7` via private signed loopback APT. This was a trial-to-candidate upgrade. RP1 stayed at `2.0.6-1` with its original provider receipt. The executable and reconciliation worker matched the frozen package. Transmission remained disabled.
+- ✅ Stopped, runtime-masked, and running daemon cases preserved service policy through route removal and restoration. Both kernel and header DKMS hooks passed for the running ABI, and both modules matched across six installed kernel trees. No kernel replacement occurred.
+- ✅ With a temporary manager override, both forced SIGTERM races logged clean cancellation. Delays on either side of persistence, a dropped reply after persistence, and a 19-second timeout retained the correct daemon PID. Dropping the request before persistence left no readiness record. The replacement daemon established readiness under its own PID.
+- ✅ Removed the override before reboot. Neutral state survived reboot and daemon restart until explicit GPIO4 restoration. Verified idle output, current PID, unchanged settings, board and boot configuration, clean package integrity, no failed units, and restored private revision 7 feed access. The first feed probe retried during startup. No RF testing occurred.
+- Evidence in `~/Release-Evidence/WsprryPi/phase5/rc27-r7-rp206/wspr5` includes the executed scripts and logs. Verified `evidence.sha256` digest `535065fd166660288534264f6211d0eb9c37a2a0037f3735027d5e5d4a1be9d8` and repeated `bash recheck` against the unchanged freeze.
+
+### Final evidence reconciliation
+
+✅ 2026-12-24 UTC · Private candidate acceptance complete for #491. Evidence root `E=~/Release-Evidence/WsprryPi/phase5`, candidate `D=$E/rc27-r7-rp206`. Revision 6 remains a private predecessor only. The SIGTERM correction changed startup cancellation during RP1 readiness. Repeated the affected physical tests on wspr5 and the full installed guest matrix with the replacement bytes.
+
+| Acceptance case | Evidence and boundary |
+| --- | --- |
+| Fresh installation, channel exclusion, exact selection, and reinstall | 16 fresh guests across Bookworm and Trixie × armhf and arm64, both full and headless, through bootstrap and direct APT. Each cell rejected unrelated trust, unsigned metadata, unknown signer, and changed index and package bytes. |
+| Ordinary upgrade and recovery | Eight revision 6 → 7 ordinary upgrades, four interrupted full upgrades with removal and purge recovery, four simulated scheduling cases, and four inactive kernel-hook cases. RP1 remained at 2.0.6. Scheduling cases verify APT selection and behavior. The other 32 check captured archive digests and executable revision. |
+| Enrollment, publication, and trust | [Isolated observations](#isolated-observations) cover shared enrollment, independent channels, version ordering, stale lists, interrupted publication and rollback, successor overlap, retirement, and independent repair. Custody incidents and HTTPS routes used isolated fixtures. Prior public checks apply only to the earlier release. |
+| Populated takeover, holds, and D01–D13 | Rechecked 40 lifecycle hashes with `cd "$E/item2/logs" && shasum -a256 -c ../cases.sha256`. In `$E/item1-rc27`, `python3 audit.py confirm check ledger` reproduced `selected.sha256` and all 37 hashes verified. The earlier decision table retains the exact versions, RC.2.3 bridge, guest substitutions, and browser observations. These are retained contract tests, not revision 7 hardware runs. |
+| Provider-only upgrade and physical coverage | Retained fixed-station 2.0.5 → 2.0.6, interrupted handback, and replay evidence on revision 5. Earlier wspr1 ARMv6 execution, wspr4 inactive hooks, and wspr5a mixed-architecture and inactive-policy checks retain their original inputs. [Revision 7 on wspr5](#revision-7-physical-qualification) verifies the changed startup path with the published provider. No additional board operation during reconciliation. |
+
+In `$D/guests`, ran `export T="$D/guests"` with `E` exported, then `bash resume bookworm-lite64 trixie-lite64 bookworm-lite trixie-lite` using fresh QEMU snapshots, a virtual ARM64 kernel, and simulated station hardware. All nine cases per cell passed. Trixie guest swap/loop setup warnings were unrelated to station services. Recheck with `shasum -a256 -c matrix.sha256`, `python3 audit.py final`, and `python3 challenge.py`. Matrix manifest SHA-256 `b5c3515e1b7a6be2f29a7f4874faba8670635829f42c1e3163ac443c639e0d4f`. The audit requires the exact per-cell package set where archive bytes are captured. Removing baseline, build identity, package proof, shutdown, or completion from log copies caused rejection. The original set passed again.
+
+### Phase 6 handoff
+
+**Prepared only.** Keep public enrollment closed. No release tag, promotion, documentation switch, issue closure, or installer change is authorized by this record.
+
+- Source `b81628d891708693c45840319c8995cccbd53ac4`, RC.2.7 revision 7, explicit `testing` only. Keep stable as default. Use the 13 unchanged inputs listed in `$D/reviewed.sha256` (digest `3c67d6a855611f4df72da34e7dc60560c9110f074e224ce92d7c7ad0e15eec0a`), including RP1 `2.0.6-1` and project picotool 2.3.1. Run `bash recheck` from `$D` before use. Changed package bytes require a new identity and affected retests.
+- Disposable endpoints `https://candidate.invalid` in guests and `https://127.0.0.1:18443` on wspr5. Under `$D/guests/frozen/feed/snapshots`, candidate `9ecf987a2b6196eb5de7c45b03639879d915fc05064da48c05d4fcc58af950f1` follows `3d67fd4c0a14a2e301d71fcb16d500dbeceb5862b94d2ed01fc8f558ce8922d0`. Candidate `inventory.json` SHA-256 `bd98855c24ccf902ac20c5d2f0902cd2fd16d354729df81779a36988551d6d87` binds pool and indexes. InRelease SHA-256 for Bookworm is `bff643ce4d280fc10fd8baa4272d5c954f09331738a4cff5de6f57cb5c80bc86` and for Trixie is `e52f8ccdf103fb4c716a91c05fe7c9a59549853daece4ab12cddd56d69875538`.
+- Exclude test keyring `1~test37`, private metadata, and all test enrollment files. Test primary `73694A4A54327C4526284474D143C627AB83E451`, signer `D5164F64A26E9E44A4703D70E01913FD0B388007`. Under separate approval, verify production keyring version 1 and primary `4AF5999703D84086E3881119F1FC18BB1890DC46` independently. Follow the [signing and recovery procedure](apt-signing-recovery.md). Repeat bootstrap digest, scoped trust, signer authorization, overlap, retirement, emergency repair, expiry, and tamper checks before opening enrollment.
+- Follow the [Phase 6 prompt](raspberry-pi-os-apt-phase-6-prompt.md) and [bootstrap procedure](../../scripts/apt/README.md#private-pi-5-first-installation). Require separate authorization for signing and deployment. Verify immutable assets, fresh signed metadata, redirects through `https://apt.wsprrypi.net`, all four public client cells, exact selections, rollback, and operator instructions before cutover. Keep scheduled monitor delivery verification tied to release on the default branch.
+
+**Scope.** The representative physical matrix above supersedes the original board deferrals. Bookworm armhf keeps RP1 inactive by design. Synthetic guests do not establish eligible hardware behavior. Public enrollment and installer cutover remain separate.
 
 ## Phase 4 local lifecycle qualification
 

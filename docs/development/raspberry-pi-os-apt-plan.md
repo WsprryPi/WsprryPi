@@ -65,7 +65,7 @@ Support-only proposals reserve 200 MiB for WsprryPi, 250 MiB for QRSSMac without
 
 ## Phase status
 
-✅ Decisions 1–11 and 12A–12C approved for planning. [Acceptance tracker](raspberry-pi-os-apt-phase-1-results.md#packaging-acceptance-tracker) · Phases 1–4 are complete. Phase 5 isolated qualification is in progress. Public delivery remains in Phase 6.
+✅ Decisions 1–11 and 12A–12C approved for planning. [Acceptance tracker](raspberry-pi-os-apt-phase-1-results.md#packaging-acceptance-tracker) · Phases 1–5 are complete. The [Phase 6 handoff](raspberry-pi-os-apt-phase-1-results.md#phase-6-handoff) is ready. Public cutover has not started.
 
 Status: ▧ not started · ⏳ in progress · ✅ complete.
 
@@ -112,12 +112,12 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 
 3. ✅ Decisions 1–7 and 9. [Qualified package candidates](raspberry-pi-os-apt-phase-1-results.md#candidate-verification). Build WsprryPi packages and port provisioning · [Implementation prompt](raspberry-pi-os-apt-phase-3-prompt.md)
 4. ✅ [Qualification results](raspberry-pi-os-apt-phase-1-results.md#phase-4-local-lifecycle-qualification) · Decisions 1–10. Qualify prerelease takeover and APT-owned recovery · [Implementation prompt](raspberry-pi-os-apt-phase-4-prompt.md)
-5. ⏳ [Isolated signed repository](raspberry-pi-os-apt-phase-1-results.md#phase-5-isolated-signed-repository) · Decisions 7–8 and 11–12C. Qualify the signed candidate repository · [Implementation prompt](raspberry-pi-os-apt-phase-5-prompt.md)
+5. ✅ [Isolated signed repository](raspberry-pi-os-apt-phase-1-results.md#phase-5-isolated-signed-repository) · Decisions 7–8 and 11–12C. Qualify the signed candidate repository · [Implementation prompt](raspberry-pi-os-apt-phase-5-prompt.md)
 6. ▧ Decisions 6–12C and public package acceptance. Cut over Raspberry Pi OS station instructions · [Implementation prompt](raspberry-pi-os-apt-phase-6-prompt.md)
 
-**Limited prerelease exception.** Phase 5 may remain open for the deferred physical matrix while Phase 6 prepares and, with separate authorization, distributes an explicitly opt-in WsprryPi `testing` prerelease. Limit the initial hardware claim to Pi 5 Model B on Trixie arm64 with transmission disabled. Provide testers with the exact version, supported scope, outstanding limitations, and recovery instructions. Preserve the stable default, existing installation instructions, and non-Pi workflows. No stable promotion, default cutover, or #491 closure under this exception.
+**Limited prerelease exception.** The original physical deferral is resolved. With separate authorization, Phase 6 may prepare and distribute an explicitly opt-in WsprryPi `testing` prerelease. Limit the initial hardware claim to Pi 5 Model B on Trixie arm64 with transmission disabled. Provide testers with the exact version, supported scope, outstanding limitations, and recovery instructions. Preserve the stable default, existing installation instructions, and non-Pi workflows. No stable promotion, default cutover, or #491 closure under this exception.
 
-Only the outstanding hardware matrix may be deferred. Carry forward the Phase 5 evidence and unchanged approved payload hashes. Replace disposable trust with the independently verified production keyring and freshly signed metadata. Retain Phase 6 custody, signing, deployment approval, channel isolation, rollback, and public endpoint checks across all four software targets before inviting testers. Requalify changed payloads or dependency selections. Require the [remaining physical checks](raspberry-pi-os-apt-phase-1-results.md#open-acceptance) and full Phase 6 acceptance before general availability.
+Carry forward the Phase 5 evidence and unchanged approved payload hashes. Replace disposable trust with the independently verified production keyring and freshly signed metadata. Retain Phase 6 custody, signing, deployment approval, channel isolation, rollback, and public endpoint checks across all four software targets before inviting testers. Requalify changed payloads or dependency selections. Require the [qualified hardware coverage](raspberry-pi-os-apt-phase-1-results.md#final-evidence-reconciliation) and full Phase 6 acceptance before general availability.
 
 ## 1. Establish ownership and safe transaction order
 
