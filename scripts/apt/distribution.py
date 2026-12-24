@@ -15,8 +15,12 @@ from candidate import VALIDITY_DAYS, component, package, release_tag, require, r
 from check_expiry import KEYRING, ROLES, assess, inspect_export
 from apt_enrollment import BOOTSTRAP_SHA256, PRODUCTION_PRIMARY
 
-SOURCE = '3b75fe13c057906248e3f91e1c12764d0e88873e'
-FREEZE = '94605d4224bc4de30081d76fdc3b33d9920883262499766f4b5856bcba1c2e93'
+# Historical metadata refreshes must retain the original immutable pool.
+PREVIOUS_TAG = 'apt-20261222.1'
+PREVIOUS = ('rc27-r3.sha256', '3b75fe13c057906248e3f91e1c12764d0e88873e',
+            '94605d4224bc4de30081d76fdc3b33d9920883262499766f4b5856bcba1c2e93')
+CURRENT = ('rc27-r7.sha256', 'b81628d891708693c45840319c8995cccbd53ac4',
+           '3c67d6a855611f4df72da34e7dc60560c9110f074e224ce92d7c7ad0e15eec0a')
 BOOT = 'wsprrypi-archive-keyring_1_all.deb'
 SUITES = ('bookworm', 'trixie')
 CPUS = ('arm64', 'armhf')
@@ -24,9 +28,14 @@ COMPONENTS = ('main', 'testing', 'development')
 LIFETIME = VALIDITY_DAYS * 86400
 
 
-def pins():
-    data = Path(__file__).with_name('rc27-r3.sha256').read_bytes()
-    require(sha(data) == FREEZE, 'unexpected Phase 5 manifest')
+def freeze(tag):
+    return PREVIOUS if tag == PREVIOUS_TAG else CURRENT
+
+
+def pins(tag=None):
+    filename, _, digest = freeze(tag)
+    data = Path(__file__).with_name(filename).read_bytes()
+    require(sha(data) == digest, 'unexpected Phase 5 manifest')
     result = {Path(name).name: digest for digest, name in
               (line.split() for line in data.decode().splitlines())}
     require(len(result) == 13, 'incomplete freeze')
@@ -61,9 +70,9 @@ def github_names(packages):
     return names
 
 
-def check_assets(directory, *, github=False):
+def check_assets(directory, *, tag=None, github=False):
     objects = files(directory)
-    expected = pins()
+    expected = pins(tag)
     # Staging and signed indexes always retain the original Debian names.
     mapping = github_names(expected)
     if github:
@@ -75,7 +84,7 @@ def check_assets(directory, *, github=False):
 
 def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
     cells = {(s, a): [] for s in SUITES for a in CPUS}
-    for name, digest in sorted(pins().items()):
+    for name, digest in sorted(pins(tag).items()):
         path = assets/name
         if name == BOOT:
             raw = run('dpkg-deb', '-f', path)
@@ -112,17 +121,17 @@ def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
 
 
 def review(tag, stamp, metadata):
-    return json.dumps(dict(source=SOURCE, release_tag=tag, created=stamp, channel='testing',
-                           primary=PRODUCTION_PRIMARY, assets=pins(),
+    return json.dumps(dict(source=freeze(tag)[1], release_tag=tag, created=stamp, channel='testing',
+                           primary=PRODUCTION_PRIMARY, assets=pins(tag),
                            metadata={k: sha(v) for k, v in metadata.items()}),
                       sort_keys=True, indent=2).encode() + b'\n'
 
 
 def prepare(inputs, tag, stage, stamp):
     release_tag({'release_tag': tag})
-    check_assets(inputs)
+    check_assets(inputs, tag=tag)
     stage.mkdir(mode=0o700)
-    for name, digest in pins().items():
+    for name, digest in pins(tag).items():
         data = (inputs/name).read_bytes()
         require(sha(data) == digest, 'input changed')
         write(stage/'assets'/name, data)
@@ -134,14 +143,14 @@ def prepare(inputs, tag, stage, stamp):
     return sha(manifest)
 
 
-def verify(stage, digest, now):
+def verify(stage, digest, now, *, downloads=None):
     data = (stage/'review.json').read_bytes()
     require(sha(data) == digest, 'unreviewed manifest')
     record = json.loads(data)
     stamp = record['created']
     tag = release_tag(record)
     require(type(stamp) is int and stamp <= now < stamp + LIFETIME, 'future or expired snapshot')
-    check_assets(stage/'assets')
+    check_assets(stage/'assets', tag=tag)
     expected = indexes(stage/'assets', tag, stamp)
     if review(tag, stamp, expected) != data:
         # Preserve rollback to a reviewed pre-transition snapshot only until its original deadline.
@@ -153,6 +162,9 @@ def verify(stage, digest, now):
     require(unsigned.keys() == expected.keys(), 'unexpected metadata set')
     for key, content in expected.items():
         require(unsigned[key].read_bytes() == content, 'changed metadata ' + key)
+    if downloads is not None:
+        require(not downloads.samefile(stage/'assets'), 'need separate downloads')
+        check_assets(downloads, tag=tag, github=True)
     return expected
 
 
@@ -237,12 +249,10 @@ def main():
     if args.mode == 'prepare':
         print('Unsigned review SHA256', prepare(args.inputs, args.tag, args.stage, int(now.timestamp())))
         return
-    metadata = verify(args.stage, args.digest, now.timestamp())
+    metadata = verify(args.stage, args.digest, now.timestamp(), downloads=getattr(args, 'downloads', None))
     if args.mode == 'assemble':
         require(bool(args.previous) == bool(args.previous_digest), 'previous tree and digest must match')
         previous = (args.previous, args.previous_digest) if args.previous else None
-        require(not args.downloads.samefile(args.stage/'assets'), 'need separate downloads')
-        check_assets(args.downloads, github=True)
         signer = next(k for k, role in ROLES.items() if role == args.role)
         signatures = files(args.stage/'signed')
         require(set(signatures) == {f'dists/{suite}/InRelease' for suite in SUITES}, 'signature set')

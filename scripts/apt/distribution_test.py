@@ -18,7 +18,7 @@ import distribution as d
 import metadata_expiry as monitor
 
 INPUTS = Path('/inputs')
-TAG = 'apt-20261222.1'
+TAG = 'apt-20261224.test'
 
 
 def pool_target(path):
@@ -127,6 +127,25 @@ class Distribution(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'future or expired'):
                 d.verify(self.stage, self.digest, when)
 
+    def test_release_binding(self):
+        review = d.json.loads((self.stage/'review.json').read_bytes())
+        self.assertEqual(review['source'], 'b81628d891708693c45840319c8995cccbd53ac4')
+        self.assertIn('rp1-gpclk-dkms_2.0.6-1_all.deb', review['assets'])
+        old = d.pins('apt-20261222.1')
+        self.assertIn('rp1-gpclk-dkms_2.0.4-1_all.deb', old)
+        self.assertEqual(len(set(old) & set(review['assets'])), 5)
+        with self.assertRaisesRegex(ValueError, 'incomplete or extra assets'):
+            d.prepare(INPUTS, 'apt-20261222.1', self.root/'wrong-tag', self.now)
+        mixed = self.root/'mixed'
+        shutil.copytree(INPUTS, mixed)
+        core = next(mixed.glob('wsprrypi-core_*.deb'))
+        core.write_bytes(b'altered')
+        with self.assertRaisesRegex(ValueError, 'wrong asset'):
+            d.prepare(mixed, TAG, self.root/'altered', self.now)
+        core.rename(mixed/core.name.replace('.7_arm', '.3_arm'))
+        with self.assertRaisesRegex(ValueError, 'incomplete or extra assets'):
+            d.prepare(mixed, TAG, self.root/'wrong-version', self.now)
+
     def test_assets(self):
         copy = self.root/'downloads'
         shutil.copytree(INPUTS, copy)
@@ -159,9 +178,9 @@ class Distribution(unittest.TestCase):
                 d.github_names([unsupported])
         for marker in ('~', '%7E', '%7e'):
             for plus in ('+', '%2B', '%2b'):
-                path = f'/pool/{TAG}/wsprrypi_4.0.0{marker}rc.2.7-1{plus}trixie.3_all.deb'
+                path = f'/pool/{TAG}/wsprrypi_4.0.0{marker}rc.2.7-1{plus}trixie.7_all.deb'
                 self.assertEqual(unquote(pool_target(path)),
-                                 f'/WsprryPi/apt/releases/download/{TAG}/wsprrypi_4.0.0.rc.2.7-1+trixie.3_all.deb')
+                                 f'/WsprryPi/apt/releases/download/{TAG}/wsprrypi_4.0.0.rc.2.7-1+trixie.7_all.deb')
         for name in d.pins():
             self.assertEqual(pool_target(f'/pool/{TAG}/{name}'),
                              f'/WsprryPi/apt/releases/download/{TAG}/' + name.replace('~', '.'))

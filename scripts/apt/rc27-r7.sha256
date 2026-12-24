@@ -1,0 +1,13 @@
+8213062ad4bd26ffb8ab971e308dc7657e11a07dcb77386b672737b53cad3074  inputs/picotool_2.3.1-1+wsprrypi12u1_arm64.deb
+617cc77bbfa684633277da57ddd3fbbd833dbce9084676d85d30f23bfc3d8a37  inputs/picotool_2.3.1-1+wsprrypi12u1_armhf.deb
+b7583a1740bda95a5482665b070614f9769aaed2c41d68535e0dd8deb014ccdb  inputs/picotool_2.3.1-1+wsprrypi13u1_arm64.deb
+d2e86a5a9de0e28f9301af816f43c438e45f46c570f802cbd3ddda70d4cabddd  inputs/picotool_2.3.1-1+wsprrypi13u1_armhf.deb
+11944bde8f91903333ea523368235c9a09dcffc84ea04e32d1b8659dbe059325  inputs/rp1-gpclk-dkms_2.0.6-1_all.deb
+0d48ad99917ba730991bf1b4bbdb9833f8ad3831b898fc46c13c9556c4dcd32e  inputs/wsprrypi-core_4.0.0~rc.2.7-1+bookworm.7_arm64.deb
+e92000845b98e727c656338822b718c306444895071585d705bed9b6e448c3ef  inputs/wsprrypi-core_4.0.0~rc.2.7-1+bookworm.7_armhf.deb
+b66bfad74dd169ae47cb1b9b3cb7d7b5a95f823fd33a5f0fe9690c282770fb23  inputs/wsprrypi-core_4.0.0~rc.2.7-1+trixie.7_arm64.deb
+666089c2acf669f1f2a546771e584bd55f9fc62d02ae535cfe30c9ebb553423e  inputs/wsprrypi-core_4.0.0~rc.2.7-1+trixie.7_armhf.deb
+ad46bcbbcab8e15753213584850611300b04a50d7439864f2d799d783bced131  inputs/wsprrypi-web_4.0.0~rc.2.7-1+bookworm.7_all.deb
+126879701c479a05f4d80ad60dfcdce252c9792a1097b32bacba0d55d9938831  inputs/wsprrypi-web_4.0.0~rc.2.7-1+trixie.7_all.deb
+92ff607e893861b67c010620f78f8d3c091d90dbfba32941d9da5344fbc2be9a  inputs/wsprrypi_4.0.0~rc.2.7-1+bookworm.7_all.deb
+7213871153f04a67dfd1146115f8d69eef737b2c4f034c02a84b6f2e26ceda75  inputs/wsprrypi_4.0.0~rc.2.7-1+trixie.7_all.deb

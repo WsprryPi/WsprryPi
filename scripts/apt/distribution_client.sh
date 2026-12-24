@@ -27,7 +27,10 @@ for suite in bookworm trixie; do
      cmp "$file" "$repo/downloads/$tag/${file/\~rc./.rc.}"
     done
     test "$(dpkg-deb -f wsprrypi-core_*.deb Architecture)" = "$arch"
-    test "$(dpkg-deb -f wsprrypi-core_*.deb Version)" = "4.0.0~rc.2.7-1+$suite.3"
+    for pkg in wsprrypi-core wsprrypi-web wsprrypi; do
+     test "$(dpkg-deb -f "${pkg}"_*.deb Version)" = "4.0.0~rc.2.7-1+$suite.7"
+    done
+    test "$(dpkg-deb -f rp1-gpclk-dkms_*.deb Version)" = "2.0.6-1"
    fi
    echo PASS "$suite $arch $components"
   done
