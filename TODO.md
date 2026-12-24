@@ -1,6 +1,7 @@
 # TODO
 
-- ✅ Verified [support submission alignment](docs/development/support-submission-qualification.md), immutable SSH publication, and both manual pins. Service activation remains separate.
+- ✅ Verified [support submission alignment](docs/development/support-submission-qualification.md), immutable SSH publication, and both manual pins. Controlled intake is active.
+- ▧ In the next WsprryPi release notes, explain how testers can submit one support bundle per valid open WsprryPi GitHub issue or use a one-time maintainer PIN for a follow-up or private submission.
 
 Status: ▧ not started · ⏳ in progress · ✅ complete.
 
