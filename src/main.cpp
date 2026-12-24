@@ -639,7 +639,7 @@ static int application_main(int argc, char *argv[])
                       controller_only ? "unsupported_role" : "unsupported_platform", ").");
 #endif
         }
-        if (!wspr_loop())
+        if (!wspr_loop(g_shutdown_exit_signal))
         {
             retval = EXIT_FAILURE;
         }

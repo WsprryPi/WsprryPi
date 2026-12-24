@@ -1,11 +1,17 @@
 #pragma once
 
 #include <cerrno>
+#include <csignal>
 #include <cstring>
 #include <string>
 #include <string_view>
 
 namespace wsprrypi {
+// A requested stop cancels startup. It never grants route readiness.
+inline bool rp1StartupCancelled(int signal) noexcept {
+  return signal == SIGTERM;
+}
+
 // Log classification only. Neither outcome grants readiness or clears a fault.
 inline const char *rp1RebootDiagnostic(const char *phase, const char *reboot_idle,
                                       const char *upgrade_idle, std::string_view domain,

@@ -671,7 +671,7 @@ void stop_runtime_components_for_test() noexcept
  *
  * @note This function blocks until `exitwspr_cv` is set by another thread.
  */
-bool wspr_loop()
+bool wspr_loop([[maybe_unused]] const std::atomic<int>& shutdown_signal)
 {
     if (controller_only_mode()) return controller_only_loop();
     wsprrypi::PiRecoveryRuntime recovery;
@@ -1034,6 +1034,14 @@ bool wspr_loop()
             config.transmit_backend != TransmitBackendKind::RP1_GPCLK ||
             !acknowledge_rp1_restoration(restoration, config.transmit))
         {
+            // A service stop can invalidate the idle observation in flight.
+            // Classify it before teardown itself requests shutdown.
+            if (wsprrypi::rp1StartupCancelled(shutdown_signal.load(std::memory_order_acquire)))
+            {
+                llog.logS(INFO, "Service stop cancelled RP1 readiness confirmation.");
+                stop_runtime_components_for_process_exit();
+                return true;
+            }
             llog.logS(ERROR, "RP1 idle readiness unconfirmed. Keep transmission disabled. Inspect the current route and service PID. For a pending APT handback, resume enrollment.py finish after resolving provider errors.");
             stop_runtime_components_for_process_exit();
             return false;
