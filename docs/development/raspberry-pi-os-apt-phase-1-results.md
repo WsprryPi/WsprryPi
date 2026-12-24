@@ -36,6 +36,12 @@ Cross-cutting gates include the existing Insights coexistence matrix in Phases 3
 | ✅ Step 4 | [Frozen revision 7 passed the affected wspr5 checks](#revision-7-physical-qualification), including two forced stops during startup. Revision 6 remains withheld. |
 | ✅ Step 5 | [Evidence reconciled](#final-evidence-reconciliation) and [handoff prepared](#phase-6-handoff). No publication or enrollment authorization. |
 
+### Phase 5 merge and CI waiver
+
+Merged `codex/apt-packaging` into `devel` at [1dffd30e](https://github.com/WsprryPi/WsprryPi/commit/1dffd30e38d9fc0ea62110b8d92c904248e668f2) and fast-forwarded the feature branch to the same commit. Only `TODO.md`, the APT plan, and this tracker differed from the [fully validated revision 7 source](https://github.com/WsprryPi/WsprryPi/actions/runs/51480862071) at `b81628d8`. The frozen packages remain unchanged.
+
+At synchronization, [merge validation](https://github.com/WsprryPi/WsprryPi/actions/runs/51606484372) had 28 of 29 jobs passing, including Debian validation on retry. The maintainer waived waiting for `macos-native-management (xcode-27)` after repeated hosted runner allocation failures. The job was queued on attempt 6 and received no pass credit. The [APT expiry workflow](https://github.com/WsprryPi/WsprryPi/actions/runs/51606484477) passed its push checks and skipped live metadata by design. Phase 6 remains unstarted and public enrollment remains closed.
+
 ### Decision 12A — Offline distribution preparation
 
 - ✅ Prepared the private WsprryPi/apt checkout locally from main at `61c5af1f4d0952639968ada61b3cced5e1b9a17c` with a `docs/.nojekyll` Pages source. Release assets stay outside Git. See the [maintainer workflow](../../scripts/apt/README.md#limited-prerelease-distribution).
