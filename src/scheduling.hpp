@@ -300,7 +300,7 @@ TestToneStopResult end_test_tone(
  *
  * @note This function blocks and runs until `exitwspr_cv` notifies.
  */
-extern bool wspr_loop();
+extern bool wspr_loop([[maybe_unused]] const std::atomic<int>& shutdown_signal);
 
 /**
  * @brief Synchronize disk and reboot the machine.

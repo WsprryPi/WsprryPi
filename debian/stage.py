@@ -110,6 +110,13 @@ def stage_helpers():
         put(CORE / "usr/lib" / name, pico_usb_deploy.owned_text(name))
 
 
+def hardware_unit(arch):
+    # The armhf package also runs on single-core ARMv6 with SD-backed swap.
+    budget = "TimeoutStartSec=300\n" if arch == "armhf" else ""
+    return ("[Service]\n" + budget +
+            "ExecStartPre=/usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py boot\n")
+
+
 def stage(profile):
     version = subprocess.check_output(["dpkg-parsechangelog", "-SVersion"], text=True).strip()
     metadata = Path("src/build/generated/build_metadata.hpp").read_text()
@@ -150,7 +157,7 @@ def stage(profile):
     put(WEB / "etc/apache2/conf-available/wsprrypi.conf", APACHE_CONFIG)
     stage_ui(commit, version)
     put(CORE / UNITS / "wsprrypi.service.d/40-hardware.conf",
-        "[Service]\nExecStartPre=/usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py boot\n")
+        hardware_unit(subprocess.check_output(["dpkg-architecture", "-qDEB_HOST_ARCH"], text=True).strip()))
     put(LIB / "provision.py", Path("debian/provision.py").read_bytes(), 0o755)
     put(CORE / UNITS / "wsprrypi-log.service", Path("debian/log.service").read_bytes())
 

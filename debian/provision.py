@@ -1,7 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
 """Package configuration for an enrolled station. No package or driver installs."""
-import http.client
 import json
 import os
 from pathlib import Path
@@ -15,7 +14,6 @@ import time
 
 import application_state_install as state
 import history_install as history
-import picotool_install
 
 ROOT = Path('/var/lib/wsprrypi')
 CONFIG = Path('/etc/wsprrypi')
@@ -44,11 +42,12 @@ def check():
             history.safe(path)
 
 
-def run(*args):
-    subprocess.run(args, check=True, stdin=subprocess.DEVNULL, timeout=90)
+def run(*args, timeout=90):
+    subprocess.run(args, check=True, stdin=subprocess.DEVNULL, timeout=timeout)
 
 
 def check_picotool():
+    import picotool_install
     path = '/usr/bin/picotool'
     info = os.lstat(path)
     owner = picotool_install.run('/usr/bin/dpkg-query', '-S', path).strip()
@@ -239,6 +238,7 @@ def active(unit):
 
 
 def ready(web):
+    import http.client
     deadline = time.monotonic()+40
     ports = state.read_listeners(LISTENERS)
     endpoints = [(ports['web_port'], '/version')]
@@ -292,7 +292,10 @@ def start():
             continue
         if unit == WEB and units[1] not in started:
             continue
-        run('/usr/bin/deb-systemd-invoke', 'start', unit)
+        # Allow systemd to finish both pre-start helpers before the caller
+        # times out, including on low-memory armhf hosts during APT work.
+        timeout = 330 if unit == 'wsprrypi.service' and sys.maxsize == 2**31-1 else 90
+        run('/usr/bin/deb-systemd-invoke', 'start', unit, timeout=timeout)
         if not active(unit):
             raise ValueError('station service not active: '+unit)
         started.add(unit)

@@ -1610,6 +1610,38 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(recovery.installer.ContractError): recovery.reconcile(system)
                 self.assertFalse(any(name.endswith('-ensure') for name, unused in system.calls))
 
+    def test_exiting_daemon_only_defers_read_only_observation_to_auto_restart(self):
+        command = [str(recovery.companion.BINARY), '--route-maintenance',
+                   '--state-directory', str(recovery.companion.STATE)]
+        for code, extra, substate, pid, deferred in (
+                (2, [], 'auto-restart', 0, True), (2, [], 'running', 23, False),
+                (2, [], 'auto-restart', 23, False), (2, [], 'failed', 0, False),
+                (2, ['--configure-route', 'gpio4'], 'auto-restart', 0, False),
+                (1, [], 'auto-restart', 0, False)):
+            error = subprocess.CalledProcessError(code, command + extra)
+            states = ['MainPID=23\nSubState=running'] + [f'MainPID={pid}\nSubState={substate}'] * 10
+            with self.subTest(code=code, extra=extra, state=substate, pid=pid), patch.object(
+                    subprocess, 'check_output', side_effect=states), patch.object(recovery.time, 'sleep'):
+                self.assertEqual(recovery.startup_daemon_restarting(error), deferred)
+
+    def test_post_start_rechecks_can_race_shutdown(self):
+        command = [str(recovery.companion.BINARY), '--route-maintenance',
+                   '--state-directory', str(recovery.companion.STATE)]
+        for read in (0, 1):
+            station = System()
+            error = subprocess.CalledProcessError(2, command)
+            with (patch.object(recovery, 'Linux', return_value=station),
+                  patch.object(recovery.os, 'geteuid', return_value=0),
+                  patch.object(recovery.sys, 'argv', ['runtime_reconcile.py', 'reconcile']),
+                  patch.object(recovery, 'pre_rp1_board', return_value=False),
+                  patch.object(station, 'backend', side_effect=['rp1-gpclk'] * read + [error]),
+                  patch.object(subprocess, 'check_output', return_value='MainPID=0\nSubState=auto-restart'),
+                  patch('sys.stdout', new_callable=io.StringIO) as output):
+                recovery.main()
+                self.assertIn('deferred', output.getvalue())
+                self.assertFalse(station.calls)
+                self.assertIsNone(station.saved)
+
     def test_return_to_pi4_skips_saved_rp1_route_before_provider_access(self):
         system = System()
         with patch.object(recovery, 'Linux', return_value=system), \
@@ -1651,7 +1683,7 @@ class Tests(unittest.TestCase):
 
     def test_initial_neutral_reinstall_bootstrap_is_bound_to_the_saved_route(self):
         for route in ('gpio4', 'gpio20'):
-            for case in ('initial', 'changed', 'enabled', 'application', 'transaction', 'binding',
+            for case in ('initial', 'changed', 'enabled', 'application', 'transaction', 'manager', 'binding',
                          'digest', 'other-boot', 'pending', 'post-reboot', 'missing', 'restoring'):
                 with self.subTest(route=route, case=case), tempfile.TemporaryDirectory() as raw:
                     station = System(route)
@@ -1668,7 +1700,7 @@ class Tests(unittest.TestCase):
                     if case == 'enabled': station.config['transmit'] = True
                     if case == 'pending': station.saved = {'phase': 'pending'}
                     journals = {'activation.json': station.journal}
-                    if case in ('application', 'transaction'): journals[case+'.json'] = {}
+                    if case in ('application', 'transaction', 'manager'): journals[case+'.json'] = {}
                     if case == 'restoring':
                         journals['application.json'] = dict(boot=station.boot(), phase='start-intent')
                     station.activation_journal = lambda name='activation.json': journals.get(name)
@@ -1843,6 +1875,109 @@ class Tests(unittest.TestCase):
                         expected += b'WSPRRYPI_RP1_REBOOT_PENDING=activation\n'
                     self.assertEqual(env.read_bytes(), expected)
                     self.assertFalse(station.calls)
+
+    def removed_station(self, route='gpio4'):
+        station = System(route)
+        boot, binding = station.boot(), 'a'*64
+        origin = dict(session=7, generation=0, id=0, flags=0, error=0, route=0)
+        controller = dict(origin, generation=2)
+        plan = dict(version=1, activationContext='initial', operation='neutral-activation',
+                    bootId=boot, bindingSha256=binding, artifactSetSha256='b'*64)
+        station.record['runtime']['activationPlanSha256'] = digest(plan)
+        station.journal = dict(plan=plan, planSha256=digest(plan), phase='complete-neutral', controller=origin)
+        app = dict(boot=boot, binding=binding, phase='neutral-restored', route=route, operation='remove',
+                   requestId='request', controller=None, ready=None, wasActive=True, administratorMasked=False)
+        tx = dict(boot=boot, binding=binding, session=7, observation=controller,
+                  phase='recovered-inhibited', target=1 if route == 'gpio4' else 2)
+        state = dict(bootId=boot, bindingSha256=binding, controller=controller, outputEnabled=False,
+                     application=dict(app, phase='captured'), pendingTransaction=copy.deepcopy(tx),
+                     activeRoute=None, configuredRoute=None, applicationInhibited=True, applicationRestoration=True)
+        manager = dict(boot=boot, binding=binding, requestId='request', actor='runtime-route-client',
+                       complete=True, controller=controller,
+                       response=dict(operation='recover', status=tx['phase'], state=state))
+        records = {'application.json': app, 'transaction.json': tx, 'manager.json': manager}
+        station.activation_journal = lambda name='activation.json': (
+            station.journal if name == 'activation.json' else records.get(name))
+        station.environment = lambda idle, **kw: setattr(station, 'env', (idle, kw))
+        return station, records
+
+    def test_only_captured_neutral_removal_holds_startup(self):
+        for route in ('gpio4', 'gpio20'):
+            for case in ('running', 'starting', 'stopped', 'masked', 'old-binary', 'interrupted',
+                         'foreign', 'stale', 'target', 'enabled', 'loss', 'session', 'output', 'request',
+                         'capture', 'restoring', 'controller', 'digest', 'changed-route'):
+                with self.subTest(route=route, case=case):
+                    station, records = self.removed_station(route)
+                    app, tx, manager = records.values()
+                    state = manager['response']['state']
+                    if case in ('stopped', 'masked'):
+                        app.update(wasActive=False, administratorMasked=case == 'masked',
+                                   phase='neutral-stopped' if case == 'stopped' else 'neutral-administrator-masked')
+                        state['application'] = dict(app, phase='captured')
+                    if case == 'starting': app['phase'] = 'neutral-start-intent'
+                    if case == 'interrupted': app['phase'] = 'captured'
+                    if case == 'foreign': manager['binding'] = 'f'*64
+                    if case == 'stale': app['boot'] = 'old'
+                    if case == 'target': tx['target'] = True
+                    if case == 'enabled': station.config['transmit'] = True
+                    if case == 'loss': records.clear()
+                    if case == 'session': station.journal['controller']['session'] = 5
+                    if case == 'output': state['outputEnabled'] = True
+                    if case == 'request': manager['requestId'] = 'different'
+                    if case == 'capture': state['application']['wasActive'] = False
+                    if case == 'restoring': app.update(operation='switch', phase='start-intent')
+                    if case == 'controller': tx['observation']['flags'] = 6
+                    if case == 'digest': station.journal['planSha256'] = '0'*64
+                    if case == 'changed-route': station.config['route'] = 'gpio20' if route == 'gpio4' else 'gpio4'
+                    binary = b'' if case == 'old-binary' else b'RP1 GPCLK route intentionally removed.'
+                    with patch.object(recovery, 'takeover_phase', return_value='complete'), patch.object(
+                            recovery.companion, 'trusted', return_value=(binary, None)):
+                        recovery.prepare_environment(station)
+                    if case in ('running', 'starting', 'stopped', 'masked', 'old-binary'):
+                        self.assertEqual(station.env, (True, dict(reinstall=True,
+                            reboot_pending='removed' if binary else None)))
+                    else:
+                        self.assertEqual(station.env, (False, {}))
+                    self.assertFalse(station.calls)
+
+    def test_later_removal_blocks_pending_route_replay(self):
+        for phase in ('neutral-restored', 'captured', 'neutral-start-intent'):
+            station, records = self.removed_station()
+            origin = station.journal['controller']
+            station.journal = System().journal
+            station.interrupt = 'activation-ensure'
+            with self.assertRaises(KeyboardInterrupt):
+                recovery.reconcile(station)
+            station.journal['controller'] = origin
+            records['application.json']['phase'] = phase
+            if phase == 'neutral-restored':
+                self.assertEqual(recovery.reconcile(station), 'intentional-neutral')
+                self.assertEqual(station.saved['phase'], 'complete')
+            else:
+                with self.assertRaisesRegex(recovery.installer.ContractError, 'removal incomplete'):
+                    recovery.reconcile(station)
+                self.assertEqual(station.saved['phase'], 'pending')
+            self.assertFalse(any(name.startswith('route-') for name, args in station.calls))
+
+    def test_removal_survives_linked_neutral_boots_only(self):
+        for broken in (False, True):
+            station, records = self.removed_station()
+            for index in (3, 4, 5):
+                prior = station.boot()
+                station.current_boot = prior[:-1] + str(index)
+                station.state = 'activation_required'
+                station.plan.update(bootId=station.boot(), previousActivationSha256=digest(station.journal),
+                    rebootEvidence=dict(bootId=prior, controller=station.journal['controller'],
+                                        transactions=copy.deepcopy(records)))
+                if broken and index == 4: station.plan['previousActivationSha256'] = 'f'*64
+                station.plan_hash = digest(station.plan)
+                recovery.reconcile(station)
+                station.journal['controller'] = dict(session=index+7, generation=0, id=0, flags=0, error=0, route=0)
+                records.update(dict.fromkeys(records))
+                recovery.validate_checkpoint(station.saved)
+                self.assertEqual(recovery.intentional_neutral(station, station.journal, None, station.saved,
+                    station.record['runtime']), not broken or index == 3)
+                self.assertFalse(any(name.startswith('route-') for name, args in station.calls))
 
     def test_reboot_neutral_restart_uses_query_only_until_route_restoration(self):
         for route in ('gpio4', 'gpio20'):

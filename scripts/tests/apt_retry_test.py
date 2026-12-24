@@ -106,7 +106,10 @@ class ReinstallTest(unittest.TestCase):
             for key in targets:
                 changed = {**targets, key:dict(targets[key], sha='d'*64)}
                 self.assertFalse(apt.identical_application(changed, apt.UNITS))
-            self.assertFalse(apt.identical_application({**targets, apt.DRIVER:web}, apt.UNITS))
+            # Never probe the host provider through the dpkg-only status stub.
+            for inactive in (False, True):
+                with patch.object(apt, 'inactive_provider', return_value=inactive):
+                    self.assertFalse(apt.identical_application({**targets, apt.DRIVER:web}, apt.UNITS))
             libs.return_value = False
             self.assertFalse(apt.identical_application(targets, apt.UNITS))
 

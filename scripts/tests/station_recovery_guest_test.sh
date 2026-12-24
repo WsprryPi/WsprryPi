@@ -36,7 +36,8 @@ pkgs=(wsprrypi-core)
 units=(wsprrypi-maintenance wsprrypi)
 if [[ $web == enabled ]];then pkgs+=(wsprrypi-web wsprrypi);units+=(wsprrypi-web);fi
 candidate_provider=$(dpkg-deb -f /input/rp1-gpclk-dkms_*.deb Version)
-test "$candidate_provider" = 2.0.3-1
+test "$candidate_provider" = 2.0.6-1
+echo "11944bde8f91903333ea523368235c9a09dcffc84ea04e32d1b8659dbe059325  /input/rp1-gpclk-dkms_2.0.6-1_all.deb" | sha256sum -c -
 check_provider(){
  test "$(dpkg-query -W -f='${Status} ${Version}' rp1-gpclk-dkms)" = "install ok installed $candidate_provider"
  test "$(python3 -I /usr/libexec/rp1-gpclk-dkms/package_preflight.py policy)" = inactive
@@ -95,10 +96,13 @@ if grep -qw provider /proc/cmdline;then
  if [[ $web == disabled ]];then
   previous=1.1.5-1
  else
-  previous=2.0.0-1
+  previous=2.0.5-1
  fi
  provider=rp1-gpclk-dkms
  release=/input/providers/${provider}_${previous}_all.deb
+ if [[ $previous == 2.0.5-1 ]];then
+  echo "d086c95da5c785f4ceef0b732d2f27213b7a695bc0b51747848e73956fb600fd  $release" | sha256sum -c -
+ fi
  sha256sum "$release"
  apt-get -y --no-install-recommends install "$release"
  python3 /input/apt_enrollment.py enroll --repo file:/feed --key /run/key.gpg --fingerprint "$fp" --web "$web" --rp1 disabled
@@ -453,7 +457,7 @@ echo PASS-final-takeover
 exit 0
 fi
 if grep -qw joint /proc/cmdline;then
- release=/input/providers/rp1-gpclk-dkms_2.0.2-1_all.deb
+ release=/input/providers/rp1-gpclk-dkms_2.0.4-1_all.deb
  sha256sum "$release"
  apt-get -y --no-install-recommends install "$release"
 fi
@@ -589,7 +593,7 @@ check "$prior" before
 echo PASS-seed
 feed new
 if grep -qw joint /proc/cmdline;then
- test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.2-1
+ test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = 2.0.4-1
  if grep -qw driveronly /proc/cmdline;then
   pid=$(systemctl show --value -p MainPID wsprrypi)
   apt-get -y --no-install-recommends install rp1-gpclk-dkms

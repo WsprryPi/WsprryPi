@@ -36,6 +36,26 @@ class Contract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 provision.check_live_listeners()
 
+    def test_armhf_daemon_start_budget(self):
+        for arch, bits, budget in (('armhf', 32, 330), ('arm64', 64, 90)):
+            with self.subTest(arch=arch), patch.object(provision.sys, 'maxsize', 2**(bits-1)-1), \
+                    patch.object(provision, 'check'), patch.object(provision, 'hardware'), \
+                    patch.object(provision, 'permitted', return_value=True), \
+                    patch.object(provision, 'active', return_value=True), \
+                    patch.object(provision.subprocess, 'check_output', return_value='loaded'), \
+                    patch.object(provision.subprocess, 'run') as run, \
+                    tempfile.TemporaryDirectory() as temp, patch.object(provision, 'UNITS', Path(temp)):
+                dropin = stage.hardware_unit(arch)
+                self.assertIn('provision.py boot', dropin)
+                if arch == 'armhf':
+                    self.assertIn('TimeoutStartSec=300', dropin.splitlines())
+                    self.assertGreater(budget, 300)
+                else:
+                    self.assertNotIn('TimeoutStartSec', dropin)
+                provision.start()
+                self.assertEqual([c.kwargs['timeout'] for c in run.call_args_list],
+                                 [90, 90, 90, 90, budget])
+
     def test_fresh_handback_after_dpkg(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(provision, 'UNITS', Path(temp)), \
                 patch.object(provision, 'hardware'), patch.object(provision, 'ready'), \

@@ -16,8 +16,14 @@ std::string read_file(const std::filesystem::path& path) {
 
 int main() {
     using wsprrypi::rp1RebootDiagnostic;
+    assert(wsprrypi::rp1StartupCancelled(SIGTERM));
+    assert(!wsprrypi::rp1StartupCancelled(0));
+    assert(!wsprrypi::rp1StartupCancelled(SIGINT));
     const std::string missing = std::string("Could not open canonical RP1 GPCLK provider: ") +
                                 std::strerror(ENOENT);
+    assert(rp1RebootDiagnostic("removed", nullptr, "1", "upgrade-pending", missing));
+    assert(!rp1RebootDiagnostic("removed", nullptr, "1", "runtime_recovery", missing));
+    assert(!rp1RebootDiagnostic("removed", nullptr, "1", "upgrade-pending", "Permission denied"));
     for (bool activation : {true, false}) {
         const auto phase = activation ? "activation" : "route";
         const auto reboot = activation ? "1" : nullptr;
@@ -98,6 +104,17 @@ int main() {
     assert(listener_start != std::string::npos);
     assert(idle_startup < listener_start);
     const auto restoration_ack = scheduling.find("acknowledge_rp1_restoration(");
+    // A cancelled startup must clean up without falling through to output
+    // activation. A missing acknowledgment alone must still fail startup.
+    assert(read_file(root / "main.cpp").find("wspr_loop(g_shutdown_exit_signal)") != std::string::npos);
+    const auto cancelled = scheduling.find("rp1StartupCancelled(shutdown_signal.load(", restoration_ack);
+    const auto stop_cleanup = scheduling.find("stop_runtime_components_for_process_exit();", cancelled);
+    const auto stopped = scheduling.find("return true;", stop_cleanup);
+    const auto fault_cleanup = scheduling.find("stop_runtime_components_for_process_exit();", stopped);
+    const auto refused = scheduling.find("return false;", fault_cleanup);
+    const auto activate = scheduling.find("activate_pi_output_runtime();", restoration_ack);
+    assert(cancelled < stop_cleanup && stop_cleanup < stopped && stopped < fault_cleanup);
+    assert(fault_cleanup < refused && refused < activate && activate != std::string::npos);
     const auto endpoint_required = scheduling.find("config.use_ini && !endpoint_ready", endpoint_open);
     assert(endpoint_open < endpoint_required && endpoint_required < restoration_ack);
     const auto listener_ready = scheduling.find("!webServer.isListening()");

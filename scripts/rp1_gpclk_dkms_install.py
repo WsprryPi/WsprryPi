@@ -3,6 +3,7 @@
 """WsprryPi selection, authentication, and client of the RP1-GPCLK-DKMS public facade."""
 from __future__ import annotations
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -25,8 +26,8 @@ PUBLIC_CONTRACT='rp1-gpclk-provider-lifecycle-v1'
 REPOSITORY_ID=1334244961
 INTEGRATION_BASE='3cbc438324d62d16bf325ea8a39e2f081a43ba7c'
 # Set together only after independent verification of the published release.
-DEFAULT_RELEASE_TAG='v2.0.3'
-DEFAULT_RELEASE_COMMIT='4120fa3509ecf6cd048f02c3075384f18a7dc3ea'
+DEFAULT_RELEASE_TAG='v2.0.6'
+DEFAULT_RELEASE_COMMIT='71ea451fcae9047b3bd14296b907166232f0e37d'
 RECORD_SCHEMA='rp1-gpclk-dkms-provider-installation-v1'
 RUNTIME_READINESS_CONTRACT='rp1-gpclk-runtime-readiness-v1'
 RUNTIME_PROVIDER=pathlib.Path('/usr/lib/rp1-gpclk-dkms/runtime_provider.py')
@@ -579,6 +580,109 @@ def removal_result(args,outcome):
         atomic_json(path,{'schemaVersion':1,'contract':'wsprrypi-rp1-provider-removal-v1','outcome':outcome})
 
 
+RECONCILE_LOCK = pathlib.Path('/run/lock/wsprrypi-rp1-reconcile.lock')
+
+
+@contextlib.contextmanager
+def retirement_guard():
+    # Same exclusion as runtime_reconcile.Linux.lock(). The provider restarts
+    # the daemon before publishing the passive receipt. The child reconcile
+    # worker must see busy until that receipt is durable.
+    import fcntl
+    fd = os.open(RECONCILE_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+                stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1,
+                'unsafe RP1 reconciliation lock')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ContractError('RP1 reconciliation busy; retry retirement when idle') from None
+        require(os.path.samestat(info, RECONCILE_LOCK.lstat()), 'RP1 reconciliation lock changed')
+        yield
+    finally:
+        os.close(fd)
+
+
+STATION = pathlib.Path('/var/lib/wsprrypi')
+APT_ROOT = pathlib.Path('/var/lib/wsprrypi-apt')
+HANDOFF_NAMES = ('attempt', 'seen', 'applied', 'package', 'package-complete', 'handback')
+
+
+def handoff_record(path):
+    info = record_file_identity(path)
+    require(info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600,
+            'unsafe RP1 handoff record')
+    return strict_json(path.read_bytes())
+
+
+def retirement_snapshot(*, persist=True):
+    # The provider owns its ticket and deletes it during terminal retirement.
+    # Keep the matching station evidence until absence is independently proven.
+    journal = STATION/'rp1-apt-retirement.json'
+    ticket = PROVIDER_RECORD.with_name('apt-handoff.json')
+    paths = {name: STATION/f'rp1-apt-{name}.json' for name in HANDOFF_NAMES}
+    require(not any(os.path.lexists(p) for p in
+                    (STATION/'rp1-apt-takeover.json', APT_ROOT/'transaction.json', APT_ROOT/'handback')),
+            'RP1 takeover or APT recovery still pending')
+    require(set(STATION.glob('rp1-apt-*.json')) <= set(paths.values()) | {journal},
+            'unrecognized RP1 recovery evidence')
+    live = {key: handoff_record(path) for key, path in paths.items() if os.path.lexists(path)}
+    retry = os.path.lexists(journal)
+    if not retry and not live:
+        require(not os.path.lexists(ticket), 'missing station handoff evidence')
+        return None
+    records = handoff_record(journal) if retry else live
+    require(isinstance(records, dict) and records.keys() == paths.keys() and
+            all(records[key] == value for key, value in live.items()),
+            'incomplete or changed RP1 handoff records')
+    intent, attempt = records['package'], records['attempt']
+    require(records['handback'] == 'selection' and intent == records['package-complete']
+            and isinstance(intent, dict) and set(intent) == {'state', 'digest'}
+            and isinstance(intent['state'], str) and pathlib.Path(intent['state']).is_absolute()
+            and isinstance(intent['digest'], str) and SHA256.fullmatch(intent['digest'])
+            and attempt == records['seen'] == records['applied'] and isinstance(attempt, dict)
+            and set(attempt) == {'archiveSha256', 'nonce', 'digest'} and attempt['digest'] == intent['digest']
+            and isinstance(attempt['archiveSha256'], str) and SHA256.fullmatch(attempt['archiveSha256'])
+            and isinstance(attempt['nonce'], str)
+            and re.fullmatch('[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', attempt['nonce']),
+            'inconsistent RP1 completion evidence')
+    if os.path.lexists(ticket):
+        provider = handoff_record(ticket)
+        require(live == records and isinstance(provider, dict) and provider.get('phase') == 'complete'
+                and provider.get('plan') == intent['digest'] and provider.get('state') == intent['state']
+                and provider['successor']['client'] == 'WsprryPi/WsprryPi'
+                and provider['successor']['manifest']['package']['sha256'] == attempt['archiveSha256'],
+                'provider handoff does not match station completion')
+    else:
+        # An older client may already have removed the provider. Only the
+        # public remove operation can prove absence in that case.
+        require(not os.path.lexists(PROVIDER_RECORD) and (retry or not os.path.lexists(ACTIVE_FACADE)),
+                'missing provider handoff')
+    if persist and not retry:
+        atomic_json(journal, records)
+    return journal, paths, records
+
+
+def finish_retirement(snapshot):
+    if snapshot is None:
+        return
+    require(not os.path.lexists(PROVIDER_RECORD) and
+            not os.path.lexists(PROVIDER_RECORD.with_name('apt-handoff.json')) and
+            retirement_snapshot(persist=False) == snapshot, 'RP1 retirement evidence changed')
+    journal, paths, _ = snapshot
+    fd = os.open(STATION, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for path in paths.values():
+            path.unlink(missing_ok=True)
+        os.fsync(fd)
+        journal.unlink()
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def execute_client(args):
     # Freeze maintained removal tooling independently of the outgoing package,
     # just as installation already does. Old retained facades are authenticated
@@ -624,7 +728,9 @@ def _execute_client(args, removal_source=None):
                 status=invoke(entrypoint,'status')
             require(type(status.get('retirementPending')) is bool,
                     'maintained provider omitted terminal retirement status')
-            if not ACTIVE_FACADE.exists() and not status.get('retirementPending',False):
+            if (not ACTIVE_FACADE.exists() and not status.get('retirementPending',False)
+                    and not (args.command == 'remove' and
+                             any(STATION.glob('rp1-apt-*.json')))):
                 require(getattr(args,'remove','auto')!='true','explicit provider removal has no attributable installation')
                 removal_result(args,'unmanaged')
                 print('No application-managed provider requires removal.')
@@ -635,14 +741,23 @@ def _execute_client(args, removal_source=None):
     require(isinstance(plan.get('planSha256'),str) and SHA256.fullmatch(plan['planSha256']), 'provider plan digest missing')
     arguments+=['--plan-sha256',plan['planSha256']]
     if args.command=='remove': arguments+=['--remove',args.remove]
-    response=invoke(entrypoint,args.command,*arguments)
+    retiring = args.command == 'remove'
+    guarded = args.command == 'prepare-runtime-removal' or (retiring and os.path.lexists(STATION))
+    with retirement_guard() if guarded else contextlib.nullcontext():
+        if args.command == 'prepare-runtime-removal':
+            retirement_snapshot(persist=False)
+        snapshot = retirement_snapshot() if retiring else None
+        response=invoke(entrypoint,args.command,*arguments)
+        if retiring:
+            require(canonical(response.get('postconditions')) ==
+                    canonical({'providerAbsent':True,'transmissionAuthorized':False}),
+                    'provider removal did not prove absence')
+            finish_retirement(snapshot)
     if state is not None:
         require(isinstance(response.get('planSha256'),str) and SHA256.fullmatch(response['planSha256']), 'provider effect omitted its successor plan digest')
         record['planSha256']=response['planSha256']
         atomic_json(state/'client.json',record)
     if args.command=='remove' and args.remove!='false':
-        require(response.get('postconditions')=={'providerAbsent':True,'transmissionAuthorized':False},
-                'provider removal did not prove absence')
         removal_result(args,'absent')
     print('RP1-GPCLK-DKMS '+args.command+' completed through its public lifecycle interface.')
 

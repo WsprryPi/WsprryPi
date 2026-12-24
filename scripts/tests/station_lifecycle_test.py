@@ -15,7 +15,51 @@ import apt_enrollment as apt
 import station_factory_reset as reset
 
 
+class ScopedEnrollment(unittest.TestCase):
+    def test_index_must_match_station_channel_suite_arch_and_trust(self):
+        config = dict(repo='https://candidate.invalid', suite='trixie', arch='arm64',
+                      channel='testing', insights_channel='development')
+        targets = {apt.CORE: dict(version='1', arch='arm64', sha='a'*64)}
+        stanza = f"Package: {apt.CORE}\nVersion: 1\nArchitecture: arm64\nSHA256: {'a'*64}\n"
+        uri = 'https://candidate.invalid/dists/trixie/testing/binary-arm64/Packages'
+        with patch.object(apt, 'verify_enrollment'), patch.object(apt, 'run') as run:
+            run.side_effect = [uri+' /index yes', stanza]
+            apt.authenticate(targets, config)
+            for component in ('development', 'insights-development', 'insights-testing'):
+                index = uri.replace('/testing/', f'/{component}/')
+                run.side_effect = [index+' /index yes', stanza]
+                with self.assertRaises(ValueError):
+                    apt.authenticate(targets, config)
+            for index in (uri+' /index no', uri.replace('arm64', 'armhf')+' /index yes',
+                          uri.replace('trixie', 'bookworm')+' /index yes',
+                          uri.replace('candidate', 'other')+' /index yes'):
+                run.side_effect = [index, stanza]
+                with self.assertRaises(ValueError):
+                    apt.authenticate(targets, config)
+            run.side_effect = [uri+' /index yes', stanza.replace('a'*64, 'b'*64)]
+            with self.assertRaises(ValueError):
+                apt.authenticate(targets, config)
+
+
 class PreRP1Takeover(unittest.TestCase):
+    def test_packaged_log_fragment(self):
+        log = apt.SCRIPT_LOG[0].name
+        vendor = apt.VENDOR/log
+        tx = dict(predecessor={str(apt.SCRIPT_LOG[0]): 'saved'}, services={}, targets={})
+        with patch.object(apt, 'verify_file') as verify, patch.object(apt, 'run') as run, \
+                patch.object(apt, 'unit_state', return_value=False), patch.object(subprocess, 'run'), \
+                patch.object(Path, 'resolve', return_value=vendor) as resolve:
+            for path in (str(vendor), '/lib/systemd/system/'+log):
+                run.side_effect = [path, 'disabled']
+                apt.adopt_services(tx)
+                verify.assert_called_with(vendor)
+            for path, resolved in (('/etc/systemd/system/'+log, vendor),
+                                   ('/lib/systemd/system/'+log, Path('/other')/log)):
+                run.side_effect = [path]
+                resolve.return_value = resolved
+                with self.assertRaisesRegex(ValueError, 'packaged logging'):
+                    apt.adopt_services(tx)
+
     def setUp(self):
         self.model = self.enterContext(patch.object(Path, 'read_bytes', return_value=b'raspberrypi,4-model-b\0brcm,bcm2711\0'))
         self.policy = self.enterContext(patch.object(apt, 'inactive_provider', return_value=True))
@@ -32,6 +76,33 @@ class PreRP1Takeover(unittest.TestCase):
         self.policy.return_value = False
         with self.assertRaises(ValueError):
             apt.legacy_board_state('disabled')
+
+    def test_incoming_helper_requires_first_protected_joint_transaction(self):
+        config = dict(predecessor={'script': 'digest'}, rp1='disabled', channel='testing')
+        targets = {apt.CORE: {}, apt.DRIVER: {}}
+        with patch.object(apt, 'takeover_complete', return_value=False), patch.object(apt, 'run') as run:
+            for subset in ({apt.CORE: {}}, {apt.DRIVER: {}}):
+                self.assertIsNone(apt.incoming_inactive_preflight(config, subset, [], None))
+            self.assertIsNone(apt.incoming_inactive_preflight(dict(config, rp1='auto'), targets, [], None))
+            with self.assertRaisesRegex(ValueError, 'isolated first'):
+                apt.incoming_inactive_preflight(config, targets, ['extra', 'core', 'driver'], None)
+            run.return_value = apt.DRIVER
+            with self.assertRaisesRegex(ValueError, 'existing provider'):
+                apt.incoming_inactive_preflight(config, targets, ['core', 'driver'], None)
+
+    def test_incoming_policy_only_for_inactive_opt_out(self):
+        helper = Path('/private/package_preflight.py')
+        with patch.object(apt, 'verify_file') as verify, patch.object(apt, 'run', return_value='inactive') as run:
+            self.assertEqual(apt.legacy_board_state('disabled', helper)['settings'], self.settings)
+            verify.assert_called_once_with(helper)
+            run.assert_called_once_with('/usr/bin/python3', '-I', helper, 'policy')
+            for policy in ('auto', 'enabled'):
+                with self.assertRaises(ValueError):
+                    apt.legacy_board_state(policy, helper)
+            run.return_value = 'active'
+            with self.assertRaises(ValueError):
+                apt.legacy_board_state('disabled', helper)
+            self.policy.assert_not_called()
 
     def test_after_unpack_verify_core_reader_before_use(self):
         self.exists.side_effect = None
@@ -284,11 +355,15 @@ class Handoff(unittest.TestCase):
     def test_return_policy(self):
         local = '4.0.0~rc.2.2-1+bookworm.local6'
         with patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],0)) as compare:
-            for bad in ('4.0.0-2+bookworm','4.0.0~rc.2.2-2+trixie', local, '--allow-downgrades'):
+            for bad in ('4.0.0-2+bookworm','4.0.0~rc.2.2-2+trixie', local, '--allow-downgrades',
+                        '4.0.0~rc.2.7-1+bookworm.0','4.0.0~rc.2.7-1+bookworm.01',
+                        '4.0.0~rc.2.7-1+bookworm.1.local2','4.0.0~rc.2.7-1+trixie.1',
+                        '4.0.0-1+bookworm.1'):
                 with self.assertRaises(ValueError):
                     apt.official_version(local,bad,'bookworm')
             compare.assert_not_called()
             apt.official_version(local,'4.0.0~rc.2.2-2+bookworm','bookworm')
+            apt.official_version(local,'4.0.0~rc.2.7-1+bookworm.1','bookworm')
             compare.return_value.returncode = 1
             with self.assertRaises(ValueError):
                 apt.official_version(local,'4.0.0~rc.2.2-1+bookworm','bookworm')
@@ -318,6 +393,113 @@ class Handoff(unittest.TestCase):
         with patch.object(apt,'split_receipt',return_value=target), \
                 patch.object(apt,'run',side_effect=subprocess.CalledProcessError(1,'dpkg-query')):
             self.assertFalse(apt.identical_application(target,[]))
+
+
+class StationRetirement(unittest.TestCase):
+    def setUp(self):
+        def mock(name, **kw):
+            context = patch.object(apt, name, **kw)
+            self.addCleanup(context.stop)
+            return context.start()
+
+        exists = patch.object(apt.os.path, 'lexists', return_value=False)
+        self.addCleanup(exists.stop)
+        self.exists = exists.start()
+        mock('verify_enrollment')
+        mock('contents', side_effect=lambda path: b'{}' if path == apt.CONFIG else
+             apt.json_bytes(dict(phase='removing', package=None)))
+        mock('run')
+        mock('verify_application_member')
+        self.system = mock('package_runtime')
+        self.system.return_value = (None, self.system)
+        self.system.configuration.return_value = {'transmit':False}
+        self.removed = mock('removed_services', return_value={})
+        mock('file_digest', return_value='hash')
+        self.saved = mock('write')
+        self.active = mock('unit_state', return_value=False)
+        self.retired = mock('require_retired_runtime')
+        process = mock('subprocess')
+        self.invoke = process.run
+        self.daemon = apt.UNITS[1]
+        self.services = {self.daemon:dict(active=True,enabled=False)}
+
+    def test_stop_before_retirement_and_preserve_original_policy(self):
+        def effect(command, **kwargs):
+            self.assertTrue(kwargs['check'])
+            self.saved.assert_called_once()
+            self.assertEqual(json.loads(self.saved.call_args.args[1])[apt.CORE]['services'], self.services)
+        self.invoke.side_effect = effect
+        apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.assertEqual([c.args[0][-1] for c in self.invoke.call_args_list],
+                         [self.daemon, 'prepare-runtime-removal'])
+        self.assertEqual(self.invoke.call_args_list[0].args[0], ['systemctl','stop',self.daemon])
+        self.retired.assert_called_once()
+
+    def test_inactive_retry_does_not_overwrite_or_start(self):
+        self.services[self.daemon]['active'] = False
+        self.removed.return_value = {apt.CORE:object()}
+        apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.saved.assert_not_called()
+        self.invoke.assert_called_once()
+        self.assertEqual(self.invoke.call_args.args[0][-1], 'prepare-runtime-removal')
+
+    def test_no_provider_call_if_stop_did_not_settle(self):
+        self.active.return_value = True
+        with self.assertRaisesRegex(ValueError, 'still active'):
+            apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.invoke.assert_called_once()
+
+    def test_refuse_restart_and_retain_policy(self):
+        self.active.side_effect = [False, False, True]
+        with self.assertRaisesRegex(ValueError, 'restarted'):
+            apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.saved.assert_called_once()
+
+    def test_provider_runs_after_barrier_with_lock_still_held(self):
+        with patch.object(apt, 'installed_application', return_value={apt.CORE:'1'}), \
+             patch.object(apt, 'run', side_effect=['','Remv '+apt.CORE, 'checksums']), \
+             patch.object(apt, 'lock') as lock, patch.object(apt, 'removal_barrier') as barrier, \
+             patch.object(apt, 'application_ownership'), \
+             patch.object(apt, 'remove_check', return_value=self.services):
+            def effect(command, **kwargs):
+                if command[-1] == 'prepare-runtime-removal':
+                    barrier.return_value.__exit__.assert_called_once()
+                    lock.return_value.__exit__.assert_not_called()
+                    raise ValueError('retirement refused')
+            self.invoke.side_effect = effect
+            with self.assertRaisesRegex(ValueError, 'retirement refused'):
+                apt.remove_station(False, prepare_rp1=True)
+            self.assertEqual(self.invoke.call_count, 2)
+            self.saved.assert_called_once()
+
+    def test_pending_handback_before_stop(self):
+        self.exists.return_value = True
+        with self.assertRaisesRegex(ValueError, 'finish station handback'):
+            apt.prepare_station_retirement(self.services)
+        self.saved.assert_not_called()
+        self.invoke.assert_not_called()
+
+    def test_hold_and_unexpected_plan_before_stop(self):
+        with patch.object(apt, 'installed_application', return_value={apt.CORE:'1'}), \
+             patch.object(apt, 'run') as run:
+            run.return_value = apt.CORE
+            with self.assertRaisesRegex(ValueError, 'holds'):
+                apt.remove_station(False, prepare_rp1=True)
+            run.side_effect = ['', 'Remv '+apt.CORE+'\nRemv unrelated']
+            with self.assertRaisesRegex(ValueError, 'unexpected APT'):
+                apt.remove_station(False, prepare_rp1=True)
+        self.invoke.assert_not_called()
+
+    def test_unsafe_requests_have_no_effects(self):
+        with self.assertRaises(ValueError):
+            apt.remove_station(True, prepare_rp1=True)
+        with self.assertRaises(ValueError):
+            apt.remove_check(apt.CORE, prepare_rp1=True)
+        self.system.configuration.return_value = {'transmit':True}
+        with self.assertRaisesRegex(ValueError, 'disable transmission'):
+            apt.retire_station_runtime(apt.prepare_station_retirement(self.services))
+        self.saved.assert_not_called()
+        self.invoke.assert_not_called()
 
 
 class Reset(unittest.TestCase):

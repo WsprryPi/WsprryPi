@@ -5,6 +5,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 namespace {
 
@@ -604,10 +605,20 @@ int main() {
           {"outputLifecycle",lifecycle}}}};
   bool runtime_inhibited = true;
   std::vector<nlohmann::json> runtime_requests;
+  bool drop_ready = false, drop_query = false;
+  std::string owned_binding(64, 'a');
   wsprrypi::Rp1GpclkRouteService runtime_service({
-      [&](const nlohmann::json &value) { runtime_requests.push_back(value); return runtime; },
+      [&](const nlohmann::json &value) {
+        runtime_requests.push_back(value);
+        if (drop_query && value.at("operation") == "query")
+          throw std::runtime_error("readback unavailable");
+        if (drop_ready && value.at("operation") == "application-ready")
+          throw std::runtime_error("reply lost");
+        return runtime;
+      },
       idle, [] {return 20;}, [](int,std::string*) {return false;},
-      [&](bool value,const std::string&) {runtime_inhibited=value;}});
+      [&](bool value,const std::string&) {runtime_inhibited=value;},
+      {}, {}, {}, {}, {}, [&] { return owned_binding; }});
   for (const char *domain : {"manager-socket-absent", "upgrade-pending"}) {
     bool inhibited = false;
     wsprrypi::Rp1GpclkRouteService invalid_endpoint({
@@ -710,11 +721,56 @@ int main() {
   assert(runtime_inhibited);
 
   runtime["state"]["outputLifecycle"] = lifecycle;
+  runtime["operation"] = "application-ready";
+  runtime["state"].update({{"activeRoute","gpio20"},{"applicationInhibited",false},
+      {"applicationRestoration",true},{"application",{
+          {"operation","switch"},{"token","offline-token"},{"route","gpio20"},
+          {"phase","start-intent"},{"controller",ctl},{"boot","current-boot"},
+          {"binding",owned_binding},{"ready",{{"pid",static_cast<int>(::getpid())},{"route","gpio20"}}}}}});
   assert(!runtime_service.acknowledgeRestoration("offline-token", true));
   assert(runtime_service.acknowledgeRestoration("offline-token", false));
   assert(runtime_requests.back().at("operation") == "application-ready");
   assert(runtime_requests.back().at("route") == "gpio20");
   assert(runtime_requests.back().at("transmit") == false);
+  const auto accepted = runtime;
+  for (const std::string scenario : {"accepted", "finished", "missing", "pid", "token", "boot",
+                                     "binding", "owner", "route", "controller", "enabled",
+                                     "phase", "explicit-error", "malformed", "query-timeout",
+                                     "operation", "wrong-profile", "inhibited", "bad-status", "no-token"}) {
+    runtime = accepted;
+    owned_binding.assign(64, 'a');
+    drop_ready = scenario != "explicit-error" && scenario != "malformed";
+    drop_query = scenario == "query-timeout";
+    if (drop_ready) runtime["operation"] = "query";
+    if (scenario == "operation") runtime["operation"] = "application-ready";
+    if (scenario == "wrong-profile") runtime["state"]["profile"] = "unknown";
+    if (scenario == "inhibited") runtime["state"]["applicationInhibited"] = true;
+    if (scenario == "bad-status") runtime["status"] = "error";
+    auto &app = runtime["state"]["application"];
+    if (scenario == "finished") app["phase"] = "restored";
+    if (scenario == "missing") app["ready"] = nullptr;
+    if (scenario == "pid") app["ready"]["pid"] = 1;
+    if (scenario == "token") app["token"] = "other";
+    if (scenario == "no-token") app.erase("token");
+    if (scenario == "boot") runtime["state"]["bootId"] = app["boot"] = "old";
+    if (scenario == "binding") app["binding"] = std::string(64,'b');
+    if (scenario == "owner") owned_binding.assign(64, 'c');
+    if (scenario == "route") app["ready"]["route"] = "gpio4";
+    if (scenario == "controller") runtime["state"]["controller"]["generation"] = 99;
+    if (scenario == "enabled") runtime["state"]["outputEnabled"] = true;
+    if (scenario == "phase") app["phase"] = "failed";
+    if (scenario == "explicit-error") runtime["status"] = "error";
+    if (scenario == "malformed") runtime.erase("state");
+    runtime_requests.clear();
+    assert(runtime_service.acknowledgeRestoration("offline-token", false) ==
+           (scenario == "accepted" || scenario == "finished"));
+    assert(runtime_requests.size() == (drop_ready ? 2u : 1u));
+    assert(runtime_requests.front().at("operation") == "application-ready");
+    if (drop_ready) assert(runtime_requests.back() == nlohmann::json({{"operation","query"}}));
+    assert(runtime_inhibited);
+  }
+  runtime = accepted;
+  drop_ready = false;
   runtime["state"]["activeRoute"] = "gpio20";
   runtime["state"]["application"] = {{"phase","restored"}, {"controller",ctl},
       {"boot","current-boot"}, {"binding",std::string(64,'a')}};

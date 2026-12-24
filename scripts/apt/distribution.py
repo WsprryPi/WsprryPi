@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Offline WsprryPi limited prerelease preparation. No signing or network operations."""
+import argparse
+import datetime as dt
+import email.utils
+import gzip
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from candidate import VALIDITY_DAYS, component, package, release_tag, require, run, selected, sha, validate
+from check_expiry import KEYRING, ROLES, assess, inspect_export
+from apt_enrollment import BOOTSTRAP_SHA256, PRODUCTION_PRIMARY
+
+SOURCE = '3b75fe13c057906248e3f91e1c12764d0e88873e'
+FREEZE = '94605d4224bc4de30081d76fdc3b33d9920883262499766f4b5856bcba1c2e93'
+BOOT = 'wsprrypi-archive-keyring_1_all.deb'
+SUITES = ('bookworm', 'trixie')
+CPUS = ('arm64', 'armhf')
+COMPONENTS = ('main', 'testing', 'development')
+LIFETIME = VALIDITY_DAYS * 86400
+
+
+def pins():
+    data = Path(__file__).with_name('rc27-r3.sha256').read_bytes()
+    require(sha(data) == FREEZE, 'unexpected Phase 5 manifest')
+    result = {Path(name).name: digest for digest, name in
+              (line.split() for line in data.decode().splitlines())}
+    require(len(result) == 13, 'incomplete freeze')
+    return {**result, BOOT: BOOTSTRAP_SHA256}
+
+
+def files(root):
+    require(root.is_dir() and not root.is_symlink(), f'expected directory {root}')
+    result = {}
+    for path in root.rglob('*'):
+        require(not path.is_symlink(), f'link in {root}')
+        if not path.is_dir():
+            require(path.is_file(), f'unexpected object {path}')
+            result[path.relative_to(root).as_posix()] = path
+    return result
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('xb') as stream:
+        stream.write(data)
+
+
+def github_names(packages):
+    """Map reviewed Debian names to the flat asset namespace of one release."""
+    names = {}
+    for name in packages:
+        asset = name.replace('~rc.', '.rc.', 1)
+        require('~' not in asset, 'unsupported release filename ' + name)
+        require(asset not in names, 'GitHub asset collision ' + asset)
+        names[asset] = name
+    return names
+
+
+def check_assets(directory, *, github=False):
+    objects = files(directory)
+    expected = pins()
+    # Staging and signed indexes always retain the original Debian names.
+    mapping = github_names(expected)
+    if github:
+        expected = {asset: expected[name] for asset, name in mapping.items()}
+    require(objects.keys() == expected.keys(), 'incomplete or extra assets')
+    for name, path in objects.items():
+        require(sha(path.read_bytes()) == expected[name], 'wrong asset ' + name)
+
+
+def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
+    cells = {(s, a): [] for s in SUITES for a in CPUS}
+    for name, digest in sorted(pins().items()):
+        path = assets/name
+        if name == BOOT:
+            raw = run('dpkg-deb', '-f', path)
+            pkg, version, arch, deps = 'wsprrypi-archive-keyring', '1', 'all', ''
+        else:
+            pkg, version, arch, raw, deps = package(path)
+        stanza = (f'{raw}\nFilename: pool/{tag}/{name}\nSize: {path.stat().st_size}\n'
+                  f'SHA256: {digest}\n\n')
+        for (suite, cpu), cell in cells.items():
+            if arch in ('all', cpu) and selected(pkg, version, suite):
+                cell.append((pkg, version, deps, stanza))
+    objects = {}
+    for suite in SUITES:
+        prefix = f'dists/{suite}/'
+        release = (f'Origin: WsprryPi\nLabel: WsprryPi\nSuite: {suite}\nCodename: {suite}\n'
+                   f'Date: {email.utils.formatdate(stamp, usegmt=True)}\n'
+                   f'Valid-Until: {email.utils.formatdate(stamp + lifetime, usegmt=True)}\n'
+                   f'Architectures: {" ".join(CPUS)}\nComponents: {" ".join(COMPONENTS)}\n'
+                   'Acquire-By-Hash: yes\nSHA256:\n')
+        for cpu in CPUS:
+            cell = cells[suite, cpu]
+            validate(cell)
+            require(len(cell) == 6, 'unexpected suite package set')
+            for channel in COMPONENTS:
+                plain = ''.join(row for pkg, v, _, row in cell
+                                if component(pkg, v) == channel).encode()
+                base = f'{channel}/binary-{cpu}/'
+                for leaf, data in [('Packages', plain), ('Packages.gz', gzip.compress(plain, mtime=0))]:
+                    objects[prefix+base+leaf] = data
+                    objects[prefix+base+'by-hash/SHA256/'+sha(data)] = data
+                    release += f' {sha(data)} {len(data)} {base}{leaf}\n'
+        objects[prefix+'Release'] = release.encode()
+    return objects
+
+
+def review(tag, stamp, metadata):
+    return json.dumps(dict(source=SOURCE, release_tag=tag, created=stamp, channel='testing',
+                           primary=PRODUCTION_PRIMARY, assets=pins(),
+                           metadata={k: sha(v) for k, v in metadata.items()}),
+                      sort_keys=True, indent=2).encode() + b'\n'
+
+
+def prepare(inputs, tag, stage, stamp):
+    release_tag({'release_tag': tag})
+    check_assets(inputs)
+    stage.mkdir(mode=0o700)
+    for name, digest in pins().items():
+        data = (inputs/name).read_bytes()
+        require(sha(data) == digest, 'input changed')
+        write(stage/'assets'/name, data)
+    metadata = indexes(stage/'assets', tag, stamp)
+    for name, data in metadata.items():
+        write(stage/'unsigned'/name, data)
+    manifest = review(tag, stamp, metadata)
+    write(stage/'review.json', manifest)
+    return sha(manifest)
+
+
+def verify(stage, digest, now):
+    data = (stage/'review.json').read_bytes()
+    require(sha(data) == digest, 'unreviewed manifest')
+    record = json.loads(data)
+    stamp = record['created']
+    tag = release_tag(record)
+    require(type(stamp) is int and stamp <= now < stamp + LIFETIME, 'future or expired snapshot')
+    check_assets(stage/'assets')
+    expected = indexes(stage/'assets', tag, stamp)
+    if review(tag, stamp, expected) != data:
+        # Preserve rollback to a reviewed pre-transition snapshot only until its original deadline.
+        previous_lifetime = 7 * 86400
+        expected = indexes(stage/'assets', tag, stamp, lifetime=previous_lifetime)
+        require(review(tag, stamp, expected) == data, 'manifest mismatch')
+        require(now < stamp + previous_lifetime, 'expired snapshot')
+    unsigned = files(stage/'unsigned')
+    require(unsigned.keys() == expected.keys(), 'unexpected metadata set')
+    for key, content in expected.items():
+        require(unsigned[key].read_bytes() == content, 'changed metadata ' + key)
+    return expected
+
+
+def verify_signature(data, release, keyring, primary, signer):
+    require(verified_signer(data, release, keyring, primary) == signer, 'wrong signer')
+
+
+def verified_signer(data, release, keyring, primary):
+    require(data.startswith(b'-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n' + release
+                            + b'-----BEGIN PGP SIGNATURE-----\n')
+            and data.endswith(b'-----END PGP SIGNATURE-----\n')
+            and data.count(b'-----BEGIN PGP SIGNATURE-----') == 1
+            and data.count(b'-----END PGP SIGNATURE-----') == 1, 'invalid signature envelope')
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        write(home/'public.gpg', keyring)
+        proc = subprocess.run(['gpg', '--no-options', '--homedir', tmp, '--batch', '--no-autostart',
+                               '--no-default-keyring', '--keyring', str(home/'public.gpg'),
+                               '--status-fd', '1', '--output', str(home/'message'), '--decrypt'],
+                              input=data, stdout=subprocess.PIPE, check=True)
+        rows = proc.stdout.decode().splitlines()
+        require(not any(row.startswith(('[GNUPG:] EXPKEYSIG ', '[GNUPG:] EXPSIG ', '[GNUPG:] REVKEYSIG '))
+                        for row in rows), 'expired or revoked signature')
+        valid = [r.split() for r in rows if r.startswith('[GNUPG:] VALIDSIG ')]
+        require(len(valid) == 1 and valid[0][-1] == primary
+                and valid[0][9] == '8' and (home/'message').read_bytes() == release,
+                'wrong signer, digest or signed content')
+        return valid[0][2]
+
+
+def tree_digest(objects):
+    return sha(json.dumps({k: sha(v) for k, v in objects.items()}, sort_keys=True).encode())
+
+
+def assemble(metadata, signatures, output, previous, keyring, primary, signer):
+    pages = {k: v for k, v in metadata.items() if not k.endswith('/Release')}
+    pages['.nojekyll'] = b''
+    for suite in SUITES:
+        base = f'dists/{suite}/'
+        signed = signatures[base+'InRelease'].read_bytes()
+        verify_signature(signed, metadata[base+'Release'], keyring, primary, signer)
+        pages[base+'InRelease'] = signed
+    if previous:
+        source, digest = previous
+        old = {name: path.read_bytes() for name, path in files(source).items()}
+        require(tree_digest(old) == digest, 'unreviewed previous Pages tree')
+        for name, data in old.items():
+            if '/by-hash/' in name:
+                require(re.fullmatch(r'dists/(bookworm|trixie)/(main|testing|development)/binary-'
+                                     r'(arm64|armhf)/by-hash/SHA256/[0-9a-f]{64}', name),
+                        'unexpected historical path')
+                require(sha(data) == Path(name).name, 'damaged historical index')
+                pages[name] = data
+    output.mkdir()
+    for name, data in pages.items():
+        write(output/name, data)
+    return tree_digest(pages)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest='mode', required=True)
+    build = modes.add_parser('prepare')
+    build.add_argument('inputs', type=Path)
+    build.add_argument('tag')
+    build.add_argument('stage', type=Path)
+    action = modes.add_parser('assemble')
+    for command in (modes.add_parser('verify'), action):
+        command.add_argument('stage', type=Path)
+        command.add_argument('digest')
+    action.add_argument('downloads', type=Path)
+    action.add_argument('output', type=Path)
+    history = action.add_mutually_exclusive_group(required=True)
+    history.add_argument('--first', action='store_true')
+    history.add_argument('--previous', type=Path)
+    action.add_argument('--previous-digest')
+    action.add_argument('--role', choices=('routine', 'emergency'), default='routine')
+    args = parser.parse_args()
+    now = dt.datetime.now(dt.timezone.utc)
+    keyring = KEYRING.read_bytes()
+    require(assess(inspect_export(keyring), now) == 0, 'archive key attention required')
+    if args.mode == 'prepare':
+        print('Unsigned review SHA256', prepare(args.inputs, args.tag, args.stage, int(now.timestamp())))
+        return
+    metadata = verify(args.stage, args.digest, now.timestamp())
+    if args.mode == 'assemble':
+        require(bool(args.previous) == bool(args.previous_digest), 'previous tree and digest must match')
+        previous = (args.previous, args.previous_digest) if args.previous else None
+        require(not args.downloads.samefile(args.stage/'assets'), 'need separate downloads')
+        check_assets(args.downloads, github=True)
+        signer = next(k for k, role in ROLES.items() if role == args.role)
+        signatures = files(args.stage/'signed')
+        require(set(signatures) == {f'dists/{suite}/InRelease' for suite in SUITES}, 'signature set')
+        digest = assemble(metadata, signatures, args.output, previous, keyring, PRODUCTION_PRIMARY, signer)
+        print('Pages tree SHA256', digest)
+    print('Local', args.mode, 'passed')
+
+
+if __name__ == '__main__':
+    main()

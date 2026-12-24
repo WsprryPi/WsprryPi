@@ -26,6 +26,7 @@ struct Rp1GpclkRouteExecutorOperations {
   std::function<nlohmann::json(const std::string &)> qualification_status;
   std::function<std::string()> startup_output_fault{};
   std::function<bool()> verified_handback{};
+  std::function<std::string()> owned_binding{};
 };
 class Rp1GpclkRouteService {
 public:
@@ -58,6 +59,7 @@ private:
   bool runtime_profile_{false};
   std::string runtime_plan_digest_;
   std::string runtime_binding_digest_;
+  nlohmann::json startup_idle_;
   bool startup_failure_latched_{false};
 };
 Rp1GpclkRouteService &productionRp1GpclkRouteService();
