@@ -63,7 +63,7 @@ status-logger=/usr/bin/python3 -EsB /src/scripts/apt_enrollment.py status
 post-invoke=/usr/bin/python3 -EsB /src/scripts/apt_enrollment.py dpkg-finish
 HOOK
 cp /src/scripts/tests/runtime_reconcile_test.py "$tree/src/scripts/tests/"
-cp /src/docs/development/apt-phase-1-fixture/reboot_probe.py "$tree/probe.py"
+cp /src/scripts/tests/apt_lifecycle/reboot_probe.py "$tree/probe.py"
 kernel=$(basename "$(ls /boot/vmlinuz-*)" | sed 's/^vmlinuz-//')
 mkdir "$tree/drivers"
 for driver in virtio_mmio virtio_blk ext4; do

@@ -13,7 +13,7 @@ import sys
 import time
 from unittest.mock import patch
 
-sys.path[:0] = ['/src/scripts', '/src/docs/development/apt-phase-1-fixture']
+sys.path[:0] = ['/src/scripts', '/src/scripts/tests/apt_lifecycle']
 import apt_enrollment as apt
 import copy_exe
 import provider_handoff as provider

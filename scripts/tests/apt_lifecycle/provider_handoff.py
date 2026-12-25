@@ -190,7 +190,7 @@ def exercise(station=None, *, prepare_only=False, transmit=True, initial_route='
 set -eu
 for arg do
     case "$arg" in --unpack|--configure|--remove)
-        /usr/bin/python3 -B /src/docs/development/apt-phase-1-fixture/provider_handoff.py witness
+        /usr/bin/python3 -B /src/scripts/tests/apt_lifecycle/provider_handoff.py witness
         echo "DPKG $arg" >> /fixture/steps
         /usr/bin/dpkg "$@"
         if [ "$arg" = --unpack ] && [ ! -e /fixture/interrupted ]; then

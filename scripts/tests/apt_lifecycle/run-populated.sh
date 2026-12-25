@@ -45,7 +45,7 @@ for tree in /provider /release; do
     mount --bind "$tree" "$tree"
     mount -o remount,bind,ro "$tree"
 done
-python3 -B /src/docs/development/apt-phase-1-fixture/station_inputs.py --guest
+python3 -B /src/scripts/tests/apt_lifecycle/station_inputs.py --guest
 rm -f /dev/gpiochip0
 test ! -e /dev/gpiomem
 systemctl set-environment WSPRRYPI_DISABLE_HARDWARE_ACCESS=1
@@ -53,7 +53,7 @@ systemctl set-environment WSPRRYPI_DISABLE_HARDWARE_ACCESS=1
 if [[ $(dpkg-query -W -f='${Version}' rp1-gpclk-dkms 2>/dev/null || true) == 1.1.1-1 ]]; then
     dpkg --purge rp1-gpclk-dkms
 fi
-fixture=/src/docs/development/apt-phase-1-fixture/populated.py
+fixture=/src/scripts/tests/apt_lifecycle/populated.py
 if test -f /fixture/populated/reboot-id; then
     python3 -Bu "$fixture" resume
     if test -f /fixture/populated/reboot-next; then action=reboot; fi
@@ -95,7 +95,7 @@ case ${1:-} in
     ''|ack|provider|provider-terminal|provider-retry|provider-busy|combined|combined-ack|combined-retry|app|driver|driver-apt) ;;
     *) echo 'Unknown populated guest scenario' >&2; exit 2 ;;
 esac
-python3 -B /src/docs/development/apt-phase-1-fixture/station_inputs.py "${1:-}"
+python3 -B /src/scripts/tests/apt_lifecycle/station_inputs.py "${1:-}"
 manifest=rp1-gpclk-dkms-installation-manifest-v1.json
 previous=/baseline/rp1-gpclk-dkms_2.0.0~0-1_all.deb
 published=/candidate/rp1-gpclk-dkms_2.0.0-1_all.deb
@@ -124,7 +124,7 @@ fi
 if [[ ${1:-} == ack ]]; then
     expected=APPLICATION_ACK_VERIFIED
     sed -i '/^fixture=/,$d' /guest/fixture/test.sh
-    echo 'python3 -Bu /src/docs/development/apt-phase-1-fixture/application_ack.py' >> /guest/fixture/test.sh
+    echo 'python3 -Bu /src/scripts/tests/apt_lifecycle/application_ack.py' >> /guest/fixture/test.sh
 elif [[ ${1:-} =~ ^(provider|provider-terminal|provider-retry|provider-busy|combined|combined-ack|combined-retry|app)$ ]]; then
     if [[ -n $schedule ]]; then set -- "$schedule"; fi
     echo "$1" > /guest/fixture/ordinary
@@ -138,7 +138,7 @@ elif [[ ${1:-} == driver || ${1:-} == driver-apt ]]; then
         echo "$migration" >/guest/fixture/migration
         expected="MIGRATED $migration"
         cat >> /guest/fixture/test.sh <<'MIGRATION'
-python3 -Bu /src/docs/development/apt-phase-1-fixture/migration.py
+python3 -Bu /src/scripts/tests/apt_lifecycle/migration.py
 if test -f /fixture/populated/pending-module.json; then action=reboot; exit 0; fi
 if grep -Eq -- '-on-|^policy-|^unattended$' /fixture/migration; then exit 0; fi
 if ! test -f /fixture/migrated.json; then exit 1; fi
@@ -147,7 +147,7 @@ MIGRATION
     else
         cat >> /guest/fixture/test.sh <<'DRIVER'
 if ! test -f /fixture/populated/selection-boot; then action=reboot; fi
-python3 -Bu /src/docs/development/apt-phase-1-fixture/direct_driver.py || { action=poweroff; exit 1; }
+python3 -Bu /src/scripts/tests/apt_lifecycle/direct_driver.py || { action=poweroff; exit 1; }
 DRIVER
     fi
 fi

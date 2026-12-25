@@ -191,7 +191,7 @@ exec_command() {
     if [[ -z "${!#}" ]]; then set -- "${@:1:$#-1}"; fi
     if [[ $1 == python3 && $2 == "$RP1_GPCLK_DKMS_HELPER" ]]; then
         [[ $5 == activate-runtime || $5 == prepare-runtime-update ]] || exit 2
-        python3 -B /src/docs/development/apt-phase-1-fixture/reconciliation_trace.py "$5"
+        python3 -B /src/scripts/tests/apt_lifecycle/reconciliation_trace.py "$5"
     else
         "$@"
     fi
