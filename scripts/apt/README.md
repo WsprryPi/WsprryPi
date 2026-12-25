@@ -1,5 +1,13 @@
 # Isolated Raspberry Pi OS archive rehearsal
 
+## RC.2.7 bootstrap qualification
+
+This is an engineering procedure for the unpublished installer. Running the station bootstrap enrolls fresh or eligible script stations in testing and converts eligible script installations to APT. Settings are retained and services may restart. Existing APT installations keep their subscriptions and use normal APT updates. Keep operator instructions unchanged until cutover.
+
+The installer authenticates `station_bootstrap.py` by SHA-256. Its streamed form uses the devel copy. The local form uses the adjacent file. Both validate the enrollment worker, migration helpers, public export, reviewed revision 7 manifest, RP1 first-install helper, and archive keyring against pinned inputs. After reviewing a dispatcher change, update the installer digest and run `python3 -B scripts/tests/station_bootstrap_test.py`. Exercise shell dispatch from the repository root with `docker run --rm --network none -v "$PWD/scripts:/src:ro" wspr-apt-enrollment:test bash /src/tests/station_dispatch_test.sh`. The disposable test uses a substitute builder and local download fixture.
+
+For qualification, `--no-web` and `--no-rp1` select initial preferences. `--repository-only` stops before station installation and refuses a script takeover. Use the historical RC.2.3 bridge for RC.2.2 before conversion. On a local checkout `--binary-source build` delegates to `build_station_debs.py` under the invoking sudo user, writes to `~/wsprrypi-packages`, and stops after packaging. `--debug` selects the developer debug build. Explicit developer installation, holds, and return stay with the enrolled developer commands. Do not use a development download as a build fallback.
+
 ## Production bootstrap inputs
 
 Run `python3 -B scripts/apt/check_expiry.py` before signing. Follow the [maintainer signing and recovery procedure](../../docs/development/apt-signing-recovery.md) for alerts, hardware signing, renewal, and recovery.

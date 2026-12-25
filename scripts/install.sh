@@ -47,6 +47,68 @@ IFS=$'\n\t'
 #
 # -----------------------------------------------------------------------------
 
+# The RC station path runs before legacy setup, logging, cloning or service work.
+station_bootstrap() {
+    # Inside a streamed function BASH_SOURCE[0] can be "bash". Use the caller’s top-level source.
+    local source_path=$1 directory=- digest user home
+    shift
+    local -a build_flags=()
+    if [[ -n $source_path ]]; then
+        directory=$(cd -- "$(dirname -- "$source_path")" && pwd -P)
+    else
+        # Drain the remainder of the streamed legacy installer before APT runs.
+        cat >/dev/null
+    fi
+    case "${1:-}" in
+        -h|--help)
+            printf '%s\n' 'RC.2.7 enrolls new stations in testing and converts eligible script installations to APT.' \
+                'Settings are retained. Services may restart. Running the installer is consent.' \
+                'Initial options: --no-web, --no-rp1. Use --repository-only to stop after enrollment.' \
+                'Local checkout only: --binary-source build [--debug] builds packages without installing.'
+            return ;;
+        -v|--version) printf '%s\n' 'v4.0.0-rc.2.7 (APT revision 7)'; return ;;
+    esac
+    if [[ ${DRY_RUN:-false} != false || ${ACTION:-install} != install ]]; then
+        printf '%s\n' 'No changes made. Use APT for removal or a simulated transaction.' >&2
+        return 1
+    fi
+    if [[ ${1:-} == --binary-source && ${2:-} == build ]]; then
+        shift 2
+        if [[ $# == 1 && $1 == --debug ]]; then build_flags+=(--debug); shift; fi
+        user=${SUDO_USER:-}
+        if [[ $# != 0 || $directory == - || $EUID != 0 || ! ${SUDO_UID:-} =~ ^[1-9][0-9]*$ ||
+              -z $user || $(id -u -- "$user") != "$SUDO_UID" ]]; then
+            printf '%s\n' 'Build from a local checkout using sudo as a non-root user.' >&2
+            return 1
+        fi
+        home=$(getent passwd "$SUDO_UID" | cut -d: -f6)
+        [[ $home == /* && $home != / ]] || return 1
+        printf '%s\n' "Building and testing as $user in $home/wsprrypi-packages. No installation."
+        exec runuser -u "$user" -- env -i HOME="$home" USER="$user" LOGNAME="$user" PATH=/usr/bin:/bin \
+            /usr/bin/python3 -B "$directory/build_station_debs.py" --output "$home/wsprrypi-packages" "${build_flags[@]}" </dev/null
+    fi
+    if [[ $EUID != 0 ]]; then
+        printf '%s\n' 'Run the Raspberry Pi station bootstrap with sudo.' >&2
+        return 1
+    fi
+    # The EXIT trap runs after this function returns.
+    staged=$(mktemp -d /var/tmp/wsprrypi-bootstrap.XXXXXXXX)
+    trap 'rm -f -- "$staged/bootstrap.py"; rmdir -- "$staged"' EXIT
+    if [[ $directory == - ]]; then
+        curl -q --proto '=https' --proto-redir '=https' -fsSL --max-time 120 \
+            https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/station_bootstrap.py \
+            -o "$staged/bootstrap.py"
+    else
+        cp -- "$directory/station_bootstrap.py" "$staged/bootstrap.py"
+    fi
+    digest=959ab01f0156ac8a880ec6590586fc529c4c5a6900648160d45006c918ca344b
+    if ! printf '%s  %s\n' "$digest" "$staged/bootstrap.py" | sha256sum --check --status; then
+        printf '%s\n' 'Station bootstrap checksum mismatch. Obtain a matching installer.' >&2
+        return 1
+    fi
+    /usr/bin/python3 -IB "$staged/bootstrap.py" "$directory" "$@" </dev/null
+}
+
 # Dispatch the native controller before the Pi installer needs Bash 4 features.
 if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then
     if [[ "${1:-}" == "--controller-only" ]]; then
@@ -61,6 +123,21 @@ if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then
             exit 1
         fi
         exec /usr/bin/python3 -B "$controller_script_directory/$controller_entry" "$@"
+    fi
+    if [[ -e /etc/rpi-issue || ( -e /proc/device-tree/model && $(head -c 12 /proc/device-tree/model) == 'Raspberry Pi' ) ]]; then
+        if [[ -e /var/lib/wsprrypi-apt/enrollment.json &&
+              ( ${1:-} == --uninstall || ( ${3:-} == --release-tag && ${4:-} != v4.0.0-rc.2.7 ) ) ]]; then
+            printf '%s\n' 'This station is managed by APT. Use APT for changes to WsprryPi.' >&2
+            exit 1
+        fi
+        # Historical published invocations still use their own pinned binary.
+        # They must pass the existing APT ownership barrier below.
+        if [[ ${1:-} != --binary-source || ${2:-} != release ||
+              ${3:-} != --release-tag || ! ${4:-} =~ ^v4\.0\.0-(rc\.(1|2(\.[1-6])?)|beta\.(1(\.[12])?|[2-7]))$ ||
+              ( $# != 4 && ! ( $# == 5 && ${5:-} == --no-web ) ) ]]; then
+            station_bootstrap "${BASH_SOURCE[0]:-}" "$@"
+            exit $?
+        fi
     fi
     case "${1:-}" in
         -h|--help|-v|--version) ;;
