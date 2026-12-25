@@ -5,7 +5,7 @@ These documents define selected release work, acceptance gates, and maintainer v
 - [Wsprry Pi Release Punchlist](Release%20Punchlist.md): RC.2.4 preparation, earlier release records, future stable requirements, and RP1 dependency order.
 - [Calibration Scope Decisions](Calibration%20Scope%20Decisions.md): RP1 direct PPS scope, Pi 1–4 host estimation, correction authority, and clock-parent decisions.
 - [Release artifact preparation](Build%20Orchestration.md): source/version identity, four-target exports, and the separate publication boundary.
-- [RC.2.4 release notes](4.0.0-rc.2.4-Release-Notes.md) are a draft for the next prerelease. The pinned installer command requires published assets.
+- [RC.2.7 draft](4.0.0-rc.2.7-Release-Notes.md) and [non-Pi installation inventory](non-pi-installation-inventory.md) are for coordinated cutover only. Retain the [RC.2.4 draft](4.0.0-rc.2.4-Release-Notes.md) as a historical record.
 - [RC.1 release notes](4.0.0-rc.1-Release-Notes.md): selected prerelease operator summary, reviewed with Grammarly.
 - [4.0.0 release notes](4.0.0-Release-Notes.md): cumulative operator-facing draft since 3.2.1, including a separate section for actual bug fixes.
 - [4.0.0 release evidence](4.0.0-Release-Evidence.md): source and issue dispositions, post-Beta changes, validation limits, remaining stable gates, and the full preserved local and published Beta 1 material.

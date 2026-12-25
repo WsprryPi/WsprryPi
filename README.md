@@ -16,15 +16,23 @@ A Pi can also serve as a network transmitter while running its own schedule. The
 
 ## Installation and use
 
-The [operator manual](https://pidocs.wsprrypi.net/stable/) covers background, installation, configuration, and operation.
+**Raspberry Pi OS only.** WsprryPi v4.0.0-rc.2.7 is a release candidate. Running the command enrolls new stations in WsprryPi’s `testing` channel and converts eligible script installations to APT in place without another prompt. Settings and scheduling intent are retained. Services may restart and enabled schedules can resume after validation. Disable transmission first if the station must stay silent.
 
-Run the installer on the Raspberry Pi:
+**Before conversion**, finish pending recovery and save an encrypted backup off the Pi. [Check the migration prerequisites](https://pidocs.wsprrypi.net/devel/Install/index.html#before-conversion). RC.2.2 needs the pinned RC.2.3 bridge first. RP1 1.x requires separate removal by its original owner.
 
-```sh
-curl -L installwspr.aa0nt.net | sudo bash
+```bash
+curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --binary-source release --release-tag v4.0.0-rc.2.7
 ```
 
-After installing the RP1 provider, select GPIO4 or GPIO20 in Setup. Installing the provider and selecting a pin do not enable output. Uninstallation preserves a pre-existing, changed, or ambiguously owned RP1 provider. `REMOVE_RP1_GPCLK_DKMS=false` also retains a proven WsprryPi-owned provider.
+The installer follows `devel`. It detects Bookworm or Trixie and 32-bit or 64-bit userspace, verifies the archive keyring, and refreshes signed indexes. Check the [signing fingerprints](https://pidocs.wsprrypi.net/devel/Install/package_signing.html) independently. The primary fingerprint is `4AF5999703D84086E3881119F1FC18BB1890DC46`. APT limits trust to the WsprryPi source with `Signed-By`.
+
+On an existing APT station, rerunning the installer preserves the channel, profile, and holds. Use APT to update.
+
+```bash
+sudo apt update && sudo apt upgrade
+```
+
+See the [station guide](https://pidocs.wsprrypi.net/devel/Install/index.html) for headless installation, exact package versions, recovery, and removal. Check Setup and Maintenance for readiness before enabling transmission.
 
 Local settings and coordinated application state use backend-owned SQLite. HTTP and browser WebSockets run in a separate WsprryPi process behind the existing web hosting. Use the Maintenance page or the local maintenance command to create an encrypted backup, download it, or review it for restoration. Use the local settings command to validate changes to advanced settings. See the [storage and process contract](docs/development/sqlite-storage-contract.md), [local commands](src/application_control/README.md), and [recovery guide](src/application_recovery/README.md) for ownership, migration, recovery holds, and current qualification limits.
 
@@ -32,7 +40,7 @@ Local settings and coordinated application state use backend-owned SQLite. HTTP 
 
 The [development guide](docs/development/README.md) covers builds, components, contracts, and hardware-free validation. The explicit [simulated backend](docs/simulated-backend.md) exercises planning, scheduling, cancellation, status, and failure handling on Debian without hardware access. Simulation does not qualify timing, GPIO, installation, services, or RF output.
 
-[Container builds](docs/container-builds.md) target Raspberry Pi OS Bookworm and Trixie on ARMv6 and AArch64, including 32-bit Pi 1/A+ and Pi Zero. [Precompiled installation](docs/precompiled-installation.md) verifies artifact identity and compatibility before deployment.
+[Container builds](docs/container-builds.md) target Raspberry Pi OS Bookworm and Trixie on ARMv6 and AArch64, including 32-bit Pi 1/A+ and Pi Zero. The [historical precompiled installer](docs/precompiled-installation.md) verifies artifact identity and compatibility before deployment.
 
 Selected work and release gates are maintained in the [release punchlist](release_tools/Release%20Punchlist.md).
 

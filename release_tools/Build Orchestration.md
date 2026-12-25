@@ -4,6 +4,12 @@ WsprryPi provides four container build commands for producing standalone, dynami
 
 ## Required release opening
 
+Only at the verified Raspberry Pi OS station cutover for `v4.0.0-rc.2.7` and subsequent APT station releases, use the [RC.2.7 release opening](4.0.0-rc.2.7-Release-Notes.md) as the model. Begin with Install or update. Disclose enrollment, mandatory conversion, retained settings, scheduling, and interruptions before the single matching bootstrap command. Verify its exact tag and branch, suite-specific Debian versions, and ordinary APT update instructions. A rerun preserves existing APT ownership. Keep earlier published commands and non-Pi procedures intact. Before cutover the following script-release requirements continue to apply.
+
+Before switching instructions, verify both signed suites, the release tag, the devel installer and helper digests, and the [non-Pi entry points](non-pi-installation-inventory.md). Check the rendered release body after publication. Match future releases to their actual suite versions and channel. Never promote a candidate through stable instructions.
+
+### Historical script releases
+
 Begin every WsprryPi release body with an **Install or update** section before highlights, source identities, or validation details. Include a copyable idempotent installer command. Every dev, beta, and RC release must select its exact published executable with `--binary-source release --release-tag <exact-release-tag>`. Use matching URL and environment branch selections. Explain that rerunning the pinned command reinstalls that executable version while installer and supporting files follow the selected branch.
 
 For dev, beta, and RC releases, substitute the actual published tag. Beta 7 uses:
