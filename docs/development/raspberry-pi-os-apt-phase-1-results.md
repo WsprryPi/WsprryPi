@@ -2,7 +2,7 @@
 
 ## Packaging acceptance tracker
 
-The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decisions) settle policy. Each row tracks outstanding evidence. Phase 3 is complete. [Phase 4](#phase-4-local-lifecycle-qualification) is complete. [Phase 5](#phase-5-isolated-signed-repository) is complete. [Phase 6 handoff](#phase-6-handoff) prepared. Phase 6 Steps 1–5 are complete locally. Step 6E public APT client checks passed. General enrollment stays closed pending coordinated installer and documentation cutover. See [local qualification](#phase-3-local-package-qualification). The [phase status](raspberry-pi-os-apt-plan.md#phase-status) tracks execution separately. Append results here with exact inputs, commands, outcomes, limitations, and evidence links. Preserve earlier results for their original inputs.
+The [14 approved decisions](raspberry-pi-os-apt-plan.md#approved-packaging-decisions) settle policy. Each row tracks outstanding evidence. Phase 3 is complete. [Phase 4](#phase-4-local-lifecycle-qualification) is complete. [Phase 5](#phase-5-isolated-signed-repository) is complete. [Phase 6 handoff](#phase-6-handoff) prepared. Phase 6 Steps 1–5 are complete locally. Phase 6 final acceptance passed. #491 remains open with the Ready for Release label by maintainer direction. See [local qualification](#phase-3-local-package-qualification). The [phase status](raspberry-pi-os-apt-plan.md#phase-status) tracks execution separately. Append results here with exact inputs, commands, outcomes, limitations, and evidence links. Preserve earlier results for their original inputs.
 
 | Decision | First qualification | Required follow-through |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ Cross-cutting gates include the existing Insights coexistence matrix in Phases 3
 
 ## Phase 5 isolated signed repository
 
-✅ Phase 5 qualified private revision 7 from `b81628d8`. The original frozen candidate used `a024fcddde3d198df331a6304ffc075982fae213`. Earlier results below are historical evidence. Public enrollment remains closed. Phase 6 Steps 1–5 are complete locally. Step 6E public APT client checks passed. General enrollment stays closed pending coordinated installer and documentation cutover.
+✅ Phase 5 qualified private revision 7 from `b81628d8`. The original frozen candidate used `a024fcddde3d198df331a6304ffc075982fae213`. Earlier results below are historical evidence. Enrollment was closed during Phase 5. Phase 6 Steps 1–5 are complete locally. Phase 6 final acceptance passed. #491 remains open with the Ready for Release label by maintainer direction.
 
 | Phase 5 closeout | Evidence or next action |
 | --- | --- |
@@ -366,9 +366,9 @@ In `$D/guests`, ran `export T="$D/guests"` with `E` exported, then `bash resume 
 
 ## Phase 6 cutover checklist
 
-⏳ Steps 1–5 complete locally. Step 6E public APT client checks passed. General enrollment stays closed pending coordinated installer and documentation cutover. [Seven approved decisions](raspberry-pi-os-apt-plan.md#phase-6-cutover-decisions) · [Phase 6 prompt](raspberry-pi-os-apt-phase-6-prompt.md). One RC cutover for all supported Raspberry Pi OS stations. No parallel script installation or separate tester cohort. Release operations remain subject to maintainer authorization.
+✅ Steps 1–9 complete. Phase 6 final acceptance passed. #491 remains open with the Ready for Release label by maintainer direction. [Seven approved decisions](raspberry-pi-os-apt-plan.md#phase-6-cutover-decisions) · [Phase 6 prompt](raspberry-pi-os-apt-phase-6-prompt.md). One RC cutover for all supported Raspberry Pi OS stations. No parallel script installation or separate tester cohort. Release operations remain subject to maintainer authorization.
 
-| Order | Acceptance evidence still required |
+| Order | Acceptance evidence |
 | --- | --- |
 | ✅ 1. Confirm identity | [Verified revision 7 and the proposed release identities](#phase-6-release-identity) against the [handoff](#phase-6-handoff). |
 | ✅ 2. Bootstrap | [Implemented locally](#phase-6-bootstrap). Fresh installation and mandatory conversion use `testing`. Existing APT ownership, repository-only enrollment, and local builds have distinct safeguards. |
@@ -376,9 +376,9 @@ In `$D/guests`, ran `export T="$D/guests"` with `E` exported, then `bash resume 
 | ✅ 4. Draft instructions | [Coordinated drafts reviewed locally](#phase-6-step-4-instructions). Hold release text and operator instructions for verified cutover. |
 | ✅ 5. Production review and signing | [Both suites verified](#phase-6-step-5-production-snapshot) against the frozen inventory and production keyring. |
 | ✅ 6. Distribution | [Verified all 14 assets, both metadata routes, and retained historical indexes](#phase-6-step-6-controlled-publication). |
-| ✅ 7. Public checks | [20 live APT client runs passed](#step-6e-live-client-qualification). The two draft installer files still require public URL verification after cutover. |
-| ▧ 8. Cutover | Coordinate enrollment opening and current Pi instructions with RC.2.7 publication after validation and approval. Keep the RC out of stable. |
-| ▧ 9. Final acceptance | Repeat published commands, verify rendered docs, non-Pi continuity, and recovery guidance. Reconcile #491 and close only with authority and verified criteria. |
+| ✅ 7. Public checks | [20 live APT client runs passed](#step-6e-live-client-qualification). Both published files subsequently passed Step 6F.2. |
+| ✅ 8. Cutover | Public devel bootstrap, RC prerelease, and linked devel handbook verified. Stable remains the handbook default. |
+| ✅ 9. Final acceptance | [All five criteria passed](#step-9-final-acceptance). #491 remains open by request. |
 
 **Offline tooling prerequisite verified separately.** `scripts/apt/distribution.py` binds new tags to [revision 7](../../scripts/apt/rc27-r7.sha256) and preserves the original `apt-20261222.1` binding. The [offline regression](../../scripts/apt/README.md#offline-distribution-regression) passed 11 tests with disposable trust, including the four-cell APT matrix across three channel selections. Offline `prepare` and `verify` passed for the frozen revision 7 inputs and production public keyring package. The retained revision 3 review also verified. These checks grant no production signing or publication authority.
 
@@ -398,6 +398,38 @@ In `$D/guests`, ran `export T="$D/guests"` with `E` exported, then `bash resume 
 - The streamed command initially looked for the bootstrap in the current directory because Bash set the function source to bash. Passed the top-level source explicitly and moved the regression to an empty directory. The unmodified draft command used a guest curl fixture for only the two unpublished devel files, install.sh SHA-256 `17782eeebca93ef2f2cfbae956e8f7c6f237994c971ed775d91d355b0ce6c070` and station_bootstrap.py `959ab01f0156ac8a880ec6590586fc529c4c5a6900648160d45006c918ca344b`. Pinned helpers, keyring, metadata, and packages came from public endpoints. Verify the real devel URLs and fresh command after authorized deployment.
 - Reconstructed the previous subscriber lists using APT-authenticated public metadata from 8431b1d with the production source prefix and original signed date. Initial copies with current timestamps produced HTTP 304 and no station upgrade. Excluded those runs. No local packages, test keys, or private feeds. After clearing package caches, `sudo apt update && sudo apt upgrade` produced dpkg upgrades of core, web, and metapackage from `4.0.0~rc.2.7-1+SUITE.3` to `4.0.0~rc.2.7-1+SUITE.7` and RP1 2.0.4-1 → 2.0.6-1 in each cell.
 - Evidence in `~/Release-Evidence/WsprryPi/phase6/rc27-r7.on3y8QSw/clients.tlBgVl5I`. Run `python3 -I audit.py` for logs b, d, and e and per-run package/hash reports. Runs a and c are excluded. Guest-only loop/swap failures, hostname, noninteractive debconf, and Bookworm stock Raspbian legacy key warnings were separate from station checks. Offline Debian station_dispatch_test.sh and station_bootstrap_test.py (16), macOS installer_bootstrap_test.py (28), Bash syntax, dispatch ShellCheck, and whitespace checks passed. No enrollment opening.
+
+#### Step 6F.2 public bootstrap
+
+✅ **2026-12-25 UTC.** Fast-forwarded devel from 6286e374 to [71054519](https://github.com/WsprryPi/WsprryPi/commit/71054519272a90a7e889a7964edb95b4491a0075). Remote verified, CI skipped by instruction, zero runs. Both public scripts matched the Step 6E SHA-256 values on the host and in all eight disposable guests. The shared installer inventory previously listed the pre-fix digest. Rechecked all six inventoried public files and corrected the local inventory.
+
+The public RC command and its --no-web variant passed on Bookworm and Trixie armhf and arm64 without local script fixtures. All eight reruns preserved the executable, source, and enrollment record. Verified revision 7 hashes, RP1 2.0.6, application 4.0.0-rc.2.7+b81628d8, APT trust and testing selection, station services, clean dpkg audit, and transmission off. Guest swap failures, Apache hostname and Bookworm OS keyring warnings remain separate from the station checks. Evidence and audit.py in `~/Release-Evidence/WsprryPi/phase6/rc27-r7.on3y8QSw/public-clients.FAHCbx0t`. RC tag, publication, Read the Docs deployment, and final acceptance remain pending.
+
+#### Step 6F.3 GitHub prerelease
+
+✅ Published [v4.0.0-rc.2.7](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.7) at 2026-12-25 13:52:12 UTC. The annotated tag object `53edaa6563aa7793ac8ef476617fe80b1ce59760` resolves remotely to `71054519272a90a7e889a7964edb95b4491a0075`. GitHub public release 497372410 is a prerelease. Frozen packages remain revision 7 from b81628d8. No stable release or package rebuild.
+
+Both live InRelease files matched the reviewed signatures and passed gpgv. Anonymous API readback matched the publication text. Verified the rendered pinned installer, update and exact suite commands, Bash syntax, and all three links. Both public scripts matched Step 6F.2 guest-tested bytes after publication. Reused those eight runs for the identical bootstrap command. Evidence in `~/Release-Evidence/WsprryPi/phase6/rc27-r7.on3y8QSw/rc-release.ykZK6tn0`. At Step 6F.3 the published body included conversion prerequisites, provider and bridge links, and headless instructions inline because the draft handbook anchor is unavailable. The signing page has the correct fingerprint but still says enrollment is closed. Read the Docs remains unchanged. Verify rendered documentation and final operator paths separately.
+
+#### Step 6F.4 Operator documentation
+
+✅ Pushed [WsprryPi-Docs devel](https://github.com/WsprryPi/WsprryPi-Docs/commit/6e7332730db3ab7fbd79363ec268b6fd8a5418e5). Local pip check, unittest discovery, strict Sphinx HTML build, [GitHub CI](https://github.com/WsprryPi/WsprryPi-Docs/actions/runs/51795535583), and [Read the Docs build 36945255](https://app.readthedocs.org/projects/wsprry-pi/builds/36945255/) passed. Chrome via Playwright matched all 14 live article texts to the local build. Reviewed installation, updates and recovery, and signing at 1280 and 390 pixels. Read the Docs displays a dismissible version warning on devel.
+
+Updated the [RC prerelease](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.7) to link directly to devel installation, conversion prerequisites, recovery, and signing. Anonymous API readback matched the intended body and all four links appeared on the rendered release. Verified the conversion anchor and the handbook root redirect to /stable/ as requested. Release commands unchanged. Evidence alongside Step 6F.3 in `docs-public.json` and `docs-public.html`. Final acceptance and #491 remain separate.
+
+### Step 9 final acceptance
+
+✅ **2026-12-25 UTC.** [Issue #491](https://github.com/WsprryPi/WsprryPi/issues/491) meets the five acceptance criteria below. The maintainer explicitly replaced issue closure with the `Ready for Release` label. Verified the label and open state. This completes the RC packaging scope without promoting the RC to stable.
+
+| #491 criterion | Verified evidence |
+| --- | --- |
+| 1. Install after enrollment | In each Bookworm and Trixie armhf and arm64 guest, ran the [published command](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.7) and its headless variant twice. Four additional clean guests used the same command with `--repository-only`, checked that the executable was absent, then ran `sudo apt install wsprrypi` with automated APT prompt acceptance. All 12 passed. |
+| 2. Kernel and provider | [Phase 5 evidence reconciliation](#final-evidence-reconciliation) covers active Pi 5 DKMS, kernel and header handling, interrupted handback, inactive and opted-out operation. [Step 3](#phase-6-step-3-local-validation) covers both Pi 5 userspaces. The Pi 5 represents the RP1 family. No separate CM5 run claimed. |
+| 3. Lifecycle | [Phase 5](#final-evidence-reconciliation) and Step 3 cover reinstall, customized station migration, recovery, purge, and controller boundaries. Rechecked all 20 [Step 6E](#step-6e-live-client-qualification) log digests including exact installs and real revision 3 → 7 upgrades. Final reruns check service state, package integrity, and unchanged enrollment, executable, and APT source on repeat. |
+| 4. Evidence boundaries | Step 9 used isolated systemd guests with hardware access disabled and observed transmission off. Retained physical results for wspr1, wspr4, wspr5, and wspr5a at their recorded revisions. No new hardware or RF tests. |
+| 5. Public instructions and channels | Tag and devel resolved to `71054519`. Verified rendered release, devel navigation, installer command, conversion, exact versions, signing fingerprint, recovery, and purge guidance. Stable remains the handbook default. Step 6E verified stable exclusion and separate development selection. Final clients used main and testing, scoped production trust, revision 7, RP1 2.0.6-1, and the frozen hashes. |
+
+Evidence in `~/Release-Evidence/WsprryPi/phase6/rc27-r7.on3y8QSw/final.oI9RkfkX`. Ran `bash launch b full core` and, in literal/, `bash launch b full`, then `python3 -I audit.py` in each directory. Guest swap and automount diagnostics and the stock Raspbian Bookworm trusted.gpg warning are separate from station checks. Verified all six [non-Pi inventory](../../release_tools/non-pi-installation-inventory.md) hashes, RC.2.6 manifest, and rendered commands. Updated the Pico manual URL to its verified canonical destination and reran `python3 verify.py` successfully. Availability checks did not install controller software or flash firmware.
 
 ### Phase 6 Step 5 production snapshot
 
