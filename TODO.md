@@ -9,11 +9,9 @@ Remaining feature items:
 
 **1.** ▧ Sign and distribute controller releases for Ubuntu, macOS, and Windows, including macOS notarization. Track [issue #486](https://github.com/WsprryPi/WsprryPi/issues/486), the distribution follow-up to [#475](https://github.com/WsprryPi/WsprryPi/issues/475).
 
-**3.** ⏳ Publish a signed APT repository for Raspberry Pi OS Bookworm and Trixie on `armhf` and `arm64`. Keep non-Pi setup scripts supported until each platform is expressly migrated to its native package system. Follow the [implementation plan](docs/development/raspberry-pi-os-apt-plan.md). Track [issue #491](https://github.com/WsprryPi/WsprryPi/issues/491).
+**3.** ✅ Published and qualified [signed Raspberry Pi OS station packages](docs/development/station-packaging.md) on Bookworm and Trixie for armhf and arm64. [Acceptance evidence](docs/development/station-package-acceptance.md) · [#491](https://github.com/WsprryPi/WsprryPi/issues/491) remains open for release.
 
-   - ▧ **APT hosting (Phases 5–6)** — Confirm the [GitHub repository and redirects](docs/development/raspberry-pi-os-apt-plan.md#hosting-and-support-boundaries) for `apt.wsprrypi.net`, verify zero incremental recurring cost, and qualify signed downloads and rollback. Keep Dropbox and diagnostic intake independent.
    - ▧ **Insights Forwarder** — Package the forwarder for installation and updates through APT.
-   - ⏳ **WsprryPi** — Support `sudo apt install wsprrypi` after one-time enrollment. Support a one-time in-place takeover of prerelease stations managed by `install.sh`. Preserve station settings and data and automatically restore valid operating intent after verified recovery.
 
 **4.** ▧ Update `install.sh` to automatically fetch, verify, and install a compatible Insights station package when forwarding is enabled and the installed package is incompatible. Preserve all queued observations through the upgrade. Coordinate package selection with item 6.
 

@@ -41,13 +41,13 @@ docker run --rm --network none --tmpfs /keys:mode=0700 \
 
 ## Disposable qualification
 
-This harness accepts the frozen Phase 4 test artifacts, including local revision suffixes, disposable archive-keyring packages, and inert channel fixtures. It has no public upload step. Never promote the resulting feed, keys, or approval files. The [tracker](../../docs/development/raspberry-pi-os-apt-phase-1-results.md#phase-5-isolated-signed-repository) identifies the exact inputs and remaining release gates.
+This harness accepts the frozen Phase 4 test artifacts, including local revision suffixes, disposable archive-keyring packages, and inert channel fixtures. It has no public upload step. Never promote the resulting feed, keys, or approval files. The [tracker](../../docs/development/station-package-acceptance.md) identifies the exact inputs and remaining release gates.
 
 ## Release paths
 
 Each approval must include a top-level `release_tag` alongside `authorized`, `primary`, `signer`, and `packages`. Use a distinct WsprryPi/apt release tag such as `apt-20261222.1` for each complete package set. The tag starts with `apt-` and digits, optionally followed by dot- or hyphen-separated lowercase alphanumeric segments. Maximum length is 100 characters. The suffix `.lock` is forbidden. Duplicate JSON keys and missing tags are rejected.
 
-The signed indexes and inventory identify each file as `pool/<release-tag>/<filename>.deb`. Preserve the exact filename including `+` and `~` in the signed index. Apply the [RC redirect before the general pool rule](../../docs/development/raspberry-pi-os-apt-plan.md#hosting-and-support-boundaries). Verify literal and percent-encoded requests, including `%7e` and `%2b`. The current production mapping supports a single `~rc.` marker. Requalify other tilde formats before adding them. Keep the private `release-sets/` and `package-digests/` records with the staging root across builds. They prevent adding or dropping assets under a reused tag and changing bytes for a previously staged package filename. Reuse the same tag for metadata renewal only with an identical package set. Keep previous tagged paths available for cached indexes and rollback. Never upload private staging records.
+The signed indexes and inventory identify each file as `pool/<release-tag>/<filename>.deb`. Preserve the exact filename including `+` and `~` in the signed index. Apply the [RC redirect before the general pool rule](../../docs/development/station-packaging.md#hosting-and-support-boundaries). Verify literal and percent-encoded requests, including `%7e` and `%2b`. The current production mapping supports a single `~rc.` marker. Requalify other tilde formats before adding them. Keep the private `release-sets/` and `package-digests/` records with the staging root across builds. They prevent adding or dropping assets under a reused tag and changing bytes for a previously staged package filename. Reuse the same tag for metadata renewal only with an identical package set. Keep previous tagged paths available for cached indexes and rollback. Never upload private staging records.
 
 ## Build and review
 
@@ -101,7 +101,7 @@ Use separate snapshots for each kernel command line below. Include all `guest_*.
 - Use `releasecase servicepolicy workerchecks profile=full` for stopped and masked services with the installed worker tests below. Include `guest_postcheck.sh` with the other guest scripts for all profiles.
 - Add `fresh workerchecks` with copies of `scripts/tests/apt_retry_test.py` and `scripts/tests/apt_reboot_test.py` in `/input`. The worker check verifies the installed module path and enrollment content before running the suites.
 
-The separate modeled active-provider experiments in the phase tracker require their private fault harness. Do not package that harness or substitute it for hardware checks.
+Simulated active-provider faults require the private test harness. Do not package that harness or substitute it for hardware checks.
 
 ## Trust incident exercise
 
