@@ -8,7 +8,7 @@ Controller-only installation is qualified on Ubuntu 26.04 arm64, macOS 27 on App
 
 Each host passed clean installation, service stop/start, rejection of an incorrect bundle checksum, encrypted browser backup, update, rollback, automatic service startup after reboot, uninstall, and reinstall. Controller identity and the encrypted backup checksum survived rollback and reinstall. Uninstall removed the installed programs and services and preserved private state and rollback assets.
 
-| Qualified profile | Native evidence | Local archive and evidence directory under `src/build/issue-475-slice-4/` |
+| Qualified profile | Native evidence | Local archive and evidence directory under `~/Release-Evidence/WsprryPi/controller-qualification/native/` |
 | --- | --- | --- |
 | Ubuntu 26.04 arm64 | Ubuntu on the `ubuntu-arm64` UTM guest. The install verified separate backend and browser users, constrained maintenance privileges, Apache’s worker identity, private state isolation, and udev rule syntax. | `ubuntu26-arm64-qualification/` |
 | macOS 27 on Apple silicon | macOS on the local host and on the `macos-arm` UTM guest passed with the same archive pair. The install verified four launchd service identities, private state isolation, the packaged UI, and browser origin checks. | `localhost-qualification/` and `macos27-arm64-utm-qualification/evidence/` |
@@ -25,7 +25,7 @@ All 31 merge CI jobs passed on WsprryPi `5d7d748ad30ccf006e3ccdcf1a43543ba2c9c4e
 - Two simulated targets each completed two recurring occurrences after the controller and browser services closed. Reconnection preserved execution and reservation records without replay. The prerequisite management records identify the earlier accepted source pair and autonomy evidence. [Integrated acceptance](../../release_tools/qualification/controller-acceptance.json) · [Autonomy evidence](../../release_tools/qualification/controller-autonomy.json)
 - The operator guides passed strict Sphinx, rendered-link, desktop and mobile layout, and Bash and PowerShell command checks. [Operator documentation](https://github.com/WsprryPi/WsprryPi-Docs/pull/33)
 
-The final local evidence inventory is `src/build/issue-475-slice-5/evidence/SHA256SUMS`. Its directory contains the Ubuntu startup traces, macOS browser results, Windows native and carrier logs, autonomy results, and documentation checks.
+The final local evidence inventory is `~/Release-Evidence/WsprryPi/controller-qualification/validation/evidence/SHA256SUMS`. Its directory contains the Ubuntu startup traces, macOS browser results, Windows native and carrier logs, autonomy results, and documentation checks.
 
 ### Separate qualification gates
 

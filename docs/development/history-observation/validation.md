@@ -4,7 +4,7 @@ Use the [producer contract](README.md), the accepted Pi and Pico source revision
 
 ## Required paired validation
 
-Run the complete checked-in `pico-network-management-pair`, `linux-pi-network-contracts`, and `pico-usb-management-pair` recipes with `WSPRRYPI_DISABLE_HARDWARE_ACCESS=1`. These commands anchor the minimum carrier and standalone Pi network coverage.
+Run the complete checked-in `pico-network-management-pair`, `linux-pi-network-contracts`, and `pico-usb-management-pair` recipes with `WSPRRYPI_DISABLE_HARDWARE_ACCESS=1`. Use the checkout instructions in the [workflow](../../../.github/workflows/debian-non-hardware.yml) to populate `src/build/network-reference/pico` and `src/build/usb-reference/pico` at the selected `PICO_SHA` before running the commands below. The build targets regenerate the host drivers and clients.
 
 **Network**
 
