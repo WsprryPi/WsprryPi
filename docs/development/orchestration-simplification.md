@@ -3,6 +3,8 @@
 > **Mandatory Codex instructions for both repositories. Copy this entire block into every implementation plan, phase handoff, and Codex prompt for this work.**
 >
 > **Ruthlessly simplify. Remove complexity. Do not move it around. Apply deterministic behavior by force, not finesse.** Set the required state directly. Give each operation one owner and one path. Delete superseded code in the same change. Do not hide it in another script, module, package, service, or repository. Name what disappears and count the net change across both repositories. A smaller wrapper around the same machinery fails this requirement.
+>
+> **Keep releases independent in every phase.** Apply TODO item 2 wherever this work touches a dependency. Allow Insights, RP1-GPCLK-DKMS, WsprryPico, picotool, and other components to release and upgrade without a WsprryPi release while interfaces remain compatible. Remove redundant version pins, release manifests, and coordinated release requirements as encountered. Keep or add a constraint only to prevent a demonstrable incompatibility or ensure artifact integrity. State the specific reason for each. Do not build a replacement dependency management system. The publication order in section 8 applies only to the initial transition.
 
 Approved direction for [WsprryPi](https://github.com/WsprryPi/WsprryPi) and [RP1-GPCLK-DKMS](https://github.com/WsprryPi/RP1-GPCLK-DKMS). Implementation is pending. Direct action stays within project-owned files and services. Preserve hardware interlocks, package authentication, and unrelated system configuration.
 
@@ -55,6 +57,8 @@ Keep the public `scripts/install.sh` URL. Dispatch controller installs for Linux
 
 Remove dead entry points, obsolete tests covering only deleted behavior, stale references, and duplicate documentation. Review both repositories together for relocated logic. Report total lines added and removed, surviving hooks, and the specific reason for each remaining exception. Do not defer deletion to this phase when the replacement already works.
 
-## 8. Release in dependency order
+## 8. One-time release order for the transition
 
-Publish the independent driver first, compatible WsprryPi packages second, and the installer and redirects last. Update the handbook and release notes with direct conversion, optional RP1, when to reboot, and how to re-enable transmission. Remove bridge and backup requirements. Use controller and node throughout.
+For the transition from managed to independent RP1, publish the independent driver first, compatible WsprryPi packages second, and the installer and redirects last. Once the redirects are live, compatible releases and upgrades proceed independently. Do not enforce this sequence in routine release workflows.
+
+Update the handbook and release notes with direct conversion, optional RP1, when to reboot, and how to re-enable transmission. Remove bridge and backup requirements. Use controller and node throughout.
