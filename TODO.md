@@ -8,8 +8,4 @@ Remaining feature items:
 
 **2.** ▧ Sign and distribute controller releases for Ubuntu, macOS, and Windows, including macOS notarization. Track [issue #486](https://github.com/WsprryPi/WsprryPi/issues/486), the distribution follow-up to [#475](https://github.com/WsprryPi/WsprryPi/issues/475).
 
-**3.** ▧ Package the Insights Forwarder for installation and updates through APT.
-
-**4.** ▧ Update `install.sh` to automatically fetch, verify, and install a compatible Insights station package when forwarding is enabled and the installed package is incompatible. Preserve all queued observations through the upgrade. Coordinate package selection with item 5.
-
-**5.** ▧ Review cross-project pins that force coordinated releases when an interface is unchanged. Start with [Insights station package selection](scripts/history_install.py) and its [manifest](config/history-station.json). Allow a trusted, compatible station update without editing or releasing WsprryPi. Verify the selected artifact’s integrity and its supported observation contract. For each remaining pin, identify the failure it prevents and remove or narrow pins that only duplicate release bookkeeping.
+**3.** ▧ Eliminate unnecessary cross-project release coupling. Allow Insights, RP1-GPCLK-DKMS, WsprryPico, picotool, and other independently maintained components to release and upgrade without requiring a WsprryPi release whenever their interfaces remain compatible. Remove redundant version pins, release manifests, and coordinated release requirements. Retain only constraints that prevent a demonstrable incompatibility or provide necessary artifact integrity. Ruthlessly simplify. Do not replace removed pins with another dependency management system.
