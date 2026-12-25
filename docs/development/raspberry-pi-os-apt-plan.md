@@ -113,11 +113,11 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 3. ✅ Decisions 1–7 and 9. [Qualified package candidates](raspberry-pi-os-apt-phase-1-results.md#candidate-verification). Build WsprryPi packages and port provisioning · [Implementation prompt](raspberry-pi-os-apt-phase-3-prompt.md)
 4. ✅ [Qualification results](raspberry-pi-os-apt-phase-1-results.md#phase-4-local-lifecycle-qualification) · Decisions 1–10. Qualify prerelease takeover and APT-owned recovery · [Implementation prompt](raspberry-pi-os-apt-phase-4-prompt.md)
 5. ✅ [Isolated signed repository](raspberry-pi-os-apt-phase-1-results.md#phase-5-isolated-signed-repository) · Decisions 7–8 and 11–12C. Qualify the signed candidate repository · [Implementation prompt](raspberry-pi-os-apt-phase-5-prompt.md)
-6. ▧ Decisions 6–12C and public package acceptance. Cut over Raspberry Pi OS station instructions · [Implementation prompt](raspberry-pi-os-apt-phase-6-prompt.md)
+6. ⏳ Decisions 6–12C and public package acceptance. Cut over Raspberry Pi OS station instructions · [Implementation prompt](raspberry-pi-os-apt-phase-6-prompt.md)
 
 ### Phase 6 cutover decisions
 
-These seven decisions supersede the limited prerelease exception and govern the application of decisions 1, 6–8, and 11–12C at cutover. Phase 6 is planned only. [Execution prompt](raspberry-pi-os-apt-phase-6-prompt.md) · [Acceptance checklist](raspberry-pi-os-apt-phase-1-results.md#phase-6-cutover-checklist).
+These seven decisions supersede the limited prerelease exception and govern the application of decisions 1, 6–8, and 11–12C at cutover. Production signing, distribution, and live APT client qualification passed. Coordinated enrollment, release, and documentation cutover remain pending. [Execution prompt](raspberry-pi-os-apt-phase-6-prompt.md) · [Acceptance checklist](raspberry-pi-os-apt-phase-1-results.md#phase-6-cutover-checklist).
 
 1. **One cutover.** RC.2.7 remains a release candidate. APT becomes the sole supported Raspberry Pi OS station installation and update path with this release. No separate tester path, restricted pilot, or later stable release is required to switch instructions.
 2. **All supported stations.** Cover Bookworm and Trixie, each with armhf and arm64 userspace, full and headless. Retain board eligibility, opt-outs, and automatic RP1 inactivity on Bookworm armhf Pi 5/CM5. Preserve non-Pi and controller workflows.
