@@ -13,7 +13,7 @@ The Pi owns `private.band_selector` in its SQLite `local-settings/1` configurati
 | `address` | Null or a seven-bit integer in 32–39 for PCF8574 or 56–63 for PCF8574A. |
 | `speed` | Null or an object containing `adapter` (identical to the selected adapter), `source` (`declared`), and `hz` (integer 1–100000). A declaration describes the external bus configuration. |
 | `simple`, `binary` | Each is an object with one member per canonical amateur-band name. Each member is null for unassigned or an integer. Simple accepts 0–7 and Binary accepts 0–255. |
-| `inversion_mask`, `idle`, `intermediate` | Logical-order bytes. The mask defaults to 0. Idle and intermediate may be null in a draft. A null intermediate disables that step. |
+| `inversion_mask`, `idle`, `intermediate` | Logical-order bytes. The mask defaults to 0. Idle and intermediate may be null in a draft. A null intermediate disables that transition. |
 | `between_jobs` | `idle` (default) or `hold`. Startup, shutdown, and fault cleanup request idle. |
 | `release_ms`, `dwell_ms`, `settle_ms`, `lead_ms`, `tail_ms` | Whole milliseconds from 0 through 1000, initially 50, 0, 50, 200, and 200. Disabled intermediate requires zero dwell. Release plus dwell plus settle plus lead is at most 1500. Two 100 ms operation allowances and a 300 ms dispatch reserve bring the total preparation budget to at most 2000 ms. |
 | `confirmation` | Null or an exact copy of the confirmed circuit fields and PTT allocation described below. |
@@ -36,4 +36,4 @@ The save acquires the test-tone lifecycle and configuration locks, reserves nati
 
 On December 1, 2026, the standalone bench exerciser drove the KRIDA board marked XL8574AT through a level shifter on `wspr1`, using the Pi selector’s production polarity conversion and Linux I²C device write path. The adapter was bus 1 at 100 kHz, the seven-bit address was `0x3F`, the relay contacts were disconnected, and the transmitter service was stopped.
 
-The operator observed one LED at a time through the P0–P7 singles cycle and two LEDs at a time during the pair sequence. The exerciser transferred logical idle `0x00` as `0xFF` and exited successfully. The operator confirmed all eight LEDs were off. [Issue #470 bench update](https://github.com/WsprryPi/WsprryPi/issues/470#issuecomment-7316800104)
+The operator observed one LED at a time through the P0–P7 singles cycle and two LEDs at a time during the pair sequence. The exerciser transferred logical idle `0x00` as `0xFF` and exited successfully. The operator confirmed all eight LEDs were off. [Bench observations](https://github.com/WsprryPi/WsprryPi/issues/470#issuecomment-7316800104)

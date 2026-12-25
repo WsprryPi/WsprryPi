@@ -44,7 +44,7 @@ Controller objects, generated headers, link maps, license notices, and executabl
 
 The [controller browser route inventory](controller-browser-routes.md) records the role bootstrap, navigation, HTTP methods, WebSocket commands, and hardware-free browser checks.
 
-Controller installation, native service lifecycle, browser behavior, and Pi/Pico software integration passed on Ubuntu 26.04 arm64, macOS 27 on Apple silicon, and Windows 11 x64 build 26300. The [platform matrix](issue-475-platform-matrix.md#slice-5-integrated-acceptance) records the accepted bundles, native results, and separate distribution and hardware qualification gates.
+Controller installation, native service lifecycle, browser behavior, and Pi/Pico software integration passed on Ubuntu 26.04 arm64, macOS 27 on Apple silicon, and Windows 11 x64 build 26300. The [platform matrix](controller-qualification.md#integrated-acceptance) records the accepted bundles, native results, and separate distribution and hardware qualification gates.
 
 Run the Linux startup audit in an explicitly authorized, isolated native amd64 or arm64 environment with a private OS home, hidden host service sockets, and an unprivileged account. The isolation launcher is `scripts/tests/controller_native_namespace.sh`. The audit in `src/tests/controller_profile_production_test.py` exercises the actual binary and host identity, checks empty enrollment and restart, verifies refusal of local operations, and inspects syscall traces. Keep the audit isolated from interactive home directories and live transmitters.
 
@@ -57,7 +57,7 @@ make -C src production-browser-regression-test BACKENDS=simulated ANCILLARY_GPIO
 make -C src tls-observer-test SUDO=
 ```
 
-The TLS observer regression uses fresh loopback certificates, concurrent local streams, and strict validation of record identity, ordering, partial writes, and corrupt/truncated input. Both historical observer record versions remain accepted explicitly. The production network CI lane runs these checks and the rendered USB profile editor, including preserved explicit connection values, management-only selection, logging refusal feedback, and desktop/mobile light/dark layouts.
+The TLS observer regression uses fresh loopback certificates, concurrent local streams, and strict validation of record identity, ordering, partial writes, and corrupt/truncated input. Both historical observer record formats remain accepted explicitly. The production network CI lane runs these checks and the rendered USB profile editor, including preserved explicit connection values, management-only selection, logging refusal feedback, and desktop/mobile light/dark layouts.
 
 Both production network and USB pairs exercise all four GPIO drive strengths and a byte-identical Pi management producer from revision `411883266bfe4bcbf845b3b8f1caabd74851c23e`, before drive-field support. The checked fixture's hash and provenance are verified before execution. Engineering TLS and USB accept its complete-station Save while preserving the separate drive setting. Consumer-Radio refuses its profile-owned station writes without changing Pico journal bytes, generation, or cursor and preserves drive during valid unrelated saves. Invalid strengths must fail without mutation. The USB CI invocation sets `WSPRRYPI_GPIO_DRIVE_REQUIRED=1`, so missing drive support cannot silently bypass these cases. These checks establish software interoperability, not physical pad current or RF output. Installed-journal resume checks and hardware probes remain explicit opt-in tools.
 
@@ -70,15 +70,15 @@ make -C src -j4 BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= support-bundle-job-man
 (cd WsprryPi-UI && node tests/support_bundle_ui_test.js && node tests/support_intake_ui_harness_test.js && node tests/support_intake_ui_integration_test.js)
 ```
 
-The Support Inbox Phase 8.1 regression retains a completed issue case while a second case without GitHub downloads a different archive. The loopback routes must withhold the second encrypted file and receipt until their own prerequisites pass. Check the returned bytes, hashes, case and artifact IDs, issue association, and PIN submission. The manager tests also cover competing requests, failed admission, late completion, deletion, and expiration. The browser uses simulated upload responses. These tests neither send diagnostics nor authorize intake activation.
+The support case isolation regression retains a completed issue case while a second case without GitHub downloads a different archive. The loopback routes must withhold the second encrypted file and receipt until their own prerequisites pass. Check the returned bytes, hashes, case and artifact IDs, issue association, and PIN submission. The manager tests also cover competing requests, failed admission, late completion, deletion, and expiration. The browser uses simulated upload responses. These tests neither send diagnostics nor authorize intake activation.
 
 ### Browser consent isolation
 
-Support Inbox Phase 8.1.7 tracks a browser-only correction after [operational qualification](https://github.com/WsprryPi/WsprryPi/issues/494). Review the [browser regression](../../WsprryPi-UI/README.md#support-consent-regression) against the integrated revision before returning the result to Support Inbox. Activation requires a separate decision.
+Browser consent isolation has separate [operational qualification](https://github.com/WsprryPi/WsprryPi/issues/494). Review the [browser regression](../../WsprryPi-UI/README.md#support-consent-regression) against the integrated revision before returning the result to Support Inbox. Activation requires a separate decision.
 
 ### Shared support uploader
 
-Install the matched backend, Maintenance assets, and root-owned `support_upload.py` beside the collector under `/usr/local/lib/wsprrypi` for the source installer or `/usr/lib/wsprrypi` for the station package. The backend invokes `/usr/bin/python3 -I -S` with a private input channel. Python 3 with SSL, the system CA trust store, and the existing age dependency are required. The existing Apache support proxy covers submission. No new service or listener is required. The [standalone package](../../support/dropbox-issuer/README.md#support-inbox-controlled-beta) includes its own copy of the same source.
+Install the matched backend, Maintenance assets, and root-owned `support_upload.py` beside the collector under `/usr/local/lib/wsprrypi` for the source installer or `/usr/lib/wsprrypi` for the station package. The backend invokes `/usr/bin/python3 -I -S` with a private input channel. Python 3 with SSL, the system CA trust store, and the existing age dependency are required. The existing Apache support proxy covers submission. No new service or listener is required. The [standalone package](../../support/dropbox-issuer/README.md) includes its own copy of the same source.
 
 Run the case isolation tests above. In a fresh disposable Debian build container with networking disabled, only synthetic data, the candidate at `/work`, the compiled HTTP test, and Debian age installed, run the following from `/work`. The offline fixture requires an empty helper destination and writes a test double there only inside that container.
 
@@ -91,6 +91,9 @@ python3 -B scripts/tests/support_upload_offline.py
 Verify one local POST from a non-secure LAN test origin, status-only polling, no external browser requests for direct submission, and a fresh invitation case for follow-ups. Require both provider hashes for success. Test loss of the response, denial, stale policy, interrupted delivery, and modified files without consuming real allowances. Preserve both operator downloads for reconciliation.
 
 ## Maintained contracts and tools
+
+- [Station packaging](station-packaging.md), [package builds](station-package-build.md), [acceptance](station-package-acceptance.md), and [archive signing and recovery](apt-signing-recovery.md).
+- [Pairing provider](pairing-provider.md) and [remote write recovery](remote-write-recovery.md).
 
 - [Native execution plans](../execution-plans.md), [Pico management](../pico-management.md), [scheduling](../device-scheduling.md), [status/recovery](../configuration-output-recovery.md), [USB management](../pico-usb-management.md) and [network transport](../pico-network-management.md).
 - [Pico configuration compatibility](../pico-configuration-compatibility.md), [browser API](../browser-management.md), [Pi authority](../pi-management.md) and [Fleet](../managed-devices.md).
@@ -116,7 +119,7 @@ Software checks do not qualify physical USB, installation, services, GPIO, trans
 
 The production TLS pair uses a logical UTC epoch advanced by one monotonic clock; it does not repeatedly correlate independently sampled host wall/steady clocks. Its future scheduled-job case selects a full UTC second at least 60 seconds ahead. The actual Pico dry-run engine retains its UTC-second launch window and 1-ms uncertainty policy. `pico_execution_fixture_clock_test` checks exact projection, a valid start, and narrow-window, late-start, and inconsistent-clock refusals without sleeping. Host results do not qualify UTC accuracy or physical launch timing.
 
-The USB pair lane uses the named Ubuntu 24.04 runner's installed CMake, Python, Node, C++ compiler, Make, and OpenSSL development tools. It checks executable availability, records versions and OpenSSL flags, then performs the actual CMake configure, compiled endpoint/client builds, and production pair checks. Missing or unusable tools fail the lane; setup does not silently install alternative CMake or Node packages. These image tools are inventoried inputs, not a claim of byte-reproducible system libraries.
+The USB pair lane uses the named Ubuntu 24.04 runner's installed CMake, Python, Node, C++ compiler, Make, and OpenSSL development tools. It checks executable availability, records tool identities and OpenSSL flags, then performs the actual CMake configure, compiled endpoint/client builds, and production pair checks. Missing or unusable tools fail the lane; setup does not silently install alternative CMake or Node packages. These image tools are inventoried inputs, not a claim of byte-reproducible system libraries.
 
 ## SQLite, local control, and recovery
 
@@ -126,7 +129,7 @@ The [storage and process contract](sqlite-storage-contract.md) describes authori
 
 ## Work and cleanup
 
-The [release punchlist](../../release_tools/Release%20Punchlist.md) is the selected work authority. Beta 1 preparation retains its exact candidate identities, artifacts, and unfinished acceptance gates; a later source commit does not replace that candidate or establish release readiness.
+The [release punchlist](../../release_tools/Release%20Punchlist.md) is the selected work authority.
 
 Follow the [repository and work-harness cleanup instructions](repository-cleanup-prompt.md) for an explicit cleanup request. Inventory exact deletion, rewrite, retention, and hold decisions first. Preserve current dependencies, active work, and recovery assets; retire obsolete prompts and evidence without creating an archive.
 

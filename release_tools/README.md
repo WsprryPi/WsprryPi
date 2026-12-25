@@ -2,14 +2,13 @@
 
 These documents define selected release work, acceptance gates, and maintainer validation workflows. Completed execution handoffs are retired under the [cleanup instructions](../docs/development/repository-cleanup-prompt.md).
 
-- [Wsprry Pi Release Punchlist](Release%20Punchlist.md): RC.2.4 preparation, earlier release records, future stable requirements, and RP1 dependency order.
+- [Release punchlist](Release%20Punchlist.md) for stable acceptance, outstanding decisions, and RP1 publication order.
 - [Calibration Scope Decisions](Calibration%20Scope%20Decisions.md): RP1 direct PPS scope, Pi 1–4 host estimation, correction authority, and clock-parent decisions.
 - [Release artifact preparation](Build%20Orchestration.md): source/version identity, four-target exports, and the separate publication boundary.
-- [RC.2.7 draft](4.0.0-rc.2.7-Release-Notes.md) and [non-Pi installation inventory](non-pi-installation-inventory.md) are for coordinated cutover only. Retain the [RC.2.4 draft](4.0.0-rc.2.4-Release-Notes.md) as a historical record.
-- [RC.1 release notes](4.0.0-rc.1-Release-Notes.md): selected prerelease operator summary, reviewed with Grammarly.
+- [APT release opening](4.0.0-rc.2.7-Release-Notes.md), [station acceptance](../docs/development/station-package-acceptance.md), and [non-Pi inventory](non-pi-installation-inventory.md). Verify the live links against the target release.
 - [4.0.0 release notes](4.0.0-Release-Notes.md): cumulative operator-facing draft since 3.2.1, including a separate section for actual bug fixes.
-- [4.0.0 release evidence](4.0.0-Release-Evidence.md): source and issue dispositions, post-Beta changes, validation limits, remaining stable gates, and the full preserved local and published Beta 1 material.
-- Historical Beta 1 preparation: [source inventory](4.0-Beta-1-Source-Inventory.json), [candidate manifest](4.0-Beta-1-Candidate-Manifest.json), [artifact checksums](4.0-Beta-1-SHA256SUMS), and the [published prerelease](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-beta.1). These records retain their original identities; final 4.0.0 publication is separate.
+- [Release evidence](4.0.0-Release-Evidence.md) and [qualification records](qualification/) for source identities, test results, and limitations.
+- [Picotool build inputs](../config/picotool-release.json), [package builder](../scripts/build_picotool_deb.py), and [original qualification record](https://github.com/WsprryPi/WsprryPi/blob/b1e8f71b3848df6255e12973c9de4995ecc172b3/release_tools/picotool-2.3.1-evidence.json). The record applies only to the artifacts identified there.
 
 
 ## Shared control first-release gate

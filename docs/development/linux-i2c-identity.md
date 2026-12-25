@@ -4,7 +4,7 @@ The Si5351 component owns metadata-only stable identity discovery in `src/WSPR-T
 
 ## Configuration and identity
 
-`Si5351.Adapter Identity` is a string. Empty retains the explicitly configured numeric `I2C Bus` for generic adapters; MCP2221A requires a stable identity. A nonempty identity takes precedence without rewriting the numeric setting. INI, JSON, CLI `--si5351-adapter-identity`, runtime copies, and Pi endpoint construction carry the same value. Shared Pi/Pico settings schemas and control versions are unchanged.
+`Si5351.Adapter Identity` is a string. Empty retains the explicitly configured numeric `I2C Bus` for generic adapters; MCP2221A requires a stable identity. A nonempty identity takes precedence without rewriting the numeric setting. INI, JSON, CLI `--si5351-adapter-identity`, runtime copies, and Pi endpoint construction carry the same value. Shared Pi/Pico settings and control schemas are unchanged.
 
 `--list-i2c-adapters` emits metadata without opening an adapter or probing a slave. It reports each identity, current node, and matching error. Copy an identity from that output or select its entry in the configuration UI.
 
@@ -28,7 +28,7 @@ From `src`, run `make linux-i2c-identity-test linux-i2c-identity-config-test SUD
 
 Use Ubuntu 24.04/x86-64/GCC 13 for the six warnings-as-errors profile builds in the workflow. Identify emulation explicitly when running on an ARM host. A local Debian 13 container can execute the canonical Debian recipe with its listed packages. Keep each environment's Git/source snapshot and output trees separate, record the base revision and tested uncommitted diff, and retain commands/results. Containers share their Docker VM/host kernel; these checks do not qualify Ubuntu USB binding, physical output, RF, or Raspberry Pi OS.
 
-The reference hardware is [Adafruit MCP2221A Breakout — product 4471](https://www.adafruit.com/product/4471) and [Adafruit Si5351A Clock Generator with STEMMA QT — product 5640](https://www.adafruit.com/product/5640), with its 25 MHz crystal and address `0x60`. Physical acceptance remains a separate gate under #411; native macOS acceptance belongs to #419.
+The reference hardware is [Adafruit MCP2221A Breakout — product 4471](https://www.adafruit.com/product/4471) and [Adafruit Si5351A Clock Generator with STEMMA QT — product 5640](https://www.adafruit.com/product/5640), with its 25 MHz crystal and address `0x60`. Track [physical acceptance](https://github.com/WsprryPi/WsprryPi/issues/411) and [native macOS acceptance](https://github.com/WsprryPi/WsprryPi/issues/419) separately.
 
 ## Local container recipe
 
@@ -90,4 +90,4 @@ done
 python3 ../scripts/tests/logger_shutdown_test.py
 ```
 
-The separate `strict-i2c-profile` job intentionally installs no libgpiod headers and adds the unprivileged file-access and disposable binary-install audits. Installing libgpiod for the default matrix does not substitute for that no-header check. Capture OS/architecture, compiler and package versions, image identity, candidate revision/manifest, commands, results, and limitations.
+The separate `strict-i2c-profile` job intentionally installs no libgpiod headers and adds the unprivileged file-access and disposable binary-install audits. Installing libgpiod for the default matrix does not substitute for that no-header check. Capture OS/architecture, compiler and package revisions, image identity, candidate revision/manifest, commands, results, and limitations.

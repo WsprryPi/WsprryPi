@@ -46,7 +46,7 @@ One UDP datagram contains one ASCII JSON tuple, with a 480-byte maximum applicat
 
 | Index | Common field |
 | ---: | --- |
-| 0–1 | Exact version and message discriminator |
+| 0–1 | Wire format and message discriminator |
 | 2–5 | Pico device ID, Pi device ID, assignment ID, and Pico boot ID, each 32 lowercase hex characters, with the all-zero value reserved |
 | 6 | Persisted positive 64-bit Pico boot generation encoded as exactly 16 lowercase hexadecimal digits, with the all-zero value reserved |
 | 7–8 | Positive bounded decimal strings for key epoch (32-bit) and message sequence (64-bit). ACK copies the target record's sequence |
@@ -119,7 +119,7 @@ The source-proof dispositions below describe the original decision point. The [v
 | Durable ACK and downstream handoff | Dedicated backend-owned SQLite receipt storage and narrow worker IPC are selected. The companion contract fixes the IPC and initial no-eviction capacity, and identifies the remaining crash, filesystem, and sustained handoff qualification. The disposable SQLite process-exit check provides a model of transaction ordering and uniqueness. |
 | Gap semantics | The fixture demonstrates exact and unknown gaps and receipt binding. An illustrative range covering 14–16 with sequence 15 already on Pi leaves 14 and 16 unresolved, and a later complete replay leaves none. Production loss, overflow, late retry, reboot, and partial-coverage fixtures remain pending. |
 | Capacity and source hook | The 128-entry RAM ring, 128-sequence sender span, and 256-sequence Pi replay window are trial rules. Compiled memory, source hook, crypto provider, RF and control interference, and generation storage need qualification. |
-| Major-1 integration | Supply closed local projection schemas, source and consumer fixtures and actual external consumer inventory under the coordinated producer slice. Existing major-1 wire contract, operator docs and current released behavior remain unchanged by this source-proof work. |
+| Major-1 integration | Supply closed local projection schemas, source and consumer fixtures and actual external consumer inventory under the coordinated producer work. Existing major-1 wire contract, operator docs and current released behavior remain unchanged by this source-proof work. |
 
 Validation used `../WsprryPico/docs/.venv/bin/python -B /private/tmp/wsprry-history-udp-source-proof-validate.py` from WsprryPi. The temporary script compiled all three metaschemas, evaluated the canonical, checked-decimal, HMAC, and receipt vectors, and compared HMAC against local OpenSSL. Its SQLite WAL fixture terminated one process before commit and one after commit, reopened each state, and checked uniqueness and gap reconciliation. `git diff --check` and `git diff --cached --check` passed. These are contract/model checks. The acceptance matrix in the main plan governs future production network and USB suites, actual Station/AP History datagrams, real Linux peer credentials, firmware memory, and physical validation.
 
