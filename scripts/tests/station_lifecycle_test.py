@@ -561,6 +561,30 @@ class Reset(unittest.TestCase):
             reset.inventory()
         self.assertTrue(self.db.exists())
 
+    def test_pairing_journal_may_be_absent_but_must_be_empty_if_present(self):
+        pairing = reset.HOME/('.wsprrypi-pairing-'+'a'*32)
+        catalog = reset.HOME/(pairing.name+'.ns-'+'c'*32)
+        pairing.mkdir(mode=0o700)
+        catalog.mkdir(mode=0o700)
+        selector = dict(schema='pi-management-pair-history/1', self_id='a'*32, namespace_id='c'*32)
+        for key, name in [('catalog', 'authority'), ('operations', 'operations'), ('peers', 'peers')]:
+            data = name.encode()
+            (catalog/(name+'.json')).write_bytes(data)
+            selector[key+'_digest'] = hashlib.sha256(data).hexdigest()
+        (pairing/'authority.json').write_text(json.dumps(selector))
+        journal = catalog/'transactions'
+        self.assertIn(catalog, reset.inventory())
+        journal.symlink_to(catalog/'missing')
+        with self.assertRaises(ValueError):
+            reset.inventory()
+        journal.unlink()
+        journal.mkdir(mode=0o700)
+        self.assertIn(journal, reset.inventory())
+        (journal/'pending').touch()
+        with self.assertRaises(ValueError):
+            reset.inventory()
+        self.assertTrue((journal/'pending').exists())
+
     def test_unverified_pairing_does_not_authorize_deletion(self):
         pairing = reset.HOME/('.wsprrypi-pairing-'+'a'*32)
         pairing.mkdir(mode=0o700)

@@ -97,7 +97,8 @@ echo PASS-bundle
  echo PASS-diagnostics
  exit 0
 fi
-args=()
+# Exercise the historical installer path. The RC bootstrap itself is idempotent.
+args=(--binary-source release --release-tag v4.0.0-rc.2.3)
 for cmd in install.sh install.sh update_local.sh; do
     if bash "/input/$cmd" "${args[@]}" >/run/refusal 2>&1; then exit 1; fi
     grep -q 'managed by APT' /run/refusal

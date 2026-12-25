@@ -124,8 +124,13 @@ def private_state(files):
                 and re.fullmatch('[0-9a-f]{32}', namespace)
                 and peers == [HOME/(pairing.name+'.ns-'+namespace)], 'review pairing ownership')
         catalog, = peers
-        owned(catalog, ['authority.json','operations.json','peers.json','transactions'])
-        owned(catalog/'transactions', [])
+        # Initial pairing state can precede creation of the journal directory.
+        journal = catalog/'transactions'
+        expected = ['authority.json', 'operations.json', 'peers.json']
+        if os.path.lexists(journal):
+            expected.append('transactions')
+            owned(journal, [])
+        owned(catalog, expected)
         for key, name in [('catalog','authority'),('operations','operations'),('peers','peers')]:
             path = catalog/(name+'.json')
             files[path] = digest(path)
