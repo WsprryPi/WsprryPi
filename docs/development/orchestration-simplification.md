@@ -6,7 +6,20 @@
 >
 > **Keep releases independent in every phase.** Apply TODO item 2 wherever this work touches a dependency. Allow Insights, RP1-GPCLK-DKMS, WsprryPico, picotool, and other components to release and upgrade without a WsprryPi release while interfaces remain compatible. Remove redundant version pins, release manifests, and coordinated release requirements as encountered. Keep or add a constraint only to prevent a demonstrable incompatibility or ensure artifact integrity. State the specific reason for each. Do not build a replacement dependency management system. The publication order in section 8 applies only to the initial transition.
 
-Approved direction for [WsprryPi](https://github.com/WsprryPi/WsprryPi) and [RP1-GPCLK-DKMS](https://github.com/WsprryPi/RP1-GPCLK-DKMS). Implementation is pending. Direct action stays within project-owned files and services. Preserve hardware interlocks, package authentication, and unrelated system configuration.
+Approved direction for [WsprryPi](https://github.com/WsprryPi/WsprryPi) and [RP1-GPCLK-DKMS](https://github.com/WsprryPi/RP1-GPCLK-DKMS). Direct action stays within project-owned files and services. Preserve hardware interlocks, package authentication, and unrelated system configuration.
+
+Status: ▧ not started · ⏳ in progress · ✅ complete.
+
+| Status | Phase | Repository |
+| --- | --- | --- |
+| ▧ | 1. Make RP1 independent | RP1-GPCLK-DKMS |
+| ▧ | 2. Activate driver upgrades at reboot | RP1-GPCLK-DKMS |
+| ▧ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
+| ▧ | 4. Return package management to Debian | WsprryPi |
+| ▧ | 5. Convert legacy installations directly | WsprryPi |
+| ▧ | 6. Replace install.sh outright | WsprryPi |
+| ▧ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
+| ▧ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
 
 ## 1. Make RP1 independent
 
