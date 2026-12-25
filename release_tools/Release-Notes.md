@@ -10,7 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/
 
 This pins the executable to `v4.0.0-rc.1`; it does not select a newer prerelease. The installer and supporting files come from current `devel`. Follow the installer prompts and any requested reboot.
 
-**Draft.** Operator highlights since [v3.2.1](https://github.com/WsprryPi/WsprryPi/releases/tag/v3.2.1). Supporting sources and validation are recorded in the [release evidence](4.0.0-Release-Evidence.md).
+**Draft.** Operator highlights since [v3.2.1](https://github.com/WsprryPi/WsprryPi/releases/tag/v3.2.1). Supporting sources and validation are recorded in the [release evidence](Release-Evidence.md).
 
 ## Direct GPIO transmission on Raspberry Pi 5 and CM5
 

@@ -4,7 +4,7 @@ For Raspberry Pi OS stations, build [Debian packages](../docs/development/statio
 
 ## Required release opening
 
-For APT station releases, use the [RC.2.7 release opening](4.0.0-rc.2.7-Release-Notes.md) as the model. Begin with Install or update. Disclose enrollment, mandatory conversion, retained settings, scheduling, and interruptions before the single matching bootstrap command. Verify its exact tag and branch, suite-specific Debian versions, and ordinary APT update instructions. A rerun preserves existing APT ownership. Keep earlier published commands and non-Pi procedures intact.
+For APT station releases, use the [RC.2.7 release opening](Prerelease-Notes.md) as the model. Begin with Install or update. Disclose enrollment, mandatory conversion, retained settings, scheduling, and interruptions before the single matching bootstrap command. Verify its exact tag and branch, suite-specific Debian versions, and ordinary APT update instructions. A rerun preserves existing APT ownership. Keep earlier published commands and non-Pi procedures intact.
 
 Before switching instructions, verify both signed suites, the release tag, the devel installer and helper digests, and the [non-Pi entry points](non-pi-installation-inventory.md). Check the rendered release body after publication. Match future releases to their actual suite versions and channel. Never promote a candidate through stable instructions.
 

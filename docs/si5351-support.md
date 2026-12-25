@@ -8,7 +8,7 @@ The readiness release gate was accepted on October 15, 2026 after software repai
 
 The application retains fixed-PLL HF planning and full inhibited 2 m tone transitions. Typed maintainer experiments for PLL-only updates, integer MultiSynth selection, and burst programming remain opt-in. They are not saved settings or operator controls. Duty-cycle fades switch output fully on/off; an envelope name does not establish spectral improvement.
 
-Current physical support claims remain bounded by board, reference clock, output, drive, mode, frequency, and measurement setup. Neither a software check nor these inhibited I2C observations qualify another setup, a complete encoded WSPR transmission, calibrated power/frequency/spectrum, or temperature extremes. The [active release evidence](../release_tools/4.0.0-Release-Evidence.md) records the selected candidate and its remaining acceptance gates.
+Current physical support claims remain bounded by board, reference clock, output, drive, mode, frequency, and measurement setup. Neither a software check nor these inhibited I2C observations qualify another setup, a complete encoded WSPR transmission, calibrated power/frequency/spectrum, or temperature extremes. The [active release evidence](../release_tools/Release-Evidence.md) records the selected candidate and its remaining acceptance gates.
 
 ## Native macOS transport
 

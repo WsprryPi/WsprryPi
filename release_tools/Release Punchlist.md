@@ -11,7 +11,7 @@ The [published APT candidate](https://github.com/WsprryPi/WsprryPi/releases/tag/
 
 ✅ Complete · ⏳ In progress · ▧ Not started
 
-Work in the order below. Record candidate identities, checks, limitations, and sign-off in the [release evidence](4.0.0-Release-Evidence.md). If any source, dependency, or artifact changes, repeat the affected checks before publication.
+Work in the order below. Record candidate identities, checks, limitations, and sign-off in the [release evidence](Release-Evidence.md). If any source, dependency, or artifact changes, repeat the affected checks before publication.
 
 ### 1. ▧ Confirm release scope and disposition feedback
 
@@ -42,7 +42,7 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 
 - ▧ The documentation maintainer must complete the [Pico documentation cleanup](https://github.com/WsprryPi/WsprryPi-Docs/blob/devel/TODO.md#high-priority). Review `docs/Install/pico.md`, connection and USB-update instructions in `docs/User_Interface/Setup/Transmitter/index.md`, and linked setup pages. Replace prerelease pairings, candidate hashes, and image workarounds with verified stable firmware and Pi installation links. Preserve historical manuals, provenance, recovery procedures, and compatibility safeguards.
 - Reconcile Pi 5 support, the RP1 pin, stable installation behavior, INI defaults, CLI examples, calibration, GPIO resolution and selector lifecycle, transmission and reconnect behavior, Spots, and logging. Review upgrade, backup, recovery, and rollback guidance for pre-4.0 and RC installations.
-- Update the [cumulative release notes](4.0.0-Release-Notes.md) since 3.2.1. Replace the RC.1 opening with the stable installer below. Include support-bundle issue and invitation workflows, RP1 changes, backup reliability, hardware limits, and known issues. Complete editorial review.
+- Update the [cumulative release notes](Release-Notes.md) since 3.2.1. Replace the RC.1 opening with the stable installer below. Include support-bundle issue and invitation workflows, RP1 changes, backup reliability, hardware limits, and known issues. Complete editorial review.
 - Build the exact manual revision with stable metadata. Review rendered pages, navigation, and links before publishing either the manual or Pi release. Check unpublished destinations against planned artifacts and verify the live links in step 9.
 
 Proposed stable command for verification after `main` is integrated:
@@ -88,6 +88,6 @@ Track these separately unless explicitly added to v4.0.0 scope.
 
 ## RP1 dependency order
 
-For future changes, preserve the provider/consumer sequence: prepare the exact provider candidate, accept it in WsprryPi, integrate accepted changes in both repositories, freeze and publish the provider, adopt the published artifacts, and validate affected production integration before application release. Changed candidates require updated identities and affected requalification. Require the [drive-selection acceptance record](../docs/rp1-provider-acceptance.md) for both routes in the prepublication review and again for the package pinned by the selected Pi release. Verify the record's Pi commit and tree against the release UI and executable sources and its provider tag and package digest against the selected artifact. See the [published-release contract](../docs/rp1-gpclk-dkms-installation.md#published-releases) and [release evidence](4.0.0-Release-Evidence.md) for existing acceptance and its limits. Software tests do not establish physical or RF qualification.
+For future changes, preserve the provider/consumer sequence: prepare the exact provider candidate, accept it in WsprryPi, integrate accepted changes in both repositories, freeze and publish the provider, adopt the published artifacts, and validate affected production integration before application release. Changed candidates require updated identities and affected requalification. Require the [drive-selection acceptance record](../docs/rp1-provider-acceptance.md) for both routes in the prepublication review and again for the package pinned by the selected Pi release. Verify the record's Pi commit and tree against the release UI and executable sources and its provider tag and package digest against the selected artifact. See the [published-release contract](../docs/rp1-gpclk-dkms-installation.md#published-releases) and [release evidence](Release-Evidence.md) for existing acceptance and its limits. Software tests do not establish physical or RF qualification.
 
 This punchlist does not authorize implementation, issue edits, cross-repository writes, hardware or service operations, commits, pushes, or publication.

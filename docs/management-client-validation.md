@@ -12,4 +12,4 @@ Inspect the current workflow and test entry point before execution. Run tests ag
 
 Physical tests require explicit setup authorization, finite operation, exact source/device/boot/engine/clock identities, and verified restoration. Cancellation and cleanup receipts describe observed software authority; they do not replace independent output observation. Installed services, USB timing, RF accuracy, spectrum, and general availability each require corresponding evidence.
 
-The cumulative [release evidence](../release_tools/4.0.0-Release-Evidence.md) records source-specific acceptance, reused evidence, and remaining gates. Cleanup or a later documentation commit does not change that candidate identity or establish installation/runtime acceptance.
+The cumulative [release evidence](../release_tools/Release-Evidence.md) records source-specific acceptance, reused evidence, and remaining gates. Cleanup or a later documentation commit does not change that candidate identity or establish installation/runtime acceptance.

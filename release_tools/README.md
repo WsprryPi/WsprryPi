@@ -5,9 +5,9 @@ These documents define selected release work, acceptance gates, and maintainer v
 - [Release punchlist](Release%20Punchlist.md) for stable acceptance, outstanding decisions, and RP1 publication order.
 - [Calibration Scope Decisions](Calibration%20Scope%20Decisions.md): RP1 direct PPS scope, Pi 1–4 host estimation, correction authority, and clock-parent decisions.
 - [Release artifact preparation](Build%20Orchestration.md): source/version identity, four-target exports, and the separate publication boundary.
-- [APT release opening](4.0.0-rc.2.7-Release-Notes.md), [station acceptance](../docs/development/station-package-acceptance.md), and [non-Pi inventory](non-pi-installation-inventory.md). Verify the live links against the target release.
-- [4.0.0 release notes](4.0.0-Release-Notes.md): cumulative operator-facing draft since 3.2.1, including a separate section for actual bug fixes.
-- [Release evidence](4.0.0-Release-Evidence.md) and [qualification records](qualification/) for source identities, test results, and limitations.
+- [APT release opening](Prerelease-Notes.md), [station acceptance](../docs/development/station-package-acceptance.md), and [non-Pi inventory](non-pi-installation-inventory.md). Verify the live links against the target release.
+- [4.0.0 release notes](Release-Notes.md): cumulative operator-facing draft since 3.2.1, including a separate section for actual bug fixes.
+- [Release evidence](Release-Evidence.md) and [qualification records](qualification/) for source identities, test results, and limitations.
 - [Picotool build inputs](../config/picotool-release.json), [package builder](../scripts/build_picotool_deb.py), and [original qualification record](https://github.com/WsprryPi/WsprryPi/blob/b1e8f71b3848df6255e12973c9de4995ecc172b3/release_tools/picotool-2.3.1-evidence.json). The record applies only to the artifacts identified there.
 
 
