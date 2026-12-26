@@ -12,8 +12,8 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 
 | Status | Phase | Repository |
 | --- | --- | --- |
-| ▧ | 1. Make RP1 independent | RP1-GPCLK-DKMS |
-| ▧ | 2. Activate driver upgrades at reboot | RP1-GPCLK-DKMS |
+| ✅ | 1. Make RP1 independent | RP1-GPCLK-DKMS |
+| ✅ | 2. Activate driver upgrades at reboot | RP1-GPCLK-DKMS |
 | ▧ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
 | ▧ | 4. Return package management to Debian | WsprryPi |
 | ▧ | 5. Convert legacy installations directly | WsprryPi |
@@ -30,6 +30,21 @@ Remove station discovery, service control, transmission-inhibition witnesses, ap
 Ship the complete runtime in Debian packages. Let DKMS build and install both modules on disk. Remove install-time GitHub downloads and live module replacement. Leave the running pair alone until reboot. Report when a reboot is required. If the running interface is incompatible, reject new output requests and allow shutdown. Confirm that the packaged modules and boot configuration take effect together before claiming reboot activation works.
 
 Handle the existing managed package once. Its installed `prerm` runs the old preflight before replacement. Stop the old client, release the route, and retire the managed runtime using the installed release's supported procedure, including a reboot if required. Replacing the incoming scripts alone cannot bypass that check. Skip this step when RP1 is absent. Keep this transition out of ordinary upgrades.
+
+**Phase 2 accepted with a limitation on 2026-12-26.** RP1-GPCLK-DKMS `9d1c4fb538dfa765295dda371c694178d7a1a5ff` passed offline and native ARM64 lifecycle checks. On wspr5a, separate GPIO4 and GPIO20 upgrades from the synthetic standalone predecessor preserved the running pair and route through upgrade and exact reinstall. Each reboot activated the new pair in neutral state. ARM64 and armhf passive checks passed with output inhibited.
+
+The native matrix covered 25 scenarios and 69 distinct obligations. Physical checks used a Raspberry Pi 5 running `6.18.65+rpt-rpi-2712` with `output_inhibit=1`. These SHA-256 values identify the tested archives only.
+
+| Debian package | SHA-256 |
+| --- | --- |
+| `rp1-gpclk-dkms_2.0.0~0-1_all.deb` | `655c3def388f45ddc638fc8af37280dac3cdaf0698513b044b57f404ce4fe804` |
+| `rp1-gpclk-dkms_3.0.0-1_all.deb` | `00f49ff34da97e3a8bab6b8b9121a4272ac0a2984800e63b08beeb6493a88e3d` |
+
+**Historical station limitation.** On a disposable RC.2.7 revision 7 installation with managed RP1 `2.0.6-1`, `wsprrypi-rp1-reconcile.service` failed after installation when `--route-maintenance` exited 2. Transmission was disabled and both pins were unclaimed. WsprryPi `b01a30f1` retains the same fallback from unavailable live observation to exclusive maintenance. Offline replay reproduced the failure path in both versions. The original diagnostic did not establish why maintenance refused access.
+
+Qualification stopped at that failure. During cleanup the station owner retired the runtime and removed the station packages before the retained client removed the provider. The standalone baseline was restored and verified after boot. The outgoing guard refusal was exercised offline. Acceptance excludes a healthy end-to-end managed station run, independent proof of every no-restart checkpoint, and RF qualification.
+
+Phase 3 owns removal of the station reconciliation path. Integration, release readiness, signing, and publication remain separate decisions.
 
 ## 3. Reduce WsprryPi to an optional RP1 client
 
