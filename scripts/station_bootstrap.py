@@ -103,9 +103,7 @@ def bootstrap(args):
     if args.repository_only:
         enroll()
         return
-    for name in ('/usr/local/bin/wsprrypi', '/usr/local/bin/wsprrypi_debug',
-                 '/usr/local/etc/wsprrypi.ini', '/var/lib/wsprrypi-controller-install'):
-        require(not os.path.lexists(name), f'Separate conversion required for {name}')
+    require(not os.path.lexists('/var/lib/wsprrypi-controller-install'), 'Controller installation is not a station')
     paths = retirement()
     installed = output('dpkg-query', '-W', '-f=${Package} ${db:Status-Status}\\n').splitlines()
     names = [p for p in PACKAGES if p+' installed' in installed]

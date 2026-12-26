@@ -62,6 +62,18 @@ class AdmissionTest(unittest.TestCase):
             self.assertEqual(self.calls[1][0], '--check-state')
             self.assertFalse(any(call[0] in ('--initialize-state', '--migrate-state') for call in self.calls))
 
+    def test_conversion_never_imports_over_invalid_sqlite(self):
+        self.state.mkdir()
+        self.source.write_text('[Control]\nTransmit=True')
+        def reject(argv, **options):
+            if argv[1] == '--convert-legacy-state':
+                raise subprocess.CalledProcessError(2, argv)
+            return self.run_command(argv, **options)
+        with self.assertRaisesRegex(ValueError, 'existing SQLite'):
+            subject.admit(self.root/'binary', self.state, self.source, self.listeners, run=reject, convert=True)
+        self.assertFalse(self.listeners.exists())
+        self.assertEqual(self.calls, [['--storage-format']])
+
     def test_failed_check_never_falls_back_or_replaces_last_listener_descriptor(self):
         self.state.mkdir()
         subject.publish_listeners(self.listeners, json.dumps(LISTENERS))

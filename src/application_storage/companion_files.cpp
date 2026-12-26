@@ -120,9 +120,6 @@ std::string companion_source_path(const std::string &prefix,const CompanionFile 
 #endif
     return prefix+companion_relative_path(file).substr(std::string("configuration").size());
 }
-std::string companion_backup_name(const CompanionFile &file){
-    (void)companion_relative_path(file);return std::string(label(file.kind))+(file.target.empty()?"":"-"+file.target);
-}
 std::optional<CompanionFile> inspect_companion_file(const std::string &prefix,CompanionKind kind,const std::string &target){
     CompanionFile result{kind,target,0,{}, {}};
     const auto read=stream(companion_source_path(prefix,result),kind);

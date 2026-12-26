@@ -212,7 +212,7 @@ def main():
             assert result.returncode == 0, result.stderr
             base = launcher + ["--controller-only", "--state-directory", command[command.index("--state-directory") + 1]]
             assert not ini.exists()
-            ini = Path(str(ini) + ".sqlite-migrated")
+            assert not Path(str(ini) + ".sqlite-migrated").exists()
 
         port = free_port()
         # Reserve the first choice while choosing a distinct second listener.
@@ -291,7 +291,7 @@ def main():
                     assert json.loads(reply)["profiles"][-1]["settings"] == settings
                 status, body = request(port, "GET", devices_path)
                 assert len(json.loads(body)["profiles"]) == 2
-                assert ini.read_text() == original
+                assert (not ini.exists() if arguments.production_main else ini.read_text() == original)
                 before = fingerprints(directory)
                 for path in ("/api/control/v1/host/devices", "/api/control/v1/host/discovery",
                              "/api/control/v1/host/fleet", "/api/control/v1/host/fleet/operations"):
@@ -385,7 +385,7 @@ def main():
                     for command in ("stop", "tone_start", "bounded_tone", "tone_end", "shutdown", "reboot"):
                         assert websocket_command(connection, command)["error"] == "controller_only"
                 assert fingerprints(directory) == before
-                assert ini.read_text() == original
+                assert (not ini.exists() if arguments.production_main else ini.read_text() == original)
             finally:
                 stop_software_web_service(web)
                 process.terminate()

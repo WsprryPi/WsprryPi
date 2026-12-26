@@ -136,22 +136,18 @@ std::shared_ptr<SqliteStateStore> selected_database(const std::shared_ptr<Admiss
     require(database->record(StateRecord::Initialization).bytes==initialization(selection).dump());
     return database;
 }
-void backup(const std::string &path,const std::string &bytes){
-    const auto existing=Journal::read_private_record(path);
-    if(existing){require(existing->bytes==bytes);return;}
-    (void)Journal::publish_private_record(path,{},bytes);
-}
-void verify_candidate(const std::shared_ptr<SqliteStateStore> &database,const StateMigrationCapture &image,const Json &selection,
+void verify_candidate(const std::shared_ptr<SqliteStateStore> &database,const Json &selection,
                       const std::vector<CompanionFile> &published){
-    auto expected=std::map<StateRecord,std::string>{};
-    for(const auto &record:image.records){require(record.bytes.has_value());expected.emplace(record.kind,*record.bytes);}
-    expected.emplace(StateRecord::Initialization,initialization(selection).dump());
     const auto saved=database->snapshot();
-    require(saved.revision=="1"&&saved.records==expected);
+    const auto &images=selection.at("images");
+    Json records=Json::object();
+    for(const auto &[kind,bytes]:saved.records)
+        if(kind!=StateRecord::Initialization)records[name(kind)]=Journal::digest(bytes);
+    require(saved.revision=="1"&&records==images.at("records")&&
+        saved.records.at(StateRecord::Initialization)==initialization(selection).dump());
     for(const auto &[kind,revision]:saved.record_revisions){(void)kind;require(revision=="1");}
     const auto progress=Journal::read_private_record(database->directory()+"/configuration.recurrence-progress.json");
-    require(bool(progress)==bool(image.progress_bytes));
-    if(progress)require(progress->bytes==*image.progress_bytes);
+    require((progress?Json(Journal::digest(progress->bytes)):Json(nullptr))==images.at("progress"));
     for(const auto &file:published)verify_companion_file(database->directory()+"/"+companion_relative_path(file),file);
 }
 void clear_unpublished_candidate(const std::string &path,const std::vector<CompanionFile> &companions={}){
@@ -186,15 +182,11 @@ void clear_unpublished_candidate(const std::string &path,const std::vector<Compa
     admission->sync();require(!::rmdir(path.c_str()));sync_parent(path);
 #endif
 }
-void retire_source(const StateMigrationCapture &capture){
-    const auto &original=capture.original_records.at(StateRecord::Configuration);
-    const auto backup_path=capture.source_namespace+".sqlite-migrated";
-    const bool exists=present(backup_path);
-    const auto retired=exists?std::optional<Journal::Observation>(Journal::read_ini_input(backup_path)):std::nullopt;
-    if(!present(capture.source_namespace)){require(retired&&retired->bytes==original);return;}
-    require(!retired&&Journal::read_ini_input(capture.source_namespace).bytes==original);
-    require(move_no_replace(capture.source_namespace,backup_path));sync_parent(backup_path);
-    require(Journal::read_ini_input(backup_path).bytes==original);
+void retire_source(const std::string &source,const Json &selection){
+    if(!present(source))return;
+    require(Journal::digest(Journal::read_ini_input(source).bytes)==selection.at("images").at("originals").at("configuration").get<std::string>());
+    require(std::filesystem::remove(disk_path(source)));
+    sync_parent(source);
 }
 }
 
@@ -253,45 +245,12 @@ std::shared_ptr<SqliteStateStore> migrate_application_state(const std::string &r
     auto selection=marker(observed->bytes,identity,role);
     require(selection["source"]==source_namespace);
     if(selection["state"]=="ready")return selected_database(admission,selection,identity,role);
-    StateMigrationCapture image;
-    if(selection["state"]=="retiring") {
-        // Source retirement may already have succeeded. Reconstruct the exact
-        // admitted image from private backups and the unopened-to-runtime DB;
-        // do not require or reimport an active INI during this phase.
-        auto database=selected_database(admission,selection,identity,role);
-        const auto saved=database->snapshot();
-        for(const auto &[kind,bytes]:saved.records)if(kind!=StateRecord::Initialization)image.records.push_back({kind,bytes});
-        image.source_namespace=source_namespace;image.source_revision=selection["source_revision"].get<std::string>();
-        image.companions=parse_companion_manifest(selection["images"].at("companions"));
-        for(const auto kind:{StateRecord::Configuration,StateRecord::ManagedSettings,StateRecord::Operations,
-                StateRecord::Catalog,StateRecord::RecurrenceAuthority,StateRecord::RecurrenceInitialization,StateRecord::RecurrenceRecovery})
-            if(selection["images"].at("originals").contains(name(kind))) {
-                const auto original=Journal::read_private_record(admission->path+"/source-"+name(kind));
-                require(original.has_value());image.original_records[kind]=original->bytes;
-            }
-        if(!selection["images"].at("progress").is_null()) {
-            const auto progress=Journal::read_private_record(admission->path+"/source-execution-progress");
-            require(progress.has_value());image.progress_bytes=progress->bytes;
-        }
-    } else image=captured?*captured:capture();
-    const auto description=capture_description(image,role);
-    require(image.source_namespace==source_namespace&&selection["source_revision"]==image.source_revision&&selection["images"]==description);
     const auto notify=[&](StateMigrationPoint point){if(checkpoint)checkpoint(point);};
-    if(selection["state"]=="preparing") {
-        for(const auto &[kind,bytes]:image.original_records)backup(admission->path+"/source-"+name(kind),bytes);
-        if(image.progress_bytes)backup(admission->path+"/source-execution-progress",*image.progress_bytes);
-        if(!image.companions.empty())prepare_companion_directory(admission->path+"/source-companions");
-        for(const auto &file:image.companions)
-            copy_companion_file(companion_source_path(source_namespace,file),admission->path+"/source-companions/"+companion_backup_name(file),file,true);
-        notify(StateMigrationPoint::SourceBackedUp);
-    }
-    // The admission manifest and backups describe the exact original bytes.
-    // Derive the destination digest again on resume, including after INI retirement.
     std::optional<std::string> rebound_policy;
-    auto published = image.companions;
+    auto published = parse_companion_manifest(selection.at("images").at("companions"));
     for (auto &file : published) {
         if (role != StateRole::Pi || file.kind != CompanionKind::UdpLogging) continue;
-        const auto path = admission->path + "/source-companions/" + companion_backup_name(file);
+        const auto path = companion_source_path(source_namespace,file);
         verify_companion_file(path, file);
         const auto original = Journal::read_private_record(path);
         require(original && Journal::digest(original->bytes) == file.digest);
@@ -301,7 +260,10 @@ std::shared_ptr<SqliteStateStore> migrate_application_state(const std::string &r
         file.digest = Journal::digest(policy);
         rebound_policy = std::move(policy);
     }
-    if(selection["state"]=="preparing") {
+    if(selection["state"]=="preparing"){
+        const auto image=captured?std::move(*captured):capture();
+        const auto description=capture_description(image,role);
+        require(image.source_namespace==source_namespace&&selection["source_revision"]==image.source_revision&&selection["images"]==description);
         const auto staging=admission->path+"/generation-1.prepare",final=admission->path+"/generation-1";
         if(!present(final)) {
             clear_unpublished_candidate(staging,image.companions);make_directory(staging);
@@ -309,14 +271,14 @@ std::shared_ptr<SqliteStateStore> migrate_application_state(const std::string &r
                 auto database=std::make_shared<SqliteStateStore>(staging,identity,role,StateOpen::CreateNew);
                 auto records=image.records;records.push_back({StateRecord::Initialization,initialization(selection).dump()});
                 database->commit("0",records);
-                if(image.progress_bytes)backup(staging+"/configuration.recurrence-progress.json",*image.progress_bytes);
+                if(image.progress_bytes)(void)Journal::publish_private_record(staging+"/configuration.recurrence-progress.json",{},*image.progress_bytes);
                 for(const auto &file:published){
                     const auto destination=staging+"/"+companion_relative_path(file);
                     if(file.kind==CompanionKind::TargetManagement)prepare_companion_directory(staging+"/configuration.management");
-                    if(file.kind==CompanionKind::UdpLogging && rebound_policy) backup(destination,*rebound_policy);
-                    else copy_companion_file(admission->path+"/source-companions/"+companion_backup_name(file),destination,file,false);
+                    if(file.kind==CompanionKind::UdpLogging && rebound_policy) (void)Journal::publish_private_record(destination,{},*rebound_policy);
+                    else copy_companion_file(companion_source_path(source_namespace,file),destination,file,true);
                 }
-                verify_candidate(database,image,selection,published);validate(database);verify_candidate(database,image,selection,published);
+                verify_candidate(database,selection,published);validate(database);verify_candidate(database,selection,published);
                 notify(StateMigrationPoint::DatabaseCommitted);
                 const auto current=capture();
                 require(current.source_namespace==source_namespace&&capture_description(current,role)==description&&current.source_revision==image.source_revision);
@@ -324,7 +286,7 @@ std::shared_ptr<SqliteStateStore> migrate_application_state(const std::string &r
             require(move_no_replace(staging,final));admission->sync();
         }
         auto database=selected_database(admission,selection,identity,role);
-        verify_candidate(database,image,selection,published);validate(database);verify_candidate(database,image,selection,published);
+        verify_candidate(database,selection,published);validate(database);verify_candidate(database,selection,published);
         const auto current=capture();
         require(current.source_namespace==source_namespace&&capture_description(current,role)==description&&current.source_revision==image.source_revision);
         notify(StateMigrationPoint::DatabasePublished);
@@ -332,8 +294,9 @@ std::shared_ptr<SqliteStateStore> migrate_application_state(const std::string &r
         observed=Journal::publish_private_record(marker_path,observed,selection.dump());
     }
     auto database=selected_database(admission,selection,identity,role);
-    verify_candidate(database,image,selection,published);validate(database);verify_candidate(database,image,selection,published);
-    retire_source(image);notify(StateMigrationPoint::SourceRetired);
+    validate(database);
+    verify_candidate(database,selection,published);
+    retire_source(source_namespace,selection);notify(StateMigrationPoint::SourceRetired);
     selection["state"]="ready";
     (void)Journal::publish_private_record(marker_path,observed,selection.dump());
     notify(StateMigrationPoint::Initialized);
@@ -401,13 +364,13 @@ std::shared_ptr<SqliteStateStore> initialize_application_state(const std::string
         {
             auto database=std::make_shared<SqliteStateStore>(staging,identity,role,StateOpen::CreateNew);
             auto records=image.records;records.push_back({StateRecord::Initialization,initialization(selection).dump()});
-            database->commit("0",records);verify_candidate(database,image,selection,image.companions);
+            database->commit("0",records);verify_candidate(database,selection,image.companions);
             if(checkpoint)checkpoint(StateMigrationPoint::DatabaseCommitted);
         }
         require(move_no_replace(staging,final));admission->sync();
     }
     auto database=selected_database(admission,selection,identity,role);
-    verify_candidate(database,image,selection,image.companions);validate(database);verify_candidate(database,image,selection,image.companions);
+    verify_candidate(database,selection,image.companions);validate(database);verify_candidate(database,selection,image.companions);
     if(checkpoint)checkpoint(StateMigrationPoint::DatabasePublished);
     selection["state"]="ready";
     (void)Journal::publish_private_record(path,observed,selection.dump());

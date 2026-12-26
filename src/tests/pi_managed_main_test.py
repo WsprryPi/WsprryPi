@@ -158,7 +158,6 @@ def main():
         with ini.open("w") as output:
             source.write(output)
         ini.chmod(0o600)
-        original = ini.read_bytes()
         state = root / "state"
         if args.initialization:
             ini.unlink()
@@ -190,7 +189,7 @@ def main():
             assert refused.returncode != 0 and "state_invalid_input" in refused.stdout + refused.stderr, refused
             assert not trace.exists() and not ledger.exists(), "Refused configuration initialized the transmitter owner"
             assert records()["configuration"] == configuration_before_startup
-            assert Path(str(ini) + ".sqlite-migrated").read_bytes() == original
+            assert not Path(str(ini) + ".sqlite-migrated").exists()
             print("PASS: obsolete INI sections and unsupported saved backend refused before transmitter selection or configuration rewrite")
             return
         with (root / "service.log").open("w") as log:
@@ -261,7 +260,7 @@ def main():
                     time.sleep(1.1)
                 assert not ini.exists() and not ledger.exists()
                 if not args.initialization:
-                    assert Path(str(ini)+".sqlite-migrated").read_bytes() == original
+                    assert not Path(str(ini)+".sqlite-migrated").exists()
                 assert not trace.exists(), "Invalid startup must never construct or clean a backend"
                 status, body = request(port, "GET", "/config")
                 assert status == 409 and json.loads(body)["error"]["code"] == "recovery_required" and "draft" not in json.loads(body)

@@ -16,7 +16,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | ✅ | 2. Activate driver upgrades at reboot | RP1-GPCLK-DKMS |
 | ✅ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
 | ✅ | 4. Return package management to Debian | WsprryPi |
-| ▧ | 5. Convert legacy installations directly | WsprryPi |
+| ✅ | 5. Convert legacy installations directly | WsprryPi |
 | ▧ | 6. Replace install.sh outright | WsprryPi |
 | ▧ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
 | ▧ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
@@ -97,6 +97,23 @@ Use one path for v1 through v4 script installations, including RC.2.2. No interm
 3. Merge recognized INI values into current defaults. Strip inline semicolon comments. Force `Transmit = False` and `Enable on Boot = Never` for legacy conversion. Leave re-enabling to the operator. Preserve settings on ordinary APT upgrades.
 4. Remove backup creation from `scripts/application_state_install.py` and `src/application_storage/state_migration.cpp`, including `.sqlite-migrated` copies. Delete the imported INI only after the new configuration is saved.
 5. Remove obsolete project binaries (`wspr`, `wsprrypi`, and debug variants), shutdown and watch scripts and units (including underscore variants), legacy web directories under `/var/www/html/`, the project Apache site, logs, and logrotate entries. Leave shared web infrastructure and package-owned files alone.
+
+**Accepted on 2026-12-26.** The first core configuration uses the existing importer and settings writer. Ordinary upgrades and exact reinstalls skip conversion. Disconnected QEMU guests running Bookworm and Trixie on ARM64 and ARMhf passed all 20 cases and 68 settings and idle checks. Each platform converted v1.2.3, v2.2.1, v3.2.1, v4.0.0-rc.2.2, and candidate-written SQLite fixtures with an inert legacy service and simulated output. Each case included exact reinstall, a revision-only upgrade from `4.0.0~rc.2.8-1` to a synthetic `-2`, and purge. Each platform refused missing established state during reinstall and invalid SQLite authority during direct provisioning, then recovered without importing a stale INI.
+
+**Physical qualification passed on wspr5a.** [P5-A through P5-D](orchestration-phase-5-physical.md) covered all five conversions and 17 state checks on the existing Trixie ARM64 card. The station returned to its standalone RP1 baseline. The pass covers passive integration with simulated output and an inert legacy service. It excludes historical executables, arbitrary historical database schemas, and RF output.
+
+**Final review.** A failed replacement must leave the public v1 source subject to the same restrictions on retry. Only the newly published file receives private permissions. Cleanup refuses mounts at or below retired directories before stopping services or changing state. The physical run preceded these guards. The corrected guest packages reuse the tested binaries and replace only the provisioning script and its package checksum. The original ARMhf dependency scan warned about `__aeabi_atexit`. Both suites exported the required version and passed relocation and immediate binding checks.
+
+Private evidence lives under `~/Release-Evidence/WsprryPi/`. SHA-256 identifies each inventory.
+
+| Evidence directory | Entries | SHA-256 |
+| --- | ---: | --- |
+| `orchestration-phase5-757725a1` | 220 | `757725a12b3eef90de172ed0f9168a034d6621ef1896956a18292adec6e334fe` |
+| `orchestration-phase5-physical-rgzBTv` | 50 | `5469a18e70f945f5e885560f58bd4096f4cc36ed334732778a1935bca0ed6d66` |
+| `orchestration-phase5-final-185150c1` | 65 | `185150c1eddccaf0266b549709128589e3b4ce99ac73dbad6f2a6b7903bf5ab8` |
+
+The final 20 guest runs repeated all 68 settings and idle checks. The last inventory contains the replacement core archives and logs. Use the first inventory for unchanged package inputs. The physical evidence review independently checked all 17 observations and rejected 30 contradictory variants. The checkpoint removes source and companion backup copies, the backup naming helper, and the separate conversion prerequisite. The direct importer, ownership checks, and retirement rules add a net 122 production lines in WsprryPi. RP1 is unchanged. No new cross-project release constraint was added.
+
 
 ### Legacy INI mapping
 

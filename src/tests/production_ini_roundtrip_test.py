@@ -92,7 +92,7 @@ def main():
                                   capture_output=True, text=True, env=environment, timeout=30)
         assert admitted.returncode == 0, admitted.stdout + admitted.stderr
         retired = Path(str(ini) + '.sqlite-migrated')
-        assert not ini.exists() and retired.read_text() == template
+        assert not ini.exists() and not retired.exists()
         database = state / 'generation-1/state.sqlite3'
         assert database.is_file()
         with (root / 'process.log').open('w') as log:
@@ -156,7 +156,7 @@ def main():
                     assert len(requests) == 14 and requests.count('/api/control/v1/status') == 8
                     assert len(events) == 16
                 assert state_image() == before, 'Read-only load wrote SQLite state'
-                assert not ini.exists() and retired.read_text() == template, 'Runtime consulted or recreated retired INI'
+                assert not ini.exists() and not retired.exists(), 'Runtime consulted or recreated retired INI'
                 assert json.loads(get('/config')) == config, 'Read-only load changed exposed settings'
             finally:
                 stop_software_web_service(web_child)

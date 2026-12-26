@@ -42,7 +42,7 @@ int main(){try{
         image.source_revision=PiManagementJournal::digest(original);image.records=seed({},{});
         image.original_records={{StateRecord::Configuration,original}};return image;};
     auto database=migrate_application_state(root,self,StateRole::Controller,source,capture,validate);validate(database);database.reset();
-    assert(!std::filesystem::exists(migration.root/L"source.ini")&&PiManagementJournal::read_ini_input(source+".sqlite-migrated").bytes==original);
+    assert(!std::filesystem::exists(migration.root/L"source.ini")&&!std::filesystem::exists(migration.root/L"source.ini.sqlite-migrated"));
     database=open_application_state(root,self,StateRole::Controller);validate(database);
     std::cout<<"Native generation preparation/publication restart, persistent nonce, owner exclusion, missing-authority hold, and source-retirement checks passed\n";
     return 0;

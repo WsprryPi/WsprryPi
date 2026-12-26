@@ -92,7 +92,7 @@ int main(int argc,char **argv){
         if((argc==5&&std::string(argv[1])=="--crash-migration")||
             (argc==4&&std::string(argv[1])=="--crash-initialize")) {
             const auto number=std::stoi(argv[argc-1]);
-            if(number<0||number>4||std::to_string(number)!=argv[argc-1])return 2;
+            if(number<0||number>3||std::to_string(number)!=argv[argc-1])return 2;
             const auto point=static_cast<StateMigrationPoint>(number);
             const auto checkpoint=[&](auto current){if(current==point)_exit(73);};
             if(argc==5) {
@@ -109,7 +109,7 @@ int main(int argc,char **argv){
         const auto missing=root+"/missing";
         refuses([&]{open_application_state(missing,self,StateRole::Controller);});
         check(!std::filesystem::exists(missing),"Normal startup cannot initialize a missing namespace");
-        for(const auto point:{StateMigrationPoint::SourceBackedUp,StateMigrationPoint::DatabaseCommitted,
+        for(const auto point:{StateMigrationPoint::DatabaseCommitted,
                 StateMigrationPoint::DatabasePublished,StateMigrationPoint::SourceRetired,StateMigrationPoint::Initialized}) {
             const auto label=std::to_string(static_cast<int>(point));
             const auto source=root+"/source-"+label+".ini",destination=root+"/state-"+label;
@@ -122,12 +122,11 @@ int main(int argc,char **argv){
                 refuses([&]{open_application_state(destination,self,StateRole::Controller);});
             {
                 auto database=migrate_application_state(destination,self,StateRole::Controller,source,capture,validate);
-                check(!std::filesystem::exists(source)&&read(source+".sqlite-migrated")==image.original_records.at(StateRecord::Configuration)&&
-                    read(destination+"/source-configuration")==image.original_records.at(StateRecord::Configuration),
-                    "Migration retires INI once and preserves the exact original backup");
+                check(!std::filesystem::exists(source)&&!std::filesystem::exists(source+".sqlite-migrated")&&
+                    !std::filesystem::exists(destination+"/source-configuration")&&!std::filesystem::exists(destination+"/source-companions"),
+                    "Migration retires INI without leaving private copies");
                 for(const auto &file:image.companions){
                     verify_companion_file(database->directory()+"/"+companion_relative_path(file),file);
-                    verify_companion_file(destination+"/source-companions/"+companion_backup_name(file),file);
                 }
                 refuses([&]{open_application_state(destination,self,StateRole::Controller);});
                 const auto before=database->snapshot();
@@ -189,7 +188,18 @@ int main(int argc,char **argv){
                 "Source mutation prevents retirement and preserves operator edits");
             refuses([&]{migrate_application_state(destination,self,StateRole::Controller,source,capture,validate);});
         }
-        std::cout<<"PASS: real SQLite migration, durable-boundary process crashes, source backup/retirement, immutable provenance, singleton admission and missing-state refusal\n";
+        {
+            const auto source=root+"/companion.ini",destination=root+"/companion-state";
+            const auto image=fixture(source);
+            const auto capture=[&]{return image;};
+            refuses([&]{migrate_application_state(destination,self,StateRole::Controller,source,capture,validate,[&](auto point){
+                if(point==StateMigrationPoint::SourceRetired)throw std::runtime_error("interrupted");
+            });});
+            check(!std::filesystem::exists(source),"Retirement reached before companion mutation");
+            put(destination+"/generation-1/"+companion_relative_path(image.companions.front()),"changed");
+            refuses([&]{migrate_application_state(destination,self,StateRole::Controller,source,capture,validate);});
+        }
+        std::cout<<"PASS: real SQLite migration, durable-boundary process crashes, source retirement, immutable provenance, singleton admission and missing-state refusal\n";
         return 0;
     }catch(const std::exception &error){std::cerr<<error.what()<<'\n';return 1;}
 }

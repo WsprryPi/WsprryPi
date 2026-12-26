@@ -1,9 +1,11 @@
 #!/bin/sh
 set -eu
 if [ "$1" = configure ]; then
-    /usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py core
+    action=core
+    if [ -z "${2:-}" ]; then action=install; fi
+    /usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py "$action"
     # Import existing enablement when upgrading from the pre-debhelper installer.
-    if [ -n "$2" ] && ! deb-systemd-helper debian-installed wsprrypi.service; then
+    if [ -n "${2:-}" ] && ! deb-systemd-helper debian-installed wsprrypi.service; then
         deb-systemd-helper update-state wsprrypi.service wsprrypi-maintenance.service
     fi
 fi

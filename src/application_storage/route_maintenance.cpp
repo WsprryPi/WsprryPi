@@ -6,6 +6,20 @@
 #include "device_management/pi_managed_store.hpp"
 #include "config_handler_serialization.hpp"
 namespace wsprrypi {
+static void save_station_settings(const std::shared_ptr<SqliteStateStore> &database,const nlohmann::json &candidate){
+    DeviceCatalog catalog(sqlite_catalog_storage(database));
+    PiManagedStore owner(database,catalog.pi_management_anchor(database->identity(),{}));
+    owner.bind_recurrence_storage({},true);owner.recover();
+    owner.persist(candidate,[]{});
+}
+void disable_legacy_transmission(const std::shared_ptr<SqliteStateStore> &database){
+    auto settings=configuration_from_snapshot(database->snapshot(),StateRole::Pi).configuration;
+    auto &operation=settings.at("Operation");
+    if(operation.at("Transmit")==false&&operation.at("Enable on Boot")=="Never")return;
+    operation["Transmit"]=false;
+    operation["Enable on Boot"]="Never";
+    save_station_settings(database,settings);
+}
 nlohmann::json route_maintenance_state(std::shared_ptr<SqliteStateStore> database,
     const std::optional<std::string> &route){
     using Json=nlohmann::json;
@@ -29,12 +43,7 @@ nlohmann::json route_maintenance_state(std::shared_ptr<SqliteStateStore> databas
         candidate["Operation"]["Transmit"]=false;
         if (*route!="si5351") candidate["GPIO"]["Transmit Pin"]=*route=="gpio4"?4:20;
         if(candidate!=saved.configuration){
-            // The actual native owner commits settings, recurrence, catalog
-            // authority and receipts together; no independent SQL settings edit.
-            DeviceCatalog catalog(sqlite_catalog_storage(database));
-            PiManagedStore owner(database,catalog.pi_management_anchor(database->identity(),{}));
-            owner.bind_recurrence_storage({},true);owner.recover();
-            owner.persist(candidate,[]{});
+            save_station_settings(database,candidate);
         }
     }
     const auto pin=candidate.at("GPIO").at("Transmit Pin").get<int>();

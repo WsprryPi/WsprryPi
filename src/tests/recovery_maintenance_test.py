@@ -301,6 +301,7 @@ def run(fixture, helper, fault_phase=None):
                           .replace('Fade In Ms = 20', 'Fade In Ms = 17').replace('Fade Shape = raised_cosine', 'Fade Shape = linear')
                           .replace('Web Port = 31415', 'Web Port = ' + str(ports[2])).replace('Socket Port = 31416', 'Socket Port = ' + str(ports[3])))
         source.chmod(0o600)
+        fixture_ini = source.read_text()
         result = subprocess.run(prefix + ['--migrate-state', '--state-directory', str(state), '--ini-source', str(source)] + (['--controller-only'] if controller else []),
                                 env=environment, capture_output=True, timeout=20)
         assert result.returncode == 0, result.stderr.decode()
@@ -490,7 +491,7 @@ def run(fixture, helper, fault_phase=None):
                 listener_cache = root / 'destination.web-listeners.json'
                 prefix = [fixture, str(ledger), helper, str(state), str(runtime), str(maintenance_runtime)]
                 destination_ini = root / 'destination.ini'
-                text = source.with_name(source.name + '.sqlite-migrated').read_text()
+                text = fixture_ini
                 text = re.sub(r'(?m)^PPM = .*$', 'PPM = 1.25', text)
                 text = re.sub(r'(?m)^Power Level = .*$', 'Power Level = 3', text)
                 destination_ini.write_text(text.replace('Call Sign = AA0NT', 'Call Sign = K1ABC').replace('Fade In Ms = 17', 'Fade In Ms = 9'))

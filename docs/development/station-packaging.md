@@ -8,6 +8,12 @@ The bootstrap authenticates the initial archive keyring package by SHA-256 and s
 
 For an installation with RC.2.7 admission hooks, run the matching new bootstrap outside APT first. Finish interrupted operations and review residual configuration and holds before proceeding. The first hook-free station version is `4.0.0~rc.2.8-1`. Earlier packages require hook-created state in preinst. The bootstrap checks the existing enrollment hashes and uses the APT candidate for the requested station package. If an administrator pin keeps that package on an earlier version, both hooks remain in place. The bootstrap downloads the selected version before detaching the old hooks and service conditions and requests the same version for installation. APT loads hooks before dpkg runs, so a maintainer script cannot perform this step. The old helper remains available through the last package script that references it. After an interruption, inspect `dpkg --audit`, resolve configuration failures with `dpkg --configure -a` as needed, and rerun the bootstrap. Never erase recovery state to force an upgrade.
 
+### Script installations
+
+The first configuration of `wsprrypi-core` stops and disables legacy services. It uses the established SQLite state first, then `/usr/local/etc/wsprrypi.ini`, then `/usr/local/etc/wspr.ini`, and otherwise current defaults. An invalid existing state directory stops conversion. If an upgrade or reinstall finds the state directory missing, package configuration stops without importing a stray INI or generating defaults. Repair the established state before retrying. Do not remove it to force a fresh installation.
+
+Conversion disables transmission and sets Enable on Boot to Never. The application validates the imported settings and removes the imported INI after saving them. No automatic migration backup is created. The installer removes obsolete project files and preserves shared infrastructure. Review the station settings before enabling transmission again. Ordinary APT upgrades and exact reinstalls preserve the saved policy.
+
 ## Service and driver recovery
 
 Debhelper generates systemd lifecycle actions for each service. Installation, replacement, and exact reinstall may restart services. Inspect unit state and logs after package configuration. A successful dpkg exit alone cannot establish service readiness. Logging stays opt-in. The web package activates its Apache configuration and refreshes the daemon when the web profile changes.

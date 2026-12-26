@@ -68,14 +68,15 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
         std::cerr<<"--storage-format must be used alone.\n";return 2;
     }
     bool selected=false;
-    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--initialize-state"||std::string_view(argv[i])=="--migrate-state"||std::string_view(argv[i])=="--check-state"||std::string_view(argv[i])=="--route-maintenance")selected=true;
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--convert-legacy-state"||std::string_view(argv[i])=="--initialize-state"||std::string_view(argv[i])=="--migrate-state"||std::string_view(argv[i])=="--check-state"||std::string_view(argv[i])=="--route-maintenance")selected=true;
     if(!selected)return {};
     try{
-        bool initialize=false,migrate=false,check=false,controller=false,help=false,listeners=false,companions=false,route_state=false;
+        bool convert=false,initialize=false,migrate=false,check=false,controller=false,help=false,listeners=false,companions=false,route_state=false;
         std::optional<std::string> directory,source,route;
         for(int i=1;i<argc;++i){
             const std::string option=argv[i];
             if(option=="--initialize-state"&&!initialize&&!migrate&&!check&&!route_state)initialize=true;
+            else if(option=="--convert-legacy-state"&&!initialize&&!migrate&&!check&&!route_state)convert=migrate=true;
             else if(option=="--migrate-state"&&!initialize&&!migrate&&!check&&!route_state)migrate=true;
             else if(option=="--check-state"&&!initialize&&!migrate&&!check&&!route_state)check=true;
             else if(option=="--route-maintenance"&&!initialize&&!migrate&&!check&&!route_state)route_state=true;
@@ -94,6 +95,7 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
             else if(option.starts_with("--ini-source=")&&!source)source=option.substr(13);
             else throw std::invalid_argument("Unsupported or repeated state command option");
         }
+        if(convert&&(controller||source))throw std::invalid_argument("Legacy state conversion requires a Pi database alone");
         if(!migrate&&source)throw std::invalid_argument("Only migration imports an INI source");
         if((route&&!route_state)||(route_state&&controller))
             throw std::invalid_argument("Output selection requires Pi route maintenance");
@@ -102,12 +104,13 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
         if(help){
             std::cout<<"wsprrypi --initialize-state --state-directory <absolute directory> [--controller-only]\n"
                 <<"wsprrypi --migrate-state --state-directory <absolute directory> --ini-source <absolute file> [--controller-only]\n"
+                <<"wsprrypi --convert-legacy-state --state-directory <absolute directory>\n"
                 <<"wsprrypi --check-state --state-directory <absolute directory> [--controller-only] [--listener-bootstrap]\n"
                 <<"wsprrypi --route-maintenance --state-directory <absolute directory> [--configure-route gpio4|gpio20 | --select-si5351]\n"
-                <<"Initialization creates only unconfirmed saved state. Migration preserves the original source backup.\n";
+                <<"Initialization creates only unconfirmed saved state. Migration removes the INI after saving state.\n";
             return 0;
         }
-        if(!directory||(migrate&&!source))throw std::invalid_argument("A state directory and, for migration, an INI source are required");
+        if(!directory||(migrate&&!convert&&!source))throw std::invalid_argument("A state directory and, for migration, an INI source are required");
         absolute(*directory);if(source)absolute(*source);
         // Same application admission as the backend, before touching any source
         // recovery owner. No installed service is stopped by this command.
@@ -127,6 +130,11 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
         if(route_state){
             auto database=open_application_state(*directory,identity,StateRole::Pi);validate_application_storage(database);
             std::cout<<route_maintenance_state(database,route).dump()<<'\n';
+        }else if(convert){
+            auto database=open_application_state(*directory,identity,role);
+            validate_application_storage(database);
+            disable_legacy_transmission(database);
+            validate_application_storage(database);
         }else if(check){
             auto database=open_application_state(*directory,identity,role);validate_application_storage(database);
             if(listeners){
@@ -159,7 +167,7 @@ std::optional<int> state_command_main(int argc,char *argv[],unsigned short singl
                 return owner->capture();
             },validate_application_storage);
             if(owner)for(const auto &warning:owner->warnings())std::cerr<<warning<<'\n';
-            std::cout<<"Migration completed; SQLite is authoritative and the original INI backup is retained.\n";
+            std::cout<<"Migration completed. SQLite is authoritative.\n";
         }
         return 0;
     }catch(const std::exception &error){std::cerr<<"State operation failed: "<<error.what()<<'\n';return 2;}

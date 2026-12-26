@@ -17,7 +17,6 @@ struct CompanionFile {
 // Closed names and existing owner's bounds. No caller-supplied relative paths.
 std::string companion_relative_path(const CompanionFile &);
 std::string companion_source_path(const std::string &configuration_namespace,const CompanionFile &);
-std::string companion_backup_name(const CompanionFile &);
 std::uint64_t companion_maximum_bytes(CompanionKind);
 std::optional<CompanionFile> inspect_companion_file(const std::string &configuration_namespace,CompanionKind,const std::string &target = {});
 nlohmann::json companion_manifest(const std::vector<CompanionFile> &);

@@ -13,6 +13,134 @@ import provision
 
 
 class Contract(unittest.TestCase):
+    def test_legacy_ini(self):
+        data = provision.legacy_ini("""[Control]
+Transmit=True
+[Common]
+Call Sign=AA0NT;old
+Frequency=40m
+TX Power=23
+Grid Square=EM18
+Transmit Pin=20
+[Extended]
+PPM=-1.25
+Self Cal=False
+Offset=True
+Power Level=5
+Use LED=True
+LED Pin=17
+[Server]
+Socket Port=33123
+Web Port=33124
+Shutdown Button=19
+Use Shutdown=True
+""", public=True)
+        self.assertEqual(provision.legacy_ini(data.decode()), data)
+        for field in ('Mode = WSPR','Transmit = False','Enable on Boot = Never','Call Sign = AA0NT',
+                      'Frequency = 40m','TX Power = 23','Grid Square = EM18','Transmit Pin = 20',
+                      'PPM = -1.25','Use NTP = False','Use Random Offset = True','Power Level = 5',
+                      'Use LED = True','LED Pin = 17','Socket Port = 33123','Web Port = 33124',
+                      'Shutdown Button = 19','Use Shutdown = True'):
+            self.assertIn(field, data.decode().splitlines())
+        current = '[Operation]\nMode=QRSS\nTransmit=True\nEnable on Boot=Always\n[CW]\nFade In Ms=11'
+        self.assertIn(b'Mode = QRSS', provision.legacy_ini(current))
+        self.assertNotIn(b'Always', provision.legacy_ini(current))
+        with self.assertRaises(ValueError):
+            provision.legacy_ini(current, public=True)
+
+        for text in ('[operation]\nMode=QRSS', '[Operation]\nmode=QRSS'):
+            with self.assertRaisesRegex(ValueError, 'Noncanonical'):
+                provision.legacy_ini(text)
+
+    def test_missing_established_database_never_imports_or_seeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(provision, ROOT=root, LISTENERS=root/'listeners.json'), \
+                    patch.object(provision, 'check_picotool') as check, patch.object(provision.state, 'admit') as admit:
+                for first in (False, True):
+                    if first:
+                        provision.LISTENERS.touch()
+                    with self.assertRaisesRegex(ValueError, 'Missing established SQLite'):
+                        provision.configure(first)
+                check.assert_not_called()
+                admit.assert_not_called()
+
+    def test_legacy_cleanup_boundaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            info = root/'var/lib/dpkg/info'
+            info.mkdir(parents=True)
+            (info/'wsprrypi-core.list').touch()
+            source = root/'usr/local/etc/wspr.ini'
+            source.parent.mkdir(parents=True)
+            source.write_text('[Control]\nTransmit=True')
+            source.chmod(0o666)
+            nested = root/'var/www/html/wspr/shared'
+            nested.mkdir(parents=True)
+            mounts = root/'mountinfo'
+            with patch.object(provision.history, 'safe'), patch.object(provision.state, 'admit') as admit, \
+                    patch.object(provision, 'MOUNTS', mounts):
+                with patch.object(provision, 'store', side_effect=OSError('disk full')):
+                    mounts.write_text('')
+                    with self.assertRaisesRegex(OSError, 'disk full'):
+                        provision.install_state(root, root/'database')
+                self.assertEqual(source.stat().st_mode & 0o777, 0o666)
+                mounts.write_text(f'1 0 8:1 / {nested} rw - ext4 /dev/root rw\n')
+                with self.assertRaisesRegex(ValueError, 'Mounted'):
+                    provision.install_state(root, root/'database')
+                self.assertTrue(nested.is_dir())
+                admit.assert_not_called()
+                mounts.write_text(f'1 0 8:1 / {nested.parent}-other rw - ext4 /dev/root rw\n')
+                with patch.object(provision, 'store') as store:
+                    provision.install_state(root, root/'database')
+                self.assertTrue(store.call_args.kwargs['public'])
+                self.assertFalse(nested.exists())
+                admit.assert_called_once()
+
+    def test_direct_conversion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            def put(path, data=''):
+                path = root/path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data)
+                return path
+            db = root/'database'
+            ownership = put('var/lib/dpkg/info/wsprrypi-core.list','/usr/bin/wsprrypi\n')
+            old = put('usr/local/etc/wspr.ini', '[Control]\nTransmit=True')
+            new = put('usr/local/etc/wsprrypi.ini','[Operation]\nTransmit=True')
+            unit = put('etc/systemd/system/shutdown_watch.service','ExecStart=/usr/bin/python3 /usr/local/bin/shutdown_watch.py')
+            web = put('var/www/html/wspr/site')
+            shared = put('var/www/html/index.html','other site')
+            with patch.object(provision, 'run') as run, patch.object(provision.state, 'admit') as admit, \
+                    patch.object(provision.history, 'safe'), patch.object(provision, 'store') as store:
+                ownership.write_text('/var/www/html/wspr/site\n')
+                with self.assertRaisesRegex(ValueError,'Package-owned'):
+                    provision.install_state(root,db)
+                run.assert_not_called()
+                ownership.write_text('/usr/bin/wsprrypi\n')
+                db.mkdir()
+                admit.side_effect = ValueError('damaged state')
+                with self.assertRaisesRegex(ValueError,'damaged state'):
+                    provision.install_state(root,db)
+                run.assert_called_once_with('systemctl','disable','--now',unit.name)
+                store.assert_not_called()
+                self.assertTrue(unit.exists() and web.exists() and new.exists())
+                db.rmdir()
+                new.unlink()
+                new.symlink_to(shared)
+                with self.assertRaisesRegex(ValueError,'Unsafe legacy INI'):
+                    provision.install_state(root,db)
+                new.unlink()
+                new.write_text('[Operation]\nTransmit=True')
+                admit.side_effect = None
+                provision.install_state(root,db)
+                self.assertEqual(admit.call_args.args[2],new)
+                self.assertTrue(admit.call_args.kwargs['convert'])
+                self.assertFalse(unit.exists() or web.exists())
+                self.assertEqual(shared.read_text(),'other site')
+                self.assertTrue(old.exists())
+
     def test_browser_origin_is_preserved_only_for_station_endpoints(self):
         import re
         block, include = stage.APACHE_CONFIG.strip().split('</LocationMatch>\n')
@@ -194,6 +322,15 @@ def main(args, schema_bytes):
                     with patch.object(adapter, 'package_presence', return_value='unknown'), self.assertRaisesRegex(ValueError, 'verify Insights'):
                         adapter.setup('disable', 'a'*32)
                     control.assert_called_once_with('disable')
+                old = '[Service]\nExecStart=\nExecStart='+command.replace('/usr/bin/', '/usr/local/bin/')+' '+adapter.FLAG+'\n'
+                adapter.DROP.write_text(old)
+                adapter.RECORD.write_text(json.dumps({'drop': old}))
+                with patch.multiple(adapter, FRAGMENT=web, STATE=Path(work)), patch.object(adapter, 'output', return_value=''), \
+                        patch.object(adapter, 'check_producer_support'), patch.object(adapter, 'check_station_contract'):
+                    (adapter.STATE/'forwarding.enabled').touch()
+                    adapter.check_packaged_observation(convert=True)
+                    self.assertIn('ExecStart='+command+' '+adapter.FLAG, adapter.DROP.read_text())
+                    adapter.check_packaged_observation()
             self.assertFalse(any((Path(work).resolve()/'usr/local').glob('**/*')))
 
     def test_web_boundary(self):

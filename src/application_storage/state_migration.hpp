@@ -12,7 +12,7 @@ struct StateMigrationCapture {
     std::map<StateRecord,std::string> original_records;
     std::vector<CompanionFile> companions;
 };
-enum class StateMigrationPoint {SourceBackedUp,DatabaseCommitted,DatabasePublished,SourceRetired,Initialized};
+enum class StateMigrationPoint {DatabaseCommitted,DatabasePublished,SourceRetired,Initialized};
 // Trusted, local, quiescent backend operation. The capture and validator use
 // the actual role's owners; neither callback may initialize output authority.
 // The selected database retains the root admission lock for its lifetime.

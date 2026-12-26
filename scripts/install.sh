@@ -61,8 +61,8 @@ station_bootstrap() {
     fi
     case "${1:-}" in
         -h|--help)
-            printf '%s\n' 'Enroll new stations in testing or upgrade an enrolled RC.2.7 station through APT.' \
-                'Settings are retained. Services may restart. Running the installer is consent.' \
+            printf '%s\n' 'Enroll new stations, convert script installations, or upgrade an enrolled RC.2.7 station through APT.' \
+                'Conversion stops legacy services, disables transmission, and removes imported INI and obsolete files without backup. Services may restart.' \
                 'RP1 is installed separately. Use --no-web for core only. Use --repository-only to stop after enrollment.' \
                 'Local checkout only: --binary-source build [--debug] builds packages without installing.'
             return ;;
@@ -101,7 +101,7 @@ station_bootstrap() {
     else
         cp -- "$directory/station_bootstrap.py" "$staged/bootstrap.py"
     fi
-    digest=fae6c90197458b96e1968414fec61fdf5786ebec0cf825608c423bb5016af448
+    digest=78a963edd26af13ba4743cfa95cd6e9af9cab9d6648245f46d7f859c7fff9ef6
     if ! printf '%s  %s\n' "$digest" "$staged/bootstrap.py" | sha256sum --check --status; then
         printf '%s\n' 'Station bootstrap checksum mismatch. Obtain a matching installer.' >&2
         return 1

@@ -73,7 +73,7 @@ def main():
         source.write_text(original)
         source.chmod(0o600)
         run(ledger, "--migrate-state", "--state-directory", state, "--ini-source", source, "--controller-only")
-        assert not source.exists() and Path(str(source) + ".sqlite-migrated").read_text() == original
+        assert not source.exists() and not Path(str(source) + ".sqlite-migrated").exists()
         saved = configuration(state)
         assert saved["configuration"] == {"Operation": {"Web Port": 32101, "Socket Port": 32102}}
         assert saved["private"]["debug_logging"] is True
@@ -152,9 +152,16 @@ def main():
         # Keep the stock station identity through migration and disabled daemon startup.
         template = template.replace("debug_logging = False", "debug_logging = True\nLoop TX = true\nTX Iterations = 27")
         template = template.replace("TX Output = CLK0", "TX Output = CLK2").replace("Fade In Ms = 20", "Fade In Ms = 27")
-        native_source.write_text(template)
+        native_source.write_text(template.replace("Enable on Boot = Never", "Enable on Boot = Always").replace("Transmit = False","Transmit = True"))
         native_source.chmod(0o600)
         run(native_ledger, "--migrate-state", "--state-directory", native_state, "--ini-source", native_source)
+        previous = configuration(native_state)
+        operation = previous["configuration"]["Operation"]
+        assert operation["Transmit"] is True and operation["Enable on Boot"] == "Always"
+        operation.update({"Transmit":False, "Enable on Boot":"Never"})
+        for _ in range(2):
+            run(native_ledger, "--convert-legacy-state", "--state-directory", native_state)
+            assert configuration(native_state) == previous
         native_saved = configuration(native_state)
         assert native_saved["configuration"]["WSPR"]["Grid Square"] == "ZZ99"
         assert native_saved["configuration"]["Operation"]["Transmit"] is False

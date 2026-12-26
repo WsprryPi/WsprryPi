@@ -77,7 +77,7 @@ def publish_listeners(path, data):
             os.unlink(temporary)
 
 
-def admit(binary, state, source, listeners, controller=False, run=subprocess.run):
+def admit(binary, state, source, listeners, controller=False, run=subprocess.run, *, convert=False):
     """Never create the state directory here or infer fresh state from a missing DB."""
     binary, state, source, listeners = map(Path, (binary, state, source, listeners))
     if any(not path.is_absolute() for path in (binary, state, source, listeners)):
@@ -101,7 +101,11 @@ def admit(binary, state, source, listeners, controller=False, run=subprocess.run
     if state.exists() or state.is_symlink():
         # Includes incomplete and damaged established roots. Their own admission
         # machinery must refuse or recover them; never import a new source here.
-        command('--check-state', '--state-directory', state, *role)
+        if convert:
+            try:
+                command('--convert-legacy-state', '--state-directory', state, *role)
+            except subprocess.CalledProcessError as error:
+                raise ValueError(f'Cannot convert existing SQLite state at {state}. Check its integrity and stop the backend.') from error
     elif source.exists() or source.is_symlink():
         command('--migrate-state', '--state-directory', state, '--ini-source', source, *role)
     else:

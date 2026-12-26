@@ -116,8 +116,8 @@ int main(int argc,char **argv){
         check(bool(image.progress_bytes)==native&&
             std::filesystem::exists(database->directory()+"/configuration.recurrence-progress.json")==native,
             "Independent native execution progress relocates only when present in the admitted source");
-        check(!std::filesystem::exists(source)&&std::filesystem::exists(source+".sqlite-migrated")&&
-            std::filesystem::exists(destination+"/source-configuration"),"Real native migration retires active INI and retains its backup");
+        check(!std::filesystem::exists(source)&&!std::filesystem::exists(source+".sqlite-migrated")&&
+            !std::filesystem::exists(destination+"/source-configuration"),"Real native migration retires active INI without a backup");
         ApplicationStateSelection selected(database);
         if(!native){
             DeviceCatalog catalog(sqlite_catalog_storage(database));

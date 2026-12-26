@@ -1,7 +1,10 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
 """Package configuration for a Debian station. No package or driver installs."""
+import configparser
+import io
 import json
+import shutil
 import os
 from pathlib import Path
 import pwd
@@ -14,6 +17,7 @@ import tempfile
 import application_state_install as state
 import history_install as history
 
+MOUNTS = Path('/proc/self/mountinfo') if sys.platform == 'linux' else None
 ROOT = Path('/var/lib/wsprrypi')
 CONFIG = Path('/etc/wsprrypi')
 LISTENERS = ROOT / 'listeners.json'
@@ -26,12 +30,8 @@ def directory(path, mode):
         raise ValueError(f'unsafe station directory {path}')
 
 
-def check():
-    history.check_packaged_observation()
-    for name in ('/usr/local/bin/wsprrypi', '/usr/local/bin/wsprrypi_debug',
-                 '/usr/local/lib/wsprrypi/route_application.py', '/usr/local/etc/wsprrypi.ini'):
-        if os.path.lexists(name):
-            raise ValueError(f'legacy ownership requires review: {name}')
+def check(*, convert=False):
+    history.check_packaged_observation(convert=convert)
     if os.path.lexists(CONFIG):
         history.safe(CONFIG, directory=True)
         for path in CONFIG.iterdir():
@@ -67,8 +67,140 @@ def check_live_listeners():
         raise ValueError('live station listener settings differ from bootstrap')
 
 
-def configure():
-    check()
+def legacy_ini(text, *, public=False):
+    # The application parser supplies current defaults, validates settings and
+    # derives Manual PPM from Calibration.PPM when GPIO.Use NTP is false.
+    ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=('=',))
+    ini.optionxform = str
+    ini.read_string('\n'.join(line.partition(';')[0].strip() for line in text.splitlines()))
+    if ini.defaults() or (public and set(ini.sections()) - {'Control','Common','Extended','Server'}):
+        raise ValueError('Unexpected settings in legacy INI')
+    for old, new, keys in (
+        ('Common', 'WSPR', 'Call Sign,Grid Square,TX Power,Frequency'),
+        ('Common', 'GPIO', 'Transmit Pin'), ('Extended', 'GPIO', 'Power Level'),
+        ('Extended', 'Calibration', 'PPM'), ('Extended', 'Operation', 'LED Pin,Use LED'),
+        ('Server', 'Operation', 'Web Port,Socket Port,Use Shutdown,Shutdown Button'),
+        ('Extended', 'WSPR', 'Offset:Use Random Offset'),
+        ('Extended', 'GPIO', 'Use NTP,Self Cal:Use NTP'),
+    ):
+        if old in ini:
+            if new not in ini:
+                ini.add_section(new)
+            for pair in keys.split(','):
+                key, _, target = pair.partition(':')
+                if key in ini[old]:
+                    ini[new].setdefault(target or key, ini[old][key])
+    for old in ('Control', 'Common', 'Extended', 'Server'):
+        ini.remove_section(old)
+    # Never hide a misspelled current setting by adding its canonical default.
+    for section in ini.sections():
+        if section.lower() == 'operation' and (section != 'Operation' or any(
+                key.lower() == 'mode' and key != 'Mode' for key in ini[section])):
+            raise ValueError('Noncanonical Operation or Mode in legacy INI')
+    if 'Operation' not in ini:
+        ini.add_section('Operation')
+    ini['Operation'].setdefault('Mode', 'WSPR')
+    ini['Operation'].update({'Transmit':'False', 'Enable on Boot':'Never'})
+    result = io.StringIO()
+    ini.write(result)
+    return result.getvalue().encode()
+
+
+def install_state(root, database):
+    local = root/'usr/local'
+    current, prior = (local/'etc'/name for name in ('wsprrypi.ini', 'wspr.ini'))
+    source = current if os.path.lexists(current) else prior
+    helpers = 'shutdown-button shutdown_button shutdown-watch shutdown_watch wspr-watch wspr_watch'.split()
+    units = ('wspr wsprrypi wsprrypi-web wsprrypi-maintenance wsprrypi-rp1-reconcile'.split() + helpers)
+    programs = {'/usr/local/bin/'+name for name in ('wspr', 'wspr_debug', 'wsprrypi', 'wsprrypi_debug')}
+    programs.update('/usr/local/bin/'+name+'.py' for name in helpers)
+    programs.add('/usr/local/lib/wsprrypi/runtime_reconcile.py')
+    paths = [root/name[1:] for name in sorted(programs)]
+    paths += [local/'lib/wsprrypi'/name for name in ('route_application.py',
+              'rp1_gpclk_dkms_install.py', 'rp1-provider-requirements.json')]
+    paths += [root/'etc/systemd/system/wsprrypi.service.d/92-rp1-reconcile.conf',
+              root/'var/lib/wsprrypi/rp1-startup-files.json', local/'etc/wsprrypi-listeners.json',
+              local/'etc/wsprrypi-apache-network-policy.conf']
+    paths += [root/directory/(name+'.service') for directory in ('etc/systemd/system','usr/lib/systemd/system')
+              for name in units if directory.startswith('etc') or name in helpers+['wspr','wsprrypi-rp1-reconcile']]
+    paths += [root/directory/name for directory in ('var/www/html','var/log','etc/logrotate.d')
+              for name in ('wspr','wsprrypi','WsprryPi')]
+    site = root/'etc/apache2/sites-enabled/wsprrypi.conf'
+    paths += [site, root/'etc/apache2/sites-available/wsprrypi.conf']
+    paths = [p for p in paths if os.path.lexists(p) and not (p.is_symlink() and os.readlink(p)=='/dev/null')]
+    # A retained package database has a package listener descriptor. A script
+    # installation kept its descriptor in /usr/local/etc.
+    established = os.path.lexists(database)
+    legacy = any('wspr' in p.name.lower() or p.parent.name == 'wsprrypi' for p in paths)
+    if not legacy and not os.path.lexists(source) and (not established or os.path.lexists(LISTENERS)):
+        return state.admit('/usr/bin/wsprrypi', database, current, LISTENERS)
+    # Never follow directory aliases or remove a subtree containing package files.
+    names = set()
+    trees = []
+    services = set()
+    inputs = [source] if not established and os.path.lexists(source) else []
+    for path in paths + inputs:
+        if path.parent.resolve() != path.parent:
+            raise ValueError(f'Unsafe legacy parent {path.parent}')
+        name = '/'+str(path.relative_to(root))
+        names.add(name)
+        if not path.is_symlink() and path.is_dir():
+            if path.parent not in (root/'var/log', root/'var/www/html') or path.is_mount():
+                raise ValueError(f'Unexpected legacy directory {path}')
+            trees.append(name+'/')
+        if path.suffix == '.service':
+            history.safe(path)
+            starts = re.findall(r'(?m)^ExecStart=(?:(?:/usr/bin/)?python3 +)?(\S+)', path.read_text())
+            if len(starts) != 1 or starts[0] not in programs:
+                raise ValueError(f'Unrecognized service {path}')
+            services.add(path.name)
+    # is_mount() misses nested and same-filesystem bind mounts.
+    if trees and MOUNTS:
+        for line in MOUNTS.read_bytes().splitlines():
+            mount = Path(os.fsdecode(line.split()[4].replace(b'\\040', b' ')))
+            if any(mount.is_relative_to(root/tree[1:]) for tree in trees):
+                raise ValueError(f'Mounted legacy tree {mount}')
+    info = root/'var/lib/dpkg/info'
+    if not (info/'wsprrypi-core.list').is_file():
+        raise ValueError('Cannot verify package ownership')
+    trees = tuple(trees)
+    for listing in info.glob('*.list'):
+        for entry in listing.read_text(errors='surrogateescape').splitlines():
+            if entry in names or entry.startswith(trees) or ('/usr'+entry in names and entry.startswith('/lib/')):
+                raise ValueError(f'Package-owned legacy path {entry}')
+    if inputs:
+        history.safe(source.parent, directory=True)
+        meta = source.lstat()
+        if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or meta.st_uid != os.geteuid() or meta.st_size > 1048576:
+            raise ValueError(f'Unsafe legacy INI {source}')
+        if meta.st_mode & 0o022 and source != prior:
+            raise ValueError(f'Unsafe legacy INI {source}')
+    if services:
+        run('systemctl', 'disable', '--now', *sorted(services))
+    if inputs:
+        # v1 installed root-owned wspr.ini as 0666 for its PHP editor.
+        public = source == prior and bool(meta.st_mode & 0o022)
+        data = legacy_ini(source.read_text(), public=public)
+        store(source, data, 0o600, public=public)
+    state.admit('/usr/bin/wsprrypi', database, source, LISTENERS, convert=True)
+    for path in paths:
+        if not path.is_symlink() and path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    if services:
+        run('systemctl', 'daemon-reload')
+    if site in paths:
+        run('systemctl', 'try-reload-or-restart', 'apache2.service')
+
+
+def configure(first=False):
+    if os.path.lexists('/var/lib/wsprrypi-controller-install'):
+        raise ValueError('Controller installation is not a station')
+    database = ROOT/'application-state'
+    existing = os.path.lexists(database)
+    if not existing and (not first or os.path.lexists(LISTENERS)):
+        raise ValueError(f'Missing established SQLite state at {database}. Restore it before continuing.')
     check_picotool()
     directory(CONFIG, 0o755)
     directory(ROOT, 0o700)
@@ -80,14 +212,16 @@ def configure():
         user = pwd.getpwnam('wsprrylog')
     if not user.pw_uid or user.pw_shell != '/usr/sbin/nologin' or user.pw_dir != '/nonexistent':
         raise ValueError('unrecognized logging account')
-    database = ROOT/'application-state'
-    if not os.path.lexists(database) and hardware_record() is None:
+    if not existing and hardware_record() is None:
         store(ROOT/'hardware-setup.json', b'{"phase":"pending"}\n', 0o600)
-    if Path('/run/systemd/system').is_dir() and subprocess.run(
+    if first:
+        install_state(Path('/'), database)
+    elif Path('/run/systemd/system').is_dir() and subprocess.run(
             ['systemctl', 'is-active', '--quiet', 'wsprrypi.service']).returncode == 0:
         check_live_listeners()
     else:
         state.admit('/usr/bin/wsprrypi', database, '/usr/local/etc/wsprrypi.ini', LISTENERS)
+    check(convert=first)
     if state.read_listeners(LISTENERS)['role'] != 'pi':
         raise ValueError('controller state is not a station')
 
@@ -137,7 +271,7 @@ def web():
     run('/usr/sbin/apache2ctl', 'configtest')
 
 
-def store(path, data, mode):
+def store(path, data, mode, *, public=False):
     # Keep unrelated settings and the old file intact until replacement.
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         temp = Path(f.name)
@@ -146,7 +280,7 @@ def store(path, data, mode):
             f.flush()
             if os.path.lexists(path):
                 info = path.lstat()
-                if info.st_nlink != 1 or info.st_uid or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
+                if info.st_nlink != 1 or info.st_uid or not stat.S_ISREG(info.st_mode) or (not public and info.st_mode & 0o022):
                     raise ValueError('unsafe setup destination: '+str(path))
                 if info.st_gid != os.fstat(f.fileno()).st_gid:
                     os.fchown(f.fileno(), -1, info.st_gid)
@@ -224,4 +358,4 @@ def hardware():
 if __name__ == '__main__':
     if os.geteuid() or len(sys.argv) != 2:
         raise SystemExit('expected a root package operation')
-    {'core': configure, 'web': web, 'unweb': unweb, 'boot': hardware}[sys.argv[1]]()
+    {'install': lambda: configure(True), 'core': configure, 'web': web, 'unweb': unweb, 'boot': hardware}[sys.argv[1]]()

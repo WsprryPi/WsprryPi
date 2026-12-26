@@ -164,7 +164,7 @@ def check_producer_support(executable):
         raise ValueError("installed backend lacks the required observation capability")
 
 
-def check_packaged_observation():
+def check_packaged_observation(*, convert=False):
     """Refuse a foreign observation override before station control or replacement."""
     presence = package_presence()
     if presence == "unknown":
@@ -183,6 +183,13 @@ def check_packaged_observation():
         if not isinstance(record, dict) or DROP.read_text() not in (record.get("drop"), record.get("prior_drop")):
             raise ValueError("unrecognized observation override")
         commands = re.findall(r"(?m)^ExecStart=(.+)$", DROP.read_text())
+        if convert and len(commands) == 1 and commands[0].startswith("/usr/local/bin/wsprrypi "):
+            if not record.get("drop"):
+                raise ValueError("missing legacy observation owner")
+            safe(FRAGMENT)
+            base, = re.findall(r"(?m)^ExecStart=(.+)$", FRAGMENT.read_text())
+            install("preserve", base, runtime=True)
+            return
         if len(commands) != 1 or FLAG not in arguments(commands[0]):
             raise ValueError("unrecognized observation command")
 
