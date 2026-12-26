@@ -1572,10 +1572,6 @@ function syncConnectionAlert() {
         typeof updateOperationStatusSummary === "function") {
         updateOperationStatusSummary(currentRuntimeStatus);
     }
-    if (typeof window.isRp1RouteStatusModalActive === "function" && window.isRp1RouteStatusModalActive()) {
-        hideConnectionAlert();
-        return;
-    }
     if (!outageBannerArmed || pageUnloading) {
         hideConnectionAlert();
         return;
@@ -2159,10 +2155,6 @@ function populateConfig(callback = null) {
                     }
                     if (typeof setTxPin === "function") {
                         setTxPin(tx_pin);
-                        window.rememberLoadedRoutePin?.(tx_pin);
-                    }
-                    if (typeof initializeRp1RouteUi === "function") {
-                        initializeRp1RouteUi();
                     }
                     $("#use_led").prop("checked", use_led).trigger("change");
                     setLEDPin(led_pin);

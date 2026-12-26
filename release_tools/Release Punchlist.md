@@ -34,7 +34,7 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 
 ### 4. ⏳ Complete RP1 acceptance for [#412](https://github.com/WsprryPi/WsprryPi/issues/412)
 
-- The [installer](../scripts/rp1_gpclk_dkms_install.py) selects [RP1 v2.0.6](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.6) at `71ea451fcae9047b3bd14296b907166232f0e37d`. Verify the published package, provenance, interfaces, and production selection. Document where the older [qualification metadata](rp1-qualification-lock.json) applies and where new evidence is needed.
+- Verify [independent driver installation](../docs/rp1-gpclk-dkms-installation.md), package provenance, interface compatibility, and production selection. Document where the older [qualification metadata](rp1-qualification-lock.json) applies and where new evidence is needed.
 - Follow the [RP1 dependency order](#rp1-dependency-order). Require the [drive-selection record](../docs/rp1-provider-acceptance.md) for GPIO4 and GPIO20 at 2, 4, 8, and 12 mA in the UI, CLI, and provider. Verify the provider tag and package digest and recheck the Pi commit and tree after the final freeze.
 - Resolve the [#429](https://github.com/WsprryPi/WsprryPi/issues/429) handoff in #412. Verify that correction guidance explains internal chipset defaults, additional manual or Chrony correction, and how to avoid double application. Cite fixes and validation for provider-rejection exception containment and the eight-second finite-TONE failure. Two-second checks alone are insufficient. Track any remaining defect and resolve its release impact.
 
@@ -88,6 +88,6 @@ Track these separately unless explicitly added to v4.0.0 scope.
 
 ## RP1 dependency order
 
-For future changes, preserve the provider/consumer sequence: prepare the exact provider candidate, accept it in WsprryPi, integrate accepted changes in both repositories, freeze and publish the provider, adopt the published artifacts, and validate affected production integration before application release. Changed candidates require updated identities and affected requalification. Require the [drive-selection acceptance record](../docs/rp1-provider-acceptance.md) for both routes in the prepublication review and again for the package pinned by the selected Pi release. Verify the record's Pi commit and tree against the release UI and executable sources and its provider tag and package digest against the selected artifact. See the [published-release contract](../docs/rp1-gpclk-dkms-installation.md#published-releases) and [release evidence](Release-Evidence.md) for existing acceptance and its limits. Software tests do not establish physical or RF qualification.
+For the initial transition, publish the independent driver first, compatible station packages second, and installer redirects last. Compatible releases and upgrades then proceed independently.
 
 This punchlist does not authorize implementation, issue edits, cross-repository writes, hardware or service operations, commits, pushes, or publication.

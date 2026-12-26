@@ -32,7 +32,6 @@ validate_application_state_executable() {
     resolve_binary_source
     [[ "$BINARY_SOURCE" == release && "$BINARY_RELEASE_TAG" == v4.0.0-beta.1 ]]
     [[ "$BINARY_RELEASE_SHA256" == "$(printf '%064d' 0)" ]]
-    INSTALL_RP1_GPCLK_DKMS=false
     BUILD_RESOURCE_MEMINFO_PATH=/does/not/exist
     preflight_build_resources
     compile_binary() { printf called >"$fixture/unwanted-build"; }
@@ -142,11 +141,10 @@ PYTHON
     [[ ! -e "$staging" && -f "$fixture/existing-source/sentinel" ]]
 
 )
-INSTALL_RP1_GPCLK_DKMS=false
 NO_WEB=true
 BINARY_SOURCE=local
 for runtime_packages in 'libgpiod2 libssl3' 'libgpiod3 libssl3t64'; do
-    read -r -a BINARY_RUNTIME_PACKAGES <<<"$runtime_packages"
+    IFS=" " read -r -a BINARY_RUNTIME_PACKAGES <<<"$runtime_packages"
     resolve_apt_package_list
     for bad in build-essential libssl-dev libsystemd-dev libgpiod-dev libavahi-client-dev libavahi-common-dev apache2 php; do
         ! contains_pkg "$bad" || exit 1
@@ -161,11 +159,9 @@ BINARY_SOURCE=build
 resolve_apt_package_list
 contains_pkg build-essential
 BINARY_SOURCE=local
-INSTALL_RP1_GPCLK_DKMS=true
 resolve_apt_package_list
-contains_pkg build-essential
-contains_pkg dkms
-INSTALL_RP1_GPCLK_DKMS=false
+! contains_pkg build-essential || exit 1
+! contains_pkg dkms || exit 1
 BINARY_SOURCE=bad
 expect_failure validate_binary_options
 BINARY_SOURCE=local

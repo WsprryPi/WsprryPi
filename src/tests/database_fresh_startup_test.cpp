@@ -38,9 +38,7 @@ int main(int argc,char **argv){
         const std::string onboard = rp1 ? "rp1-gpclk" : "gpio";
         const auto output_status = [] {return std::string_view(web_server_routes::recovery_onboard_output());};
         if (rp1) {
-            check(output_status()=="rp1-missing","Missing provider reported by local HTTP presentation");
-            set_rp1_gpclk_provider_available_override_for_test(true);
-            check(output_status()=="rp1-unconfirmed","Accessible node alone never confirms readiness");
+            check(output_status()=="rp1-unconfirmed","Initial draft does not probe a driver");
             set_rp1_route_transaction_inhibited(true);
             check(output_status()=="rp1-inhibited","Confirmed route inhibition reported beside the backend choice");
             set_rp1_route_transaction_inhibited(false);
@@ -115,8 +113,7 @@ int main(int argc,char **argv){
         }
         config_to_json();
         if (argc == 5 && !old_seed) {
-            const bool accepted = std::string_view(argv[4]) == "first-save-ready";
-            check(accepted || std::string_view(argv[4]) == "first-save-refused","Known initial save test mode");
+            check(std::string_view(argv[4]) == "first-save","Known initial save test mode");
             check(rp1 && std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS") &&
                 std::string_view(std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS")) == "1",
                 "RP1 first-save fixture requires disabled hardware");
@@ -139,30 +136,14 @@ int main(int argc,char **argv){
                 {"capability_revision",doc.at("capability_revision")},{"configuration",desired}};
             check(host->recovery({"PUT",route,command.dump(),initial.etag,true},true).status == 200,
                 "First-save committed");
-            if (accepted) {
-                static int restored_pin = 0;
-                PiRecoveryRuntime recovery([](const ArgParserConfig &saved) {
-                    check(saved.transmit_backend == TransmitBackendKind::RP1_GPCLK && !saved.transmit &&
-                          pi_managed_host_state() == PiHostReadiness::Starting,
-                          "Idle restoration runs after validated save and before native readiness");
-                    restored_pin = saved.gpio_tx_pin;
-                });
-                auto startup = std::async(std::launch::async,[&]{return recovery.await_configuration();});
-                if (startup.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-                    request_wspr_shutdown("Initial route handoff timed out");
-                check(startup.get() && restored_pin == pin,"Verified route permits native startup");
-            } else {
-                PiRecoveryRuntime recovery;
-                auto startup = std::async(std::launch::async,[&]{return recovery.await_configuration();});
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                while (host->state()!=PiHostReadiness::OutputRecovery && std::chrono::steady_clock::now()<deadline)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                const bool held = host->state()==PiHostReadiness::OutputRecovery;
-                request_wspr_shutdown("End hardware-free first-save fixture");
-                check(!startup.get() && held,"Refused RP1 restoration holds startup before reaching the endpoint");
-            }
+            PiRecoveryRuntime recovery;
+            auto startup = std::async(std::launch::async,[&]{return recovery.await_configuration();});
+            if (startup.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+                request_wspr_shutdown("Initial configuration timed out");
+            check(startup.get() && !config.transmit && config.gpio_tx_pin == pin,
+                  "Saved pin reaches normal startup with output off");
             expect("rp1-gpclk",pin);
-            std::cout << "PASS: first-save RP1 handoff on GPIO" << pin << (accepted ? " verified" : " refused") << ", Transmit off\n";
+            std::cout << "PASS: initial RP1 configuration on GPIO" << pin << ", Transmit off\n";
             return 0;
         }
         unsigned events=0;

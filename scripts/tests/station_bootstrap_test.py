@@ -18,17 +18,17 @@ import station_bootstrap as b
 
 class Bootstrap(unittest.TestCase):
     def setUp(self):
-        self.args = Namespace(no_web=False, no_rp1=False, repository_only=False)
+        self.args = Namespace(no_web=False, repository_only=False)
         self.cell = ('trixie', 'arm64')
         self.files = set()
         self.config = dict(channel='testing', suite='trixie', arch='arm64',
                            repo=e.PRODUCTION_REPO, fingerprint=e.PRODUCTION_PRIMARY,
-                           web='enabled', rp1='auto', insights_channel='development')
+                           web='enabled', insights_channel='development')
         self.installed = {}
         self.driver = None
         self.apt = Mock(wraps=e)
-        for name in ('CONFIG', 'SOURCE', 'APT', 'DPKG', 'PENDING', 'DRIVER_DRAFT', 'RESUME',
-                     'REBOOT_NOTICE', 'OLD_BINARY', 'DRIVER', 'DRIVER_RELEASE', 'PRODUCTION_REPO',
+        for name in ('CONFIG', 'SOURCE', 'APT', 'DPKG', 'PENDING', 'RESUME',
+                     'OLD_BINARY', 'PRODUCTION_REPO',
                      'PRODUCTION_PRIMARY', 'CHANNELS', 'CORE', 'WEB', 'PREDECESSOR', 'COMPANIONS',
                      'UNITS', 'RUNTIME', 'NAMES', 'BOOTSTRAP_SHA256'):
             setattr(self.apt, name, getattr(e, name))
@@ -37,13 +37,12 @@ class Bootstrap(unittest.TestCase):
         self.apt.run.return_value = ''
         self.apt.installed_application.side_effect = lambda: self.installed
         self.apt.removed_services.return_value = {}
-        self.apt.missing_provider_packages.return_value = []
         for name in ('verify_enrollment', 'application_ownership', 'check_fresh_station',
-                     'check_joint_holds', 'enrollment', 'verify_script_station',
+                     'check_holds', 'enrollment', 'verify_script_station',
                      'verify_takeover_profile', 'verify_file', 'fresh_install'):
             setattr(self.apt, name, Mock())
         for name, replacement in [('os.path.lexists', self.files.__contains__),
-                                  ('installed', lambda name: self.driver),
+                                  ('installed', lambda name: 'installed' if name == 'gpg' else self.driver),
                                   ('run_apt', Mock()), ('preflight_index', Mock()),
                                   ('verify_candidates', Mock()), ('fetch', Mock())]:
             ctx = patch('station_bootstrap.'+name, replacement)
@@ -57,21 +56,21 @@ class Bootstrap(unittest.TestCase):
         b.bootstrap(self.apt, self.args, SCRIPTS)
 
     def test_fresh_profiles_and_optout(self):
-        self.assertEqual(self.inspect()[:4], ('fresh','full','enabled','auto'))
-        self.args.no_web = self.args.no_rp1 = True
-        self.assertEqual(self.inspect()[:4], ('fresh','core','disabled','disabled'))
+        self.assertEqual(self.inspect()[:3], ('fresh','full','enabled'))
+        self.args.no_web = True
+        self.assertEqual(self.inspect()[:3], ('fresh','core','disabled'))
 
     def test_fresh_order(self):
         events = []
         self.apt.enrollment.side_effect = lambda *a,**kw: events.append(kw['channel'])
         b.run_apt.side_effect = lambda *a: events.append(a[-1])
-        versions = dict.fromkeys((*e.APPLICATION,e.DRIVER,'picotool'), 'release')
+        versions = dict.fromkeys(e.APPLICATION, 'release')
         def fresh(profile):
             events.append(profile)
             self.installed = dict.fromkeys(e.APPLICATION, 'release')
             self.driver = 'release'
         self.apt.fresh_install.side_effect = fresh
-        self.apt.run.side_effect = ['', 'Inst rp1-gpclk-dkms (release repo)\nInst picotool (release repo)']
+        self.apt.run.side_effect = ['']
         b.verify_candidates.return_value = versions
         with patch.object(e.PENDING.__class__, 'exists', return_value=False):
             self.invoke()
@@ -122,28 +121,18 @@ class Bootstrap(unittest.TestCase):
             self.invoke()
         self.apt.enrollment.assert_not_called()
 
-    def test_prevent_mismatched_installed_dependency(self):
-        b.verify_candidates.return_value = {e.DRIVER:'2.0.6-1', 'picotool':'2.3.1'}
-        with self.assertRaisesRegex(ValueError, 'would retain'):
-            self.invoke()
-        self.apt.fresh_install.assert_not_called()
-
     def test_hold_refuses_before_enrollment(self):
-        self.apt.check_joint_holds.side_effect = ValueError('held')
+        self.apt.check_holds.side_effect = ValueError('held')
         with self.assertRaisesRegex(ValueError, 'held'):
             self.invoke()
         self.apt.enrollment.assert_not_called()
 
     def test_pending_foreign_and_driver(self):
-        for path in (e.PENDING, e.RESUME, e.REBOOT_NOTICE, e.DRIVER_DRAFT, e.SOURCE, e.APT, e.DPKG):
+        for path in (e.PENDING, e.RESUME, e.SOURCE, e.APT, e.DPKG):
             self.files.add(path)
             with self.assertRaises(ValueError):
                 self.invoke()
             self.files.clear()
-        self.driver = '1.1.5-1'
-        with self.assertRaisesRegex(ValueError, 'original owner'):
-            self.invoke()
-        self.driver = None
         self.installed = {e.CORE: '1'}
         with self.assertRaisesRegex(ValueError, 'ownership'):
             self.invoke()
@@ -157,24 +146,15 @@ class Bootstrap(unittest.TestCase):
         self.apt.file_digest.return_value = b.BRIDGES[self.cell][0]
         for args, profile in (('--no-web','core'), ('','full')):
             self.apt.legacy_services.return_value = {e.UNITS[1]:dict(arguments=args), e.UNITS[2]:{}}
-            self.assertEqual(self.inspect()[:4], ('convert',profile,'preserve','disabled'))
-        self.files.add(e.RUNTIME/'runtime_reconcile.py')
-        with self.assertRaisesRegex(ValueError, 'worker'):
-            self.inspect()
-
-    def test_companion_identity(self):
-        self.files.update(e.PREDECESSOR)
-        self.files.update((e.RUNTIME/'runtime_reconcile.py', e.RUNTIME/'route_application.py'))
-        self.apt.legacy_services.return_value = {e.UNITS[1]:dict(arguments=''), e.UNITS[2]:{}}
-        self.apt.file_digest.side_effect = lambda path: (b.BRIDGES[self.cell][0] if path == e.OLD_BINARY
-            else e.file_digest(SCRIPTS/path.name) if path.parent == e.RUNTIME else 'unit')
-        self.assertEqual(self.inspect()[0], 'convert')
-        original = self.apt.file_digest.side_effect
-        for name in ('route_application.py', 'runtime_reconcile.py', 'rp1_gpclk_dkms_install.py'):
-            self.apt.file_digest.side_effect = lambda path: 'foreign' if path.name == name else original(path)
-            with self.assertRaises(ValueError):
-                self.invoke()
-        self.apt.enrollment.assert_not_called()
+            self.assertEqual(self.inspect()[:3], ('convert',profile,'preserve'))
+    def test_driver_is_optional(self):
+        b.check_optional_driver("Depends: rp1-gpclk-dkms-doc")
+        with self.assertRaises(ValueError):
+            b.check_optional_driver("Depends: python3,\n rp1-gpclk-dkms:any")
+        b.check_optional_driver("Depends: python3\nSuggests: rp1-gpclk-dkms")
+        for field in ("Pre-Depends", "Depends", "Recommends"):
+            with self.assertRaisesRegex(ValueError,"managed driver"):
+                b.check_optional_driver(f"Depends: python3\n{field}: rp1-gpclk-dkms (>= 2)")
 
     def test_stop_before_changes(self):
         b.preflight_index.side_effect = ValueError('stale feed')
@@ -184,9 +164,9 @@ class Bootstrap(unittest.TestCase):
         b.run_apt.assert_not_called()
 
     def test_migration_dependency_boundary(self):
-        self.apt.run.side_effect = ['Inst dkms (1)\nInst wsprrypi-core (1)', 'Inst rp1-gpclk-dkms (1)']
+        self.apt.run.side_effect = ['Inst libusb (1)\nInst wsprrypi-core (1)', 'Inst wsprrypi-web (1)']
         with self.assertRaisesRegex(ValueError, 'isolate'):
-            b.migrate(self.apt,'core',dict.fromkeys((e.CORE,e.DRIVER,'picotool'),'1'))
+            b.migrate(self.apt,'core',dict.fromkeys((e.CORE,),'1'))
         b.run_apt.assert_not_called()
 
 
@@ -197,7 +177,6 @@ class Bundle(unittest.TestCase):
         self.assertIn('digest='+digest, script)
         for name, sha in b.PINS.items():
             self.assertEqual(e.file_digest(SCRIPTS/name), sha)
-        self.assertEqual(len(b.reviewed(SCRIPTS)), 13)
 
     def test_reject_download_before_execution(self):
         with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'check_output', return_value=b'wrong'):
@@ -208,9 +187,9 @@ class Bundle(unittest.TestCase):
 
     def test_reject_wrong_revision(self):
         apt = Mock(wraps=e)
-        apt.CORE, apt.DRIVER = e.CORE, e.DRIVER
+        apt.CORE = e.CORE
         apt.run.return_value = 'Candidate: 4.0.0~rc.2.7-1+trixie.3'
-        with self.assertRaisesRegex(ValueError, 'Expected'):
+        with self.assertRaisesRegex(ValueError, 'managed driver'):
             b.verify_candidates(apt,dict(suite='trixie',arch='armhf'),'core',SCRIPTS)
         apt.authenticate.assert_not_called()
 

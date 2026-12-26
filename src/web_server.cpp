@@ -43,7 +43,6 @@
 #include "httplib.hpp"
 #include "logging.hpp"
 #include "privileged_network_admin.hpp"
-#include "rp1_gpclk_route_service.hpp"
 #include "support_bundle_http.hpp"
 #include "support_bundle_intake_production.hpp"
 #include "support_bundle_runtime.hpp"
@@ -169,10 +168,6 @@ void WebServer::start(int port)
                 wsprrypi::application_database_selected()?PrivilegedNetworkIniIO{}:managed_network_ini_io(),
                 wsprrypi::application_database_selected()?managed_network_settings_io():PrivilegedNetworkSettingsIO{});
         }
-        if (!rp1GpclkRouteService_)
-        {
-            rp1GpclkRouteService_ = &wsprrypi::productionRp1GpclkRouteService();
-        }
     }
 
     // Launch the server in a separate thread.
@@ -203,7 +198,7 @@ void WebServer::start(int port)
     web_server_routes::register_pairing(*svr,wsprrypi::backend_pairing_service,network_snapshot_provider_);
     web_server_routes::register_control(*svr, set_cors_headers,wsprrypi::backend_pairing_service,network_snapshot_provider_);
     web_server_routes::register_privileged_admin(
-        *svr, *privilegedNetworkAdmin_, *rp1GpclkRouteService_);
+        *svr, *privilegedNetworkAdmin_);
     web_server_routes::register_version(*svr, set_cors_headers);
 
     {

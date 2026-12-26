@@ -102,7 +102,7 @@ With `false`, insufficient existing swap stops installation before packages, ser
 sudo env ALLOW_TEMP_BUILD_SWAP=true ./scripts/install.sh
 ```
 
-Only `auto`, `true`, and `false` are accepted when build-resource checks run. Precompiled application installation skips these checks unless RP1 GPCLK DKMS installation is selected, in which case provider compilation still needs them.
+Only `auto`, `true`, and `false` are accepted when build-resource checks run. Precompiled installation skips these checks.
 
 The installer allocates only the shortfall plus a small allowance for kernel swap metadata, rounded up to 1 MiB, and requires another 512 MiB of free storage as a safety reserve. It creates a mode-0600 file with a unique name beneath the protected `/var/lib/wsprrypi/build-swap` directory, preserves every pre-existing swap device and file, and removes only its own swap when the installer exits. The same invocation can repeat the preflight without creating a second file.
 
@@ -110,10 +110,7 @@ If disabling the temporary swap fails, the installer returns failure and preserv
 
 ## RP1-GPCLK-DKMS provider
 
-Automatic selection stops until a verified release tag and exact source commit are pinned. Use a clean provider installation for RP1-GPCLK-DKMS 2.x or later. If an earlier provider is present, keep transmission disabled and use its original lifecycle tools to recover and remove it. Verify removal before installing the new provider. Stop if ownership or recovery inputs are uncertain. Never rename or edit receipts. Preserve application settings, both SQLite databases, History, credentials and unrelated station files.
-
-`install.sh` uses `rp1_gpclk_dkms_install.py` to select/authenticate provider inputs and call the independently owned public lifecycle. The provider owns version transitions, native operations, recovery, and absence verification. Automatic Pi 5/CM5, explicit override/opt-out, published release, immutable development source, digest-reviewed neutral runtime deployment/activation, deferred explicit GPIO4/GPIO20 route selection, dry-run, exact-owned development no-op, foreign-state refusal, and ownership-aware uninstall behavior are documented in [RP1-GPCLK-DKMS installation](../docs/rp1-gpclk-dkms-installation.md). Dry-run uses the installer's standard command wrapper and never starts the Python helper. Passing `debug` displays the safely quoted helper command. The wrapper suppresses ordinary child stdout and stderr and owns all status and failure diagnostics. Provider apply, pre-application-update neutral recovery, and final neutral activation each retain a sanitized, bounded tail of child output in the installer log when that command fails. On a repeat installation, an exact owned selected route is first recovered through its bound runtime route client. The resulting neutral controller is then digest-reviewed and recovered to an inhibited, inactive activation-required state before provider verification, package mutation, or application files and services are changed. That exact inactive runtime deployment is removed through its reviewed removal plan while application inhibition is retained. The exact provider is subsequently verified and neutral administration is freshly activated after the updated application is in place. If the removal process deletes the installed provider before returning a structured failure, the same installer invocation enters the digest-bound interrupted-removal recovery path; it does not leave a repeat invocation to publish provider-only ownership. Structured provider failures retain their error detail, conflicts, and remediation in the bounded installer diagnostic. A different selected provider source bypasses this same-source step and remains subject to its predecessor-owned migration workflow. If route recovery crosses a boot boundary, exact prior-boot journals are retired and the runtime deployment is removed before the fresh activation so unchanged files cannot bypass the required inhibition transaction. An interrupted removal is resumed only from the pending plan digest recorded in WsprryPi ownership. On a system not positively identified as Pi 5/CM5, automatic selection skips the helper and all RP1/DKMS planning, apply, recovery, and activation status lines. An explicit `INSTALL_RP1_GPCLK_DKMS=true` still reaches the helper's fail-closed platform validation; `false` suppresses provider work everywhere.
-
+Install the [optional RP1 driver](../docs/rp1-gpclk-dkms-installation.md) separately. Station installation does not select a route.
 Real installation success requires the resulting WsprryPi service to be active. When web mode is enabled, Apache REST and WebSocket targets are rendered from the effective installed `[Operation]` `Web Port` and `Socket Port`, including valid values preserved from an earlier INI. The configured direct `/version` endpoint and installed loopback `/wsprrypi/version` proxy must both respond. A condition-skipped systemd start is not application readiness, and diagnostics distinguish a service listener failure from an Apache proxy failure.
 
 The canonical INI includes the optional `RP1 Drive mA = 2` setting. Upgrades build the active file from that current schema, so configurations created before the RP1 setting inherit the default without a startup warning. Explicit operator values, including values that must still be rejected or repaired, remain preserved for normal validation.
@@ -121,7 +118,6 @@ The canonical INI includes the optional `RP1 Drive mA = 2` setting. Upgrades bui
 Run its offline hardware-free contract coverage with:
 
 ```sh
-python3 scripts/tests/rp1_gpclk_dkms_install_test.py
 python3 scripts/tests/installer_dry_run_purity_test.py
 ```
 
@@ -137,7 +133,7 @@ The collector writes a private `<archive>.result.json` alongside the archive and
 
 Every bundle also contains a point-in-time process/resource snapshot: a wide system process list, process tree, systemd cgroup view when available, and WsprryPi `/proc` evidence resolved from the service's systemd `MainPID`. The summary reports current RSS, virtual size, PSS when readable, threads, tasks, and open-file-descriptor count. Unavailable, stopped, permission, and process race states are labeled explicitly rather than reported as zero. This snapshot does not provide historical resource monitoring.
 
-On systems using the external RP1-GPCLK-DKMS provider, the bundle includes passive, kernel-specific DKMS and `modinfo` reports for both modules, loaded module state, running-kernel header availability, WsprryPi installation-record presence, and the runtime provider's read-only `inspect` result. Missing tools, files, permissions, and nonzero inspection results are retained as diagnostic evidence. The collector executes the provider only when it is a root-owned, non-symlink regular file without group or world write access, and bounds that inspection to 30 seconds. The ownership record itself is not copied, and these reports do not load modules, change routes, authorize output, or establish qualification.
+Review support bundles before sharing. Collect driver qualification evidence separately.
 
 I2C bus scanning is opt-in: `--probe-i2c` permits only `i2cdetect -y 1`. Without it, the collector gathers passive I2C details but records that active probing was skipped. Running as a non-root user is supported; restricted system diagnostics are reflected in the result artifact.
 

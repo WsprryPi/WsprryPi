@@ -17,10 +17,8 @@ int route_gpio(const std::string &value)
 
 nlohmann::json reconcile_development(const std::string &route, bool ordinary_wspr = false)
 {
-    return development_reconcile_invoker
-        ? development_reconcile_invoker(route)
-        : wsprrypi::productionRp1GpclkRouteService()
-              .reconcileDevelopmentStartup(route, ordinary_wspr);
+    if (development_reconcile_invoker) return development_reconcile_invoker(route);
+    return wsprrypi::productionRp1GpclkRouteService().observe(route_gpio(route), ordinary_wspr);
 }
 
 void apply_observed_route(
@@ -39,9 +37,7 @@ void apply_observed_route(
     development.active_gpio = route_gpio(observed.value("active", std::string{}));
     development.module_gpio = requested_gpio;
     development.active_route_count = development.active_gpio == 0 ? 0U : 1U;
-    development.route_transaction_resolved =
-        observed.value("reconciled", false) &&
-        observed.value("journal", std::string{}) == "none";
+    development.route_transaction_resolved = observed.value("ok", false);
     development.scheduler_idle = true;
     development.application_owns_operation = true;
     development.endpoint_available = observed.value("ok", false);
@@ -135,32 +131,6 @@ void apply_test_tone_rp1_development_confirmation_bridge(
     development.bounded_operation_confirmed = confirmation.bounded_operation;
     development.non_radiating_topology_confirmed = confirmation.non_radiating_topology;
     development.experimental_status_acknowledged = confirmation.experimental_acknowledged;
-}
-
-Rp1IdleReconciliation reconcile_rp1_idle_startup(int gpio, bool upgrade_hold)
-{
-    const auto value = wsprrypi::productionRp1GpclkRouteService()
-        .reconcileIdleStartup(gpio == 4 ? "GPIO4" : "GPIO20", upgrade_hold);
-    return {value.value("ok", false),
-            value.value("message", std::string("unknown route state")),
-            value.value("policyDomain", std::string{})};
-}
-
-bool acknowledge_rp1_restoration(const std::string &token, bool transmit)
-{
-    return wsprrypi::productionRp1GpclkRouteService()
-        .acknowledgeRestoration(token, transmit);
-}
-
-Rp1RouteStatus query_rp1_route_status()
-{
-    const auto value = wsprrypi::productionRp1GpclkRouteService().query(false);
-    return {value.value("requested", std::string("Unavailable")),
-            value.value("persisted", std::string("Unavailable")),
-            value.value("configured", std::string("Unavailable")),
-            value.value("active", std::string("Unavailable")),
-            value.value("eligible", false),
-            value.value("journal", std::string("unknown"))};
 }
 
 void set_rp1_development_reconcile_invoker_for_test(

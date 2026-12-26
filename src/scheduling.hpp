@@ -406,13 +406,7 @@ struct WsprRuntimeStatusSnapshot
     };
     GpioCorrectionProvenance gpio_correction_candidate;
     GpioCorrectionProvenance gpio_correction_committed;
-    std::string rp1_route_requested;
-    std::string rp1_route_persisted;
     std::string rp1_route_configured;
-    std::string rp1_route_active;
-    std::string rp1_eligibility;
-    std::string rp1_cleanup_state;
-    std::string rp1_journal_state;
 };
 
 WsprRuntimeStatusSnapshot current_tx_runtime_status_snapshot();

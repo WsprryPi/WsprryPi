@@ -27,13 +27,13 @@ class Tests(unittest.TestCase):
         self.root=Path(self.tmp.name).resolve()
         self.source=self.root/'source';(self.source/'scripts').mkdir(parents=True)
         (self.source/'scripts/history_install.py').write_text('# history control\n')
-        (self.source/'scripts/route_application.py').write_text('# new companion\n')
+        (self.source/'scripts/history_install.py').write_text('# new companion\n')
     def write(self,name,data):
         path=owner.physical(self.root,name);path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data);path.chmod(0o600);return path
     def install(self):
         owner.begin(self.root,self.source)
-        self.write(owner.CODE,b'# new companion\n')
+        self.write(owner.HISTORY_CONTROL,b'# new companion\n')
         self.write('/usr/local/etc/wsprrypi.ini',b'default')
         self.write('/usr/local/etc/wsprrypi.ini.devices.json',b'{"version":1,"profiles":[]}')
         owner.complete(self.root)
@@ -55,23 +55,24 @@ class Tests(unittest.TestCase):
         fleet=self.write('/usr/local/etc/wsprrypi.ini.devices.json',b'{"operator":"data"}')
         owner.remove(self.root);self.assertTrue(fleet.exists())
     def test_modified_code_fails_before_other_deletions(self):
-        self.install();code=self.write(owner.CODE,b'# administrator changed\n')
+        self.install();code=self.write(owner.HISTORY_CONTROL,b'# administrator changed\n')
         with self.assertRaisesRegex(ValueError,'modified application code'):owner.remove(self.root)
         self.assertTrue(code.exists());self.assertTrue(owner.physical(self.root,owner.STATE).exists())
-    def test_foreign_companion_fails_before_ownership_changes(self):
-        self.write(owner.CODE,b'foreign')
-        with self.assertRaisesRegex(ValueError,'unattributed'):owner.begin(self.root,self.source)
-        self.assertFalse(owner.physical(self.root,owner.STATE).exists())
+    def test_foreign_route_companion_is_untouched(self):
+        code=self.write(owner.CODE,b'foreign')
+        self.install()
+        owner.remove(self.root)
+        self.assertEqual(code.read_bytes(),b'foreign')
     def test_symlink_is_not_followed(self):
         outside=self.write('/outside',b'preserve')
-        code=owner.physical(self.root,owner.CODE);code.parent.mkdir(parents=True);code.symlink_to(outside)
+        code=owner.physical(self.root,owner.HISTORY_CONTROL);code.parent.mkdir(parents=True);code.symlink_to(outside)
         with self.assertRaisesRegex(ValueError,'symlink'):owner.begin(self.root,self.source)
         self.assertEqual(outside.read_bytes(),b'preserve')
     def test_interrupted_installation_is_explicitly_recoverable(self):
-        owner.begin(self.root,self.source);self.write(owner.CODE,b'# new companion\n')
+        owner.begin(self.root,self.source);self.write(owner.HISTORY_CONTROL,b'# new companion\n')
         with self.assertRaisesRegex(ValueError,'incomplete'):owner.remove(self.root)
         owner.begin(self.root,self.source);owner.complete(self.root);owner.remove(self.root)
-        self.assertFalse(owner.physical(self.root,owner.CODE).exists())
+        self.assertFalse(owner.physical(self.root,owner.HISTORY_CONTROL).exists())
     def test_prior_fleet_receipt_survives_upgrade_without_claiming_a_changed_file(self):
         self.install()
         path=owner.physical(self.root,owner.STATE)
@@ -80,6 +81,7 @@ class Tests(unittest.TestCase):
         legacy='/usr/local/etc/wsprrypi.ini.wtp-devices.json'
         entry=receipt['files'].pop(current)
         receipt['files'].pop(owner.HISTORY_CONTROL)
+        owner.physical(self.root,owner.HISTORY_CONTROL).unlink()
         receipt['files'][legacy]={**entry,'sha256':None}
         path.write_text(json.dumps(receipt))
         old_file=self.write(legacy,b'{"version":1,"profiles":[]}')
@@ -114,7 +116,7 @@ class Tests(unittest.TestCase):
         for field,bad in [('protectBackups',0),('iniSha256','bad'),('directories',{n:0 for n in owner.DIRECTORIES})]:
             value=copy.deepcopy(original);value[field]=bad;path.write_text(json.dumps(value))
             with self.assertRaises(ValueError):owner.remove(self.root)
-            self.assertTrue(owner.physical(self.root,owner.CODE).exists())
+            self.assertTrue(owner.physical(self.root,owner.HISTORY_CONTROL).exists())
         path.write_text('{"version":1,"version":1}')
         with self.assertRaisesRegex(ValueError,'duplicate'):owner.remove(self.root)
 

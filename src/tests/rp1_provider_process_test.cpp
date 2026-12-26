@@ -45,19 +45,6 @@ struct ReadinessPipe {
         }
     }
 };
-struct OwnedPeer {
-    pid_t child;
-    int socket;
-    ~OwnedPeer()
-    {
-        if (socket >= 0) ::close(socket);
-        if (child > 0) {
-            ::kill(child, SIGKILL);
-            int status{};
-            while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
-        }
-    }
-};
 }
 
 int main(int argc, char** argv)
@@ -127,57 +114,5 @@ int main(int argc, char** argv)
               [&](pid_t child) { ready.await('!', "negative readiness", child); });
     }
     assert(wsprrypi::runRp1ProviderProcess({argv[0], "empty"}, seconds{5}, false).empty());
-    for (const std::string mode : {"success", "drip", "oversize", "empty"}) {
-        ReadinessPipe ready;
-        int sockets[2];
-        assert(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
-        const auto child = ::fork();
-        assert(child >= 0);
-        if (child == 0) {
-            ::close(sockets[0]);
-            ::close(ready.descriptors[0]);
-            if (mode == "drip" && ::send(sockets[1], "x", 1, MSG_NOSIGNAL) != 1) _exit(126);
-            if (::write(ready.descriptors[1], "r", 1) != 1) _exit(126);
-            ::close(ready.descriptors[1]);
-            char request[32];
-            while (::read(sockets[1], request, sizeof(request)) > 0) {}
-            const std::string block(mode == "oversize" ? 8192 : 1, 'x');
-            const int repeats = mode == "oversize" ? 256 : mode == "empty" ? 0 : 1;
-            const auto hang_guard = steady_clock::now() + seconds{5};
-            for (int i = 0; mode == "drip" || i < repeats; ++i) {
-                if (steady_clock::now() >= hang_guard) _exit(125);
-                if (::send(sockets[1], block.data(), block.size(), MSG_NOSIGNAL) <= 0) break;
-                // Deliberate paced data tests the absolute exchange deadline;
-                // peer readiness and completion never depend on this interval.
-                if (mode == "drip") ::usleep(5000);
-            }
-            ::close(sockets[1]);
-            _exit(0);
-        }
-        ::close(sockets[1]);
-        OwnedPeer peer{child, sockets[0]};
-        ready.await('r', "socket " + mode, child);
-        bool failed = false;
-        const auto start = steady_clock::now();
-        try {
-            peer.socket = -1; // The production exchange consumes the descriptor.
-            const auto reply = wsprrypi::exchangeRp1ProviderSocket(sockets[0], "{}\n",
-                start + (mode == "drip" ? milliseconds{50} : milliseconds{2000}));
-            if (mode != "success" || reply != "x") throw std::logic_error("unexpected socket success: " + mode);
-        } catch (const std::runtime_error& error) {
-            failed = true;
-            const std::string detail{error.what()};
-            const std::string expected = mode == "drip" ? "timed out" : mode == "oversize" ? "exceeded" : "no response";
-            if (detail.find(expected) == std::string::npos)
-                throw std::logic_error("socket " + mode + "; expected=" + expected + "; observed=" + detail);
-        }
-        if (failed != (mode != "success")) throw std::logic_error("socket outcome mismatch: " + mode);
-        int status = 0;
-        pid_t collected;
-        do { collected = ::waitpid(child, &status, 0); } while (collected < 0 && errno == EINTR);
-        if (collected == child) peer.child = -1;
-        if (collected != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
-            throw std::logic_error("socket " + mode + "; peer failed or fixture hang guard expired");
-    }
     std::cout << "RP1 provider subprocess bounds and refusal detail: PASS\n";
 }

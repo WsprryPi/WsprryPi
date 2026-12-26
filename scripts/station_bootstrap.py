@@ -12,14 +12,10 @@ import subprocess
 import sys
 import tempfile
 
-RAW = 'https://raw.githubusercontent.com/WsprryPi/WsprryPi/220a9887904e9ce3fb574f76398f6cddf2d0027b/scripts/'
-PROVIDER = 'https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/download/v2.0.6/'
+RAW = 'https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/'
 ARCHIVE = 'wsprrypi-archive-keyring_1_all.deb'
 PINS = {
-    'apt_enrollment.py': '00501fe97f68a97a65c797b9b54fd9fa8a8afe047451ea3ea65b77db8bce4329',
-    'runtime_reconcile.py': '959d408ed693ea19fda9458515f946906d925d07b6f52b0ad3c41446544cdbf7',
-    'route_application.py': 'ac15ccab121137f3eb53ead4d69d6815809ff503034110772b42a3da30bdba1b',
-    'apt/rc27-r7.sha256': '3c67d6a855611f4df72da34e7dc60560c9110f074e224ce92d7c7ad0e15eec0a',
+    'apt_enrollment.py': 'e4484f422a68c6630168b79cbf8e116f919858f19f8e2db3ab88e43892d0dcb2',
 }
 # Published executable identities by userspace, RC.2.3 through RC.2.6.
 BRIDGES = {
@@ -74,7 +70,6 @@ def prepare(work, local):
     spec.loader.exec_module(apt)
     key = 'apt/'+apt.ARCHIVE_KEY.name
     fetch(work/key, RAW+key, apt.PUBLIC_SHA256, local/key if local else None)
-    fetch(work/apt.FIRST_TOOL.name, PROVIDER+apt.FIRST_TOOL.name, apt.FIRST_SHA)
     return apt
 
 
@@ -106,26 +101,12 @@ def predecessor(apt, cell, previous):
     web = apt.UNITS[2] in services and '--no-web' not in services[apt.UNITS[1]]['arguments'].split()
     profile = 'full' if web else 'core'
     apt.verify_takeover_profile(apt.developer_packages(profile), manifest)
-    reader = str(apt.RUNTIME/'route_application.py')
-    if reader in manifest:
-        require(manifest[reader] == PINS['route_application.py'],
-                'Restore the reviewed script route reader before conversion')
-    worker = str(apt.RUNTIME/'runtime_reconcile.py')
-    if worker in manifest:
-        require(manifest[worker] == PINS['runtime_reconcile.py'],
-                'Update the script reconciliation worker with the reviewed bridge before conversion')
-        helper = apt.RUNTIME/'rp1_gpclk_dkms_install.py'
-        apt.verify_file(helper)
-        require(apt.file_digest(helper) == '5ae30390c7093bd2ddf411e2cd48a81e7fd31640928c6d0f9223d0a86d4939ec',
-                'Restore the reviewed RP1 station helper before conversion')
     return manifest, profile
 
 
 def inspect_station(apt, args, cell):
     exists = os.path.lexists
-    require(not any(exists(p) for p in (apt.PENDING, apt.RESUME, apt.DRIVER_DRAFT, apt.REBOOT_NOTICE,
-                                       '/var/lib/wsprrypi/rp1-apt-takeover.json')),
-            'Finish pending station or RP1 recovery before retrying')
+    require(not any(exists(p) for p in (apt.PENDING, apt.RESUME)), 'Finish pending station recovery before retrying')
     require(not apt.run('dpkg', '--audit'), 'Resolve outstanding dpkg work before enrollment')
     config = json.loads(apt.contents(apt.CONFIG)) if exists(apt.CONFIG) else {}
     source_missing = not exists(apt.SOURCE)
@@ -145,15 +126,10 @@ def inspect_station(apt, args, cell):
     else:
         require(not exists(apt.SOURCE) and not exists(apt.APT) and not exists(apt.DPKG),
                 'Unmanaged repository or transaction hooks. Review enrollment first.')
-    driver = installed(apt.DRIVER)
-    require(not driver or apt.DRIVER_RELEASE.fullmatch(driver),
-            'Complete pending recovery and remove RP1 1.x through its original owner first.')
     packages = apt.installed_application()
     retained = apt.removed_services()
     previous = config.get('predecessor')
     manifest = None
-    disabled = args.no_rp1 or exists('/etc/rp1-gpclk-dkms/disable-dkms')
-    rp1 = config.get('rp1', 'disabled' if disabled else 'auto')
     if exists(apt.OLD_BINARY):
         require(not packages and not retained and not args.repository_only,
                 'Script station detected. Use the station bootstrap for mandatory conversion.')
@@ -161,10 +137,6 @@ def inspect_station(apt, args, cell):
         require(not config or (previous == manifest and not apt.takeover_complete(previous)),
                 'Conflicting or completed script takeover. Review existing ownership.')
         web = 'preserve'
-        if not config:
-            rp1 = 'preserve' if driver and not disabled else 'disabled'
-        require(not disabled or not exists('/var/lib/rp1-gpclk-dkms/provider-installation.json'),
-                'Review managed RP1 ownership before opting out')
         action = 'convert'
     else:
         apt.application_ownership()
@@ -179,11 +151,9 @@ def inspect_station(apt, args, cell):
         else:
             web = config.get('web', 'disabled' if args.no_web else 'enabled')
             profile = 'core' if web == 'disabled' else 'full'
-            apt.check_fresh_station(dict(web=web, rp1=rp1), apt.developer_packages(profile))
-            require(not driver or apt.inactive_provider(), 'Existing RP1 provider requires ownership review')
+            apt.check_fresh_station(dict(web=web), apt.developer_packages(profile))
             action = 'fresh'
     require(not args.no_web or profile == 'core', 'Profile conflict. Use the packaged web removal procedure.')
-    require(not args.no_rp1 or rp1 == 'disabled', 'Review existing RP1 policy before changing it')
     if args.repository_only and config and not source_missing:
         action = 'enrolled'
     elif args.repository_only:
@@ -191,41 +161,31 @@ def inspect_station(apt, args, cell):
     elif action != 'existing':
         require(config.get('channel', 'testing') == 'testing',
                 'RC.2.7 requires testing. Review the existing subscription before installing.')
-        apt.check_joint_holds(apt.developer_packages(profile))
-        if installed('picotool') != pico_version(cell[0]):
-            apt.check_joint_holds(['picotool'])
-        if driver != '2.0.6-1':
-            apt.check_joint_holds([apt.DRIVER])
-    return action, profile, web, rp1, manifest, config
+        apt.check_holds(apt.developer_packages(profile))
+    return action, profile, web, manifest, config
 
 
-def pico_version(suite):
-    return '2.3.1-1+wsprrypi' + ('12' if suite == 'bookworm' else '13') + 'u1'
+def check_optional_driver(metadata):
+    fields = re.findall(r'^(?:Pre-Depends|Depends|Recommends):[ \t]*(.+)$', re.sub(r'\n[ \t]+', ' ', metadata), re.M | re.I)
+    require(fields and not any(re.search(r'(?<![\w.+-])rp1-gpclk-dkms(?![\w.+-])', field) for field in fields),
+            'The signed station package still requires a managed driver. Enrollment stopped.')
 
-
-def reviewed(work):
-    return {Path(name).name: sha for sha, name in
-            (line.split() for line in (work/'apt/rc27-r7.sha256').read_text().splitlines())}
 
 
 def verify_candidates(apt, config, profile, work):
     suite, arch = config['suite'], config['arch']
-    version = f'4.0.0~rc.2.7-1+{suite}.7'
-    pico = pico_version(suite)
-    versions = dict.fromkeys(apt.developer_packages(profile), version)
-    versions.update({apt.DRIVER: '2.0.6-1', 'picotool': pico})
-    pins = reviewed(work)
     targets = {}
-    for name, expected in versions.items():
-        cpu = arch if name in (apt.CORE, 'picotool') else 'all'
-        digest = pins[f'{name}_{expected}_{cpu}.deb']
+    versions = {}
+    for name in apt.developer_packages(profile):
         policy = apt.run('apt-cache', 'policy', name)
-        require(re.findall(r'^\s*Candidate: (\S+)', policy, re.M) == [expected],
-                f'Expected {name} {expected}. Check the signed testing indexes, pins and holds.')
+        candidates = re.findall(r'^\s*Candidate: (\S+)', policy, re.M)
+        require(len(candidates) == 1 and candidates[0] != '(none)', f'Missing candidate for {name}')
+        expected = versions[name] = candidates[0]
         listing = apt.run('apt-cache', 'show', name+'='+expected)
-        require(set(re.findall(r'^SHA256: (\S+)', listing, re.M)) == {digest},
-                f'Conflicting package bytes for {name}')
-        targets[name] = dict(version=expected, arch=cpu, sha=digest)
+        check_optional_driver(listing)
+        digests = set(re.findall(r'^SHA256: ([a-f0-9]{64})$', listing, re.M))
+        require(len(digests) == 1, f'Conflicting package bytes for {name}')
+        targets[name] = dict(version=expected, arch=arch if name == apt.CORE else 'all', sha=digests.pop())
     apt.authenticate(targets, config)
     return versions
 
@@ -252,10 +212,8 @@ def preflight_index(apt, work, cell):
             '-o', f'Dir::State::lists={lists}', '-o', 'Dir::State::status=/dev/null',
             '-o', 'Dir::Cache::pkgcache=', '-o', 'Dir::Cache::srcpkgcache=']
     run_apt(*opts, '-o', 'APT::Update::Error-Mode=any', 'update')
-    index = apt.run('apt-cache', *opts, 'show', apt.CORE)
-    name = f'wsprrypi-core_4.0.0~rc.2.7-1+{suite}.7_{arch}.deb'
-    require(set(re.findall(r'^SHA256: (\S+)', index, re.M)) == {reviewed(work)[name]},
-            'Signed testing repository does not yet contain revision 7. Enrollment stopped.')
+    index = apt.run('apt-cache', *opts, 'show', '--no-all-versions', apt.CORE)
+    check_optional_driver(index)
 
 
 def run_apt(*args):
@@ -264,11 +222,8 @@ def run_apt(*args):
 
 def migrate(apt, profile, versions):
     target = 'wsprrypi' if profile == 'full' else apt.CORE
-    # Joint handback admits only protected archives. Resolve other dependencies
-    # before asking the existing transaction guard to take custody.
     options = ['--no-install-recommends', '--no-remove', 'install']
-    requested = [target+'='+versions[target], apt.DRIVER+'='+versions[apt.DRIVER],
-                 'picotool='+versions['picotool']]
+    requested = [target+'='+versions[target]]
     plan = apt.run('apt-get', '-s', *options, *requested)
     dependencies = []
     for line in plan.splitlines():
@@ -288,7 +243,7 @@ def migrate(apt, profile, versions):
 
 def bootstrap(apt, args, work):
     cell = apt.platform()
-    action, profile, web, rp1, manifest, existing = inspect_station(apt, args, cell)
+    action, profile, web, manifest, existing = inspect_station(apt, args, cell)
     channel = existing.get('channel', 'testing')
     if action == 'enrolled':
         print(f'Already enrolled ({channel}). No station changes.')
@@ -304,43 +259,31 @@ def bootstrap(apt, args, work):
     archive = work/ARCHIVE
     fetch(archive, apt.PRODUCTION_REPO+'/pool/apt-20261222.1/'+ARCHIVE, apt.BOOTSTRAP_SHA256)
     preflight_index(apt, work, cell)
-    if apt.missing_provider_packages(['gpg']):
+    if not installed('gpg'):
         run_apt('-o', 'APT::Update::Error-Mode=any', 'update')
         run_apt('-y', '--no-remove', 'install', 'gpg')
     # Do not let a concurrent subscription or profile change become a channel switch.
     current = json.loads(apt.contents(apt.CONFIG)) if os.path.lexists(apt.CONFIG) else {}
     require(current == existing, 'Station enrollment changed. Review it and retry.')
-    apt.enrollment(apt.PRODUCTION_REPO, None, None, web=web, rp1=rp1,
+    apt.enrollment(apt.PRODUCTION_REPO, None, None, web=web,
                    predecessor=manifest, archive=archive, channel=None if existing else channel)
     config = json.loads(apt.contents(apt.CONFIG))
     apt.verify_enrollment(config)
-    require((config['channel'], config['web'], config['rp1'], config.get('predecessor')) ==
-            (channel, web, rp1, manifest or existing.get('predecessor')), 'Enrollment changed during bootstrap')
+    require((config['channel'], config['web'], config.get('predecessor')) ==
+            (channel, web, manifest or existing.get('predecessor')), 'Enrollment changed during bootstrap')
     run_apt('-o', 'APT::Update::Error-Mode=any', 'update')
     if action == 'repository':
         return
     versions = verify_candidates(apt, config, profile, work)
     if action == 'fresh':
-        # APT may retain a different already-installed version satisfying the
-        # dependency bounds. Confirm the actual plan before first admission.
-        target = 'wsprrypi' if profile == 'full' else apt.CORE
-        plan = apt.run('apt-get', '-s', '--no-remove', 'install', target)
-        for name in (apt.DRIVER, 'picotool'):
-            if installed(name) != versions[name]:
-                require(re.search(r'^Inst '+re.escape(name)+r'(?::\S+)? (?:\[[^]]+\] )?\('+
-                                  re.escape(versions[name])+r' ', plan, re.M),
-                        f'APT would retain an incompatible {name}. Review the installed package first.')
         apt.fresh_install(profile)
     elif action == 'convert':
         migrate(apt, profile, versions)
         require(apt.takeover_complete(manifest), 'Finish station takeover recovery')
     else:
         target = 'wsprrypi' if profile == 'full' else apt.CORE
-        run_apt('-y', '--no-remove', 'install', target+'='+versions[target],
-                apt.DRIVER+'='+versions[apt.DRIVER], 'picotool='+versions['picotool'])
-    require(apt.installed_application() == {p: versions[p] for p in apt.developer_packages(profile)}
-            and all(installed(p) == versions[p] for p in (apt.DRIVER, 'picotool')),
-            'Installed packages differ from RC.2.7 revision 7. Inspect APT recovery.')
+        run_apt('-y', '--no-remove', 'install', target+'='+versions[target])
+    require(apt.installed_application() == versions, 'Installed station differs from the signed candidate.')
     require(not apt.PENDING.exists() and not apt.RESUME.exists(), 'Station recovery is still pending')
     print('APT installation complete. Use APT for future updates.')
 
@@ -349,7 +292,6 @@ def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument('--repository-only', action='store_true')
     parser.add_argument('--no-web', action='store_true')
-    parser.add_argument('--no-rp1', action='store_true')
     parser.add_argument('--binary-source', choices=('auto', 'release'))
     parser.add_argument('--release-tag')
     parser.add_argument('checkout', type=Path)
@@ -357,9 +299,6 @@ def main():
     require((args.binary_source == 'release' and args.release_tag == 'v4.0.0-rc.2.7') or
             (args.binary_source != 'release' and not args.release_tag), 'Expected v4.0.0-rc.2.7')
     require(os.geteuid() == 0 and not os.environ.get('DPKG_FRONTEND_LOCKED'), 'Run under sudo outside APT')
-    require(os.environ.get('INSTALL_RP1_GPCLK_DKMS', 'auto') in ('auto', 'false'),
-            'Forced driver replacement is unsupported')
-    args.no_rp1 |= os.environ.get('INSTALL_RP1_GPCLK_DKMS') == 'false'
     os.environ.update(LC_ALL='C', DEBIAN_FRONTEND='noninteractive', NEEDRESTART_MODE='l')
     with tempfile.TemporaryDirectory(prefix='wsprrypi-rc-', dir='/var/tmp') as directory:
         work = Path(directory)

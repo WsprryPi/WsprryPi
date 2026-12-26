@@ -338,16 +338,6 @@ bool deassert_transmit_gpio_outputs(
     const ArgParserConfig *selector_config,
     bool keep_selector_gpio_initialized,
     const char *context) noexcept;
-static bool rp1_apt_takeover_inhibited() noexcept
-{
-#ifdef __linux__
-    struct stat info {};
-    if (::lstat("/var/lib/wsprrypi/rp1-apt-takeover.json", &info) == 0 || errno != ENOENT)
-        return true;
-#endif
-    return false;
-}
-
 bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept;
 bool runtime_transmit_requested(const ArgParserConfig &cfg) noexcept;
 bool runtime_transmit_preparation_enabled(
@@ -1922,20 +1912,10 @@ bool runtime_transmit_enabled(const ArgParserConfig &cfg) noexcept
            !rp1_route_transaction_inhibited_state();
 }
 
-// Idle RP1 acknowledgement keeps the output gate closed until a finite
-// request is authorized. The scheduler can prepare that request, but cannot
-// use preparation as execution authority. A durable package hold always wins.
-bool schedule_preparation_allowed(const ArgParserConfig &cfg) noexcept
+bool schedule_preparation_allowed(const ArgParserConfig &) noexcept
 {
-    if (managed_reload_tx_inhibited || startup_quiesce_inhibited.load(std::memory_order_acquire) ||
-        rp1_apt_takeover_inhibited())
-        return false;
-    if (!rp1_route_transaction_inhibited.load(std::memory_order_acquire))
-        return true;
-    return cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
-           (cfg.mode == ModeType::WSPR ||
-            ((cfg.mode == ModeType::QRSS || cfg.mode == ModeType::FSKCW || cfg.mode == ModeType::DFCW) &&
-             !cfg.rp1_development_confirmation_json.empty()));
+    return !managed_reload_tx_inhibited && !startup_quiesce_inhibited_state() &&
+           !rp1_route_transaction_inhibited_state();
 }
 
 bool runtime_transmit_preparation_enabled(
@@ -3486,32 +3466,9 @@ WsprRuntimeStatusSnapshot current_tx_runtime_status_snapshot()
 
     WsprRuntimeStatusSnapshot snapshot;
     snapshot.transmit_backend = transmit_backend_kind_to_string(config.transmit_backend);
-    const std::string configured_rp1_route =
-        config.gpio_tx_pin == 4 ? "GPIO4" :
-        config.gpio_tx_pin == 20 ? "GPIO20" : "unavailable";
-    snapshot.rp1_route_requested = configured_rp1_route;
-    snapshot.rp1_route_persisted = configured_rp1_route;
-    snapshot.rp1_route_configured = configured_rp1_route;
-    // Active provider identity and cleanup are populated only by the bounded
-    // route API. Do not infer them from configuration or package presence.
-    snapshot.rp1_route_active = "unavailable";
-    snapshot.rp1_eligibility = "unknown";
-    snapshot.rp1_cleanup_state = "unknown";
-    snapshot.rp1_journal_state = rp1_route_transaction_inhibited_state()
-        ? "unresolved"
-        : "none-reported";
-    if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
-    {
-        const auto route = query_rp1_route_status();
-        snapshot.rp1_route_requested = route.requested;
-        snapshot.rp1_route_persisted = route.persisted;
-        snapshot.rp1_route_configured = route.configured;
-        snapshot.rp1_route_active = route.active;
-        // This route snapshot has no application plan to assess. Route state
-        // and published evidence cannot stand in for band/mode eligibility.
-        snapshot.rp1_eligibility = "not-evaluated";
-        snapshot.rp1_journal_state = route.journal;
-    }
+    if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK && !config.simulated_backend_override)
+        snapshot.rp1_route_configured = config.gpio_tx_pin == 4 ? "GPIO4" :
+                                        config.gpio_tx_pin == 20 ? "GPIO20" : "unavailable";
     {
         std::lock_guard<std::mutex> correction_lock(frequency_estimate_mutex);
         snapshot.frequency_estimate_qualification = to_string(current_gpio_correction.qualification);
@@ -3725,7 +3682,7 @@ void set_rp1_route_transaction_inhibited(bool inhibited) noexcept
 
 bool rp1_route_transaction_inhibited_state() noexcept
 {
-    return rp1_apt_takeover_inhibited() || rp1_route_transaction_inhibited.load(std::memory_order_acquire);
+    return rp1_route_transaction_inhibited.load(std::memory_order_acquire);
 }
 
 wsprrypi::Rp1GpclkApplicationIdleState rp1_gpclk_application_idle_state() noexcept

@@ -10,12 +10,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from rp1_drive_selection import CLI_OPTIONS, cli_choices
+
 
 
 def main(binary):
     binary = Path(binary).resolve(strict=True)
-    choices = cli_choices((ROOT / CLI_OPTIONS).read_text(encoding="utf-8"))
+    choices = {2, 4, 8, 12}
     with tempfile.TemporaryDirectory(prefix="wsprrypi-drive-cli-") as directory:
         environment = {**os.environ, "HOME": directory, "WSPRRYPI_DISABLE_HARDWARE_ACCESS": "1"}
         values = [str(value) for value in sorted(set(range(17)) | choices)] + ["-2", "4x", ""]

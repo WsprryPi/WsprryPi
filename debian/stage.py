@@ -9,7 +9,6 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path("scripts").resolve()))
-import rp1_qualification
 import pico_usb_deploy
 import recovery_runtime_install
 from copy_ui import load_manifest_module
@@ -23,9 +22,11 @@ BIN = Path("src/build/bin")
 
 # Keep the original Host for the station's same-origin checks. Do not change
 # forwarding behavior for other sites sharing this Apache installation.
+# Keep revision ETags intact for If-Match when mod_deflate is enabled.
 APACHE_CONFIG = """<LocationMatch "^/wsprrypi/(?:config(?:/|$)|version$|api(?:/|$)|socket(?:/|$))">
     ProxyPreserveHost On
     ProxyAddHeaders Off
+    SetEnv no-gzip 1
 </LocationMatch>
 Include /etc/wsprrypi/apache-proxy.conf
 """
@@ -71,12 +72,12 @@ def stage_ui(commit, version):
 
 def stage_helpers():
     private = {"/usr/local/lib/wsprrypi": "/usr/lib/wsprrypi"}
-    for name in ("rp1_gpclk_dkms_install.py", "application_state_install.py", "precompiled_binary.py",
-                 "picotool_install.py", "route_application.py", "rp1_qualification.py",
-                 "runtime_reconcile.py", "collect-support-bundle.sh", "support_upload.py", "history_install.py",
+    for name in ("application_state_install.py", "precompiled_binary.py",
+                 "picotool_install.py",
+                 "collect-support-bundle.sh", "support_upload.py", "history_install.py",
                  "udp_log_control.py"):
         changes = {}
-        if name in ("rp1_qualification.py", "runtime_reconcile.py", "collect-support-bundle.sh",
+        if name in ("collect-support-bundle.sh",
                     "udp_log_control.py"):
             changes.update(private)
         if name in ("collect-support-bundle.sh", "udp_log_control.py"):
@@ -87,16 +88,8 @@ def stage_helpers():
             changes["PACKAGED = False"] = "PACKAGED = True"
         mode = 0o644 if name == "support_upload.py" else 0o755
         put(LIB / name, rendered("scripts/" + name, changes), mode)
-    lock = rp1_qualification.lock_path().read_bytes()
-    evidence = rp1_qualification.evidence_assets(rp1_qualification.bundle_path(), rp1_qualification.strict_json(lock))
-    put(LIB / "rp1-qualification-lock.json", lock)
-    for name, data in evidence.items():
-        put(LIB / "rp1-qualification" / name, data)
-    for name in ("history-station.json", "rp1-provider-requirements.json"):
+    for name in ("history-station.json",):
         put(LIB / name, Path("config", name).read_bytes())
-    for name, dest in (("92-rp1-reconcile.conf", "wsprrypi.service.d/92-rp1-reconcile.conf"),
-                       ("wsprrypi-rp1-reconcile.service", "wsprrypi-rp1-reconcile.service")):
-        put(CORE / UNITS / dest, rendered("systemd/" + name, private))
     usb = LIB / "pico-usb"
     usb_paths = {**private, "PICOTOOL = None": "PICOTOOL = '/usr/bin/picotool'"}
     files = {"entry.py": rendered("scripts/pico_usb_entry.py", usb_paths).encode(),

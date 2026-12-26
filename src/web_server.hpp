@@ -124,7 +124,6 @@ private:
     // Declared before svr so route captures are destroyed before the manager.
     std::shared_ptr<SupportBundleJobManager> supportBundleJobManager_;
     std::unique_ptr<PrivilegedNetworkAdmin> privilegedNetworkAdmin_;
-    wsprrypi::Rp1GpclkRouteService* rp1GpclkRouteService_ = nullptr;
     bool supportBundleRoutesRegistered_ = false;
     std::function<SupportRequestGuardSnapshot()> network_snapshot_provider_{
         [] { return SupportRequestGuard::discover_local_networks(); }};

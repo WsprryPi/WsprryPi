@@ -114,7 +114,6 @@
         if (item.closest("#gpio-backend-panel") && node("gpio-backend-panel").hidden ||
             item.closest("#si5351-backend-panel") && node("si5351-backend-panel").hidden) return false;
         if (item.id === "use_direct_pps_calibration" && backend !== "rp1-gpclk") return false;
-        if (item.id === "tx_pin" && output !== "gpio") return false;
         if (item.name === "cw_speed" || item.name === "cw_spacing") return node("qrss_mode").checked;
         if (item.id === "dot_length") return node("cw_speed_advanced").checked;
         if (item.closest(".cw-shared-gap-control,.dfcw-gap-control")) return node("cw_spacing_advanced").checked;

@@ -176,7 +176,9 @@ nlohmann::json saved_configuration_from_internal_json(const nlohmann::json &sour
 nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
 {
     std::string gpio_support_error;
+    const auto backend = source.value("Operation", nlohmann::json::object()).value("Transmit Backend", "");
     const bool runtime_gpio_clock_transmission_supported =
+        (get_raspberry_pi_generation() != 5 || backend == "gpio" || backend == "rp1-gpclk") &&
         platform_supports_gpio_clock_transmission(&gpio_support_error);
     const bool rp1_gpio_operator_visible = operator_exposes_rp1_gpio();
     const bool gpio_clock_transmission_supported =
@@ -187,8 +189,8 @@ nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
         !runtime_gpio_clock_transmission_supported)
     {
         gpio_support_error =
-            "The canonical RP1 GPCLK provider is unavailable. Review the "
-            "RP1 clock route status below; transmission remains disabled.";
+            "RP1 output is unavailable. Check the driver and selected pin, "
+            "or choose Si5351.";
     }
     else if (runtime_gpio_clock_transmission_supported &&
              !gpio_clock_transmission_supported)

@@ -149,8 +149,7 @@ static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &databa
                 saved.at("transmit")==false && original.at("process")!=idle.at("process") &&
                 idle.at("process")==grant.at("process") &&
                 original.at("generation")==maintenance_suppressed_generation() &&
-                std::getenv("WSPRRYPI_UPGRADE_IDLE") && !std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") &&
-                !std::getenv("WSPRRYPI_RP1_REBOOT_IDLE"),LocalRefusal::RevisionConflict);
+                std::getenv("WSPRRYPI_UPGRADE_IDLE"),LocalRefusal::RevisionConflict);
         package=(backend=="gpio" && config.transmit_backend==TransmitBackendKind::GPIO) ||
                 (backend=="si5351" && config.transmit_backend==TransmitBackendKind::SI5351) ||
                 (backend=="rp1-gpclk" && config.transmit_backend==TransmitBackendKind::RP1_GPCLK) ||
@@ -160,23 +159,11 @@ static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &databa
 #else
     require(!tx.contains("packageSchedule"));
 #endif
-    const bool application = !tx.contains("driver") && tx.contains("applicationMigration") &&
-        tx.at("applicationMigration")==true && tx.at("predecessor").is_object() &&
-#ifdef WSPRRYPI_PACKAGED
-        detail::complete_migration_packages(tx) &&
-#else
-        tx.at("targets").is_object() && tx.at("targets").size()==1 && tx.at("targets").contains("wsprrypi") &&
-#endif
-        tx.at("installer_provider").at("route")==idle.at("route") &&
-        tx.at("installer_provider").at("settings").at("transmit")==true &&
-        tx.at("installer_provider").at("settings").at("route")==idle.at("route") &&
-        tx.at("installer_provider").at("settings").at("backend")=="rp1-gpclk";
-    const bool driver = !tx.contains("applicationMigration") && tx.contains("driver") && tx.at("driver")==true;
     require(fields(grant,{"pid","process","configuration","settings","recurrence"}) &&
-            (driver || application || package) && tx.at("restoring")==true &&
+            package && tx.at("restoring")==true &&
             tx.at("station").at("transmit")==true && tx.at("station").at("route")==idle.at("route") &&
             original.at("schema")=="scheduling-intent/1" && idle.at("schema")==original.at("schema") &&
-            (package || original.at("backend")=="rp1-gpclk") && idle.at("backend")==original.at("backend") &&
+            idle.at("backend")==original.at("backend") &&
             idle.at("transmit")==false && idle.at("effective")==false &&
             revision(original.at("generation")) && revision(idle.at("generation")) &&
             std::stoull(original.at("generation").get<std::string>())==

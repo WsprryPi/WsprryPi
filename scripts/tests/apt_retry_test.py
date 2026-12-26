@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import runtime_reconcile as recovery
 import apt_enrollment as apt
 
 
@@ -39,17 +38,6 @@ class ServicePolicyTest(unittest.TestCase):
                 apt.service_permitted(apt.UNITS[1], 'start')
 
 
-class ProviderTest(unittest.TestCase):
-    def test_driver_plan_rejects_pre_import_packages_before_helper(self):
-        with patch.object(apt, 'verify_file'), patch.object(apt.subprocess, 'run') as run:
-            for version in ('1.1.2-1', '0.0.1-1', '02.0.0-1'):
-                with self.assertRaises(ValueError):
-                    apt.prepare_driver_plan(Path('/fixture'), version)
-            run.assert_not_called()
-            apt.prepare_driver_plan(Path('/fixture'), '2.0.0-1')
-            self.assertIn('release:v2.0.0', run.call_args.args[0])
-
-
 class SplitPackageTest(unittest.TestCase):
     def test_matched_architecture_and_version(self):
         targets = {apt.CORE:dict(version='1',arch='arm64'), apt.WEB:dict(version='1',arch='all'),
@@ -62,7 +50,7 @@ class SplitPackageTest(unittest.TestCase):
                         apt.validate_application_set({**targets, name:{**targets[name],field:value}})
 
     def test_initial_profile_and_foreign_observation(self):
-        config = dict(web='disabled', rp1='disabled')
+        config = dict(web='disabled')
         with patch.object(apt.os.path, 'lexists', return_value=False) as exists:
             apt.check_fresh_station(config, {apt.CORE})
             with self.assertRaises(ValueError):
@@ -106,10 +94,6 @@ class ReinstallTest(unittest.TestCase):
             for key in targets:
                 changed = {**targets, key:dict(targets[key], sha='d'*64)}
                 self.assertFalse(apt.identical_application(changed, apt.UNITS))
-            # Never probe the host provider through the dpkg-only status stub.
-            for inactive in (False, True):
-                with patch.object(apt, 'inactive_provider', return_value=inactive):
-                    self.assertFalse(apt.identical_application({**targets, apt.DRIVER:web}, apt.UNITS))
             libs.return_value = False
             self.assertFalse(apt.identical_application(targets, apt.UNITS))
 
@@ -132,28 +116,43 @@ class PackageIntentTest(unittest.TestCase):
         self.system.service_pid.return_value = 312
         self.system.boot.return_value = 'same'
         self.system.service.return_value = dict(ActiveState='active', UnitFileState='disabled')
-        self.system.installation_editing_state.return_value = 'ready'
+        self.view = dict(schema='advanced-settings/1', role='pi', editing='ready')
         self.source = dict(schema='scheduling-intent/1', station='a'*32, process='b'*32,
                            generation='4', configuration='4', settings='4', recurrence='4',
                            backend='gpio', route='gpio4', transmit=True, effective=True, suppressedFrom=None)
         self.idle = dict(self.source, generation='5', process='c'*32, suppressedFrom='4',
                          configuration='5', settings='5', recurrence='5', transmit=False, effective=False)
-        self.coordinator = Mock()
-        self.coordinator.takeover_phase.return_value = None
+        for name, mock in [('service_pid',self.system.service_pid), ('service_state',self.system.service), ('boot',self.system.boot)]:
+            change = patch.object(apt, name, mock)
+            change.start()
+            self.addCleanup(change.stop)
+        observation = patch.object(apt.subprocess, 'check_output',
+            side_effect=lambda cmd, **kw: json.dumps(self.view if cmd[1:] == ['--settings', 'read'] else self.system.scheduling_intent()).encode())
+        observation.start()
+        self.addCleanup(observation.stop)
 
     def capture(self):
         tx = {}
         self.system.scheduling_intent.return_value = self.source
-        with patch.object(apt, 'package_runtime', return_value=(self.coordinator, self.system)):
-            apt.capture_package_schedule(tx)
+        apt.capture_package_schedule(tx)
         self.system.scheduling_intent.return_value = self.idle
         return tx
 
     def grant(self, tx):
-        return apt.package_grant(self.coordinator, self.system, tx['station'])
+        return apt.package_grant(tx['station'])
+
+    def test_no_scheduler_during_setup_or_recovery(self):
+        for state in ('setup_required', 'output_recovery', 'configuration_recovery', 'storage_recovery'):
+            self.view['editing'] = state
+            self.assertEqual(self.capture(), {})
+        self.system.scheduling_intent.assert_not_called()
+        for state in ('starting', 'stopping', None):
+            self.view['editing'] = state
+            with self.assertRaisesRegex(ValueError, 'not ready'):
+                self.capture()
 
     def test_only_effective_station_can_resume(self):
-        for backend, route in [('gpio','gpio4'), ('si5351',None)]:
+        for backend, route in [('gpio','gpio4'), ('si5351',None), ('rp1-gpclk','gpio20')]:
             self.source.update(backend=backend, route=route)
             self.idle.update(backend=backend, route=route)
             tx = self.capture()
@@ -161,8 +160,6 @@ class PackageIntentTest(unittest.TestCase):
             idle, grant = self.grant(tx)
             self.assertEqual(grant['pid'], 312)
             self.assertEqual(grant['process'], idle['process'])
-            with self.assertRaises(recovery.installer.ContractError):
-                recovery.checked_schedule(idle)
         self.source.update(effective=False, transmit=False)
         self.assertEqual(self.capture(), {})
 
@@ -187,20 +184,6 @@ class PackageIntentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.grant(tx)
 
-    def test_provider_must_still_match(self):
-        self.source.update(backend='rp1-gpclk')
-        self.idle.update(backend='rp1-gpclk')
-        tx = self.capture()
-        routes = dict(active='gpio20', requested='gpio4', configured='gpio4', persisted='gpio4')
-        self.coordinator.bound_inspection.return_value = dict(result='exact_ready', routes=routes)
-        with self.assertRaises(ValueError):
-            self.grant(tx)
-        routes['active'] = 'gpio4'
-        self.assertEqual(self.grant(tx)[0], self.idle)
-        self.coordinator.takeover_phase.return_value = 'selection'
-        with self.assertRaises(ValueError):
-            self.grant(tx)
-
     def test_interrupted_submission_is_not_replayed(self):
         with patch.object(apt, 'submit_schedule') as submit:
             apt.finish_package_schedule(dict(resumeSchedule={}))
@@ -210,58 +193,14 @@ class PackageIntentTest(unittest.TestCase):
 class RetryTest(unittest.TestCase):
     def setUp(self):
         self.now = 0
-        self.system = recovery.Linux()
-        clock = patch.object(recovery.time, 'monotonic', lambda: self.now)
-        sleep = patch.object(recovery.time, 'sleep', self.advance)
+        clock = patch.object(apt.time, 'monotonic', lambda: self.now)
+        sleep = patch.object(apt.time, 'sleep', self.advance)
         for change in (clock, sleep):
             change.start()
             self.addCleanup(change.stop)
 
     def advance(self, seconds):
         self.now += seconds
-
-    @staticmethod
-    def state(value):
-        return subprocess.CompletedProcess([], 0, json.dumps(
-            dict(schema='advanced-settings/1', role='pi', editing=value)))
-
-    def test_transient_then_ready(self):
-        probes = [subprocess.CompletedProcess([], 3), subprocess.TimeoutExpired('read', 5),
-                  self.state('starting'), self.state('ready')]
-        with patch.object(recovery.subprocess, 'run', side_effect=probes) as run:
-            self.assertEqual(self.system.installation_editing_state(), 'ready')
-            self.assertEqual(run.call_count, 4)
-            for call in run.call_args_list:
-                self.assertEqual(call.args[0][1:], ['--settings','read'])
-
-    def test_startup_timeout_and_new_check(self):
-        with patch.object(recovery.subprocess, 'run', return_value=self.state('starting')) as run:
-            with self.assertRaises(recovery.installer.ContractError):
-                self.system.installation_editing_state()
-            self.assertEqual(self.now, 10)
-            self.assertEqual(run.call_count, 40)
-            run.return_value = self.state('ready')
-            self.assertEqual(self.system.installation_editing_state(), 'ready')
-
-    def test_permanent_failure_is_immediate(self):
-        with patch.object(recovery.subprocess, 'run', return_value=subprocess.CompletedProcess([], 2)) as run:
-            with self.assertRaises(subprocess.CalledProcessError):
-                self.system.installation_editing_state()
-            self.assertEqual(run.call_count, 1)
-            self.assertEqual(self.now, 0)
-
-    def test_only_handback_retries_the_starting_worker(self):
-        unavailable = subprocess.CalledProcessError(1, 'package-idle')
-        ready = json.dumps({'schema': 'wsprrypi-package-idle/1', 'idle': True})
-        with patch.object(apt, 'verify_file'), patch.object(
-                apt.subprocess, 'check_output', side_effect=[unavailable, ready, unavailable]) as probe:
-            apt.confirm_maintenance_idle(wait=True)
-            self.assertEqual(probe.call_count, 2)
-            self.assertEqual(probe.call_args.kwargs['stderr'], subprocess.PIPE)
-            with self.assertRaises(subprocess.CalledProcessError):
-                apt.confirm_maintenance_idle()
-            self.assertEqual(probe.call_count, 3)
-            self.assertIsNone(probe.call_args.kwargs['stderr'])
 
     def test_maintenance_deadline(self):
         def delay(argv, *, timeout, **kwargs):

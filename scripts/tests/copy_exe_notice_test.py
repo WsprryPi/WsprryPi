@@ -38,7 +38,6 @@ class CopyNoticeTest(unittest.TestCase):
             notice.write_text("upstream fixture attribution")
             events = []
             with patch.object(COPY, "get_git_root", return_value=root), \
-                    patch.object(COPY, "hardware", return_value="non-rp1"), \
                     patch.object(COPY, "service_exists", return_value=False), \
                     patch.object(COPY, "run", side_effect=lambda command, **kwargs: events.append(command)), \
                     patch.object(COPY, "install_file", side_effect=lambda source, destination: events.append(["publish", str(source)])):

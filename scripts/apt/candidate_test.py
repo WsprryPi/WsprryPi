@@ -9,11 +9,22 @@ import subprocess
 import tempfile
 import unittest
 
-from candidate import release_tag, check_authority, build, sha, immutable
+from unittest.mock import patch
+from candidate import package, release_tag, check_authority, build, sha, immutable
 from select_snapshot import select
 
 
 class Authority(unittest.TestCase):
+    def test_optional_driver(self):
+        path = Path('wsprrypi-core_1_arm64.deb')
+        header = "Package: wsprrypi-core\nVersion: 1\nArchitecture: arm64\n"
+        with patch('candidate.run', return_value=header+'Suggests: rp1-gpclk-dkms'):
+            self.assertEqual(package(path)[0], 'wsprrypi-core')
+        for field in ('Depends', 'Recommends', 'Pre-Depends'):
+            with patch('candidate.run', return_value=header+field+': other,\n rp1-gpclk-dkms:any'):
+                with self.assertRaisesRegex(ValueError, 'must not require RP1'):
+                    package(path)
+
     def test_tag(self):
         for bad in (None, 2, '', 'latest', 'apt-latest', 'apt-1..2', 'apt-1.lock',
                     'apt-1/x', '../apt-1', 'apt-1%2fx', 'apt-1?x', 'apt-1#x',
@@ -156,19 +167,29 @@ class Archive(unittest.TestCase):
         for path, digest in inventory['hashes'].items():
             if path.startswith('trixie/') and path.endswith('/binary-arm64/Packages'):
                 lines.append(f'objects.invalid dists/{Path(path).parent}/by-hash/SHA256/{digest} valid')
-        for name in ('wsprrypi-core', 'picotool', 'rp1-gpclk-dkms'):
+        def download(name):
             row = next(r for r in inventory['packages'] if r['suite']=='trixie' and r['cpu']=='arm64'
                        and Path(r['file']).name.startswith(name+'_'))
             path = row['file']
             asset = path[5:].replace('~rc.', '.rc.')
-            lines.extend([f'candidate.invalid {path} valid',
-                          f'objects.invalid WsprryPi/apt/releases/download/{asset} valid',
-                          f"PASS-bytes {name} {row['version']} {row['arch']} {row['sha256']}"])
+            return [f'candidate.invalid {path} valid',
+                    f'objects.invalid WsprryPi/apt/releases/download/{asset} valid',
+                    f"PASS-bytes {name} {row['version']} {row['arch']} {row['sha256']}"]
+        lines.extend(download('wsprrypi-core'))
+        lines.extend(download('picotool'))
         log = self.tmp/'guest.log'
         args = log, f, sha(f.read_bytes()), 'trixie', 'arm64', 'core'
         log.write_text('\n'.join(lines)+'\n')
         verify(*args)
         good = log.read_text()
+        source, redirect, receipt = download('rp1-gpclk-dkms')
+        log.write_text(good + '\n'.join([source, redirect, receipt]) + '\n')
+        verify(*args)
+        for incomplete in ([source, redirect], [redirect, receipt], [source, receipt],
+                           [source, redirect, receipt[:-64] + '0'*64]):
+            log.write_text(good + '\n'.join(incomplete) + '\n')
+            with self.assertRaisesRegex(ValueError, 'missing packages|missing hop'):
+                verify(*args)
         log.write_text(good.replace('.rc.', '~rc.'))
         with self.assertRaisesRegex(ValueError, 'missing hop'):
             verify(*args)

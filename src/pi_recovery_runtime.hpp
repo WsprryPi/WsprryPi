@@ -9,9 +9,7 @@ namespace wsprrypi {
 // here, including when startup never reaches a validated configuration.
 class PiRecoveryRuntime {
 public:
-    using RestoreInitialRoute = void (*)(const ArgParserConfig &);
-    PiRecoveryRuntime();
-    explicit PiRecoveryRuntime(RestoreInitialRoute restore) : restore_initial_route_(restore) {}
+    PiRecoveryRuntime() = default;
     ~PiRecoveryRuntime();
     PiRecoveryRuntime(const PiRecoveryRuntime &)=delete;
     PiRecoveryRuntime &operator=(const PiRecoveryRuntime &)=delete;
@@ -22,7 +20,6 @@ public:
     bool owns_http() const noexcept{return http_;}
     bool owns_websocket() const noexcept{return websocket_;}
 private:
-    RestoreInitialRoute restore_initial_route_;
     bool entered_{},http_{},websocket_{},policy_override_{};
 };
 } // namespace wsprrypi

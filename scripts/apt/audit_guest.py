@@ -31,7 +31,9 @@ def verify(log, manifest, digest, suite, cpu, profile):
                    for name in ('Packages', 'Packages.gz')}
         if requests.isdisjoint(allowed):
             raise ValueError('missing index ' + prefix)
-    expected = {'wsprrypi-core', 'picotool', 'rp1-gpclk-dkms'}
+    expected = {'wsprrypi-core', 'picotool'}
+    if any(Path(path).name.startswith('rp1-gpclk-dkms_') for _, path in requests):
+        expected.add('rp1-gpclk-dkms')
     if profile == 'full':
         expected.update(('wsprrypi', 'wsprrypi-web'))
     entries = {row['file']: row for row in inventory['packages']

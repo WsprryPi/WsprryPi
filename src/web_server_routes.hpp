@@ -59,8 +59,7 @@ std::shared_ptr<wsprrypi::PiPairRemoteController> pairing_remote_controller(std:
 void retire_control_management();
 void register_privileged_admin(
     httplib::Server &server,
-    PrivilegedNetworkAdmin &privileged_network_admin,
-    wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service);
+    PrivilegedNetworkAdmin &privileged_network_admin);
 void register_version(
     httplib::Server &server,
     CorsHeaderSetter set_cors_headers);

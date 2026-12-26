@@ -20,7 +20,7 @@ class Contract(unittest.TestCase):
         first, *directives = block.strip().splitlines()
         pattern = re.fullmatch(r'<LocationMatch "([^"]+)">', first).group(1)
         self.assertEqual([line.strip() for line in directives],
-                         ['ProxyPreserveHost On', 'ProxyAddHeaders Off'])
+                         ['ProxyPreserveHost On', 'ProxyAddHeaders Off', 'SetEnv no-gzip 1'])
         for path in ('socket', 'config', 'version', 'api/control/v1/host/config', 'api/recovery'):
             self.assertRegex('/wsprrypi/'+path, pattern)
         for path in ('/socket', '/other/wsprrypi/api', '/wsprrypi/socket-other', '/wsprrypi/api2'):
@@ -184,8 +184,6 @@ def main(args, schema_bytes):
             stage.stage_helpers()
             for file in stage.LIB.rglob('*.py'):
                 compile(file.read_bytes(), str(file), 'exec')
-            stage.rp1_qualification.evidence_assets(stage.LIB/'rp1-qualification',
-                json.loads((stage.LIB/'rp1-qualification-lock.json').read_bytes()))
             path = stage.LIB/'history_install.py'
             spec = importlib.util.spec_from_file_location('adapter', path)
             adapter = importlib.util.module_from_spec(spec)
@@ -236,7 +234,8 @@ def main(args, schema_bytes):
 
     def test_web_boundary(self):
         core, web, meta = Path('debian/control').read_text().split('\n\n')[1:]
-        self.assertIn('rp1-gpclk-dkms (>= 2.0.1-1), rp1-gpclk-dkms (<< 3~)', core)
+        self.assertIn('Suggests: rp1-gpclk-dkms', core)
+        self.assertNotIn('rp1-gpclk-dkms (', core)
         for text in ('php', 'apache2', 'wsprrypi-web', 'grafana', 'postgresql'):
             self.assertNotIn(text, core)
         for pkg in (web, meta):

@@ -384,13 +384,7 @@ void WebSocketServer::handleMessage(const std::string &raw_message)
                 provenance_json(snapshot.gpio_correction_candidate);
             reply["gpio_correction_committed"] =
                 provenance_json(snapshot.gpio_correction_committed);
-            reply["rp1_route_requested"] = snapshot.rp1_route_requested;
-            reply["rp1_route_persisted"] = snapshot.rp1_route_persisted;
             reply["rp1_route_configured"] = snapshot.rp1_route_configured;
-            reply["rp1_route_active"] = snapshot.rp1_route_active;
-            reply["rp1_eligibility"] = snapshot.rp1_eligibility;
-            reply["rp1_cleanup_state"] = snapshot.rp1_cleanup_state;
-            reply["rp1_journal_state"] = snapshot.rp1_journal_state;
 #if WSPRRYPI_BACKEND_RP1_GPCLK
             auto rp1_diagnostic = rp1_operation_record_json();
             rp1_diagnostic["leasePresent"] = rp1_diagnostic["lease"] != 0;

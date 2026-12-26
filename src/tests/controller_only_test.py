@@ -301,10 +301,16 @@ def main():
                                      ("POST", "/control/stop"),
                                      ("POST", "/api/control/v1/host/devices/use"),
                                      ("POST", "/api/control/v1/host/local-output/enable"),
-                                     ("POST", "/api/rp1-gpclk-route"),
                                      ):
                     status, body = request(port, method, path, "{}", {"Content-Type": "application/json"})
                     assert status == 409 and json.loads(body)["error"]["code"] == "controller_only", (method, path, status)
+                # The legacy fixture rejects all local paths. Production has no route handler.
+                for method in ("GET", "POST"):
+                    status, body = request(port, method, "/api/rp1-gpclk-route", "{}", {"Content-Type": "application/json"})
+                    if arguments.production_main:
+                        assert (status, body) == (404, b"Not found"), (method, status, body)
+                    else:
+                        assert status == 409 and json.loads(body)["error"]["code"] == "controller_only"
                 for path in ("/api/control/v1/member/configuration", "/api/control/v1/member/management", "/api/control/v1/network"):
                     status, body = request(port, "GET", path)
                     assert status == 404 and json.loads(body)["schema"] == "target-error", (path, status, body)

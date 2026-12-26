@@ -84,7 +84,7 @@ int main() {
     assert(count(config_routes, "\"/config\"") == 3);
     assert(count(control_routes, "\"/control/stop\"") == 1);
     assert(count(admin_routes, "\"/api/network-safety\"") == 2);
-    assert(count(admin_routes, "\"/api/rp1-gpclk-route\"") == 2);
+    assert(count(admin_routes, "\"/api/rp1-gpclk-route\"") == 0);
     assert(count(version_routes, "\"/version\"") == 1);
     assert(config_routes.find("json.hpp") == std::string::npos);
     assert(admin_routes.find("json.hpp") == std::string::npos);

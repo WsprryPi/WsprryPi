@@ -41,7 +41,6 @@ The following operations are privileged:
 | `GET` | `/api/support-bundles/{id}/download` | Download a support bundle |
 | `DELETE` | `/api/support-bundles/{id}` | Delete a support bundle |
 | `POST` | `/api/network-safety` | Change privileged network safety |
-| `POST` | `/api/rp1-gpclk-route` | Apply or recover an RP1 GPCLK route |
 
 Preflight and other method handling for a protected route SHALL NOT provide a bypass. A request that would enable or target a protected operation SHALL pass the same Apache boundary and retain the protected route's Host, Origin, CORS, malformed-request, and method-validation policies.
 

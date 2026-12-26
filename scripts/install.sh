@@ -63,10 +63,10 @@ station_bootstrap() {
         -h|--help)
             printf '%s\n' 'RC.2.7 enrolls new stations in testing and converts eligible script installations to APT.' \
                 'Settings are retained. Services may restart. Running the installer is consent.' \
-                'Initial options: --no-web, --no-rp1. Use --repository-only to stop after enrollment.' \
+                'RP1 is installed separately. Use --no-web for core only. Use --repository-only to stop after enrollment.' \
                 'Local checkout only: --binary-source build [--debug] builds packages without installing.'
             return ;;
-        -v|--version) printf '%s\n' 'v4.0.0-rc.2.7 (APT revision 7)'; return ;;
+        -v|--version) printf '%s\n' 'v4.0.0-rc.2.7 (development)'; return ;;
     esac
     if [[ ${DRY_RUN:-false} != false || ${ACTION:-install} != install ]]; then
         printf '%s\n' 'No changes made. Use APT for removal or a simulated transaction.' >&2
@@ -101,7 +101,7 @@ station_bootstrap() {
     else
         cp -- "$directory/station_bootstrap.py" "$staged/bootstrap.py"
     fi
-    digest=959ab01f0156ac8a880ec6590586fc529c4c5a6900648160d45006c918ca344b
+    digest=63ee1a89b966a394d529265c4eb630d2de5056c24e15d9b6db172ebbf02344ce
     if ! printf '%s  %s\n' "$digest" "$staged/bootstrap.py" | sha256sum --check --status; then
         printf '%s\n' 'Station bootstrap checksum mismatch. Obtain a matching installer.' >&2
         return 1
@@ -359,13 +359,6 @@ declare FAIL_ON_UI_MODIFICATIONS="${FAIL_ON_UI_MODIFICATIONS:-false}"
 declare UI_PUBLICATION_ATTEMPTED="false"
 declare UI_PUBLICATION_REPORTED="false"
 declare UI_PUBLICATION_RESULT_FILE=""
-declare INSTALL_RP1_GPCLK_DKMS="${INSTALL_RP1_GPCLK_DKMS:-auto}"
-declare RP1_GPCLK_DKMS_SOURCE="${RP1_GPCLK_DKMS_SOURCE:-auto}"
-declare RP1_GPCLK_DKMS_REPOSITORY="${RP1_GPCLK_DKMS_REPOSITORY-WsprryPi/RP1-GPCLK-DKMS}"
-declare REMOVE_RP1_GPCLK_DKMS="${REMOVE_RP1_GPCLK_DKMS:-auto}"
-declare RP1_GPCLK_DKMS_STATE_DIR=""
-declare RP1_GPCLK_DKMS_HELPER=""
-declare RP1_GPCLK_DKMS_PROVIDER_REMOVAL_UNPROVEN="false"
 declare -a RESOLVED_APT_PACKAGES=()
 declare BINARY_SOURCE="${BINARY_SOURCE:-auto}"
 declare BINARY_PATH="${BINARY_PATH:-}"
@@ -377,7 +370,6 @@ declare -a BINARY_RUNTIME_PACKAGES=()
 declare BINARY_PREVIOUS=""
 declare BINARY_INSTALLED="false"
 declare UPGRADE_IDLE_POLICY=""
-declare RP1_START_DEFERRED=false
 declare STATE_TRANSITION_STARTED="false"
 declare BINARY_DESTINATION=""
 declare BINARY_INSTALL_DIR="/usr/local/bin"
@@ -959,15 +951,6 @@ readonly BUILD_APT_PACKAGES=(
 # readelf inspects supplied files; it does not compile or execute WsprryPi.
 readonly BINARY_VALIDATION_APT_PACKAGES=("binutils")
 
-# RP1 kernel-build packages are appended only when RP1 provider installation is
-# selected. The exact running-kernel header package is resolved at runtime.
-readonly RP1_GPCLK_DKMS_APT_PACKAGES=(
-    "build-essential"
-    "dkms"
-    "device-tree-compiler"
-    "kmod"
-)
-
 # -----------------------------------------------------------------------------
 # @var WARN_STACK_TRACE
 # @type string
@@ -1155,7 +1138,6 @@ egress() {
     cleanup_uninstall_source
     cleanup_precompiled_executable
     report_ui_publication_result
-    cleanup_rp1_gpclk_dkms_state
     if [[ -n "$UI_PUBLICATION_RESULT_FILE" ]]; then
         if [[ -L "$UI_PUBLICATION_RESULT_FILE" ]] || ! rm -f -- "$UI_PUBLICATION_RESULT_FILE"; then
             warn "Unable to retire owned UI publication result."
@@ -2483,22 +2465,12 @@ print_model_name() {
     # Read and process the compatible string
     if ! detected_model=$(tr '\0' '\n' </proc/device-tree/compatible 2>/dev/null \
         | sed -n 's/raspberrypi,//p'); then
-        if [[ "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-            warn "Platform model detection is unavailable; continuing because RP1 provider installation was explicitly requested."
-            debug_end "$debug"
-            return 0
-        fi
         debug_end "$debug"
         die 1 "Failed to read or process /proc/device-tree/compatible."
     fi
 
     # Ensure a model was detected
     if [[ -z "${detected_model:-}" ]]; then
-        if [[ "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-            warn "This system is not identified as a Raspberry Pi; continuing because RP1 provider installation was explicitly requested."
-            debug_end "$debug"
-            return 0
-        fi
         debug_end "$debug"
         die 1 "No Raspberry Pi model found in /proc/device-tree/compatible."
     fi
@@ -2513,11 +2485,6 @@ print_model_name() {
         fi
     done
 
-    if [[ "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-        warn "Detected Raspberry Pi model '$detected_model' is not recognized; continuing because RP1 provider installation was explicitly requested."
-        debug_end "$debug"
-        return 0
-    fi
 
     debug_end "$debug"
     die 1 "Detected Raspberry Pi model '$detected_model' is not recognized."
@@ -2535,62 +2502,8 @@ is_pi5() {
         "${detected_model:-}" == "5-compute-module" ]]
 }
 
-is_rp1_system() {
-    local compatible_file="${1:-/proc/device-tree/compatible}"
-    local compatible
-
-    compatible=$(tr '\0' '\n' <"$compatible_file" 2>/dev/null) || return 1
-    grep -Fqx -e 'raspberrypi,5-model-b' -e 'raspberrypi,5-compute-module' \
-        <<<"$compatible" || return 1
-    grep -Fqx 'brcm,bcm2712' <<<"$compatible"
-}
-
-# -----------------------------------------------------------------------------
-# @brief Return success only when RP1 provider work belongs in this install.
-# @details Automatic selection is limited to positively identified Pi 5/CM5
-#          systems. Explicit true remains an operator override so the provider
-#          helper can validate and fail closed; explicit false skips all RP1
-#          planning and lifecycle output on every platform. Unknown values are
-#          passed through to the helper for its existing validation error.
-# -----------------------------------------------------------------------------
-rp1_gpclk_dkms_installation_selected() {
-    case "${INSTALL_RP1_GPCLK_DKMS:-auto}" in
-        false)
-            return 1
-            ;;
-        auto)
-            is_rp1_system
-            return "$?"
-            ;;
-        *)
-            return 0
-            ;;
-    esac
-}
-
-# Select exactly one provider authority for the complete installer lifecycle.
-# Source selection remains independent; no alternate repository is discovered.
-validate_rp1_gpclk_repository() {
-    case "$RP1_GPCLK_DKMS_REPOSITORY" in
-        WsprryPi/RP1-GPCLK-DKMS) return 0 ;;
-        *)
-            warn "RP1_GPCLK_DKMS_REPOSITORY must be WsprryPi/RP1-GPCLK-DKMS."
-            return 1
-            ;;
-    esac
-}
-
-
-# -----------------------------------------------------------------------------
-# @brief Resolve the APT package closure for this installer invocation.
-# @details Base application build packages apply on every supported Pi. RP1
-#          DKMS, device-tree and kernel-module tools plus exact running-kernel
-#          headers are appended only when RP1 provider installation is selected.
-# @param $1 Optional resolved libgpiod runtime package.
-# -----------------------------------------------------------------------------
 resolve_apt_package_list() {
     local runtime_pkg="${1:-}"
-    local kernel_release=""
 
     RESOLVED_APT_PACKAGES=( "${RUNTIME_APT_PACKAGES[@]}" )
     if [[ "${NO_WEB:-false}" != "true" ]]; then
@@ -2604,537 +2517,6 @@ resolve_apt_package_list() {
     if [[ -n "$runtime_pkg" ]]; then
         RESOLVED_APT_PACKAGES+=( "$runtime_pkg" )
     fi
-    if ! rp1_gpclk_dkms_installation_selected; then
-        return 0
-    fi
-
-    validate_rp1_gpclk_repository || return 1
-
-    kernel_release=$(uname -r) || {
-        warn "Unable to identify the running kernel for RP1 DKMS headers."
-        return 1
-    }
-    if [[ ! "$kernel_release" =~ ^[0-9A-Za-z][0-9A-Za-z.+:~_-]*$ ]]; then
-        warn "The running kernel release cannot form a safe APT package name: $kernel_release"
-        return 1
-    fi
-    RESOLVED_APT_PACKAGES+=(
-        "${RP1_GPCLK_DKMS_APT_PACKAGES[@]}"
-        "linux-headers-${kernel_release}"
-    )
-}
-
-# -----------------------------------------------------------------------------
-# @brief Verify the exact RP1 DKMS build closure after package handling.
-# @details This check is conditional on RP1 installation, is observational only,
-#          and fails closed before provider apply. Optional path arguments exist
-#          solely so hardware-free tests can provide a synthetic header layout.
-# -----------------------------------------------------------------------------
-validate_rp1_gpclk_build_dependencies() {
-    local debug
-    debug=$(debug_start "$@")
-    eval set -- "$(debug_filter "$@")"
-
-    [[ "$ACTION" == "install" ]] || return 0
-    rp1_gpclk_dkms_installation_selected || return 0
-    if [[ "$DRY_RUN" == "true" ]]; then
-        debug_print "Dry run: RP1 DKMS build dependency validation was not executed." "$debug"
-        debug_end "$debug"
-        return 0
-    fi
-
-    local kernel_release="${1:-}"
-    local modules_base="${2:-/lib/modules}"
-    local headers_base="${3:-/usr/src}"
-    local header_package=""
-    local expected_headers=""
-    local build_link=""
-    local expected_real=""
-    local build_real=""
-    local tool=""
-    local missing=0
-
-    if [[ -z "$kernel_release" ]]; then
-        kernel_release=$(uname -r) || {
-            warn "Unable to identify the running kernel for RP1 DKMS validation."
-            return 1
-        }
-    fi
-    if [[ ! "$kernel_release" =~ ^[0-9A-Za-z][0-9A-Za-z.+:~_-]*$ ]]; then
-        warn "Invalid running-kernel release for RP1 DKMS validation: $kernel_release"
-        return 1
-    fi
-
-    header_package="linux-headers-${kernel_release}"
-    expected_headers="${headers_base}/${header_package}"
-    build_link="${modules_base}/${kernel_release}/build"
-    if ! dpkg-query -W -f='${Status}' "$header_package" 2>/dev/null |
-        grep -q "install ok installed"; then
-        warn "Exact RP1 DKMS header package is not installed: $header_package"
-        ((missing++))
-    fi
-    expected_real=$(realpath "$expected_headers" 2>/dev/null) || expected_real=""
-    build_real=$(realpath "$build_link" 2>/dev/null) || build_real=""
-    if [[ -z "$expected_real" || -z "$build_real" ||
-        "$expected_real" != "$build_real" || ! -f "$build_real/Makefile" ]]; then
-        warn "RP1 DKMS headers do not resolve to the exact running-kernel tree: $build_link -> $expected_headers"
-        ((missing++))
-    fi
-
-    for tool in make dkms depmod modinfo sha256sum dtc fdtput; do
-        if ! command -v "$tool" >/dev/null 2>&1; then
-            warn "Missing RP1 DKMS build dependency: $tool"
-            ((missing++))
-        fi
-    done
-    if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
-        warn "Missing RP1 DKMS compiler: expected cc or gcc."
-        ((missing++))
-    fi
-    if ((missing > 0)); then
-        warn "RP1 DKMS build dependency validation failed with $missing issue(s)."
-        debug_end "$debug"
-        return 1
-    fi
-
-    debug_print "RP1 DKMS build dependencies match kernel $kernel_release." "$debug"
-    debug_end "$debug"
-    return 0
-}
-
-stage_rp1_provider_requirements() {
-    local directory="$1"
-    shift
-    exec_command "Stage consumer interface requirements" install -m 0600 \
-        "$LOCAL_REPO_DIR/config/rp1-provider-requirements.json" \
-        "$directory/rp1-provider-requirements.json" "$@"
-}
-
-# -----------------------------------------------------------------------------
-# @brief Remove only the fresh RP1 provider planning directory from this run.
-# @details The independently owned installed provider and its operational record
-#          are deliberately preserved. This cleanup owns only mktemp output.
-# -----------------------------------------------------------------------------
-cleanup_rp1_gpclk_dkms_state() {
-    local state_dir="${RP1_GPCLK_DKMS_STATE_DIR:-}"
-    if [[ "$state_dir" == "dry-run:no-state-created" ]]; then
-        RP1_GPCLK_DKMS_STATE_DIR=""
-        RP1_GPCLK_DKMS_HELPER=""
-        return 0
-    fi
-    if [[ -z "$state_dir" || ! -d "$state_dir" || -L "$state_dir" ]]; then
-        return 0
-    fi
-    case "$state_dir" in
-        /tmp/wsprrypi-rp1-gpclk-dkms.*|/var/tmp/wsprrypi-rp1-gpclk-dkms.*)
-            rm -rf -- "$state_dir"
-            ;;
-        *)
-            warn "Refusing to remove unexpected RP1 provider state directory: $state_dir"
-            return 1
-            ;;
-    esac
-    RP1_GPCLK_DKMS_STATE_DIR=""
-    RP1_GPCLK_DKMS_HELPER=""
-    return 0
-}
-
-# -----------------------------------------------------------------------------
-# @brief Resolve and validate the RP1-GPCLK-DKMS installation before provider mutation.
-# @details Uses the checked-out helper when available. A streamed installer
-#          retrieves the helper from the exact WsprryPi source selector already
-#          chosen for this installer invocation. The helper enumerates and
-#          validates release metadata or resolves an immutable development
-#          source after APT dependencies and before provider/application changes.
-# -----------------------------------------------------------------------------
-prepare_rp1_gpclk_dkms_installation() {
-    local debug
-    debug=$(debug_start "$@")
-    eval set -- "$(debug_filter "$@")"
-
-    [[ "$ACTION" == "install" ]] || return 0
-    rp1_gpclk_dkms_installation_selected || return 0
-    validate_rp1_gpclk_repository || return 1
-
-    local script_source="${BASH_SOURCE[0]:-}"
-    local local_helper=""
-    if [[ -n "$script_source" && "$script_source" != "bash" ]]; then
-        local_helper="$(cd "$(dirname "$script_source")" && pwd -P)/rp1_gpclk_dkms_install.py"
-    fi
-
-    if [[ -n "${LOCAL_REPO_DIR:-}" && -f "$LOCAL_REPO_DIR/scripts/rp1_gpclk_dkms_install.py" ]]; then
-        local_helper="$LOCAL_REPO_DIR/scripts/rp1_gpclk_dkms_install.py"
-    fi
-    if [[ "$DRY_RUN" == "true" ]]; then
-        # Use stable display-only paths. exec_command() deliberately does not
-        # execute Python in dry-run mode, so no helper download, temporary
-        # directory, network resolution, package inspection, or preflight runs.
-        RP1_GPCLK_DKMS_STATE_DIR="dry-run:no-state-created"
-        RP1_GPCLK_DKMS_HELPER="${local_helper:-dry-run:no-helper-downloaded}"
-    else
-        RP1_GPCLK_DKMS_STATE_DIR=$(mktemp -d /tmp/wsprrypi-rp1-gpclk-dkms.XXXXXX)
-        exec_command "Protect RP1 helper staging directory" chmod 0700 "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || return 1
-        RP1_GPCLK_DKMS_HELPER="$RP1_GPCLK_DKMS_STATE_DIR/rp1_gpclk_dkms_install.py"
-        if [[ -n "$local_helper" && -f "$local_helper" && ! -L "$local_helper" ]]; then
-            exec_command "Stage RP1 installer helper" cp -- "$local_helper" "$RP1_GPCLK_DKMS_HELPER" "$debug" || return 1
-            exec_command "Protect RP1 installer helper" chmod 0700 "$RP1_GPCLK_DKMS_HELPER" "$debug" || return 1
-        else
-            local helper_url="${GIT_RAW_BASE}/${REPO_ORG}/${REPO_NAME}/${REPO_BRANCH}/scripts/rp1_gpclk_dkms_install.py"
-            if ! exec_command "Download RP1 installer helper" curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
-                --output "$RP1_GPCLK_DKMS_HELPER" "$helper_url" "$debug"; then
-                warn "Unable to retrieve the RP1-GPCLK-DKMS installer helper from $helper_url."
-                cleanup_rp1_gpclk_dkms_state
-                return 1
-            fi
-            exec_command "Protect RP1 installer helper" chmod 0700 "$RP1_GPCLK_DKMS_HELPER" "$debug" || return 1
-        fi
-    fi
-
-    if [[ "$DRY_RUN" != "true" ]]; then
-        stage_rp1_provider_requirements "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || return 1
-    fi
-    local prepare_args=(
-        --provider-repository "$RP1_GPCLK_DKMS_REPOSITORY"
-        prepare
-        --state-dir "$RP1_GPCLK_DKMS_STATE_DIR"
-        --install "$INSTALL_RP1_GPCLK_DKMS"
-        --source "$RP1_GPCLK_DKMS_SOURCE"
-        --wsprry-source "$REPO_BRANCH"
-    )
-    if [[ "$DRY_RUN" == "true" ]]; then
-        prepare_args+=(--dry-run)
-    fi
-    if [[ "$debug" == "debug" ]]; then
-        prepare_args+=(--debug)
-    fi
-
-    local failure_output_file=""
-    if [[ "$DRY_RUN" != "true" ]]; then
-        failure_output_file="$RP1_GPCLK_DKMS_STATE_DIR/prepare-output.log"
-    fi
-    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Resolve RP1-GPCLK-DKMS installation plan" \
-        python3 "$RP1_GPCLK_DKMS_HELPER" "${prepare_args[@]}" "$debug"; then
-        warn "RP1-GPCLK-DKMS installation planning failed before provider or application installation."
-        cleanup_rp1_gpclk_dkms_state
-        return 1
-    fi
-    debug_end "$debug"
-    return 0
-}
-
-# -----------------------------------------------------------------------------
-# @brief Apply the previously validated RP1 provider plan.
-# @details Dry runs stop after rendering the plan. Real installations revalidate
-#          prepared inputs and invoke only the package manager or the reviewed
-#          upstream exact-source lifecycle. No overlay, route, load, service,
-#          GPIO, output, transmission, or RF operation is performed.
-# -----------------------------------------------------------------------------
-apply_rp1_gpclk_dkms_installation() {
-    local debug
-    debug=$(debug_start "$@")
-    eval set -- "$(debug_filter "$@")"
-
-    [[ "$ACTION" == "install" ]] || return 0
-    rp1_gpclk_dkms_installation_selected || return 0
-    validate_rp1_gpclk_repository || return 1
-    if [[ "$DRY_RUN" != "true" && \
-        ( -z "${RP1_GPCLK_DKMS_STATE_DIR:-}" || -z "${RP1_GPCLK_DKMS_HELPER:-}" ) ]]; then
-        warn "RP1-GPCLK-DKMS plan state is unavailable."
-        return 1
-    fi
-
-    local apply_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" apply --state-dir "$RP1_GPCLK_DKMS_STATE_DIR")
-    local failure_output_file=""
-    if [[ "$DRY_RUN" != "true" ]]; then
-        failure_output_file="$RP1_GPCLK_DKMS_STATE_DIR/apply-output.log"
-    fi
-    if [[ "$debug" == "debug" ]]; then
-        apply_args+=(--debug)
-    fi
-    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Apply RP1-GPCLK-DKMS installation plan" \
-        python3 "$RP1_GPCLK_DKMS_HELPER" "${apply_args[@]}" "$debug"; then
-        warn "RP1-GPCLK-DKMS installation failed closed; inspect the failure details above, retained installer log, and provider state."
-        return 1
-    fi
-    debug_end "$debug"
-    return 0
-}
-
-# -----------------------------------------------------------------------------
-# @brief Recover owned RP1 administration before provider/application mutation.
-# @details A repeat installation must not invalidate a completed activation
-#          journal by replacing or restarting WsprryPi first. The helper
-#          performs only the provider's digest-reviewed recovery transaction;
-#          fresh/provider-only installs and dry runs remain no-ops.
-# -----------------------------------------------------------------------------
-prepare_rp1_gpclk_runtime_update() {
-    local debug
-    debug=$(debug_start "$@")
-    eval set -- "$(debug_filter "$@")"
-
-    [[ "$ACTION" == "install" ]] || return 0
-    rp1_gpclk_dkms_installation_selected || return 0
-    validate_rp1_gpclk_repository || return 1
-    if [[ "$DRY_RUN" != "true" &&
-        ( -z "${RP1_GPCLK_DKMS_STATE_DIR:-}" || -z "${RP1_GPCLK_DKMS_HELPER:-}" ) ]]; then
-        warn "RP1-GPCLK-DKMS plan state is unavailable."
-        return 1
-    fi
-
-    local update_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" prepare-runtime-update --state-dir "$RP1_GPCLK_DKMS_STATE_DIR")
-    local failure_output_file=""
-    if [[ "$DRY_RUN" != "true" ]]; then
-        failure_output_file="$RP1_GPCLK_DKMS_STATE_DIR/runtime-update-output.log"
-    fi
-    if [[ "$debug" == "debug" ]]; then
-        update_args+=(--debug)
-    fi
-    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Prepare neutral RP1 runtime for application update" \
-        python3 "$RP1_GPCLK_DKMS_HELPER" "${update_args[@]}" "$debug"; then
-        if [[ "$DRY_RUN" == "true" ]]; then
-            warn "RP1-GPCLK-DKMS runtime update preparation dry run failed."
-            return 1
-        fi
-        local daemon_state
-        if ! daemon_state=$(systemctl show --property=ActiveState --value "${WSPR_SERVICE}.service" 2>/dev/null) || [[ -z "$daemon_state" ]]; then
-            daemon_state="unknown (systemd status unavailable)"
-        fi
-        warn "RP1-GPCLK-DKMS runtime update preparation failed. Current ${WSPR_SERVICE}.service state: ${daemon_state}."
-        return 1
-    fi
-    debug_end "$debug"
-    return 0
-}
-
-# -----------------------------------------------------------------------------
-# @brief Establish digest-bound, route-neutral RP1 runtime administration.
-# @details Runs only after the exact WsprryPi route companion is installed.
-#          The helper builds and reviews the exact runtime bundle, executes the
-#          reviewed deployment and neutral-activation plans, and requires
-#          neutral_ready with administration eligible and transmission
-#          ineligible before restoring an explicit saved RP1 route. Neither
-#          stage authorizes transmission.
-# -----------------------------------------------------------------------------
-activate_rp1_gpclk_runtime_administration() {
-    local debug
-    debug=$(debug_start "$@")
-    eval set -- "$(debug_filter "$@")"
-
-    [[ "$ACTION" == "install" ]] || return 0
-    rp1_gpclk_dkms_installation_selected || return 0
-    validate_rp1_gpclk_repository || return 1
-    if [[ "$DRY_RUN" != "true" && \
-        ( -z "${RP1_GPCLK_DKMS_STATE_DIR:-}" || -z "${RP1_GPCLK_DKMS_HELPER:-}" ) ]]; then
-        warn "RP1-GPCLK-DKMS runtime plan state is unavailable."
-        return 1
-    fi
-
-    local runtime_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" activate-runtime --state-dir "$RP1_GPCLK_DKMS_STATE_DIR")
-    local failure_output_file=""
-    if [[ "$DRY_RUN" != "true" ]]; then
-        failure_output_file="$RP1_GPCLK_DKMS_STATE_DIR/activation-output.log"
-    fi
-    if [[ "$debug" == "debug" ]]; then
-        runtime_args+=(--debug)
-    fi
-    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Activate neutral RP1-GPCLK-DKMS administration" \
-        python3 "$RP1_GPCLK_DKMS_HELPER" "${runtime_args[@]}" "$debug"; then
-        warn "RP1-GPCLK-DKMS neutral runtime activation failed closed; no GPIO route or output was requested."
-        return 1
-    fi
-    exec_command "Reload systemd after RP1 runtime activation" \
-        systemctl daemon-reload "$debug" || return 1
-    exec_command "Start WsprryPi after RP1 runtime activation" \
-        systemctl start "$WSPR_SERVICE.service" "$debug" || return 1
-    # Neutral administration is only the provider bootstrap. Explicit persisted
-    # RP1 configuration must also regain its route before setup reports success.
-    if [[ "$DRY_RUN" != "true" ]]; then
-        failure_output_file="$RP1_GPCLK_DKMS_STATE_DIR/route-restoration-output.log"
-    fi
-    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Restore configured RP1 route with transmission disabled" \
-        python3 /usr/local/lib/wsprrypi/runtime_reconcile.py install "$debug"; then
-        warn "Configured RP1 route restoration failed; setup cannot confirm transmitter readiness. Inspect the retained installer log and provider state."
-        return 1
-    fi
-    if [[ "$RP1_START_DEFERRED" == true && "${HISTORY_CHECK_BACKEND:-false}" == true ]]; then
-        python3 -I "$LOCAL_REPO_DIR/scripts/history_install.py" running || return 1
-    fi
-    RP1_START_DEFERRED=false
-    debug_end "$debug"
-    return 0
-}
-
-# -----------------------------------------------------------------------------
-# @brief Recover an exact owned neutral runtime before application teardown.
-# @details A v3 runtime activation records the running application instance.
-#          Recover it while that instance still exists so later service and
-#          file removal cannot turn terminal evidence into a PID-drift conflict.
-# -----------------------------------------------------------------------------
-prepare_owned_rp1_gpclk_runtime_removal() {
-    local debug
-    debug=$(debug_start "$@")
-    eval set -- "$(debug_filter "$@")"
-
-    [[ "$ACTION" == "uninstall" ]] || return 0
-    [[ "$REMOVE_RP1_GPCLK_DKMS" != "false" ]] || return 0
-
-    validate_rp1_gpclk_repository || return 1
-
-    local script_source="${BASH_SOURCE[0]:-}"
-    local local_helper=""
-    local state_dir=""
-    if [[ "$UNINSTALL_SOURCE_VALIDATED" == "true" ]]; then
-        local_helper="$LOCAL_REPO_DIR/scripts/rp1_gpclk_dkms_install.py"
-    elif [[ -n "$script_source" && "$script_source" != "bash" ]]; then
-        local_helper="$(cd "$(dirname "$script_source")" && pwd -P)/rp1_gpclk_dkms_install.py"
-    fi
-    if [[ "$DRY_RUN" == "true" ]]; then
-        debug_end "$debug"
-        return 0
-    fi
-    state_dir=$(mktemp -d /tmp/wsprrypi-rp1-gpclk-dkms.XXXXXX)
-    exec_command "Protect RP1 helper staging directory" chmod 0700 "$state_dir" "$debug" || return 1
-    local helper="$state_dir/rp1_gpclk_dkms_install.py"
-    if [[ -n "$local_helper" && -f "$local_helper" && ! -L "$local_helper" ]]; then
-        exec_command "Stage RP1 installer helper" cp -- "$local_helper" "$helper" "$debug" || return 1
-        exec_command "Protect RP1 installer helper" chmod 0700 "$helper" "$debug" || return 1
-    else
-        local helper_url="${GIT_RAW_BASE}/${REPO_ORG}/${REPO_NAME}/${REPO_BRANCH}/scripts/rp1_gpclk_dkms_install.py"
-        if ! exec_command "Download RP1 installer helper" curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
-            --output "$helper" "$helper_url" "$debug"; then
-            warn "Unable to retrieve the RP1-GPCLK-DKMS installer helper from $helper_url."
-            rm -rf -- "$state_dir"
-            return 1
-        fi
-        exec_command "Protect RP1 installer helper" chmod 0700 "$helper" "$debug" || return 1
-    fi
-    stage_rp1_provider_requirements "$state_dir" "$debug" || { rm -rf -- "$state_dir"; return 1; }
-    local update_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" prepare-runtime-removal)
-    local failure_output_file="$state_dir/runtime-removal-output.log"
-    if [[ "$debug" == "debug" ]]; then
-        update_args+=(--debug)
-    fi
-    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$failure_output_file" \
-        exec_command "Prepare owned RP1 runtime for removal" \
-        python3 "$helper" "${update_args[@]}" "$debug"; then
-        warn "RP1-GPCLK-DKMS runtime recovery failed before application teardown."
-        rm -rf -- "$state_dir"
-        return 1
-    fi
-    rm -rf -- "$state_dir"
-    debug_end "$debug"
-    return 0
-}
-
-# -----------------------------------------------------------------------------
-# @brief Remove an unchanged RP1 provider only when a v2 record proves that
-#        WsprryPi installed it.
-# @details The helper preserves missing, legacy, malformed, drifted, active, or
-#          otherwise ambiguous provider state. Release removal uses the normal
-#          Debian package lifecycle; development removal uses the exact
-#          upstream rollback entrypoint captured at installation time.
-# -----------------------------------------------------------------------------
-remove_owned_rp1_gpclk_dkms_provider() {
-    local debug
-    debug=$(debug_start "$@")
-    eval set -- "$(debug_filter "$@")"
-
-    [[ "$ACTION" == "uninstall" ]] || return 0
-    case "$REMOVE_RP1_GPCLK_DKMS" in
-        auto|true|false) ;;
-        *)
-            warn "REMOVE_RP1_GPCLK_DKMS must be auto, true, or false."
-            return 1
-            ;;
-    esac
-    if [[ "$REMOVE_RP1_GPCLK_DKMS" == "false" ]]; then
-        RP1_GPCLK_DKMS_PROVIDER_REMOVAL_UNPROVEN="false"
-        debug_end "$debug"
-        return 0
-    fi
-
-    validate_rp1_gpclk_repository || return 1
-
-    local script_source="${BASH_SOURCE[0]:-}"
-    local local_helper=""
-    if [[ "$UNINSTALL_SOURCE_VALIDATED" == "true" ]]; then
-        local_helper="$LOCAL_REPO_DIR/scripts/rp1_gpclk_dkms_install.py"
-    elif [[ -n "$script_source" && "$script_source" != "bash" ]]; then
-        local_helper="$(cd "$(dirname "$script_source")" && pwd -P)/rp1_gpclk_dkms_install.py"
-    fi
-
-    if [[ "$DRY_RUN" == "true" ]]; then
-        RP1_GPCLK_DKMS_STATE_DIR="dry-run:no-state-created"
-        RP1_GPCLK_DKMS_HELPER="${local_helper:-dry-run:no-helper-downloaded}"
-    else
-        RP1_GPCLK_DKMS_STATE_DIR=$(mktemp -d /tmp/wsprrypi-rp1-gpclk-dkms.XXXXXX)
-        exec_command "Protect RP1 helper staging directory" chmod 0700 "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || return 1
-        RP1_GPCLK_DKMS_HELPER="$RP1_GPCLK_DKMS_STATE_DIR/rp1_gpclk_dkms_install.py"
-        if [[ -n "$local_helper" && -f "$local_helper" && ! -L "$local_helper" ]]; then
-            exec_command "Stage RP1 installer helper" cp -- "$local_helper" "$RP1_GPCLK_DKMS_HELPER" "$debug" || return 1
-            exec_command "Protect RP1 installer helper" chmod 0700 "$RP1_GPCLK_DKMS_HELPER" "$debug" || return 1
-        else
-            local helper_url="${GIT_RAW_BASE}/${REPO_ORG}/${REPO_NAME}/${REPO_BRANCH}/scripts/rp1_gpclk_dkms_install.py"
-            if ! exec_command "Download RP1 installer helper" curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
-                --output "$RP1_GPCLK_DKMS_HELPER" "$helper_url" "$debug"; then
-                warn "Unable to retrieve the RP1-GPCLK-DKMS installer helper from $helper_url."
-                cleanup_rp1_gpclk_dkms_state
-                return 1
-            fi
-            exec_command "Protect RP1 installer helper" chmod 0700 "$RP1_GPCLK_DKMS_HELPER" "$debug" || return 1
-        fi
-    fi
-
-    if [[ "$DRY_RUN" != "true" ]]; then
-        stage_rp1_provider_requirements "$RP1_GPCLK_DKMS_STATE_DIR" "$debug" || { cleanup_rp1_gpclk_dkms_state; return 1; }
-    fi
-    local remove_args=(--provider-repository "$RP1_GPCLK_DKMS_REPOSITORY" remove --remove "$REMOVE_RP1_GPCLK_DKMS")
-    local removal_output_file=""
-    if [[ "$debug" == "debug" ]]; then
-        remove_args+=(--debug)
-    fi
-    if [[ "$DRY_RUN" != "true" ]]; then
-        removal_output_file="$RP1_GPCLK_DKMS_STATE_DIR/provider-removal-output.log"
-        remove_args+=(--result-file "$RP1_GPCLK_DKMS_STATE_DIR/provider-removal-result.json")
-    fi
-    if ! EXEC_COMMAND_FAILURE_OUTPUT_FILE="$removal_output_file" \
-        exec_command "Check owned RP1 provider" \
-            python3 "$RP1_GPCLK_DKMS_HELPER" "${remove_args[@]}" "$debug"; then
-        warn "RP1-GPCLK-DKMS owned-provider removal failed; the ownership record was retained for recovery."
-        cleanup_rp1_gpclk_dkms_state
-        return 1
-    fi
-    if [[ "$DRY_RUN" != "true" ]]; then
-        local removal_outcome
-        if ! removal_outcome=$(python3 -I - "$RP1_GPCLK_DKMS_STATE_DIR/provider-removal-result.json" <<'PY_REMOVAL_RESULT'
-import json,os,stat,sys
-path=sys.argv[1]
-info=os.lstat(path)
-assert stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_mode&0o077==0 and info.st_size<=4096
-with open(path) as stream:value=json.load(stream)
-assert isinstance(value,dict) and set(value)=={'schemaVersion','contract','outcome'}
-assert type(value['schemaVersion']) is int and value['schemaVersion']==1
-assert value['contract']=='wsprrypi-rp1-provider-removal-v1' and value['outcome'] in {'absent','unmanaged','preserved'}
-print(value['outcome'])
-PY_REMOVAL_RESULT
-        ); then
-            warn "RP1-GPCLK-DKMS client did not supply a valid structured removal outcome."
-            cleanup_rp1_gpclk_dkms_state
-            return 1
-        fi
-        case "$removal_outcome" in
-            absent) RP1_GPCLK_DKMS_PROVIDER_REMOVAL_UNPROVEN="false";;
-            unmanaged|preserved) RP1_GPCLK_DKMS_PROVIDER_REMOVAL_UNPROVEN="true";;
-        esac
-    fi
-    cleanup_rp1_gpclk_dkms_state
-    debug_end "$debug"
-    return 0
 }
 
 # -----------------------------------------------------------------------------
@@ -3532,12 +2914,6 @@ validate_sys_accs() {
     # Iterate through system files
     for file in "${SYSTEM_READS[@]}"; do
         if [[ ! -r "$file" ]]; then
-            if [[ "$file" == "/proc/device-tree/compatible" && \
-                "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-                warn "Missing or unreadable platform identity: $file; continuing because RP1 provider installation was explicitly requested."
-                debug_print "Explicit RP1 provider override permits missing platform identity: $file" "$debug"
-                continue
-            fi
             warn "Missing or unreadable file: $file"
             ((missing++))
             debug_print "Missing or unreadable file: $file" "$debug"
@@ -3859,22 +3235,12 @@ check_arch() {
 
     # Read and process the compatible string
     if ! detected_model=$(tr '\0' '\n' </proc/device-tree/compatible 2>/dev/null | sed -n 's/raspberrypi,//p'); then
-        if [[ "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-            warn "Platform architecture detection is unavailable; continuing because RP1 provider installation was explicitly requested."
-            debug_end "$debug"
-            return 0
-        fi
         debug_end "$debug"
         die 1 "Failed to read or process /proc/device-tree/compatible. Ensure compatibility."
     fi
 
     # Check if the detected model is empty
     if [[ -z "${detected_model:-}" ]]; then
-        if [[ "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-            warn "This system has no recognized Raspberry Pi architecture; continuing because RP1 provider installation was explicitly requested."
-            debug_end "$debug"
-            return 0
-        fi
         debug_end "$debug"
         die 1 "No Raspberry Pi model found in /proc/device-tree/compatible. This system may not be supported."
     fi
@@ -3888,11 +3254,6 @@ check_arch() {
                 is_supported=true
                 debug_print "Model: '$full_name' ($chip) is supported." "$debug"
             else
-                if [[ "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-                    warn "Model '$full_name' ($chip) is normally unsupported; continuing because RP1 provider installation was explicitly requested."
-                    debug_end "$debug"
-                    return 0
-                fi
                 debug_end "$debug"
                 die 1 "Model: '$full_name' ($chip) is not supported."
             fi
@@ -3935,11 +3296,6 @@ check_arch() {
 
     # Log an error if no supported model was found
     if [[ "$is_supported" == false ]]; then
-        if [[ "$INSTALL_RP1_GPCLK_DKMS" == "true" ]]; then
-            warn "Detected Raspberry Pi model '$detected_model' is not recognized or supported; continuing because RP1 provider installation was explicitly requested."
-            debug_end "$debug"
-            return 0
-        fi
         debug_end "$debug"
         die 1 "Detected Raspberry Pi model '$detected_model' is not recognized or supported."
     fi
@@ -5670,13 +5026,12 @@ cleanup_uninstall_source() {
 validate_uninstall_helpers() {
     local scripts="$LOCAL_REPO_DIR/scripts" name path
     local python_helpers=(
-        udp_log_control.py rp1_qualification.py rp1_startup.py install_runtime_reconcile.py
-        runtime_reconcile.py route_application.py rp1_gpclk_dkms_install.py install_ownership.py
+        udp_log_control.py install_ownership.py
         pico_usb_deploy.py pico_usb_bundle.py picotool_install.py precompiled_binary.py
     )
     local shell_helpers=(support_bundle_runtime_install.sh pico_usb_runtime_install.sh)
     local python_paths=()
-    for name in "${python_helpers[@]}" "${shell_helpers[@]}" ../config/pico-usb-installer.json ../config/rp1-provider-requirements.json ../config/picotool-release.json; do
+    for name in "${python_helpers[@]}" "${shell_helpers[@]}" ../config/pico-usb-installer.json ../config/picotool-release.json; do
         path="$scripts/$name"
         if [[ -L "$path" || ! -f "$path" || ! -r "$path" || ! -s "$path" ]]; then
             printf 'Missing or unsafe uninstall helper input: %s\n' "$path" >&2
@@ -6037,8 +5392,6 @@ handle_apt_packages() {
         fi
     fi
 
-    # Build the final platform-aware install list. RP1 kernel-development
-    # packages are absent unless provider installation is selected.
     if ! resolve_apt_package_list "$runtime_pkg"; then
         warn "Failed to resolve the platform-specific APT package list."
         debug_end "$debug"
@@ -7033,7 +6386,6 @@ create_temp_build_swap() {
 preflight_build_resources() {
     PLANNED_BUILD_SWAP_REQUIRED_KB=0
     PLANNED_BUILD_SWAP_AVAILABLE_KB=0
-    # RP1 provider selection does not require the application's build-swap plan.
     [[ "$BINARY_SOURCE" == "build" ]] || return 0
     local mem_total_kb
     local mem_available_kb
@@ -7529,19 +6881,6 @@ finish_upgrade_idle() {
 
 # The provider restores the state it captures before removing its binding.
 # Stop first, and withhold automatic restarts until route restoration succeeds.
-defer_rp1_service_start() {
-    [[ "$DRY_RUN" != true ]] || return 0
-    rp1_gpclk_dkms_installation_selected || return 0
-    stop_binary_service "$@" || return 1
-    local state
-    state=$(systemctl show "$WSPR_SERVICE.service" --property=ActiveState --value) || return 1
-    case "$state" in
-        inactive|failed) ;;
-        *) logE "Cannot verify a stopped backend before RP1 runtime replacement."; return 1 ;;
-    esac
-    RP1_START_DEFERRED=true
-}
-
 stop_binary_service() {
     if systemctl is-active --quiet wsprrypi-maintenance.service 2>/dev/null; then
         local maintenance_jobs
@@ -7803,24 +7142,6 @@ manage_pico_usb_runtime() {
 }
 
 # Resolve this once for the application lifecycle, independently of provider policy.
-prepare_application_startup() {
-    local selector="${LOCAL_REPO_DIR}/scripts/rp1_startup.py"
-    if [[ "$DRY_RUN" == true && "$IS_REPO" != true && "$INSTALL_SOURCE_READY" != true ]]; then
-        RP1_APPLICATION_HARDWARE=deferred
-        logI "Dry run: source unavailable. Pi 5/CM5 use RP1 startup integration; on recognized older Pis omit it and retire only verified files. Unknown hardware holds the change."
-        return 0
-    fi
-    RP1_APPLICATION_HARDWARE=$(python3 -B "$selector" classify) || return 1
-    if [[ "$RP1_APPLICATION_HARDWARE" == non-rp1 ]]; then
-        if [[ "$DRY_RUN" == true ]]; then
-            python3 -B "$selector" "$ACTION" --plan || return 1
-        else
-            exec_command "Retire attributable non-RP1 startup files" python3 -B "$selector" "$ACTION" "$@" || return 1
-        fi
-    fi
-}
-
-# Install the application-owned route companion from the selected checkout.
 begin_application_ownership() {
     [[ "$DRY_RUN" == "true" ]] && return 0
     exec_command "Record application installation ownership" python3 \
@@ -7829,10 +7150,8 @@ begin_application_ownership() {
 
 complete_application_ownership() {
     [[ "$DRY_RUN" == "true" ]] && return 0
-    local flags=()
-    [[ "$RP1_APPLICATION_HARDWARE" != non-rp1 ]] || flags+=(--omit-route-cache)
     exec_command "Commit application installation ownership" python3 \
-        "$LOCAL_REPO_DIR/scripts/install_ownership.py" complete "${flags[@]}" "$@"
+        "$LOCAL_REPO_DIR/scripts/install_ownership.py" complete "$@"
 }
 
 preserve_shared_picotool() {
@@ -7848,30 +7167,6 @@ remove_application_ownership() {
     fi
     exec_command "Retire attributable application sidecars and companion" python3 \
         "$LOCAL_REPO_DIR/scripts/install_ownership.py" remove "$@"
-}
-
-manage_route_application() {
-    if [[ "$ACTION" == "install" ]]; then
-        exec_command "Create route-runtime directory" \
-            install -d -o root -g root -m 0755 /usr/local/lib/wsprrypi "$@" || return 1
-        exec_command "Install Insights station control adapter" \
-            install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/history_install.py" \
-            /usr/local/lib/wsprrypi/history_install.py "$@" || return 1
-        [[ "$RP1_APPLICATION_HARDWARE" == rp1 ]] || return 0
-        exec_command "Install route application companion" \
-            install -o root -g root -m 0755 "${LOCAL_REPO_DIR}/scripts/route_application.py" \
-            /usr/local/lib/wsprrypi/route_application.py "$@" || return 1
-        exec_command "Install runtime reconciliation support" \
-            python3 "${LOCAL_REPO_DIR}/scripts/install_runtime_reconcile.py" install "$@" || return 1
-        exec_command "Install RP1 qualification helper and bundled evidence" \
-            python3 "${LOCAL_REPO_DIR}/scripts/rp1_qualification.py" install-runtime "$@" || return 1
-    elif [[ "$ACTION" == "uninstall" ]]; then
-        [[ "$RP1_APPLICATION_HARDWARE" == rp1 ]] || return 0
-        exec_command "Remove attributable RP1 qualification helper files" \
-            python3 "${LOCAL_REPO_DIR}/scripts/rp1_qualification.py" remove-runtime "$@" || return 1
-        exec_command "Remove runtime reconciliation support" \
-            python3 "${LOCAL_REPO_DIR}/scripts/install_runtime_reconcile.py" remove "$@" || return 1
-    fi
 }
 
 # -----------------------------------------------------------------------------
@@ -8706,10 +8001,6 @@ manage_service() {
             debug_end "$debug"
             return 1
         }
-        if [[ "$RP1_START_DEFERRED" == true ]]; then
-            debug_end "$debug"
-            return 0
-        fi
         exec_command "Start systemd service" \
             systemctl restart "$daemon_systemd_name" "$debug" || {
             debug_end "$debug"
@@ -8772,10 +8063,6 @@ manage_application_state() {
 
 manage_browser_service() {
     # The web unit pulls in the backend through Wants=.
-    if [[ "$RP1_START_DEFERRED" == true ]]; then
-        logE "Cannot start the browser before RP1 runtime restoration."
-        return 1
-    fi
     local debug
     debug=$(debug_start "$@")
     eval set -- "$(debug_filter "$@")"
@@ -9990,8 +9277,6 @@ install_wsprrypi_proxy_block() {
     ProxyPassReverse /wsprrypi/api/support-intake http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-intake
     ProxyPass        /wsprrypi/api/network-safety http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/network-safety
     ProxyPassReverse /wsprrypi/api/network-safety http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/network-safety
-    ProxyPass        /wsprrypi/api/rp1-gpclk-route http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/rp1-gpclk-route
-    ProxyPassReverse /wsprrypi/api/rp1-gpclk-route http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/rp1-gpclk-route
 
     ProxyPass        /wsprrypi/api/control/v1 http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/control/v1
     ProxyPassReverse /wsprrypi/api/control/v1 http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/control/v1
@@ -10239,10 +9524,6 @@ cleanup_files_in_directories() {
 }
 
 restore_daemon_state() {
-    if [[ "$RP1_START_DEFERRED" == true ]]; then
-        logE "RP1 runtime replacement is incomplete. Automatic service restart withheld. Retry installation to complete recovery."
-        return 1
-    fi
     if [[ "${BINARY_INSTALLED:-false}" == "state-retained" ]]; then
         logE "Saved-state transition needs installer completion; automatic service restart is withheld."
         return 1
@@ -10456,10 +9737,6 @@ finish_script() {
         fi
     elif [[ "$ACTION" == "uninstall" && "$overall_status" -eq 0 ]]; then
         printf "\n%s has been uninstalled. Shared apt packages were retained.\n" "$REPO_TITLE"
-        if [[ "$RP1_GPCLK_DKMS_PROVIDER_REMOVAL_UNPROVEN" == "true" ]]; then
-            printf "The RP1-GPCLK-DKMS provider was not removed, as I was unable to prove\n"
-            printf "WsprryPi's secure ownership of the module.\n"
-        fi
         printf "\n"
         if [[ "${REBOOT:-false}" == "true" ]]; then
             printf "Remember to reboot to re-enable your soundcard.\n\n"
@@ -10520,13 +9797,11 @@ manage_wsprry_pi() {
         "manage_exe \"$WSPR_EXE\""
         "manage_support_bundle_runtime"
         "manage_pico_usb_runtime"
-        "manage_route_application"
         "manage_application_state"
         "manage_maintenance_service"
         "manage_i2c"
         "manage_udp_logging"
         "manage_service \"/usr/bin/$WSPR_EXE\" \"$service_command\" \"false\""
-        "activate_rp1_gpclk_runtime_administration"
         "manage_browser_service"
         "manage_web"
         "manage_apache"
@@ -10590,8 +9865,6 @@ manage_wsprry_pi() {
         # captured. Remove it while that service and its companion still
         # exist, then continue with ordinary WsprryPi teardown.
         group_to_execute=(
-            "prepare_owned_rp1_gpclk_runtime_removal"
-            "remove_owned_rp1_gpclk_dkms_provider"
             "${group_to_execute[@]}"
         )
         # Re-add manage_sound at the very end
@@ -10630,12 +9903,6 @@ manage_wsprry_pi() {
                 overall_status=1
                 break
             elif [[ "$ACTION" == "uninstall" ]]; then
-                if [[ "$function_name" == "prepare_owned_rp1_gpclk_runtime_removal" ||
-                    "$function_name" == "remove_owned_rp1_gpclk_dkms_provider" ||
-                    "$function_name" == "manage_route_application" ]]; then
-                    overall_status=1
-                    break
-                fi
                 # Continue independent application teardown, but retain every
                 # failure so uninstall success cannot be reported.
                 overall_status=1
@@ -10674,10 +9941,6 @@ display_action_notes() {
         if [[ "$NO_WEB" == "true" ]]; then
             logI "Web UI disabled (--no-web)."
         fi
-    elif [[ "$REMOVE_RP1_GPCLK_DKMS" == "false" ]]; then
-        logI "RP1-GPCLK-DKMS preserved by explicit operator opt-out."
-    elif [[ "$DRY_RUN" == "true" ]]; then
-        logI "Dry run: would recover exact owned RP1 runtime before application teardown."
     fi
 }
 
@@ -10794,16 +10057,13 @@ _main() {
     display_action_notes "$debug"
 
     # Use the ordinary APT closure before source planning or artifact inspection:
-    # both the RP1 planner and precompiled preparation require Git on fresh Pis.
     if [[ "$ACTION" != "uninstall" ]]; then
         logI "Managing required packages (this may take a few minutes)."
         # All informational output precedes resource and installation commands.
         apply_build_resource_plan || return 1
         handle_apt_packages "$debug" || return 1
         git_clone "$debug" || return 1
-        prepare_rp1_gpclk_dkms_installation "$debug" || return 1
         prepare_precompiled_executable "$debug" || return 1
-        prepare_application_startup "$debug" || return 1
         begin_application_ownership "$debug" || return 1
         if [[ "$BINARY_SOURCE" != "build" ]]; then
             handle_apt_packages precompiled-runtime "$debug" || return 1
@@ -10811,10 +10071,6 @@ _main() {
         validate_support_bundle_age_dependency "$debug" || return 1
         ensure_picotool "$debug" || return 1
         validate_precompiled_runtime "$debug" || return 1
-        validate_rp1_gpclk_build_dependencies "$debug" || return 1
-        defer_rp1_service_start "$debug" || return 1
-        prepare_rp1_gpclk_runtime_update "$debug" || return 1
-        apply_rp1_gpclk_dkms_installation "$debug" || return 1
     fi
 
     # After package management, Apache must actually be available unless web
@@ -10829,7 +10085,6 @@ _main() {
     # Validate all teardown helpers before provider, service, or file removal.
     prepare_uninstall_source "$debug" || return 1
     if [[ "$ACTION" == uninstall ]]; then
-        prepare_application_startup "$debug" || return 1
         preserve_shared_picotool "$debug" || return 1
     fi
 

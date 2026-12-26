@@ -114,7 +114,7 @@ def proxy(settings):
              'Alias /wsprrypi/ /usr/share/wsprrypi/web/', '<Directory /usr/share/wsprrypi/web>',
              '    Options -Indexes', '    AllowOverride None', '    Require all granted', '</Directory>']
     for path in ('config', 'version', 'api/support-bundles', 'api/recovery', 'api/support-intake',
-                 'api/network-safety', 'api/rp1-gpclk-route', 'api/control/v1', 'socket'):
+                 'api/network-safety', 'api/control/v1', 'socket'):
         origin = f'ws://127.0.0.1:{socket}' if path == 'socket' else f'http://127.0.0.1:{web}'
         for directive in ('ProxyPass', 'ProxyPassReverse'):
             lines.append(f'{directive} /wsprrypi/{path} {origin}/{path}')
@@ -182,10 +182,7 @@ def hardware():
     if hardware_record() != 'pending':
         return
     model = Path('/proc/device-tree/model').read_bytes().rstrip(b'\0')
-    # The provider checks the board, SoC and model together, even for opt-out.
-    result = subprocess.check_output(['/usr/bin/python3', '-I',
-        '/usr/libexec/rp1-gpclk-dkms/package_preflight.py', 'policy'], timeout=15, text=True)
-    if result.strip() not in ('eligible', 'inactive') or not model.startswith(b'Raspberry Pi'):
+    if not model.startswith(b'Raspberry Pi'):
         raise ValueError('target Pi identity unavailable')
     boot = Path('/boot/firmware/config.txt')
     if not os.path.lexists(boot) and not boot.parent.is_dir():

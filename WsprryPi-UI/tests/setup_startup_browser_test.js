@@ -22,12 +22,10 @@ async function main() {
     let recoveryOutput, submittedRecovery, releaseRecovery, si5351Support = "yes";
     let holdRecovery = false, readinessState, nextOrdinaryConfig, ambiguousBody, reconciledConfig;
     let maintenance = false, configStatus = 200, holdRuntime = false;
-    let verifiedHandback = false, progressReads = 0, removeRequests = 0;
     let busyReplies = 0;
     const concurrent = process.argv.includes("--concurrent");
     let revision = 1, releaseConflict;
     const revisions = [];
-    const handbackActions = [];
     const count = (method, route) => requests.filter(r => r.method === method && r.route === route).length;
     try {
         const phpPort = await h.freePort();
@@ -44,45 +42,6 @@ async function main() {
                 res.writeHead(status, {"Content-Type": "application/json", "Cache-Control": "no-store"});
                 res.end(JSON.stringify(value));
             };
-            if (route === "/api/rp1-gpclk-route/handback") {
-                if (req.method === "GET") {
-                    if (++progressReads === 1) return json({},503);
-                    return json({handbackAvailable:false,progress:removeRequests
-                        ? {ok:true,state:"runtime_neutral_running",active:"None"}
-                        : {ok:true,state:"runtime_ready",active:"GPIO20"}});
-                }
-                let bytes = "";
-                req.on("data", part => { bytes += part; });
-                req.on("end", () => {
-                    const action = JSON.parse(bytes);
-                    handbackActions.push(action);
-                    if (action.operation === "select-si5351") {
-                        if (!config.draft) return json({ok:false, message:"Output selection held."}, 409);
-                        config.draft.Operation["Transmit Backend"] = "si5351";
-                        return json({ok:true});
-                    }
-                    if (!verifiedHandback && action.operation === "recovery-switch") return json({ok:false,message:"RP1 manager unavailable."},409);
-                    return json(action.operation === "recovery-preflight"
-                        ? {ok:true, requested:action.route, preflightValidated:true, generation:7}
-                        : {ok:true,state:"runtime_switch_queued"});
-                });
-                return;
-            }
-            if (route === "/api/rp1-gpclk-route" && req.method === "GET") {
-                if (recoveryOutput) return json({},503);
-                return json({ok:true,profile:"runtime",state:"runtime_neutral_running",compatible:true,
-                    active:"None",configured:"None",requested:"GPIO4",persisted:"GPIO4",generation:1});
-            }
-            if (route === "/api/rp1-gpclk-route" && req.method === "POST") {
-                let bytes = "";
-                req.on("data", part => { bytes += part; });
-                req.on("end", () => {
-                    if (JSON.parse(bytes).operation !== "remove") return json({},400);
-                    ++removeRequests;
-                    return json({ok:true,profile:"runtime",state:"runtime_remove_queued",active:"GPIO20"});
-                });
-                return;
-            }
             if (route === "/version") {
                 if (versionStatus === 503) failedPolls.push(performance.now());
                 return json({host_status: role, wspr_version: "Browser fixture"}, versionStatus);
@@ -226,9 +185,6 @@ async function main() {
             for (const [name,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
                 await client.send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:name === "mobile"});
                 await run("window.scrollTo({top:0,behavior:'instant'})");
-                if (state === "rp1-handback" || state === "rp1-progress") {
-                    await run("document.getElementById('gpio-output-heading').scrollIntoView({block:'center',behavior:'instant'})");
-                }
                 await client.settleRendering();
                 assert(await run("document.documentElement.scrollWidth <= innerWidth"));
                 if (checkLayout) {
@@ -588,18 +544,9 @@ async function main() {
                 JSON.stringify(backend), "Ordinary Setup loads " + backend);
             assert.equal(count("PATCH","/config"), before);
             if (backend === "rp1-gpclk") {
-                await until("document.getElementById('tx_pin').value === '' && !document.getElementById('callsign').disabled", "Neutral route keeps native edits available");
+                await until("['4','20'].includes(document.getElementById('tx_pin').value)", "Saved RP1 pin");
+                assert.equal(count("GET","/api/rp1-gpclk-route"), 0);
                 await until("document.querySelectorAll('#configTabs [role=tab]').length === 6 && Array.from(document.querySelectorAll('#configTabs [role=tab]')).every(tab => !tab.disabled && !tab.closest('[hidden]'))", "All six Setup tabs available without a route");
-                const previous = handbackActions.length;
-                await run(`window.refusedOutput = "";
-                    window.alert = text => { window.refusedOutput = text; };
-                    document.getElementById("transmit_backend").click()`);
-                await until("window.refusedOutput === 'Output selection held.'", "Si5351 handoff refused");
-                assert.equal(handbackActions.length, previous + 1);
-                assert.equal(handbackActions.pop().operation, "select-si5351");
-                await new Promise(resolve => setTimeout(resolve, 1500));
-                assert.equal(count("PATCH", "/config"), before, "No autosave bypass of a refused handoff");
-                assert.equal(await run("document.getElementById('transmit_backend').checked"), false);
             }
             await run("document.getElementById('callsign').select()");
             const call = backend === "si5351" ? "W1AW" : "K1ABC";
@@ -691,6 +638,15 @@ async function main() {
                 await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
                 assert.equal(submittedRecovery, undefined, "Restoring the original value cancels the first save");
                 const expected = structuredClone(config.draft);
+                if (output === "rp1-unconfirmed") {
+                    await run("document.getElementById('transmitter-hardware-tab').click()");
+                    const pin = "document.getElementById('tx_pin')";
+                    await until(pin + ".getClientRects().length", "Visible RP1 pin selector");
+                    assert(await run(pin + ".matches(':enabled')"), "Initial Setup permits RP1 pin selection");
+                    await capture("initial-rp1-pin");
+                    await run(`${pin}.value = '20'; ${pin}.dispatchEvent(new Event('change',{bubbles:true}))`);
+                    expected.GPIO["Transmit Pin"] = 20;
+                }
                 if (output === "rp1-missing") {
                     await run("document.getElementById('transmitter-hardware-tab').click()");
                     await until("document.getElementById('transmitter-hardware-pane').classList.contains('active')","Native transmitter tab");
@@ -713,7 +669,6 @@ async function main() {
                     })`), "Unavailable tabs stay hidden past Insights fallback");
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'yes')`);
                     assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/provider is unavailable/);
-                    assert(await run("document.getElementById('rp1-route-apply').disabled"));
                     await run("document.getElementById('transmit_backend').click()");
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'no')`);
                     assert.match(await run("NativeStationSetup.error"), /selected output is unavailable/);
@@ -935,57 +890,9 @@ async function main() {
         config.draft.Operation["Transmit Backend"] = "rp1-gpclk";
         await client.send("Page.navigate", {url: "about:blank"});
         await client.send("Page.navigate", {url: origin + "/index.php?page=config#configurationRecoveryPanel"});
-        await until("window.Rp1Handback?.visible && !document.getElementById('wsprform').hidden", "Saved settings visible");
-        assert(await run("!document.getElementById('tx_pin').getClientRects().length"));
-        await capture("rp1-signal");
-        await run("document.getElementById('transmitter-hardware-tab').click()");
-        await until("document.getElementById('tx_pin').getClientRects().length > 0", "Transmitter route picker");
-        await run("document.getElementById('radio-tab').click()");
-        await until("!document.getElementById('tx_pin').getClientRects().length", "Route picker hidden on Signal Setup");
-        await run("document.getElementById('transmitter-hardware-tab').click()");
-        await until("document.getElementById('tx_pin').getClientRects().length > 0", "Transmitter route picker restored");
-        assert(await run("document.getElementById('rp1-route-apply').disabled && document.getElementById('configurationSettingsReview').hidden"));
-        assert(await run("!document.getElementById('wsprform').hidden && !document.getElementById('configTabs').hidden && document.getElementById('callsign').disabled"));
-        assert(await run("window.PicoFirmwareSafety.locked"), "Ordinary changes stay held when firmware status is unavailable");
-        assert.equal(await run("document.getElementById('callsign').value"), String(config.draft.WSPR["Call Sign"]));
-        await run("window.routeErrors=[];window.routeConfirms=0;window.confirm=()=>{window.routeConfirms++;return false};window.alert=message=>window.routeErrors.push(message); const firstPin=document.getElementById('tx_pin');firstPin.value='4';firstPin.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('rp1-route-apply').click()");
-        await until("window.routeErrors[0]?.includes('RP1 manager unavailable') && !document.getElementById('tx_pin').disabled && !document.getElementById('rp1-route-apply').disabled", "Rejected route leaves Setup usable");
-        assert(await run("document.querySelectorAll('#gpio-backend-panel #tx_pin').length === 1 && !document.querySelector('#rp1Handback')"));
-        await capture("rp1-handback");
-        verifiedHandback = true;
-        await run("const pin=document.getElementById('tx_pin');pin.value='20';pin.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('rp1-route-apply').click()");
-        await until("!document.getElementById('rp1-route-progress').hidden","Route reviewed");
-        await h.waitFor(() => handbackActions.length === 4, 'One-click route request', 5000);
-        assert.deepEqual(await run('[window.routeConfirms,window.routeErrors.length]'),[0,1]);
-        assert.deepEqual(handbackActions,[{operation:'recovery-preflight',route:'GPIO4',generation:0},{operation:'recovery-switch',route:'GPIO4',generation:7},{operation:'recovery-preflight',route:'GPIO20',generation:0},{operation:'recovery-switch',route:'GPIO20',generation:7}]);
-        await until("!document.getElementById('rp1-route-progress').hidden && !document.querySelector('.modal-backdrop')", "Progress stays visible outside the form");
-        await until("document.getElementById('rp1-route-elapsed').textContent.includes('1 s elapsed') && document.getElementById('rp1-route-progress').parentNode === document.body", "Timed popup outside the form");
-        await run("window.beforeRouteReload = true");
-        await capture("rp1-progress");
-        await h.waitFor(() => progressReads >= 2, "Switch confirmed after reconnect", 10000);
-        await until("!window.beforeRouteReload && window.Rp1Handback?.visible && document.getElementById('rp1-route-progress').hidden && document.getElementById('tx_pin').getClientRects().length", "Transmitter restored after restart");
-        progressReads = 0;
-        await run("window.beforeRouteReload=true;window.confirm=()=>{throw Error('Unexpected remove confirmation')};const ui=getRp1RouteUi();ui.runtimeProfile=true;ui.active='GPIO20';setTxPin(null);ui.applyAndReboot()");
-        await until("!document.getElementById('rp1-route-progress').hidden && !document.querySelector('.modal-backdrop') && document.getElementById('rp1-route-progress-title').textContent.includes('Removing')", "Removal progress opens");
-        await refresh(503);
-        await until("ControllerMode.transmitterInterrupted", "Daemon disconnect during removal");
-        assert(await run("document.getElementById('rp1-route-progress').getClientRects().length > 0"));
-        await refresh(200);
-        await until("ControllerMode.transmitter", "Daemon reconnect during removal");
-        await h.waitFor(() => progressReads >= 2, "Removal confirmed after disconnect", 10000);
-        await until("!window.beforeRouteReload && window.Rp1Handback?.visible && document.getElementById('rp1-route-progress').hidden && document.getElementById('tx_pin').getClientRects().length", "Transmitter restored after removal");
-        assert.equal(removeRequests,1);
-        assert(progressReads >= 2);
-        assert(await run("!document.getElementById('tx-pin-error').textContent && !document.getElementById('configTabs').hidden"));
-        await until("!document.querySelector('.modal-backdrop') && document.getElementById('tx_pin').getClientRects().length > 0", "Removal returns to Transmitter");
-        await until("document.getElementById('tx_pin').getClientRects().length && !document.getElementById('tx_pin').disabled && !document.getElementById('configTabs').hidden", "Reconnected transmitter has usable route controls");
-        assert(await run("document.querySelector('#gpio-backend-panel #tx_pin') && !document.getElementById('transmit_backend').disabled && !document.getElementById('transmit_backend').closest('[inert]')"));
-        await run("document.getElementById('transmit_backend').click()");
-        await h.waitFor(() => handbackActions.some(action => action.operation === "select-si5351"), "External output selection without GPIO", 5000);
-        assert.strictEqual(config.draft.Operation.Transmit, false);
-        verifiedHandback = false;
-
-        assert.equal(writes(), beforeOutputHold + handbackActions.length + removeRequests);
+        await until("window.ConfigurationRecovery?.active && !document.getElementById('configurationOutputHold').hidden", "Output recovery remains locked");
+        assert.equal(writes(), beforeOutputHold);
+        assert.equal(count("GET","/api/rp1-gpclk-route/handback"), 0);
         await client.send("Page.navigate", {url: "about:blank"});
         readinessState = undefined;
         nextOrdinaryConfig = ordinaryConfig;

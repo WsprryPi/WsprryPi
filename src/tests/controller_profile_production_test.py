@@ -108,7 +108,8 @@ def main():
             connection.request(method, path, body=payload,
                                headers={'Content-Type': 'application/json'} if payload else {})
             response = connection.getresponse()
-            return response.status, json.loads(response.read())
+            raw = response.read()
+            return response.status, raw if response.status == 404 else json.loads(raw)
         finally:
             connection.close()
 
@@ -180,10 +181,10 @@ def main():
             code, devices = request('GET', '/api/control/v1/host/devices')
             assert code == 200 and devices['profiles'] == [], 'Empty enrollment must be ready'
             for method, path in [('GET', '/config'), ('POST', '/control/stop'),
-                                 ('POST', '/api/control/v1/host/local-output/enable'),
-                                 ('POST', '/api/rp1-gpclk-route')]:
+                                 ('POST', '/api/control/v1/host/local-output/enable')]:
                 code, response = request(method, path, '{}')
                 assert code == 409 and response['error']['code'] == 'controller_only', (path, code, response)
+            assert request('POST', '/api/rp1-gpclk-route', '{}') == (404, b'Not found')
             (root / f'status-{cycle}.json').write_text(json.dumps(status, indent=2) + '\n')
             (root / f'version-{cycle}.json').write_text(json.dumps(version, indent=2) + '\n')
         finally:

@@ -121,7 +121,6 @@ async function captureLegacyDrive(client, outputPath, theme, generation) {
         document.body.classList.remove("modal-open");
         suspendConfigAutosave(true);
         document.getElementById("transmit_backend").checked = false;
-        initializeRp1RouteUi();
         clickTransmitBackend();
         setTxPin(4);
         const tab = document.getElementById("transmitter-hardware-tab");
@@ -138,39 +137,6 @@ async function captureLegacyDrive(client, outputPath, theme, generation) {
     await client.settleRendering();
     const screenshot = await client.send("Page.captureScreenshot", { format: "png" });
     fs.writeFileSync(outputPath, screenshot.data, "base64");
-}
-
-async function captureRp1QualificationScreenshot(client, outputPath, theme) {
-    const rendered = await client.send("Runtime.evaluate", {
-        returnByValue: true,
-        expression: `(() => {
-            document.documentElement.setAttribute("data-bs-theme", ${JSON.stringify(theme)});
-            rp1RouteUi.render({profile:"runtime",ok:true,state:"runtime_ready",
-                requested:"GPIO20",persisted:"GPIO20",configured:"GPIO20",active:"GPIO20",
-                reconciled:true,compatible:true,journal:"none",bootOwnership:"runtime controller",
-                outputInhibited:"Disabled",operationalReady:"Ready",
-                structuralCompatibility:"Compatible-unqualified",
-                qualificationEvidence:{status:"verified",scope:{kind:"finite-conducted-tone",
-                    frequencyHz:14097100,driveMa:2}}});
-            // The retained detailed diagnostic panel is inspected explicitly.
-            const panel=document.getElementById("rp1-route-panel");
-            panel.hidden=false;
-            panel.scrollIntoView({block:"end"});
-            const bounds=panel.getBoundingClientRect();
-            return {x:bounds.x+scrollX,y:bounds.y+scrollY,width:bounds.width,height:bounds.height,
-                overflow:document.documentElement.scrollWidth>innerWidth+1,
-                evidence:document.getElementById("rp1-route-eligible").textContent};
-        })()`,
-    });
-    const box=rendered.result.value;
-    assert.equal(box.overflow,false,"qualification facts must fit the viewport");
-    assert.match(box.evidence,/Qualified TONE evidence/);
-    const screenshot=await client.send("Page.captureScreenshot", {
-        format:"png",captureBeyondViewport:false,
-    });
-    fs.writeFileSync(outputPath,screenshot.data,"base64");
-    await client.send("Runtime.evaluate", {expression:
-        'document.getElementById("rp1-route-panel").hidden=true;'});
 }
 
 async function captureSi5351LayoutScreenshot(client, outputPath, theme, missing = false, inventoryError = "") {
@@ -218,103 +184,6 @@ async function captureSi5351LayoutScreenshot(client, outputPath, theme, missing 
         captureBeyondViewport: false,
     });
     fs.writeFileSync(outputPath, screenshot.data, "base64");
-}
-
-async function captureRouteRequiredRp1Screenshot(client, outputPath, theme, removed = false) {
-    await client.send("Runtime.evaluate", {
-        expression: `(() => {
-            document.documentElement.setAttribute("data-bs-theme", ${JSON.stringify(theme)});
-            window.WSPRRYPI_PLATFORM = {
-                ...(window.WSPRRYPI_PLATFORM || {}),
-                raspberryPiGeneration: 5,
-                gpioClockTransmissionSupported: false,
-                gpioClockTransmissionError: "The canonical RP1 GPCLK provider is unavailable. Review the RP1 clock route status below; transmission remains disabled.",
-                rp1GpioOperatorVisible: true,
-                si5351Detected: true,
-            };
-            document.getElementById("transmit_backend").checked = false;
-            document.getElementById("rp1-route-panel").hidden = true;
-            document.getElementById("rp1-route-apply").hidden = false;
-            document.getElementById("rp1-route-state").hidden = false;
-            document.querySelector('#tx_pin option[value=""]').hidden = false;
-            document.querySelector('#tx_pin option[value=""]').disabled = false;
-            updateBackendPlatformSupportUi();
-            clickTransmitBackend();
-            rp1RouteUi.render({
-                profile: "runtime",
-                ok: true,
-                state: "runtime_inhibited",
-                requested: null,
-                persisted: null,
-                configured: null,
-                active: null,
-                moduleRoute: null,
-                reconciled: false,
-                bootOwnership: "runtime controller",
-                journal: "none",
-                services: { "wsprrypi.service": "restored" },
-                endpointOwned: false,
-                endpointOpen: false,
-                outputInhibited: "Disabled",
-                operationalReady: "Ready",
-                developmentPolicy: "Disabled",
-                compatible: true,
-                generation: 0,
-                ...(${JSON.stringify(removed)} ? {
-                    state: "runtime_neutral_running", requested: "GPIO4",
-                    persisted: "GPIO4", configured: "None", active: "None",
-                } : {}),
-            });
-            const tab = document.getElementById("transmitter-hardware-tab");
-            document.querySelectorAll("#configTabs .nav-link").forEach((item) => {
-                item.classList.toggle("active", item === tab);
-                item.setAttribute("aria-selected", item === tab ? "true" : "false");
-            });
-            document.querySelectorAll("#configTabsContent > .tab-pane").forEach((pane) => {
-                const selected = "#" + pane.id === tab.getAttribute("data-bs-target");
-                pane.classList.toggle("active", selected);
-                pane.classList.toggle("show", selected);
-            });
-            document.documentElement.style.scrollBehavior = "auto";
-            const outputPanel = document.getElementById("transmit_backend").closest("fieldset");
-            window.scrollTo(0, Math.max(0, outputPanel.offsetTop - 100));
-        })()`,
-    });
-    await client.settleRendering();
-    const screenshot = await client.send("Page.captureScreenshot", {
-        format: "png",
-        captureBeyondViewport: false,
-    });
-    fs.writeFileSync(outputPath, screenshot.data, "base64");
-}
-
-async function captureRouteProgressModalScreenshot(client, outputPath, theme) {
-    await client.send("Runtime.evaluate", {
-        expression: `(() => {
-            document.documentElement.setAttribute("data-bs-theme", ${JSON.stringify(theme)});
-            window.WSPRRYPI_PLATFORM = {
-                ...(window.WSPRRYPI_PLATFORM || {}),
-                raspberryPiGeneration: 5,
-                gpioClockTransmissionSupported: false,
-                rp1GpioOperatorVisible: true,
-            };
-            document.getElementById("rp1-route-apply").hidden = false;
-            document.getElementById("rp1-route-state").hidden = false;
-            rp1RouteUi.beginProgress("switch", "GPIO20");
-            rp1RouteUi.renderProgress("runtime_unknown", "Wsprry Pi is restarting in idle mode. The route change is still being checked; no further action is needed.");
-            document.getElementById("rp1-route-progress-retry").textContent = "Checking again in 5 s";
-        })()`,
-    });
-    await client.settleRendering();
-    const screenshot = await client.send("Page.captureScreenshot", {
-        format: "png",
-        captureBeyondViewport: false,
-    });
-    fs.writeFileSync(outputPath, screenshot.data, "base64");
-    await client.send("Runtime.evaluate", {
-        expression: `rp1RouteUi.closeProgress()`,
-    });
-    await client.settleRendering();
 }
 
 async function captureBandPreferencesScreenshot(client, outputPath) {
@@ -1120,8 +989,6 @@ async function browserTest() {
     equal(transmitBackendForUi("rp1-gpclk"), "gpio",
         "canonical RP1 backend must load into the operator-facing GPIO selector");
     field("transmit_backend").checked = false;
-    initializeRp1RouteUi();
-    await rp1RouteUi.query();
     updateBackendPlatformSupportUi();
     equal(selectedTransmitBackend(), "gpio",
         "route-neutral Pi 5 RP1 must preserve GPIO for route administration");
@@ -1134,22 +1001,11 @@ async function browserTest() {
     equal(field("backend-selector-hint").textContent,
         "Off uses GPIO through the RP1 GPCLK provider. On uses the attached Si5351 synthesizer.",
         "route-neutral Pi 5 RP1 must use stable backend guidance");
-    equal(field("backendPlatformHint").hidden, true,
-        "the compact RP1 route controls must own route and provider status");
-    equal(field("backendPlatformHint").textContent, "",
-        "the backend platform hint must not duplicate RP1 route status");
-    equal(field("backendStatus").hidden, true,
-        `the backend alert must not duplicate RP1 route status (source=${field("backendStatus").dataset.source || "none"}, text=${field("backendStatus").textContent})`);
-    equal(field("backendStatus").textContent, "",
-        "the hidden backend alert must not retain provisional RP1 copy");
+    ok(field("backendStatus").textContent.includes("RP1"), "show unavailable RP1 status");
     equal(field("legacy-gpio-power-group").hidden, true,
         "Pi 5 must not substitute the legacy GPIO power control");
     equal(field("gpio-backend-panel").hidden, false,
         "route-neutral Pi 5 RP1 must expose the GPIO settings panel");
-    equal(field("rp1-route-panel").hidden, true,
-        "the detailed RP1 route panel must remain hidden for debugging");
-    equal(field("rp1-route-apply").hidden, false,
-        "route-neutral Pi 5 RP1 must expose the compact route action");
     equal(field("si5351-backend-panel").hidden, true,
         "route administration must not imply Si5351 was selected");
     equal(buildConfigPayload().GPIO["RP1 Drive mA"], 8,
@@ -1167,70 +1023,9 @@ async function browserTest() {
     equal(buildConfigPayload().GPIO["RP1 Drive mA"], 8,
         "route setup must preserve the selected RP1 drive state");
     equal(field("tx_pin").value, "20", "keep the route preview visible");
-    equal(buildConfigPayload().GPIO["Transmit Pin"], 4,
-        "unapplied GPIO20 must not leak into an unrelated settings save");
-    rememberLoadedRoutePin(20);
+    equal(buildConfigPayload().GPIO["Transmit Pin"], 20, "save GPIO20 with other settings");
     field("tx_pin").value = "4";
-    equal(buildConfigPayload().GPIO["Transmit Pin"], 20,
-        "unapplied GPIO4 must not replace persisted GPIO20");
-    rememberLoadedRoutePin(4);
-    field("tx_pin").value = "20";
-    rp1RouteUi.render({
-        profile: "runtime", ok: true, state: "runtime_inhibited",
-        requested: null, persisted: null, active: null,
-        compatible: true, generation: 0,
-    });
-    ok(selectedBackendUnavailableMessage().includes("No RP1 clock route is selected"),
-        "RP1 empty-route warning must acknowledge the neutral selector state");
-    equal(field("transmit_backend").checked, false,
-        "RP1 route state must not change the backend switch");
-    rp1RouteUi.render({
-        profile: "runtime", ok: true, state: "runtime_inhibited",
-        requested: "GPIO20", persisted: "GPIO20", active: "GPIO4",
-        compatible: true, generation: 1,
-    });
-    updateBackendPlatformSupportUi();
-    ok(selectedBackendUnavailableMessage().includes("GPIO20 is selected, but GPIO4 is active"),
-        "RP1 warning must describe a selected-versus-active mismatch");
-    equal(field("transmit_backend").checked, false,
-        "RP1 route mismatch must not change the backend switch");
-    for (const persisted of ["GPIO4", "GPIO20"]) {
-        rp1RouteUi.beginProgress("remove", "None");
-        const removed = {
-            profile: "runtime", ok: true, state: "runtime_neutral_running",
-            requested: persisted, persisted, configured: "None", active: "None",
-            compatible: true, generation: 2,
-        };
-        rp1RouteUi.render(removed);
-        rp1RouteUi.closeProgress();
-        setTxPin(Number(persisted.slice(4)));
-        rp1RouteUi.render(removed);
-        equal(field("tx_pin").value, "", "refresh after removal must select None");
-        clickTransmitPin();
-        equal(field("rp1-route-apply").disabled, true, "removed route must leave the action disabled");
-        equal(field("rp1-route-state").textContent, "Route removed", "removal status matches the selector");
-        equal(buildConfigPayload().GPIO["Transmit Pin"], Number(persisted.slice(4)),
-            "neutral route must retain the saved GPIO fallback in unrelated configuration saves");
-    }
-    rp1RouteUi.render({
-        profile: "runtime", ok: true, state: "runtime_ready",
-        requested: "GPIO20", persisted: "GPIO20", active: "GPIO20",
-        compatible: true, generation: 2,
-        liveQualification: "Qualified (scoped TONE evidence)",
-        structuralCompatibility: "Compatible-unqualified",
-        operationalReady: "Ready", outputInhibited: "Disabled",
-        qualificationEvidence: {status: "verified", scope: {
-            kind: "finite-conducted-tone", frequencyHz: 14097100, driveMa: 2}},
-    });
-    ok(field("rp1-route-eligible").textContent.includes("Qualified TONE evidence"),
-        "route evidence must preserve its finite TONE scope");
-    equal(field("rp1-structural-compatibility").textContent, "Compatible-unqualified",
-        "external qualification cannot relabel structural module compatibility");
-    equal(field("rp1-application-eligibility").textContent, "Depends on band and mode",
-        "route evidence cannot imply application eligibility");
-    updateBackendPlatformSupportUi();
-    ok(selectedBackendUnavailableMessage().includes("GPIO20 is selected and active"),
-        "RP1 warning must not ask for a route that is already active");
+    equal(buildConfigPayload().GPIO["Transmit Pin"], 4, "save GPIO4 with other settings");
     equal(field("backend-selector-hint").textContent,
         "Off uses GPIO through the RP1 GPCLK provider. On uses the attached Si5351 synthesizer.",
         "RP1 selector guidance must remain stable after status changes");
@@ -1417,19 +1212,11 @@ async function main() {
             );
             await captureRp1DriveScreenshot(client, path.join(screenshotDir, "RP1_Drive_Desktop_Light.png"), "light");
             await captureRp1DriveScreenshot(client, path.join(screenshotDir, "RP1_Drive_Desktop_Dark.png"), "dark");
-            await captureRp1QualificationScreenshot(client, path.join(screenshotDir, "RP1_Qualification_Desktop_Light.png"), "light");
-            await captureRp1QualificationScreenshot(client, path.join(screenshotDir, "RP1_Qualification_Desktop_Dark.png"), "dark");
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Desktop_Light.png"), "light");
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Desktop_Dark.png"), "dark");
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Missing_Desktop.png"), "light", true);
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Timeout_Desktop.png"), "light", true,
                 "Si5351 address discovery timed out; configuration remains available.");
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Required_Desktop_Light.png"), "light");
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Required_Desktop_Dark.png"), "dark");
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Removed_Desktop_Light.png"), "light", true);
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Removed_Desktop_Dark.png"), "dark", true);
-            await captureRouteProgressModalScreenshot(client, path.join(screenshotDir, "RP1_Route_Progress_Desktop_Light.png"), "light");
-            await captureRouteProgressModalScreenshot(client, path.join(screenshotDir, "RP1_Route_Progress_Desktop_Dark.png"), "dark");
             await captureBandPreferencesScreenshot(client, path.join(screenshotDir, "Band_Preferences_Desktop.png"));
             await client.send("Emulation.setDeviceMetricsOverride", {
                 width: 390,
@@ -1452,19 +1239,11 @@ async function main() {
             await captureBandPreferencesScreenshot(client, path.join(screenshotDir, "Band_Preferences_Mobile.png"));
             await captureRp1DriveScreenshot(client, path.join(screenshotDir, "RP1_Drive_Mobile_Light.png"), "light");
             await captureRp1DriveScreenshot(client, path.join(screenshotDir, "RP1_Drive_Mobile_Dark.png"), "dark");
-            await captureRp1QualificationScreenshot(client, path.join(screenshotDir, "RP1_Qualification_Mobile_Light.png"), "light");
-            await captureRp1QualificationScreenshot(client, path.join(screenshotDir, "RP1_Qualification_Mobile_Dark.png"), "dark");
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Mobile_Light.png"), "light");
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Mobile_Dark.png"), "dark");
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Missing_Mobile.png"), "dark", true);
             await captureSi5351LayoutScreenshot(client, path.join(screenshotDir, "Si5351_Timeout_Mobile.png"), "dark", true,
                 "Si5351 address discovery timed out; configuration remains available.");
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Required_Mobile_Light.png"), "light");
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Required_Mobile_Dark.png"), "dark");
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Removed_Mobile_Light.png"), "light", true);
-            await captureRouteRequiredRp1Screenshot(client, path.join(screenshotDir, "RP1_Route_Removed_Mobile_Dark.png"), "dark", true);
-            await captureRouteProgressModalScreenshot(client, path.join(screenshotDir, "RP1_Route_Progress_Mobile_Light.png"), "light");
-            await captureRouteProgressModalScreenshot(client, path.join(screenshotDir, "RP1_Route_Progress_Mobile_Dark.png"), "dark");
         }
         console.log("conditional_transmit_gpio_integration_test passed");
     } catch (error) { failure = error; }

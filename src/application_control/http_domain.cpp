@@ -10,7 +10,6 @@
 #include "application_storage/application_state.hpp"
 #include "privileged_network_admin.hpp"
 #include "privileged_network_managed_ini.hpp"
-#include "rp1_gpclk_route_service.hpp"
 #include "support_bundle_http.hpp"
 #include "support_bundle_intake_production.hpp"
 #include "web_server_routes.hpp"
@@ -94,7 +93,7 @@ public:
         web_server_routes::register_config(*this,cors);
         web_server_routes::register_pairing(*this,backend_pairing_service,snapshot);
         web_server_routes::register_control(*this,cors,backend_pairing_service,snapshot);
-        web_server_routes::register_privileged_admin(*this,network_,productionRp1GpclkRouteService());
+        web_server_routes::register_privileged_admin(*this,network_);
         web_server_routes::register_version(*this,cors);
         Post("/api/recovery/session",[snapshot](const auto &request,auto &response){
             response.set_header("Cache-Control","no-store");

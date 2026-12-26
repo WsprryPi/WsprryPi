@@ -15,9 +15,6 @@ RP1_DKMS="/usr/sbin/dkms"
 RP1_MODINFO="/usr/sbin/modinfo"
 RP1_PYTHON="/usr/bin/python3"
 RP1_TIMEOUT="/usr/bin/timeout"
-RP1_RUNTIME_PROVIDER="/usr/lib/rp1-gpclk-dkms/runtime_provider.py"
-RP1_QUALIFICATION="/usr/local/lib/wsprrypi/rp1_qualification.py"
-RP1_INSTALLATION_RECORD="/var/lib/rp1-gpclk-dkms/provider-installation.json"
 
 STAMP="$(date -u +"%Y%m%dT%H%M%SZ")"
 HOST="$(hostname -s 2>/dev/null || echo raspberrypi)"
@@ -341,92 +338,6 @@ run_bounded_absolute_cmd() {
       echo "Collection status: bounded command runner unavailable ($RP1_TIMEOUT)"
     } > "${OUT_DIR}/commands/${name}.txt"
   fi
-}
-
-collect_rp1_record_summary() {
-  run_bounded_absolute_cmd rp1_gpclk_ownership_identity "$RP1_PYTHON" -I - "$RP1_INSTALLATION_RECORD" <<'PY_RP1_IDENTITY'
-import json, os, re, stat, sys
-OWNER_UID = 0
-
-def pairs(items):
-    value = {}
-    for key, item in items:
-        if key in value: raise ValueError('duplicate field')
-        value[key] = item
-    return value
-
-def summarize(value):
-    if (not isinstance(value, dict) or value.get('owner') != 'RP1-GPCLK-DKMS' or value.get('client') != 'WsprryPi/WsprryPi' or
-        value.get('repository') not in ('WsprryPi/RP1-GPCLK-DKMS',) or
-        value.get('schema') != 'rp1-gpclk-dkms-provider-installation-v1' or
-        value.get('channel') not in ('development', 'release') or
-        value.get('qualificationClaim') is not False):
-        raise ValueError('untrusted record')
-    manifest = value.get('manifest', {})
-    if not isinstance(manifest, dict): raise ValueError('invalid manifest')
-    product = (manifest if value['channel'] == 'release' else value).get('productVersion')
-    if not isinstance(product, str) or not re.match(r'^(?:[2-9]|[1-9][0-9]+)\.', product):
-        raise ValueError('unsupported product')
-    if value['channel'] == 'development' and 'manifest' in value:
-        raise ValueError('mixed development identity')
-    if value['channel'] == 'release' and ('productVersion' in value or manifest.get('repository') != value['repository'] or
-            manifest.get('sourceCommit') != value.get('sourceCommit') or
-            manifest.get('releaseTag') != 'v'+product or value.get('tag') != 'v'+product):
-        raise ValueError('mixed release identity')
-    result = {'status': 'recorded-only', 'liveValidated': False,
-              'selection': value['channel'], 'qualificationEstablished': False,
-              'publicationVerified': False}
-    fields = {'sourceCommit': (value.get('sourceCommit'), '[0-9a-f]{40}'),
-              'sourceTree': (value.get('sourceTree'), '[0-9a-f]{40}'),
-              'productVersion': (value.get('productVersion', manifest.get('productVersion')), r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?'),
-              'debianVersion': (manifest.get('debianVersion'), r'[0-9]+\.[0-9]+\.[0-9]+-[0-9]+'),
-              'recordedReleaseTag': (value.get('tag'), re.escape('v'+product)),
-              'consumerUapiSha256': (value.get('uapiSha256', manifest.get('uapi', {}).get('sha256'))
-                   if isinstance(manifest.get('uapi', {}), dict) else None, '[0-9a-f]{64}')}
-    for key, (item, pattern) in fields.items():
-        if item is not None:
-            if not isinstance(item, str) or re.fullmatch(pattern, item) is None:
-                raise ValueError('invalid identity')
-            result[key] = item
-    runtime = value.get('runtime', {})
-    if not isinstance(runtime, dict): raise ValueError('invalid runtime')
-    for key in ('bindingSha256', 'artifactSetSha256'):
-        item = runtime.get(key)
-        if item is not None:
-            if not isinstance(item, str) or re.fullmatch('[0-9a-f]{64}', item) is None:
-                raise ValueError('invalid runtime identity')
-            result[key] = item
-    identities = runtime.get('compatibilityIdentities', {})
-    if not isinstance(identities, dict): raise ValueError('invalid route identities')
-    result['compatibilityIdentities'] = {}
-    for route in ('gpio4', 'gpio20'):
-        if route in identities:
-            item = identities[route]
-            if item != 'v'+product+'-rp1-'+route:
-                raise ValueError('invalid route identity')
-            result['compatibilityIdentities'][route] = item
-    return result
-
-def read_summary(path):
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        try:
-            info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != OWNER_UID or
-                info.st_mode & 0o077 or info.st_size > 4*1024*1024):
-                raise ValueError('untrusted record file')
-            with os.fdopen(fd, 'rb', closefd=False) as stream: data = stream.read(4*1024*1024+1)
-            if len(data) > 4*1024*1024: raise ValueError('read bound')
-        finally: os.close(fd)
-        return summarize(json.loads(data, object_pairs_hook=pairs))
-    except FileNotFoundError: return {'status': 'absent'}
-    except (OSError, ValueError, TypeError, KeyError): return {'status': 'unavailable-or-invalid'}
-
-if __name__ == '__main__':
-    print(json.dumps({'contract': 'wsprrypi-rp1-ownership-diagnostics-v1',
-        'installation': read_summary(sys.argv[1]),
-        'pendingRemoval': read_summary(sys.argv[1]+'.removal-pending')}))
-PY_RP1_IDENTITY
 }
 
 safe_root_owned_regular_file() {
@@ -1396,42 +1307,12 @@ else
   echo "Collection status: /proc/modules absent or inaccessible" \
     > "${OUT_DIR}/commands/rp1_gpclk_loaded_modules.txt"
 fi
-if [[ -f "$RP1_INSTALLATION_RECORD" ]]; then
-  echo "WsprryPi installation record present" \
-    > "${OUT_DIR}/hardware/rp1-gpclk/wsprrypi-installation-record.txt"
-else
-  echo "WsprryPi installation record absent or inaccessible" \
-    > "${OUT_DIR}/hardware/rp1-gpclk/wsprrypi-installation-record.txt"
-fi
-collect_rp1_record_summary
-if safe_root_owned_regular_file "$RP1_QUALIFICATION"; then
-  run_bounded_absolute_cmd rp1_gpclk_qualification_evidence \
-    "$RP1_PYTHON" -I "$RP1_QUALIFICATION" status
-else
-  echo "Qualification evidence interpreter absent, inaccessible, or unsafe" \
-    > "${OUT_DIR}/commands/rp1_gpclk_qualification_evidence.txt"
-fi
-if safe_root_owned_regular_file "$RP1_RUNTIME_PROVIDER"; then
-  run_bounded_absolute_cmd rp1_gpclk_runtime_provider_inspect \
-    "$RP1_PYTHON" "$RP1_RUNTIME_PROVIDER" inspect
-else
-  {
-    echo "\$ $RP1_PYTHON $RP1_RUNTIME_PROVIDER inspect"
-    echo
-    echo "Collection status: runtime provider absent, inaccessible, or unsafe ($RP1_RUNTIME_PROVIDER)"
-  } > "${OUT_DIR}/commands/rp1_gpclk_runtime_provider_inspect.txt"
-fi
 run_cmd rp1_gpclk_device_state sh -c "if [ -e /dev/rp1-gpclk ]; then ls -l /dev/rp1-gpclk; else echo 'device unavailable'; fi"
-run_cmd rp1_gpclk_route_socket systemctl show rp1-gpclk-route-manager.socket --property=ActiveState,UnitFileState,FragmentPath
-run_cmd rp1_gpclk_route_journals sh -c "find /var/lib/rp1-gpclk-dkms/route-transactions -maxdepth 1 -type f -name '*.json' -printf '%f %u:%g %m %s bytes\n' 2>/dev/null | sort || true"
 {
   echo "Provider provisioning and package identity: external to WsprryPi"
   echo "DKMS registration and kernel-specific module identity: captured as passive command reports"
-  echo "WsprryPi ownership record: bounded identity whitelist; full record contents are not copied"
-  echo "Runtime provider readiness: captured through the read-only inspect operation when available"
   saved_transmit_pin=$(diagnostic_value transmit_pin) || saved_transmit_pin="unavailable"
   if [[ "$saved_transmit_pin" =~ ^[0-9]+$ ]]; then echo "Persisted route: GPIO${saved_transmit_pin}"; else echo "Persisted route: unavailable from backend diagnostics"; fi
-  echo "Active route and operation readiness: reported through the runtime provider protocol"
   echo "Qualification: not established by this support bundle"
 } > "${OUT_DIR}/hardware/rp1-gpclk/evidence-summary.txt"
 

@@ -3,6 +3,7 @@
 #include "si5351_inventory_process.hpp"
 #include "backend_capabilities.hpp"
 #include "config_handler.hpp"
+#include "rp1_gpclk_route_service.hpp"
 #include "config_handler_deserialization.hpp"
 #include "config_handler_serialization.hpp"
 #include "i2c_bus_inventory.hpp"
@@ -414,28 +415,34 @@ namespace
         config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
         resolve_backend_specific_config(config);
         config_to_json();
-        patch_all_from_web({
-            {"Operation", {{"Transmit Backend", "gpio"}}},
-            {"GPIO", {{"Transmit Pin", 20}}}});
+        config.gpio_tx_pin = config.tx_pin = 4;
+        config.transmit = true;
+        config_to_json();
+        const auto patch = nlohmann::json{{"Operation", {{"Transmit Backend", "gpio"}}},
+                                          {"GPIO", {{"Transmit Pin", 20}}}};
+        bool fail = true;
+        wsprrypi::Rp1GpclkRouteService client([&](const std::string &action) {
+            require(!config.transmit, "route command preceded stop");
+            if (fail) throw std::runtime_error("fixture driver absent");
+            const bool select = action == "gpio20";
+            require(select || action == "status", "unexpected route operation");
+            return nlohmann::json{{"session",1},{"generation",select ? 1 : 0},{"route",select ? 2 : 0},
+                {"flags",select ? 6 : 0},{"overlay",select ? 1 : 0},{"error",0},
+                {"pair","v1-"+std::string(64,'a')},{"outputInhibited","Y"},{"rebootRequired",false}}.dump();
+        });
+        try { patch_route_for_test(patch, client); }
+        catch (const std::runtime_error &error) {
+            require(std::string(error.what()) == "fixture driver absent", error.what());
+            fail = false;
+        }
+        require(!fail && config.gpio_tx_pin == 4 && !config.transmit, "failed route was published");
+        patch_route_for_test(patch, client);
         require(
             config.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
                 config.gpio_tx_pin == 20 &&
                 jConfig["Operation"].value("Transmit Backend", std::string()) ==
                     "rp1-gpclk",
             "Pi 5 web GPIO changes must retain the canonical RP1 backend identity");
-
-        config.transmit_backend = TransmitBackendKind::GPIO;
-        resolve_backend_specific_config(config);
-        config_to_json();
-        std::string route_persistence_error;
-        require(
-            persist_rp1_gpclk_route_config(4, &route_persistence_error) &&
-                config.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
-                config.gpio_tx_pin == 4 &&
-                jConfig["Operation"].value("Transmit Backend", std::string()) ==
-                    "rp1-gpclk",
-            "Pi 5 route persistence must promote route-neutral GPIO to the canonical RP1 backend: " +
-                route_persistence_error);
 
         clear_rp1_gpclk_provider_available_override_for_test();
         set_raspberry_pi_generation_override_for_test(4);
@@ -937,7 +944,7 @@ void test_idle_startup_overrides()
         config = saved;
     }
 
-    for (const char *flag : {"WSPRRYPI_ROUTE_RESTORE_IDLE", "WSPRRYPI_RP1_REBOOT_IDLE", "WSPRRYPI_UPGRADE_IDLE"})
+    for (const char *flag : {"WSPRRYPI_UPGRADE_IDLE"})
     {
         setenv(flag, "offline-restoration", 1);
         for (auto policy : {EnableOnBootBehavior::Never,
@@ -966,25 +973,6 @@ void test_idle_startup_overrides()
 
 int main(int argc, char *argv[])
 {
-    if (argc == 2 && (std::string(argv[1]) == "--apt-hold-present" ||
-                      std::string(argv[1]) == "--apt-hold-absent"))
-    {
-        const bool held = std::string(argv[1]) == "--apt-hold-present";
-        init_default_config();
-        config.use_ini = false;
-        config.transmit = true;
-        config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
-        config.mode = ModeType::WSPR;
-        for (bool route_pending : {false, true})
-        {
-            set_rp1_route_transaction_inhibited(route_pending);
-            require(runtime_transmit_requested(config), "the positive control must request transmission");
-            require(runtime_transmit_enabled(config) == (!held && !route_pending), "RP1 transmission admission");
-            require(schedule_preparation_allowed(config) == !held, "maintenance handback respects the durable hold");
-            require(runtime_transmit_preparation_enabled(config) == !held, "RP1 takeover preparation admission");
-        }
-        return 0;
-    }
     if (const auto inventory_exit = si5351_inventory_process::helper_main(argc, argv))
         return *inventory_exit;
     if (argc == 2 && std::string(argv[1]) == "--native-transient-ini-only")
@@ -1467,9 +1455,6 @@ int main(int argc, char *argv[])
                     {"generation", 20},
                     {"persisted", "GPIO20"},
                     {"active", "GPIO20"},
-                    {"reconciled", true},
-                    {"journal", "none"},
-                    {"contractIdentity", "rp1-gpclk-route-manager"},
                     {"endpointOpen", false},
                     {"endpointOwned", true},
                     {"state", "idle"},
@@ -2132,8 +2117,6 @@ int main(int argc, char *argv[])
                 return nlohmann::json{
                     {"ok", true}, {"generation", 20},
                     {"persisted", "GPIO4"}, {"active", "GPIO4"},
-                    {"reconciled", true}, {"journal", "none"},
-                    {"contractIdentity", "rp1-gpclk-route-manager"},
                     {"endpointOpen", false}, {"endpointOwned", true},
                     {"state", "idle"}, {"outputInhibited", "Disabled"},
                     {"operationalReady", "Ready"}};
@@ -5795,10 +5778,10 @@ int main(int argc, char *argv[])
                 ["GPIO Clock Transmission Error"].get<std::string>();
         require(
             neutral_gpio_error.find(
-                "canonical RP1 GPCLK provider is unavailable") !=
+                "RP1 output is unavailable") !=
                     std::string::npos &&
                 neutral_gpio_error.find(
-                    "Review the RP1 clock route status below") !=
+                    "Check the driver and selected pin") !=
                     std::string::npos,
             "route-neutral Pi 5 must report the explicit next operator action");
         std::string neutral_backend_error;
@@ -5807,6 +5790,9 @@ int main(int argc, char *argv[])
                 neutral_backend_error.find("/dev/rp1-gpclk") != std::string::npos,
             "route-neutral configuration must not weaken live GPIO transmission readiness");
         set_patch_all_from_web_runtime_apply_suppressed_for_test(true);
+        config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
+        config.gpio_tx_pin = config.tx_pin = 20;
+        config_to_json();
         patch_all_from_web({
             {"Meta", {{"debug_logging", true}}},
             {"GPIO", {
@@ -8361,22 +8347,17 @@ int main(int argc, char *argv[])
             config_to_json();
             json_to_ini();
         }
-        set_rp1_route_transaction_inhibited(true);
         int reconcile_calls = 0;
         set_rp1_development_reconcile_invoker_for_test(
             [&reconcile_calls](const std::string &route) {
                 ++reconcile_calls;
                 require(route == "GPIO4",
                     "positional RP1 WSPR must reconcile the confirmed route");
-                set_rp1_route_transaction_inhibited(false);
                 return nlohmann::json{
                     {"ok", true},
                     {"generation", 43},
                     {"persisted", "GPIO4"},
                     {"active", "GPIO4"},
-                    {"reconciled", true},
-                    {"journal", "none"},
-                    {"contractIdentity", "rp1-gpclk-route-manager"},
                     {"endpointOpen", false},
                     {"endpointOwned", true},
                     {"state", "idle"},
@@ -8423,7 +8404,6 @@ int main(int argc, char *argv[])
         config.transmit = true;
         config.transmit_backend = TransmitBackendKind::RP1_GPCLK;
         config.rp1_development_confirmation_json = "supplied-but-not-yet-validated";
-        set_rp1_route_transaction_inhibited(true);
         bool local_effective = true;
         PiOutputControlHooks hooks;
         hooks.local_effective = [&local_effective]() {return local_effective;};
@@ -8433,12 +8413,15 @@ int main(int argc, char *argv[])
         {
             config.mode = mode;
             config.transmit = false;
-            require(schedule_preparation_allowed(config) && !runtime_transmit_preparation_enabled(config) &&
-                    !runtime_transmit_enabled(config), "idle schedule eligibility cannot enable output");
+            set_rp1_route_transaction_inhibited(false);
+            require(!runtime_transmit_preparation_enabled(config) && !runtime_transmit_enabled(config),
+                    "idle state cannot enable output");
             config.transmit = true;
-            require(runtime_transmit_preparation_enabled(config) &&
-                    !runtime_transmit_enabled(config),
-                "managed RP1 finite modes may prepare confirmation while the route remains inhibited");
+            set_rp1_route_transaction_inhibited(true);
+            require(!schedule_preparation_allowed(config) && !runtime_transmit_preparation_enabled(config) &&
+                    !runtime_transmit_enabled(config), "inhibition must also block preparation");
+            set_rp1_route_transaction_inhibited(false);
+            require(runtime_transmit_preparation_enabled(config), "clear route allows preparation");
             local_effective = false;
             require(!runtime_transmit_preparation_enabled(config),
                 "managed RP1 preparation must preserve local ownership priority");
@@ -8448,6 +8431,7 @@ int main(int argc, char *argv[])
                 "managed RP1 preparation must preserve reload inhibition");
             reset_managed_reload_runtime_for_test();
         }
+        set_rp1_route_transaction_inhibited(true);
         config.rp1_development_confirmation_json.clear();
         require(!schedule_preparation_allowed(config), "maintenance cannot grant missing launch confirmation");
         require(!runtime_transmit_preparation_enabled(config),
@@ -8473,16 +8457,15 @@ int main(int argc, char *argv[])
         int reconciles = 0;
         set_rp1_development_reconcile_invoker_for_test([&](const std::string &) {
             ++reconciles;
-            set_rp1_route_transaction_inhibited(false);
             return nlohmann::json{{"ok",true},{"generation",44},{"persisted","GPIO4"},
-                {"active","GPIO4"},{"reconciled",true},{"journal","none"},
+                {"active","GPIO4"},
                 {"endpointOpen",false},{"endpointOwned",true},{"state","idle"}};
         });
         set_scheduler_execution_suppressed_for_test(true);
         for (const auto mode : {ModeType::QRSS, ModeType::FSKCW, ModeType::DFCW})
         {
             config.mode = mode;
-            set_rp1_route_transaction_inhibited(true);
+            set_rp1_route_transaction_inhibited(false);
             reset_current_transmission_request_for_test();
             local_effective = false;
             const int before = reconciles;
@@ -8524,20 +8507,15 @@ int main(int argc, char *argv[])
             config.rp1_development_confirmation_json);
         set_scheduler_execution_suppressed_for_test(true);
         const bool persistent_transmit_before = config.transmit;
-        set_rp1_route_transaction_inhibited(true);
         set_rp1_development_reconcile_invoker_for_test(
             [](const std::string &route) {
                 require(route == "GPIO4",
                     "direct RP1 tone must reconcile the confirmed route");
-                set_rp1_route_transaction_inhibited(false);
                 return nlohmann::json{
                     {"ok", true},
                     {"generation", 42},
                     {"persisted", "GPIO4"},
                     {"active", "GPIO4"},
-                    {"reconciled", true},
-                    {"journal", "none"},
-                    {"contractIdentity", "rp1-gpclk-route-manager"},
                     {"endpointOpen", false},
                     {"endpointOwned", true},
                     {"state", "idle"},
@@ -8567,7 +8545,6 @@ int main(int argc, char *argv[])
                 config.transmit == persistent_transmit_before,
             "valid direct RP1 tone confirmation must reconcile before gating, bind the committed request, start once, and not mutate persistent transmit");
 
-        set_rp1_route_transaction_inhibited(true);
         error.clear();
         const bool replay_started = start_direct_tone_execution_for_test(
             config, entry, entry.dial_frequency_hz, &error);
@@ -8594,7 +8571,6 @@ int main(int argc, char *argv[])
         for (const std::string& rejected : rejected_confirmations)
         {
             config.rp1_development_confirmation_json = rejected;
-            set_rp1_route_transaction_inhibited(true);
             error.clear();
             const bool malformed_started = start_direct_tone_execution_for_test(
                 config, entry, entry.dial_frequency_hz, &error);

@@ -449,8 +449,9 @@ std::string serialize_config_ini_projection_for_management(const nlohmann::json 
 std::string patch_config_with_persistence_coordinator(const nlohmann::json &,
     const std::string &expected_revision, const ConfigPersistenceCoordinator &);
 std::pair<nlohmann::json, std::string> get_public_config_snapshot();
+namespace wsprrypi { class Rp1GpclkRouteService; }
+void patch_route_for_test(const nlohmann::json &, wsprrypi::Rp1GpclkRouteService &);
 void set_patch_all_from_web_runtime_apply_suppressed_for_test(bool suppressed) noexcept;
-bool persist_rp1_gpclk_route_config(int gpio, std::string *error_message = nullptr) noexcept;
 
 /**
  * @brief Repairs or restores the configuration from stock defaults.

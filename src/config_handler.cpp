@@ -62,6 +62,8 @@
 #include "json.hpp"
 #include "logging.hpp"
 #include "scheduling.hpp"
+#include "rp1_gpclk_route_service.hpp"
+#include "transmitter_runtime_bridge.hpp"
 #if WSPRRYPI_BACKEND_SI5351
 #include "si5351_device.hpp"
 #endif
@@ -2183,8 +2185,8 @@ void json_to_config()
 }
 
 namespace {
-std::string config_revision_locked() {
-    auto bytes = jConfig.dump();
+std::string config_revision_locked(const nlohmann::json &source = jConfig) {
+    auto bytes = source.dump();
     if(wsprrypi::application_database_selected())
         bytes += "\n"+wsprrypi::database_configuration_input().record_revision;
     unsigned char digest[SHA256_DIGEST_LENGTH];
@@ -2449,11 +2451,7 @@ bool apply_enable_on_boot_startup_policy()
 {
     suppressed_generation.clear();
 #ifndef _WIN32
-    // Route restoration and software upgrades start the transmitter idle.
-    // This startup-only override leaves the saved boot preference unchanged.
-    if (std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") != nullptr ||
-        std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr ||
-        std::getenv("WSPRRYPI_UPGRADE_IDLE") != nullptr)
+    if (std::getenv("WSPRRYPI_UPGRADE_IDLE") != nullptr)
     {
         const bool requested = config.transmit;
         config.transmit = false;
@@ -2652,7 +2650,8 @@ void patch_all_from_web(const nlohmann::json &j) { (void)patch_all_from_web_revi
 static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, const std::string &expected_revision,
     LocalEnableAction action, bool confirmed,
     const std::string& observed_owner, const std::string& observed_job,
-    const ConfigPersistenceCoordinator &coordinator, const std::function<void()> &maintenance_check = {})
+    const ConfigPersistenceCoordinator &coordinator, const std::function<void()> &maintenance_check = {},
+    wsprrypi::Rp1GpclkRouteService *route_fixture = nullptr)
 {
     std::unique_lock tone_transaction(test_tone_lifecycle_mutex());
     std::unique_lock update_lock(config_update_mutex());
@@ -2679,6 +2678,12 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
     config_handler_serialization::apply_public_config_to_internal_json(
         candidate_public_json, candidate_json);
 
+    const auto pin = [](const ArgParserConfig &cfg) {
+        return cfg.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
+               !cfg.simulated_backend_override ? cfg.gpio_tx_pin : 0;
+    };
+    const int old_pin = pin(config);
+    int new_pin = 0;
     ArgParserConfig candidate_config;
     std::string error_message;
     nlohmann::json error_details;
@@ -2694,6 +2699,8 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
         candidate_config.simulated_backend_override = config.simulated_backend_override;
         if (candidate_config.simulated_backend_override)
             candidate_config.transmit_backend = TransmitBackendKind::SIMULATED;
+        new_pin = pin(candidate_config);
+        if (old_pin != new_pin) candidate_config.transmit = false;
         if (wsprrypi::application_database_selected()) {
             const auto saved = wsprrypi::database_configuration_input().settings;
             auto selector = saved.private_settings.band_selector;
@@ -2844,9 +2851,38 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
 
     // Publish the candidate only after persistence succeeds.
     const bool managed_enable = interactive && candidate_config.use_ini && bool(config_interactive_enable_owner);
+    if (old_pin != new_pin) {
+        if (current_test_tone_status().owned)
+            throw std::runtime_error("Stop Test Tone before changing the RP1 route.");
+        if (!rp1_gpclk_application_idle_state().complete()) {
+            // Stop takes the scheduler lock before the settings lock.
+            auto stopped = jConfig;
+            stopped["Operation"]["Transmit"] = false;
+            const auto expected = config_revision_locked(stopped);
+            update_lock.unlock();
+            stop_transmission_by_user_request(false);
+            update_lock.lock();
+            if (config_revision_locked() != expected)
+                throw std::runtime_error("revision_conflict");
+            if (current_test_tone_status().state != "ended" || !transmitter_output_inactive_confirmed())
+                throw std::runtime_error("Output shutdown is unconfirmed. The route has not changed.");
+        }
+    }
     auto persist = [&] {
-        if (candidate_config.use_ini)
-            persist_config_json(candidate_json, managed_enable ? config_interactive_enable_owner : config_persistence_owner);
+        auto write = [&] {
+            if (candidate_config.use_ini)
+                persist_config_json(candidate_json, managed_enable ? config_interactive_enable_owner : config_persistence_owner);
+        };
+        if (old_pin != new_pin)
+        {
+            if (!rp1_gpclk_application_idle_state().complete())
+                throw std::runtime_error("RP1 route change requires idle output.");
+            if (old_pin) set_rp1_route_transaction_inhibited(true);
+            auto &client = route_fixture ? *route_fixture : wsprrypi::productionRp1GpclkRouteService();
+            client.change(old_pin, new_pin, write);
+            set_rp1_route_transaction_inhibited(false);
+        }
+        else write();
         interactive_enable_file_stamp = (interactive || retain_interactive_choice) && candidate_config.use_ini
             ? config_file_stamp(candidate_config.ini_filename) : std::string{};
     };
@@ -2911,54 +2947,16 @@ std::string patch_config_with_persistence_coordinator(const nlohmann::json &j,
         false, {}, {}, coordinator);
 }
 
+void patch_route_for_test(const nlohmann::json &j, wsprrypi::Rp1GpclkRouteService &client)
+{
+    patch_all_from_web_revision_impl(j, {}, LocalEnableAction::Noninteractive, false, {}, {}, {}, {}, &client);
+}
+
 void set_patch_all_from_web_runtime_apply_suppressed_for_test(bool suppressed) noexcept
 {
     g_patch_all_from_web_runtime_apply_suppressed_for_test = suppressed;
 }
 
-bool persist_rp1_gpclk_route_config(int gpio, std::string *error_message) noexcept
-{
-    try
-    {
-        std::lock_guard update_lock(config_update_mutex());
-        if (gpio != 4 && gpio != 20)
-        {
-            if (error_message) *error_message = "RP1 GPCLK route must be GPIO4 or GPIO20.";
-            return false;
-        }
-        ArgParserConfig candidate = config;
-        candidate.gpio_tx_pin = gpio;
-        if (get_raspberry_pi_generation() == 5 && operator_exposes_rp1_gpio())
-        {
-            candidate.transmit_backend = TransmitBackendKind::RP1_GPCLK;
-            resolve_backend_specific_config(candidate);
-        }
-        std::string validation_error;
-        if (!validate_config_candidate(candidate, &validation_error, false))
-        {
-            if (error_message) *error_message = validation_error;
-            return false;
-        }
-        nlohmann::json candidate_json = jConfig;
-        config_handler_serialization::serialize_runtime_config_to_json(
-            candidate, candidate_json);
-        persist_config_json(candidate_json);
-        copy_config(candidate, config);
-        publish_test_tone_planning_config(config);
-        jConfig = std::move(candidate_json);
-        return true;
-    }
-    catch (const std::exception &error)
-    {
-        if (error_message) *error_message = error.what();
-        return false;
-    }
-    catch (...)
-    {
-        if (error_message) *error_message = "Unknown RP1 GPCLK persistence failure.";
-        return false;
-    }
-}
 
 PreparedConfigCandidate prepare_saved_recovery_configuration(const wsprrypi::PersistentConfiguration &saved)
 {

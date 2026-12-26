@@ -30,6 +30,13 @@ printf '00000000aabbccdd\0' >/run/pi/serial-number
 printf "raspberrypi,4-model-b\0brcm,bcm2711\0" >/run/pi/compatible
 mount --bind /run/pi /sys/firmware/devicetree/base
 cat /proc/device-tree/model;echo
+check_independent(){
+ dpkg-query -W -f='${Package} ${db:Status-Status}\n' >/run/package-states
+ if grep '^rp1-gpclk-dkms ' /run/package-states | grep -vx 'rp1-gpclk-dkms not-installed';then exit 1;fi
+ test ! -e /usr/lib/wsprrypi/runtime_reconcile.py
+ test ! -e /etc/systemd/system/wsprrypi.service.d/92-rp1-reconcile.conf
+ test ! -e /run/route-requested
+}
 # Type=simple becomes active before the local control socket is accepting requests.
 check_idle(){
  local attempt value
@@ -46,9 +53,7 @@ check_idle(){
  cat /run/observation-error
  return 1
 }
-provider=auto
-if [[ $scenario == deny ]];then
- provider=disabled
+if [[ $scenario == deny || $scenario == live ]];then
  printf 'Raspberry Pi 5 Model B Rev 1.0\0' >/run/pi/model
  printf 'raspberrypi,5-model-b\0brcm,bcm2712\0' >/run/pi/compatible
 fi
@@ -84,10 +89,15 @@ if [[ $scenario == offline ]] && grep -q 'round=3' /proc/cmdline;then
  systemctl is-active wsprrypi
  sha256sum -c /root/proof
  check_idle
- test ! -e /var/lib/rp1-gpclk-dkms/provider-installation.json
+ check_independent
  test -z "$(dpkg --audit)"
  echo PASS-final-boot
  exit 0
+fi
+if [[ $scenario == upgrade ]];then
+ test ! -e /usr/sbin/rp1-route
+ printf '#!/bin/sh\ntouch /run/route-requested\nexit 1\n' >/usr/sbin/rp1-route
+ chmod 755 /usr/sbin/rp1-route
 fi
 mkdir -p /boot/firmware /etc/modprobe.d
 printf '[all]\n# keep\n' >/boot/firmware/config.txt
@@ -118,7 +128,7 @@ gpg --batch --passphrase '' --quick-gen-key 'Disposable guest <guest@example.inv
 fp=$(gpg --with-colons --list-keys|awk -F: '/^fpr/{print $10;exit}')
 gpg --export >/run/key.gpg
 mkdir /feed
-python3 /input/apt_enrollment.py enroll --repo file:/feed --key /run/key.gpg --fingerprint "$fp" --web "$web" --rp1 "$provider"
+python3 /input/apt_enrollment.py enroll --repo file:/feed --key /run/key.gpg --fingerprint "$fp" --web "$web"
 feed(){
  cd /feed
  mkdir -p "$1";cp /input/"$1"/*.deb "$1/"
@@ -248,6 +258,7 @@ if [[ $scenario == upgrade ]];then
  install_station "$target"
  systemctl is-active wsprrypi
  systemctl disable wsprrypi
+ mkdir -p /etc/systemd/system/wsprrypi.service.d
  printf '[Service]\nEnvironment=KEEP_ADMIN_POLICY=1\n' >/etc/systemd/system/wsprrypi.service.d/95-admin.conf
  systemctl daemon-reload
  echo '# admin' >/etc/wsprrypi/operator.conf
@@ -297,18 +308,11 @@ if [[ $scenario == upgrade ]];then
  test ! -e "$aptroot/transaction.json"
  test ! -e "$aptroot/handback"
  test -z "$(dpkg --audit)"
+ check_independent
  echo PASS-final-upgrade
  exit 0
 fi
 if [[ $scenario == retry ]];then
- mkdir /feed/incompatible
- mkdir -p /run/bad/DEBIAN
- printf 'Package: rp1-gpclk-dkms\nArchitecture: all\nVersion: 3.0.0-1\nMaintainer: Fixture <guest@example.invalid>\nDescription: incompatible fixture\n' >/run/bad/DEBIAN/control
- dpkg-deb -b /run/bad /feed/incompatible/bad.deb
- feed new
- refuse 'Depends: rp1-gpclk-dkms|unmet dependencies|conflicting decisions'
- rm /feed/incompatible/bad.deb
- sleep 1
  feed new
  touch /var/lib/wsprrypi-controller-install
  refuse 'controller station'
@@ -356,9 +360,8 @@ systemctl is-failed foreign-error
 grep complete "$record"
 test "$(stat -c%a "$record")" = 600
 test "$(grep -c dtparam=i2c_arm=on /boot/firmware/config.txt)" = 1
-if [[ $scenario == deny ]];then
+if [[ $scenario == deny || $scenario == live ]];then
  test "$(cat /etc/modprobe.d/alsa-blacklist.conf)" = '# custom'
- test "$(python3 -I /usr/libexec/rp1-gpclk-dkms/package_preflight.py policy)" = inactive
 else
  grep -qx 'blacklist snd_bcm2835' /etc/modprobe.d/alsa-blacklist.conf
 fi
@@ -370,7 +373,7 @@ test "$boot" = "$(cat /proc/sys/kernel/random/boot_id)"
 test ! -e "$aptroot/transaction.json"
 test ! -e "$aptroot/handback"
 test -z "$(dpkg --audit)"
-test ! -e /var/lib/rp1-gpclk-dkms/provider-installation.json
+check_independent
 if [[ $scenario == deny ]];then
  test "$(systemctl is-active wsprrypi-maintenance)" = inactive
 else
@@ -392,5 +395,47 @@ if [[ $web == enabled ]];then
   systemctl is-active wsprrypi-web
   curl -fsS http://127.0.0.1/wsprrypi/version |head -c160
  fi
+fi
+if [[ $scenario == live ]];then
+ # The browser returns the proxy's ETag verbatim in If-Match. Exercise the
+ # station LocationMatch and an unfiltered static control with the same file.
+ (
+  cd /usr/share/wsprrypi/web
+  probe=$(mktemp revision-XXXXXX.txt)
+  trap 'rm -f "$probe" "api/$probe"' EXIT
+  if [[ ! -d api ]];then
+   mkdir api
+   trap 'rm -f "$probe" "api/$probe"; rmdir api' EXIT
+  fi
+  printf '%4096s' revision >"$probe"
+  chmod 644 "$probe"
+  ln "$probe" "api/$probe"
+  headers(){ curl -fsS -H "Accept-Encoding: $1" -D - -o /dev/null "http://127.0.0.1/wsprrypi/$2"; }
+  headers gzip "$probe" |grep -qi '^Content-Encoding: gzip'
+  tag=$(headers identity "api/$probe" |grep -i '^ETag:')
+  test -n "$tag"
+  test "$tag" = "$(headers gzip "api/$probe" |grep -i '^ETag:')"
+ )
+ # Inert packages test ownership without a kernel driver or hardware.
+ pids(){ systemctl show -p MainPID --value wsprrypi wsprrypi-web wsprrypi-maintenance; }
+ before=$(pids)
+ mkdir -p /run/driver/DEBIAN
+ for revision in 1 2;do
+  printf 'Package: rp1-gpclk-dkms\nArchitecture: all\nVersion: 99-%s\nMaintainer: Fixture <guest@example.invalid>\nDescription: inert package\n' "$revision" >/run/driver/DEBIAN/control
+  dpkg-deb -b /run/driver /run/driver.deb
+  install_station /run/driver.deb
+  test "$(dpkg-query -W -f='${Version}' rp1-gpclk-dkms)" = "99-$revision"
+  test "$(pids)" = "$before"
+  test ! -e "$aptroot/transaction.json"
+ done
+ echo PASS-independent-driver
+ install_station --reinstall wsprrypi-core wsprrypi-web wsprrypi
+ test "$(pids)" = "$before"
+ python3 -EsB /usr/local/lib/wsprrypi-apt/enrollment.py remove-station
+ test ! -e /usr/bin/wsprrypi
+ test "$(dpkg-query -W -f='${Status} ${Version}' rp1-gpclk-dkms)" = 'install ok installed 99-2'
+ test ! -e "$aptroot/transaction.json"
+ test -z "$(dpkg --audit)"
+ echo PASS-independent-removal
 fi
 echo PASS-final-$scenario

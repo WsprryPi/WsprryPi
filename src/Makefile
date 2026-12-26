@@ -175,7 +175,6 @@ RP1_GPCLK_TRANSITION_TEST_OUT := rp1_gpclk_transition_test
 RP1_GPCLK_BACKEND_TEST_OUT := rp1_gpclk_backend_test
 RP1_GPCLK_LINUX_PROVIDER_TEST_OUT := rp1_gpclk_linux_provider_test
 RP1_GPCLK_DEVELOPMENT_POLICY_TEST_OUT := rp1_gpclk_development_policy_test
-RP1_GPCLK_ROUTE_RUNTIME_WIRING_TEST_OUT := rp1_gpclk_route_runtime_wiring_test
 RP1_GPCLK_ROUTE_SERVICE_TEST_OUT := rp1_gpclk_route_service_test
 RP1_GPCLK_TRANSMIT_BACKEND_TEST_OUT := rp1_gpclk_transmit_backend_test
 RP1_GPCLK_ADMIN_PROBE_OUT := rp1_gpclk_admin_probe
@@ -1348,7 +1347,7 @@ endif
 .PHONY: semantics-test rp1-web-backend-persistence-test mailbox-memory-flag-test legacy-gpio-clock-model-test gpio-frequency-correction-test machine-power-control-test websocket-lifecycle-test web-server-network-lifecycle-test wspr-band-catalog-test gpio-band-policy-test
 .PHONY: support-request-guard-test privileged-network-policy-test backend-http-guard-test websocket-upgrade-guard-test apache-privileged-network-policy-test privileged-network-transaction-test privileged-network-runtime-test privileged-network-runtime-wiring-test privileged-network-admin-test support-bundle-job-manager-test support-bundle-result-validator-test
 .PHONY: support-bundle-collector-executor-test support-bundle-runtime-test support-bundle-runtime-installer-test
-.PHONY: installer-dependency-test rp1-gpclk-dkms-installer-test ui-publication-test support-bundle-age-dependency-test support-bundle-http-test support-bundle-web-server-wiring-test
+.PHONY: installer-dependency-test installer-ownership-test ui-publication-test support-bundle-age-dependency-test support-bundle-http-test support-bundle-web-server-wiring-test
 .PHONY: support-bundle-download-file-test support-bundle-checksum-file-test support-bundle-archive-digest-test
 .PHONY: support-bundle-download-preparation-test support-bundle-job-directory-remover-test support-bundle-startup-cleanup-test
 .PHONY: support-bundle-private-artifact-test support-bundle-age-roundtrip-test support-bundle-key-provisioning-test
@@ -1366,21 +1365,15 @@ endif
 .PHONY: backend-profile-factory-test update-check-comparison-test guarded-mode-change-persistence-test
 .PHONY: band-gpio-default-convergence-test band-gpio-rotation-test selector-shutdown-cleanup-test
 .PHONY: qualification-gpio-test-mode-test monitor-file-regression-test gpio-w
-.PHONY: rp1-gpclk-planner-test rp1-gpclk-lifecycle-test rp1-gpclk-transition-test rp1-gpclk-development-policy-test rp1-gpclk-route-runtime-wiring-test rp1-gpclk-route-service-test
+.PHONY: rp1-gpclk-planner-test rp1-gpclk-lifecycle-test rp1-gpclk-transition-test rp1-gpclk-development-policy-test rp1-gpclk-route-service-test
 .PHONY: rp1-gpclk-diagnostics-test
 DEBUG: debug
 RELEASE: release
 
 rp1-gpclk-diagnostics-test:
 	$(Q)python3 ../scripts/tests/rp1_gpclk_diagnostics_test.py
-	$(Q)python3 ../scripts/tests/rp1_provider_diagnostics_test.py
 	$(Q)python3 -B ../scripts/tests/rp1_qualification_test.py
 
-.PHONY: rp1-release-acceptance-test
-rp1-release-acceptance-test:
-	$(Q)python3 ../scripts/tests/rp1_release_acceptance_test.py
-
-.PHONY: rp1-drive-cli-test
 rp1-drive-cli-test: $(BIN_DIR)/$(SEMANTICS_TEST_OUT)
 	$(Q)python3 -B ../scripts/tests/rp1_drive_cli_test.py $(BIN_DIR)/$(SEMANTICS_TEST_OUT)
 
@@ -1781,17 +1774,9 @@ installer-dependency-test:
 php2shell-test:
 	$(Q)python3 -B ../scripts/tests/php2shell_mitigate_test.py
 
-rp1-gpclk-dkms-installer-test:
-	$(Q)python3 -B ../scripts/tests/rp1_gpclk_dkms_install_test.py
-	$(Q)python3 -B ../scripts/tests/rp1_installer_shell_test.py
+installer-ownership-test:
 	$(Q)python3 -B ../scripts/tests/install_ownership_test.py
-	$(Q)python3 -B ../scripts/tests/rp1_startup_test.py
 	$(Q)python3 -B ../scripts/tests/copy_exe_notice_test.py
-
-.PHONY: rp1-gpclk-update-contract-test
-rp1-gpclk-update-contract-test:
-	@test -n "$(RP1_PROVIDER_SOURCE)" || { echo "RP1_PROVIDER_SOURCE=/path/to/RP1-GPCLK-DKMS is required"; exit 2; }
-	$(Q)python3 ../scripts/tests/rp1_gpclk_update_contract_test.py "$(RP1_PROVIDER_SOURCE)"
 
 ui-publication-test:
 	$(Q)python3 ../scripts/tests/ui_publication_test.py
@@ -2000,14 +1985,7 @@ rp1-gpclk-development-policy-test: $(BIN_DIR)/$(RP1_GPCLK_DEVELOPMENT_POLICY_TES
 	$(Q)echo "Running hardware-independent guarded RP1 GPCLK development policy tests."
 	$(Q)./$(BIN_DIR)/$(RP1_GPCLK_DEVELOPMENT_POLICY_TEST_OUT)
 
-$(BIN_DIR)/$(RP1_GPCLK_ROUTE_RUNTIME_WIRING_TEST_OUT): tests/rp1_gpclk_route_runtime_wiring_test.cpp rp1_startup_diagnostic.hpp
-	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) $(RP1_GPCLK_PLANNER_TEST_FLAGS) $< -o $@
-
-rp1-gpclk-route-runtime-wiring-test: $(BIN_DIR)/$(RP1_GPCLK_ROUTE_RUNTIME_WIRING_TEST_OUT)
-	$(Q)./$(BIN_DIR)/$(RP1_GPCLK_ROUTE_RUNTIME_WIRING_TEST_OUT)
-
-$(BIN_DIR)/$(RP1_GPCLK_ROUTE_SERVICE_TEST_OUT): tests/rp1_gpclk_route_service_test.cpp rp1_gpclk_route_service.cpp WSPR-Transmitter/src/rp1_gpclk_development_policy.cpp rp1_provider_process.hpp rp1_gpclk_route_service.hpp rp1_runtime_ownership.hpp
+$(BIN_DIR)/$(RP1_GPCLK_ROUTE_SERVICE_TEST_OUT): tests/rp1_gpclk_route_service_test.cpp rp1_gpclk_route_service.cpp WSPR-Transmitter/src/rp1_gpclk_development_policy.cpp rp1_provider_process.hpp rp1_gpclk_route_service.hpp
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(RP1_GPCLK_PLANNER_TEST_FLAGS) -DWSPRRYPI_ROUTE_SERVICE_TEST $(filter %.cpp,$^) -o $@
 
@@ -2015,18 +1993,9 @@ $(BIN_DIR)/rp1_provider_process_test: tests/rp1_provider_process_test.cpp rp1_pr
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)$(CXX) $(RP1_GPCLK_PLANNER_TEST_FLAGS) $< -o $@
 
-$(BIN_DIR)/rp1_runtime_ownership_test: tests/rp1_runtime_ownership_test.cpp rp1_runtime_ownership.hpp WSPR-Transmitter/src/rp1_gpclk_consumer_contract.hpp
-	$(Q)mkdir -p $(BIN_DIR)
-	$(Q)$(CXX) $(RP1_GPCLK_PLANNER_TEST_FLAGS) $< -o $@
-
-rp1-gpclk-route-service-test: $(BIN_DIR)/$(RP1_GPCLK_ROUTE_SERVICE_TEST_OUT) $(BIN_DIR)/rp1_provider_process_test $(BIN_DIR)/rp1_runtime_ownership_test
+rp1-gpclk-route-service-test: $(BIN_DIR)/$(RP1_GPCLK_ROUTE_SERVICE_TEST_OUT) $(BIN_DIR)/rp1_provider_process_test
 	$(Q)./$(BIN_DIR)/$(RP1_GPCLK_ROUTE_SERVICE_TEST_OUT)
 	$(Q)./$(BIN_DIR)/rp1_provider_process_test
-	$(Q)./$(BIN_DIR)/rp1_runtime_ownership_test
-	$(Q)python3 ../scripts/tests/route_application_test.py
-	$(Q)python3 ../scripts/tests/runtime_reconcile_test.py
-	$(Q)python3 ../scripts/tests/apt_reboot_test.py
-	$(Q)python3 ../scripts/tests/apt_retry_test.py
 
 $(BIN_DIR)/$(RP1_GPCLK_TRANSMIT_BACKEND_TEST_OUT): WSPR-Transmitter/src/execution_plan_compiler.cpp WSPR-Transmitter/src/rp1_gpclk_transmit_backend_test.cpp WSPR-Transmitter/src/rp1_gpclk_transmit_backend.cpp WSPR-Transmitter/src/rp1_gpclk_development_policy.cpp WSPR-Transmitter/src/rp1_gpclk_event_program.cpp WSPR-Transmitter/src/rp1_gpclk_backend.cpp WSPR-Transmitter/src/rp1_gpclk_linux_provider.cpp WSPR-Transmitter/src/rp1_gpclk_planner.cpp WSPR-Transmitter/src/rp1_gpclk_planner.hpp WSPR-Transmitter/src/rp1_gpclk_reconciliation.cpp Chipset-Offsets/src/chipset_offsets.hpp WSPR-Transmitter/src/rp1_gpclk_consumer_contract.hpp WSPR-Transmitter/src/rp1_gpclk_backend.hpp WSPR-Transmitter/src/rp1_gpclk_transmit_backend.hpp
 	$(Q)mkdir -p $(BIN_DIR)
@@ -2564,8 +2533,8 @@ ifneq ($(filter rp1-gpclk,$(BACKEND_LIST)),)
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 pending
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20 first-save-refused
-	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 first-save-ready
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 20 first-save
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4 first-save
 else
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 "$(BIN_DIR)/database_fresh_startup_test" device_management/contract/control-controller-vectors.json 5 4
 endif

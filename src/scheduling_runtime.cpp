@@ -26,8 +26,7 @@
 #include "ppm_manager.hpp"
 #include "local_frequency_provider.hpp"
 #include "privileged_network_runtime.hpp"
-#include "rp1_route_bridge.hpp"
-#include "rp1_startup_diagnostic.hpp"
+#include "rp1_gpclk_route_service.hpp"
 #include "runtime_config_operations.hpp"
 #include "application_storage/application_state.hpp"
 #include "backend_capabilities.hpp"
@@ -729,71 +728,27 @@ bool wspr_loop([[maybe_unused]] const std::atomic<int>& shutdown_signal)
     // automatic-transmit path can run.  This latch is process-lifetime by
     // design: ordinary reloads and toggles cannot clear a hardware-safety
     // failure; Pico retains its separate explicit reconciliation boundary.
-    const bool startup_quiesced=run_startup_quiesce_gate(config);
-    bool awaiting_upgrade_route = false;
-    const char *reboot_diagnostic = nullptr;
-    bool upgrade_route_failed = false;
-    // During native replacement the coordinator verifies neutral state.
-    // The old controller may be retiring or absent. This process can never
-    // acknowledge restoration or open an output endpoint. The startup
-    // worker clears both idle flags for a matching restoration token.
-    // A stale token must not override the hold.
-    const char *package_idle = std::getenv("WSPRRYPI_RP1_PACKAGE_IDLE");
-    if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK &&
-        config.use_ini && !config.transmit && !startup_quiesced &&
-        package_idle && std::strcmp(package_idle, "1") == 0 &&
-        std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") != nullptr &&
-        rp1_route_transaction_inhibited_state())
+    bool route_ready = true;
+    if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK && !config.simulated_backend_override)
     {
-        awaiting_upgrade_route = true;
-        upgrade_route_failed = true;
-        llog.logS(INFO, "RP1 provider replacement in progress. Route verification deferred. Transmission remains inhibited.");
-    }
-    else if (config.transmit_backend == TransmitBackendKind::RP1_GPCLK)
-    {
-        const char *upgrade = std::getenv("WSPRRYPI_UPGRADE_IDLE");
-        const bool upgrading = config.use_ini && upgrade && std::strcmp(upgrade, "1") == 0;
-        const bool upgrade_hold = upgrading && !startup_quiesced && !config.transmit &&
-            std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE") == nullptr &&
-            std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") == nullptr;
-        const auto reconciliation = reconcile_rp1_idle_startup(config.gpio_tx_pin, upgrade_hold);
-        // Even an already-attached route must pass idle reconciliation before
-        // --settings read can report a ready application to the installer.
-        upgrade_route_failed = upgrading && !reconciliation.ok;
-        const char *reboot_phase = std::getenv("WSPRRYPI_RP1_REBOOT_PENDING");
-        awaiting_upgrade_route = !reboot_phase && upgrade_hold && reconciliation.policy_domain == "upgrade-pending";
-        if (config.use_ini && !config.transmit && !startup_quiesced && !reconciliation.ok &&
-            !package_idle && !std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE"))
-            reboot_diagnostic = wsprrypi::rp1RebootDiagnostic(
-                reboot_phase, std::getenv("WSPRRYPI_RP1_REBOOT_IDLE"),
-                upgrade, reconciliation.policy_domain, startup_quiesce_error_state());
-        if (reboot_diagnostic)
-        {
-            llog.logS(INFO, reboot_diagnostic);
+        try {
+            if (!wsprrypi::productionRp1GpclkRouteService().start(config.gpio_tx_pin))
+                throw std::runtime_error("Driver output is inhibited.");
         }
-        else if (awaiting_upgrade_route)
+        catch (const std::exception &error)
         {
-            llog.logS(INFO, reconciliation.message, " Transmission remains inhibited: ",
-                      startup_quiesce_error_state());
-        }
-        else if (!reconciliation.ok)
-        {
-            llog.logS(ERROR,
-                "RP1 GPCLK startup reconciliation failed; transmission remains inhibited: ",
-                reconciliation.message);
-        }
-        else if (reconciliation.policy_domain == "startup-idle")
-        {
-            llog.logS(INFO,
-                "RP1 GPCLK route reconciled for safe idle startup.");
+            route_ready = false;
+            config.transmit = false;
+            set_rp1_route_transaction_inhibited(true);
+            llog.logS(ERROR, "RP1 unavailable. Transmission disabled. ", error.what());
         }
     }
-
-    if (!startup_quiesced && !awaiting_upgrade_route && !reboot_diagnostic)
+    const bool startup_quiesced = route_ready && run_startup_quiesce_gate(config);
+    if (route_ready && !startup_quiesced)
         llog.logS(ERROR, "Startup transmission inhibition latched: ", startup_quiesce_error_state());
 
     bool endpoint_ready=false;
-    if (config.use_ini && !upgrade_route_failed && !startup_quiesce_inhibited_state())
+    if (config.use_ini && route_ready && !startup_quiesce_inhibited_state())
     {
         std::string endpoint_error;
         endpoint_ready=wsprrypi::start_pi_output_runtime(config, &endpoint_error);
@@ -1016,39 +971,6 @@ bool wspr_loop([[maybe_unused]] const std::atomic<int>& shutdown_signal)
         }
     }
 
-    // Reboot bootstrap has no current route transaction to acknowledge. The
-    // separate worker restores the route and restarts us with its fresh token.
-#ifndef _WIN32
-    if (const char *restoration = std::getenv("WSPRRYPI_ROUTE_RESTORE_IDLE");
-        restoration && std::getenv("WSPRRYPI_RP1_REBOOT_IDLE") == nullptr)
-    {
-        const auto listener_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (start_web && !webServer.isListening() &&
-               std::chrono::steady_clock::now() < listener_deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        // A reconciled route alone cannot acknowledge a managed daemon
-        // whose local output endpoint is still in recovery.
-        if ((config.use_ini && !endpoint_ready) ||
-            startup_quiesce_inhibited_state() ||
-            (start_web && !webServer.isListening()) ||
-            config.transmit_backend != TransmitBackendKind::RP1_GPCLK ||
-            !acknowledge_rp1_restoration(restoration, config.transmit))
-        {
-            // A service stop can invalidate the idle observation in flight.
-            // Classify it before teardown itself requests shutdown.
-            if (wsprrypi::rp1StartupCancelled(shutdown_signal.load(std::memory_order_acquire)))
-            {
-                llog.logS(INFO, "Service stop cancelled RP1 readiness confirmation.");
-                stop_runtime_components_for_process_exit();
-                return true;
-            }
-            llog.logS(ERROR, "RP1 idle readiness unconfirmed. Keep transmission disabled. Inspect the current route and service PID. For a pending APT handback, resume enrollment.py finish after resolving provider errors.");
-            stop_runtime_components_for_process_exit();
-            return false;
-        }
-    }
-
-#endif
     // -------------------------------------------------------------------------
     // Loop (block wspr_loop only) until shutdown is triggered
     // -------------------------------------------------------------------------

@@ -182,8 +182,7 @@ PrivilegedOperationClass classify_privileged_http_operation(
     }
     if (method == "POST" &&
         (path == "/config/repair" || path == "/control/stop" ||
-         path == "/api/network-safety" ||
-         path == "/api/rp1-gpclk-route")) {
+         path == "/api/network-safety")) {
         return PrivilegedOperationClass::protected_operation;
     }
     if (method == "GET" &&
@@ -193,11 +192,6 @@ PrivilegedOperationClass classify_privileged_http_operation(
         return PrivilegedOperationClass::read_only;
     }
     if (method == "GET" && path == "/api/network-safety") {
-        return PrivilegedOperationClass::read_only;
-    }
-    if ((method == "GET" || method == "POST") && path == "/api/rp1-gpclk-route/handback")
-        return PrivilegedOperationClass::protected_operation;
-    if (method == "GET" && (path == "/api/rp1-gpclk-route")) {
         return PrivilegedOperationClass::read_only;
     }
     return PrivilegedOperationClass::reject;

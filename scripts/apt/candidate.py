@@ -49,7 +49,7 @@ def immutable(path, data):
 
 def package(path):
     raw = run('dpkg-deb', '-f', path)
-    fields = dict(line.split(': ', 1) for line in raw.splitlines()
+    fields = dict(line.split(': ', 1) for line in re.sub(r'\n[ \t]+', ' ', raw).splitlines()
                   if ': ' in line and not line.startswith(' '))
     name, version, arch = (fields[k] for k in ('Package', 'Version', 'Architecture'))
     require(path.name == f'{name}_{version}_{arch}.deb' and
@@ -57,7 +57,7 @@ def package(path):
             'unexpected package filename')
     require(not {'Filename','Size','SHA256','MD5sum','SHA1'} & fields.keys(), 'reserved fields')
     if name == 'rp1-gpclk-dkms':
-        require(arch == 'all' and version.startswith('2.'), 'unsupported provider')
+        require(arch == 'all', 'unsupported provider')
     elif name == 'wsprrypi-archive-keyring':
         require(arch == 'all' and '~test' in version, 'test keyring required')
     elif name in ('picotool', 'wsprrypi-core'):
@@ -65,6 +65,10 @@ def package(path):
     else:
         require(arch == 'all' and name in ('wsprrypi', 'wsprrypi-web', 'station-demo', 'insights-demo'),
                 'unknown package')
+    if name in ('wsprrypi', 'wsprrypi-core', 'wsprrypi-web'):
+        for field in ('Depends', 'Pre-Depends', 'Recommends'):
+            require(not re.search(r'(?<![\w.+-])rp1-gpclk-dkms(?![\w.+-])', fields.get(field, '')),
+                    'station must not require RP1')
     return name, version, arch, raw, fields.get('Depends', '')
 
 
@@ -92,7 +96,7 @@ def validate(cell):
     for name, v, deps, stanza in cell:
         versions.setdefault(name, set()).add(v)
     require({'wsprrypi-core', 'wsprrypi-web', 'wsprrypi', 'wsprrypi-archive-keyring',
-             'picotool', 'rp1-gpclk-dkms'} <= versions.keys(), 'missing dependencies')
+             'picotool'} <= versions.keys(), 'missing dependencies')
     core = versions['wsprrypi-core']
     require(core == versions['wsprrypi-web'] == versions['wsprrypi'], 'partial station set')
     for name, v, deps, stanza in cell:
@@ -101,14 +105,13 @@ def validate(cell):
                     'wsprrypi-web': ['wsprrypi-core']}.get(name, []):
             require(f'{dep} (= {v})' in relations, 'unmatched station dependency')
         if name == 'wsprrypi-core':
-            for dep in ('rp1-gpclk-dkms', 'picotool'):
-                bounds = [re.fullmatch(re.escape(dep) + r' \((>=|<<) ([^ )]+)\)', r)
-                          for r in relations if r.startswith(dep + ' ')]
-                require(len(bounds) == 2 and all(bounds) and {b[1] for b in bounds} == {'>=','<<'},
-                        'unbounded dependency')
-                for version in versions[dep]:
-                    for bound in bounds:
-                        subprocess.run(['dpkg','--compare-versions',version,bound[1],bound[2]], check=True)
+            bounds = [re.fullmatch(r'picotool \((>=|<<) ([^ )]+)\)', r)
+                      for r in relations if r.startswith('picotool ')]
+            require(len(bounds) == 2 and all(bounds) and {b[1] for b in bounds} == {'>=','<<'},
+                    'unbounded dependency')
+            for version in versions['picotool']:
+                for bound in bounds:
+                    subprocess.run(['dpkg','--compare-versions',version,bound[1],bound[2]], check=True)
 
 
 def check_authority(rows, primary, signer, now):

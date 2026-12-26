@@ -278,11 +278,7 @@ int main(int argc,char **argv){
             direct.stop();worker.join();
             pi_selector::domain().route.store(pi_selector::Route::I2c);
             pi_selector::hardware_fault("Fixture selector startup fault");
-            check(!pi_managed_host_http_allowed("POST","/api/rp1-gpclk-route/handback"),"Handback blocked before output recovery");
             host->hold_output();
-            check(pi_managed_host_http_allowed("GET","/api/rp1-gpclk-route/handback") &&
-                pi_managed_host_http_allowed("POST","/api/rp1-gpclk-route/handback") &&
-                !pi_managed_host_http_allowed("POST","/api/rp1-gpclk-route"),"Output recovery admits only restricted RP1 handback");
             check(pi_managed_host_http_allowed("POST","/config/band-selector"),"Restricted selector repair admitted");
             pi_selector::domain().route.store(pi_selector::Route::Native);
             pi_selector::hardware_fault("");

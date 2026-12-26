@@ -9,12 +9,6 @@
 #include "json.hpp"
 #include "logging.hpp"
 #include "privileged_network_admin.hpp"
-#include "rp1_gpclk_route_service.hpp"
-#include "backend_capabilities.hpp"
-#if defined(__linux__) && WSPRRYPI_BACKEND_SI5351 && WSPRRYPI_BACKEND_RP1_GPCLK
-#include "rp1_provider_process.hpp"
-#include <unistd.h>
-#endif
 
 #include <cstdint>
 #include <optional>
@@ -121,72 +115,4 @@ RouteResponse apply_network_safety(
     }
 }
 
-RouteResponse build_rp1_gpclk_route_status(
-    wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service)
-{
-    const auto body = rp1_gpclk_route_service.query();
-    return {200, body.dump(4), "application/json", false};
-}
-
-RouteResponse apply_rp1_gpclk_route(
-    const std::string &request_body,
-    wsprrypi::Rp1GpclkRouteService &rp1_gpclk_route_service, bool handback)
-{
-    try
-    {
-        const auto request = nlohmann::json::parse(request_body);
-#if defined(__linux__) && WSPRRYPI_BACKEND_SI5351 && WSPRRYPI_BACKEND_RP1_GPCLK
-        if (handback && request == nlohmann::json{{"operation","select-si5351"}}) {
-            try {
-                wsprrypi::runRp1ProviderProcess({"/usr/bin/python3", "-EsB",
-                    WSPRRYPI_STATION_PREFIX "/lib/wsprrypi/runtime_reconcile.py", "select-si5351", std::to_string(::getpid())},
-                    std::chrono::seconds{20}, false);
-            } catch (const std::runtime_error &) {
-                return {409, R"({"ok":false,"message":"The station could not select Si5351. Check the station log and try again."})",
-                        "application/json", false};
-            }
-            return {200,R"({"ok":true})","application/json",false};
-        }
-#endif
-        if (!request.contains("operation") ||
-            !request["operation"].is_string() ||
-            !request.contains("route") ||
-            !request["route"].is_string() ||
-            !request.contains("generation") ||
-            !request["generation"].is_number_unsigned())
-        {
-            throw std::invalid_argument(
-                "operation, route, and generation are required");
-        }
-        const auto operation = request["operation"].get<std::string>();
-        if (handback != (operation == "handback-preflight" || operation == "handback-switch" ||
-                         operation == "recovery-preflight" || operation == "recovery-switch"))
-            throw std::invalid_argument("Unsupported route operation for this endpoint.");
-        const auto body = rp1_gpclk_route_service.operate(
-            operation,
-            request["route"].get<std::string>(),
-            request["generation"].get<std::uint64_t>());
-        return {
-            body.value("ok", false) ? 200 : 409,
-            body.dump(4),
-            "application/json",
-            false};
-    }
-    catch (const nlohmann::json::parse_error &)
-    {
-        return {
-            400,
-            R"({"error":"invalid_json","message":"Malformed JSON request."})",
-            "application/json",
-            false};
-    }
-    catch (const std::exception &)
-    {
-        return {
-            400,
-            R"({"error":"invalid_request","message":"A fixed operation, GPIO4 or GPIO20 route, and generation are required."})",
-            "application/json",
-            false};
-    }
-}
 } // namespace web_server_routes

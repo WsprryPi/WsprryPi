@@ -788,59 +788,21 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <div class="row gx-3 gy-3 align-items-start">
                                     <div class="col-12 col-lg-8 config-stacked-field transmitter-pin-field">
                                         <label for="tx_pin" class="form-label">Transmit Pin:</label>
-                                        <div class="rp1-route-control-row">
+                                        <div class="w-100">
                                             <select
                                                 id="tx_pin"
                                                 class="form-select"
                                                 aria-describedby="tx-pin-hint tx-pin-error"
                                                 data-bs-toggle="tooltip"
-                                                title="Choose GPIO4 or GPIO20, or None to remove the RP1 clock route.">
+                                                    title="Choose GPIO4 or GPIO20.">
                                                 <option value="4">GPIO4</option>
                                                 <option value="20">GPIO20</option>
-                                                <option value="">None</option>
                                             </select>
-                                            <button type="button" id="rp1-route-apply" class="btn btn-primary" disabled hidden>Check route</button>
-                                            <span id="rp1-route-state" class="rp1-route-state" data-state="checking" role="status" aria-live="polite" aria-atomic="true" hidden>Checking</span>
                                         </div>
                                         <div id="tx-pin-hint" class="form-text mt-2">
-                                            Choose GPIO4 or GPIO20 for GPCLK0 output. Choose None to remove the active RP1 route. Route changes keep Wsprry Pi idle and do not authorize transmission.
+                                                Stop transmission and Test Tone before changing pins. A change takes effect only after the pin is available.
                                         </div>
                                         <div id="tx-pin-error" class="form-text text-danger mt-2" aria-live="polite" hidden></div>
-                                    </div>
-
-                                    <div class="col-12" id="rp1-route-panel" data-debug-retained="true" hidden>
-                                        <section class="rp1-route-panel" aria-labelledby="rp1-route-heading" aria-busy="false">
-                                            <div class="rp1-route-panel__heading">
-                                                <div>
-                                                    <h3 id="rp1-route-heading" class="cw-control-section__title mb-1">RP1 clock route</h3>
-                                                    <p class="form-text mb-0">Installation leaves RP1 route-neutral. Choose GPIO4 or GPIO20 here; selecting a route keeps WsprryPi idle and does not authorize transmission.</p>
-                                                </div>
-                                            </div>
-                                            <div id="rp1-route-feedback" class="rp1-route-feedback" role="status" aria-live="polite" aria-atomic="true">Checking the external provider and active route…</div>
-                                            <div class="rp1-route-actions">
-                                                <button type="button" id="rp1-route-cancel" class="btn btn-outline-secondary" disabled>Cancel</button>
-                                                <button type="button" id="rp1-route-rollback" class="btn btn-outline-danger" hidden>Roll back</button>
-                                            </div>
-                                            <dl class="rp1-route-identities" aria-label="RP1 clock route state">
-                                                <div><dt>Requested</dt><dd id="rp1-route-requested">—</dd></div>
-                                                <div><dt>Persisted</dt><dd id="rp1-route-persisted">—</dd></div>
-                                                <div><dt>Configured</dt><dd id="rp1-route-configured">—</dd></div>
-                                                <div><dt>Active</dt><dd id="rp1-route-active">—</dd></div>
-                                                <div id="rp1-route-module-fact"><dt>Module reported</dt><dd id="rp1-route-module">—</dd></div>
-                                                <div><dt>Reconciled</dt><dd id="rp1-route-reconciled">No</dd></div>
-                                                <div><dt>Boot ownership</dt><dd id="rp1-route-boot-ownership">—</dd></div>
-                                                <div><dt>Pending transaction</dt><dd id="rp1-route-pending">Unknown</dd></div>
-                                                <div><dt>Fixed services</dt><dd id="rp1-route-services">Not reported</dd></div>
-                                                <div id="rp1-route-endpoint-fact"><dt>Endpoint</dt><dd id="rp1-route-endpoint">Not inspected</dd></div>
-                                                <div id="rp1-route-output-inhibited-fact"><dt>Output inhibited</dt><dd id="rp1-route-output-inhibited">Unknown</dd></div>
-                                                <div id="rp1-route-operational-ready-fact"><dt>Operational readiness</dt><dd id="rp1-route-operational-ready">Unknown</dd></div>
-                                                <div><dt>Resource compatibility</dt><dd id="rp1-structural-compatibility">Unknown</dd></div>
-                                                <div id="rp1-development-policy-fact"><dt>Development policy</dt><dd id="rp1-development-policy">Disabled</dd></div>
-                                                <div id="rp1-operation-lifecycle-fact"><dt>Operation lifecycle</dt><dd id="rp1-operation-lifecycle">No active lease or generation</dd></div>
-                                                <div id="rp1-route-eligible-fact"><dt>Route evidence</dt><dd id="rp1-route-eligible">Evidence missing</dd></div>
-                                                <div><dt>Application eligibility</dt><dd id="rp1-application-eligibility">Depends on band and mode</dd></div>
-                                            </dl>
-                                        </section>
                                     </div>
 
                                     <div class="col-12 col-lg-4" id="legacy-gpio-power-group">
@@ -1330,14 +1292,3 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                     </div>
                 </div>
             </div>
-
-<section class="card shadow p-3" role="status" id="rp1-route-progress" aria-labelledby="rp1-route-progress-title" aria-describedby="rp1-route-progress-message" hidden>
-    <h3 class="h5" id="rp1-route-progress-title">Updating transmit route</h3>
-    <div id="rp1-route-elapsed" class="form-text mb-2" aria-live="off"></div>
-    <div class="rp1-route-progress-heading">
-        <span id="rp1-route-progress-state" class="rp1-route-state"></span>
-        <span id="rp1-route-progress-retry" class="rp1-route-progress-retry"></span>
-    </div>
-    <p id="rp1-route-progress-message" class="form-text" role="status"></p>
-    <button type="button" id="rp1-route-progress-retry-button" class="btn btn-outline-secondary" hidden>Retry status</button>
-</section>

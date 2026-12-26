@@ -94,8 +94,8 @@ def inspect_set(directory, version, arch):
         required = {'wsprrypi': ('wsprrypi-core','wsprrypi-web'), 'wsprrypi-web': ('wsprrypi-core',), 'wsprrypi-core': ()}[name]
         if any(f'{item} (= {version})' not in deps for item in required):
             raise ValueError(f'inconsistent dependency: {name}')
-        if name == 'wsprrypi-core' and ('rp1-gpclk-dkms (>= 2.0.1-1)' not in deps or 'rp1-gpclk-dkms (<< 3~)' not in deps):
-            raise ValueError('unverified provider bound')
+        if name == 'wsprrypi-core' and any('rp1-gpclk-dkms' in dep for dep in deps):
+            raise ValueError('RP1 must remain optional')
         artifacts[name] = dict(filename=deb.name, architecture=field('Architecture'),
                                sha256=hashlib.sha256(deb.read_bytes()).hexdigest())
     if set(artifacts) != {'wsprrypi-core','wsprrypi-web','wsprrypi'}:

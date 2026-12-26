@@ -14,7 +14,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | --- | --- | --- |
 | ✅ | 1. Make RP1 independent | RP1-GPCLK-DKMS |
 | ✅ | 2. Activate driver upgrades at reboot | RP1-GPCLK-DKMS |
-| ▧ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
+| ✅ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
 | ▧ | 4. Return package management to Debian | WsprryPi |
 | ▧ | 5. Convert legacy installations directly | WsprryPi |
 | ▧ | 6. Replace install.sh outright | WsprryPi |
@@ -44,11 +44,29 @@ The native matrix covered 25 scenarios and 69 distinct obligations. Physical che
 
 Qualification stopped at that failure. During cleanup the station owner retired the runtime and removed the station packages before the retained client removed the provider. The standalone baseline was restored and verified after boot. The outgoing guard refusal was exercised offline. Acceptance excludes a healthy end-to-end managed station run, independent proof of every no-restart checkpoint, and RF qualification.
 
-Phase 3 owns removal of the station reconciliation path. Integration, release readiness, signing, and publication remain separate decisions.
+Phase 3 removed the station reconciliation path. Release readiness, signing, and publication remain separate decisions.
 
 ## 3. Reduce WsprryPi to an optional RP1 client
 
 Only request the saved GPIO4 or GPIO20 route when RP1 is selected. If unavailable, keep transmission off and the interface usable. On a route change, stop output, release the old route, request the new one, and save only on success. Remove `runtime_reconcile.py`, `install_runtime_reconcile.py`, provider installation helpers, and cross-project route orchestration as the client takes over. Other backends require no RP1 package or checks.
+
+**Phase 3 accepted on 2026-12-26.** The station uses the independent driver command and ordinary settings writer. The reconciliation service, drop-in, runtime and installation scripts, provider installer, route helper, and duplicate ownership checks were removed. WsprryPi and RP1 can upgrade independently. The checkpoint removes a net 16,397 lines across both repositories, all in WsprryPi.
+
+The final ARM64 Trixie matrix passed live installation, masking, denied service start, upgrade before Setup, configure retry, and deferred initialization across eight disposable guest boots. An inert driver package tested independent installation, upgrade, and station removal. Apache preserved configuration revisions with gzip requested. The subsequent offline audit corrected the redirect checker to require driver receipts only for driver downloads. That correction and its tests did not change the station packages.
+
+On wspr5a with kernel `6.18.65+rpt-rpi-2712`, RP1 `9d1c4fb`, and immutable `output_inhibit=1`, P3-A through P3-G passed. Initial Setup selected GPIO20. Switching to GPIO4 succeeded, an idle lease blocked the return to GPIO20 without changing saved settings, and retry succeeded after release. Denied driver access left Setup usable and preserved GPIO20. Restart restored the route. Exact station reinstall preserved the route, generation, and revision. The initial storage hold did not recur after Setup. No clocks, DMA, or RF were exercised.
+
+Cleanup restored neutral RP1, zero failed units, all 12,863 captured inventory entries, package selections, unit files, and listeners. Controller generation advanced from 4 to 12. The journal retained 14 additional error-level entries covering LED links, ALSA rules, initial storage hold, inhibition, and deliberate access denial.
+
+The following SHA-256 values identify the tested inputs and evidence for this checkpoint only. The source digest covers the binary full-index working diff against `927a484da021621966345c13c1dd4f623619d3b0` before the offline audit and acceptance edits.
+
+| Qualification item | SHA-256 |
+| --- | --- |
+| WsprryPi source diff | `ae729b084b9a9e2dbf263c9a393b519446e9be5da045263ad7e57c6fb74deb1a` |
+| wsprrypi-core 4.0.0~rc.2.4-1 arm64 | `f7cbc79c1a06d533f68f9791114feb201e7ef4a7013a9c77d993366af8945cb3` |
+| wsprrypi-web 4.0.0~rc.2.4-1 all | `3d5d31b4f518fc89f928b4c2f8334ded0e8249e4541c2d7c17e7f238cefc19a8` |
+| wsprrypi 4.0.0~rc.2.4-1 all | `e840429d1624ec87ef1affca604a2052416521529ca5e38d0ad552bea606caf2` |
+| Private qualification inventory, 159 files | `a7c7d4d6bc4e6783129f9322ab02eab3f0f0bad34404a0cc6cf5af0116d7b04b` |
 
 ## 4. Return package management to Debian
 

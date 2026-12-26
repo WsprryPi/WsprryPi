@@ -95,30 +95,18 @@ def save(root,value):
     finally:Path(name).unlink(missing_ok=True)
 
 
-def bound_companion(root):
-    try:
-        receipt=json.loads(read(physical(root,'/var/lib/rp1-gpclk-dkms/provider-installation.json')))
-        raw=read(physical(root,'/etc/rp1-gpclk-dkms/runtime-controller.json'))
-        binding=json.loads(raw)
-        return (receipt['runtime']['bindingSha256']==digest(raw)
-                and binding['externalFiles'][CODE]==digest(read(physical(root,CODE))))
-    except (ValueError,KeyError,TypeError):return False
-
-
 def begin(root,source, *, preflight_retirement=False):
     old=load(root)
     ini=digest(read(physical(root,'/usr/local/etc/wsprrypi.ini')))
     protect=(old['protectBackups'] if old else False) or (ini is not None and (old is None or ini!=old['iniSha256']))
     files=old['files'] if old else {}
     for name,kind in FILES.items():
-        if preflight_retirement and name==CODE:continue
+        if name==CODE or name.endswith('rp1-reconcile.lock'):continue
         raw=read(physical(root,name))
         if name not in files:
             if name==HISTORY_CONTROL and raw is not None:
                 raise ValueError('unattributed Insights control retained: '+name)
-            if name==CODE and raw is not None and not bound_companion(root):
-                raise ValueError('unattributed route companion retained')
-            files[name]={'preserve':raw is not None and name!=CODE,'sha256':digest(raw),'kind':kind}
+            files[name]={'preserve':raw is not None,'sha256':digest(raw),'kind':kind}
         if kind=='code':
             allowed={files[name]['sha256'],digest((source/'scripts'/Path(name).name).read_bytes())}
             if digest(raw) not in allowed and raw is not None:raise ValueError('changed application companion retained: '+name)
@@ -128,15 +116,9 @@ def begin(root,source, *, preflight_retirement=False):
     if not preflight_retirement:save(root,value)
 
 
-def complete(root, *, collect_route_cache=True):
+def complete(root):
     value=load(root)
     if value is None:raise ValueError('application installation has no ownership transaction')
-    cache=physical(root,'/usr/local/lib/wsprrypi/__pycache__')
-    if collect_route_cache and cache.exists():
-        for path in cache.iterdir():
-            if path.name.startswith(('route_application.','rp1_gpclk_dkms_install.','runtime_reconcile.')) and path.suffix=='.pyc':
-                name='/'+str(path.relative_to(root))
-                value['files'].setdefault(name,{'preserve':False,'sha256':None,'kind':'code'})
     for name,item in value['files'].items():
         # This installer does not write the retired sidecar. Keep its original digest.
         if name!=LEGACY_FLEET:item['sha256']=digest(read(physical(root,name)))
@@ -147,7 +129,6 @@ def complete(root, *, collect_route_cache=True):
 def remove(root):
     value=load(root)
     if value is None:
-        if physical(root,CODE).exists():raise ValueError('unattributed companion remains; owning installation required')
         return
     if value['phase']!='complete':raise ValueError('application installation incomplete; recover before file retirement')
     deletions=[]
@@ -193,11 +174,10 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation',choices=['begin','complete','remove'])
     parser.add_argument('--source',type=Path,default=Path(__file__).resolve().parents[1])
-    parser.add_argument('--omit-route-cache',action='store_true')
     args=parser.parse_args()
     try:
         if os.geteuid()!=0:raise ValueError('application ownership effects require root')
         if args.operation=='begin':begin(Path('/'),args.source)
-        elif args.operation=='complete':complete(Path('/'),collect_route_cache=not args.omit_route_cache)
+        elif args.operation=='complete':complete(Path('/'))
         else:remove(Path('/'))
     except (OSError,ValueError,TypeError,KeyError) as error:raise SystemExit(str(error))

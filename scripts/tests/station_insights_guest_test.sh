@@ -181,19 +181,6 @@ transaction(){
  check_idle
 }
 transaction wsprrypi
-# The first install queues a separate startup check. Do not replace its state
-# until systemd has completed that job.
-timeout 185 bash -euc '
- while :;do
-  jobs=$(systemctl list-jobs --no-legend --no-pager --plain)
-  if [[ $jobs != *wsprrypi-rp1-reconcile.service* ]];then
-   test "$(systemctl show -p ActiveState --value wsprrypi-rp1-reconcile)" = inactive
-   break
-  fi
-  sleep 1
- done'
-# Start a valid non-transmitting software fixture. The normal RP1
-# startup hooks reject simulator-only CLI options.
 systemctl stop wsprrypi wsprrypi-maintenance wsprrypi-web
 mv /var/lib/wsprrypi /var/lib/fresh
 mv /var/lib/wsprrypi-maintenance /var/lib/first-maint
@@ -203,7 +190,6 @@ wsprrypi --migrate-state --state-directory /var/lib/wsprrypi/application-state -
 python3 -EsB /usr/lib/wsprrypi/provision.py core
 mkdir -p /run/systemd/system/wsprrypi.service.d
 printf "[Service]\nExecStart=\nExecStart=/usr/bin/wsprrypi -J --state-directory /var/lib/wsprrypi/application-state --backend simulated\n" >/run/systemd/system/wsprrypi.service.d/55-test.conf
-printf "[Service]\nExecStartPre=\nExecStartPost=\n" >/run/systemd/system/wsprrypi.service.d/99-test.conf
 systemctl daemon-reload
 systemctl start wsprrypi wsprrypi-web wsprrypi-maintenance
 id=$(python3 -c 'import json;print(json.load(open("/var/lib/wsprrypi/listeners.json"))["device_id"])')

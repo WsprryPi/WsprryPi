@@ -60,12 +60,6 @@ int main() {
            BackendHttpGuardDecision::rejected);
     assert(evaluate("GET", "/api/network-safety", "192.168.50.42", "wsprrypi") ==
            BackendHttpGuardDecision::allowed);
-    assert(evaluate("POST", "/api/rp1-gpclk-route", "192.168.51.42", "wsprrypi") ==
-           BackendHttpGuardDecision::rejected);
-    assert(evaluate("POST", "/api/rp1-gpclk-route", "192.168.50.42", "wsprrypi") ==
-           BackendHttpGuardDecision::allowed);
-    assert(evaluate("GET", "/api/rp1-gpclk-route", "192.168.50.42", "wsprrypi") ==
-           BackendHttpGuardDecision::allowed);
     assert(evaluate("GET", "/api/support-bundles/job/download", "192.168.50.42",
                     "wsprrypi", "http://evil") == BackendHttpGuardDecision::rejected);
     assert(evaluate("GET", "/config", "203.0.113.4", "foreign") ==

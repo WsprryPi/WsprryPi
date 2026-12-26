@@ -27,8 +27,8 @@ for step in process_args enforce_sudo setup_log validate_depends validate_sys_ac
     check_arch check_internet set_time \
     validate_apache_web_availability capture_install_sem_ver remove_legacy_services \
     remove_legacy_files_and_dirs manage_exe manage_support_bundle_runtime \
-    manage_pico_usb_runtime manage_route_application manage_application_state manage_maintenance_service manage_i2c \
-    manage_service manage_browser_service manage_udp_logging activate_rp1_gpclk_runtime_administration manage_web \
+    manage_pico_usb_runtime manage_application_state manage_maintenance_service manage_i2c \
+    manage_service manage_browser_service manage_udp_logging manage_web \
     manage_apache validate_wsprrypi_runtime manage_sound \
     cleanup_files_in_directories restore_daemon_state flag_need_reboot \
     prepare_application_startup begin_application_ownership complete_application_ownership remove_application_ownership \
@@ -49,11 +49,9 @@ print_system() { record system-info; }
 print_version() { record version-info; installer_print_version "$@"; }
 display_compilation_resource_notes() { record parallelism-info; }
 detect_apache_web_mode() { record apache-mode; }
-rp1_gpclk_dkms_installation_selected() { [[ "$RP1_SELECTED" == true ]]; }
 lock_installation() { :; }  # The bootstrap fixture has no host-service writers.
 stop_binary_service() { record stop-services; }
 systemctl() { [[ "$1" == show && "$3" == --property=ActiveState ]] || return 99; echo inactive; }
-prepare_rp1_gpclk_runtime_update() { record neutral-runtime; }
 ensure_picotool() {
     exec_command "Install and validate USB-capable picotool" fixture_picotool
 }
@@ -85,12 +83,10 @@ curl() {
     if [[ "${*: -1}" == */scripts/precompiled_binary.py ]]; then
         cat "$BINARY_HELPER"
     else
-        cp "$RP1_HELPER" "$RP1_GPCLK_DKMS_HELPER"
+        return 93
     fi
 }
 validate_precompiled_runtime() { :; }
-validate_rp1_gpclk_build_dependencies() { record rp1-dependencies; }
-apply_rp1_gpclk_dkms_installation() { record provider; }
 prepare_install_executable() { printf "%s\n" "$BINARY_SOURCE" >"$RESOLVED_BINARY"; record application; }
 rollback_executable() { record rollback; }
 
@@ -112,7 +108,6 @@ runuser() {
     command -v git >/dev/null || return 94
     [[ ! -e "$LOCAL_REPO_DIR" ]] || return 91
     mkdir -p "$LOCAL_REPO_DIR/scripts" "$LOCAL_REPO_DIR/config"
-    cp "$SOURCE_ROOT/config/rp1-provider-requirements.json" "$LOCAL_REPO_DIR/config/"
     cp "$AGE_HELPER" "$LOCAL_REPO_DIR/scripts/support_bundle_age_dependency.sh"
     # Use the helper's existing filesystem-fixture seam, including its actual
     # owner/mode/type checks, instead of depending on host /usr/bin/age.
@@ -151,7 +146,7 @@ if [[ "$ACTION" == uninstall ]]; then
         mkdir -p "$9/scripts" "$9/config"
         cp "$SOURCE_ROOT"/scripts/*.py "$9/scripts/"
         cp "$SOURCE_ROOT"/scripts/*runtime_install.sh "$9/scripts/"
-        cp "$SOURCE_ROOT/config/pico-usb-installer.json" "$SOURCE_ROOT/config/rp1-provider-requirements.json" "$SOURCE_ROOT/config/picotool-release.json" "$9/config/"
+        cp "$SOURCE_ROOT/config/pico-usb-installer.json" "$SOURCE_ROOT/config/picotool-release.json" "$9/config/"
         case "$FAIL_AT" in
             missing) rm "$9/scripts/$BROKEN_INPUT";;
             symlink) rm "$9/scripts/$BROKEN_INPUT"; ln -s "$SOURCE_ROOT/scripts/$BROKEN_INPUT" "$9/scripts/$BROKEN_INPUT";;
@@ -162,10 +157,9 @@ if [[ "$ACTION" == uninstall ]]; then
             picotool-policy) printf '{invalid\n' >"$9/config/picotool-release.json";;
         esac
     }
-    for step in prepare_owned_rp1_gpclk_runtime_removal remove_owned_rp1_gpclk_dkms_provider \
-        preserve_shared_picotool \
+    for step in preserve_shared_picotool \
         manage_apache manage_web manage_browser_service manage_udp_logging manage_service manage_i2c \
-        manage_application_state manage_maintenance_service manage_route_application manage_pico_usb_runtime \
+        manage_application_state manage_maintenance_service manage_pico_usb_runtime \
         manage_support_bundle_runtime manage_exe manage_sound; do
         eval "$step() { record remove:$step; }"
     done
@@ -244,22 +238,6 @@ remove_legacy_services
             (self.bin / name).symlink_to(tool)
         self.git_stub = self.root / "git-stub"
         self.git_stub.write_text('#!/bin/sh\n[ "$1" = --version ]\n', encoding="utf-8")
-        self.rp1_helper = self.root / "rp1-helper.py"
-        self.rp1_helper.write_text('''import os, subprocess, sys
-from pathlib import Path
-try:
-    subprocess.run(["git", "--version"], check=True, capture_output=True)
-except (OSError, subprocess.CalledProcessError):
-    print("RP1-GPCLK-DKMS operation refused: required command is unavailable: git", file=sys.stderr)
-    sys.exit(1)
-with Path(os.environ["EVENTS"]).open("a") as events:
-    events.write("rp1-plan\\n")
-if os.environ["FAIL_AT"] == "plan":
-    # Provider diagnostics use the upstream spelling. Preserve repository URLs.
-    print("RP1-GPCLK-DKMS operation refused: fixture source rejected", file=sys.stderr)
-    print("https://github.com/WsprryPi/RP1-GPCLK-DKMS", file=sys.stderr)
-    sys.exit(17)
-''', encoding="utf-8")
         self.binary_helper = self.root / "binary-helper.py"
         self.binary_helper.write_text('''import os, sys
 from pathlib import Path
@@ -289,7 +267,6 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
             PATH=str(self.bin), FIXTURE_BIN=str(self.bin), GIT_STUB=str(self.git_stub),
             SOURCE_ROOT=str(ROOT), STAGED_SOURCE=str(self.root / "staged-source"),
             BROKEN_INPUT="udp_log_control.py",
-            RP1_HELPER=str(self.rp1_helper), RP1_SELECTED="false",
             BINARY_HELPER=str(self.binary_helper), RESOLVED_BINARY=str(self.root / "resolved-binary"),
         )
         environment.update(values)
@@ -315,7 +292,7 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.recorded_events(), [
                     *self.package_events(), "clone", "age-validation",
-                    "picotool", "rp1-dependencies", "neutral-runtime", "provider", "application",
+                    "picotool", "application",
                 ])
                 self.assertIn("Complete: Validate support-bundle encryption tools.", result.stdout)
 
@@ -354,31 +331,27 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
     def test_all_info_precedes_command_progress(self) -> None:
         for mode in ("build", "local", "release"):
             for dry_run in ("false", "true"):
-                for rp1 in ("false", "true"):
-                    with self.subTest(mode=mode, dry_run=dry_run, rp1=rp1):
-                        home = self.root / f"{mode}-{dry_run}-{rp1}"
-                        home.mkdir()
-                        self.events.unlink(missing_ok=True)
-                        (self.bin / "git").unlink(missing_ok=True)
-                        result = self.run_installer(
-                            USER_HOME=str(home), REPO_BRANCH="devel", LOG_LEVEL="INFO",
-                            BINARY_SOURCE=mode, DRY_RUN=dry_run, RP1_SELECTED=rp1,
-                            BINARY_RELEASE_TAG="v4.0.0-beta.1" if mode == "release" else "",
-                        )
-                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                        lines = result.stdout.splitlines()
-                        info = [i for i, line in enumerate(lines) if "[INFO ]" in line]
-                        progress = [i for i, line in enumerate(lines)
-                                    if "Running:" in line or "Complete:" in line]
-                        self.assertTrue(info, result.stdout)
-                        self.assertTrue(progress, result.stdout)
-                        self.assertLess(max(info), min(progress), result.stdout)
-                        self.assertIn("[INFO ] Managing required packages (this may take a few minutes).",
-                                      result.stdout)
-                        self.assertNotIn("[INFO ] Resolved RP1", result.stdout)
-                        prefix = "Complete: (dry)" if dry_run == "true" else "Complete:"
-                        completion = prefix + " Resolve RP1-GPCLK-DKMS installation plan."
-                        self.assertEqual(result.stdout.count(completion), int(rp1 == "true"), result.stdout)
+                with self.subTest(mode=mode, dry_run=dry_run):
+                    home = self.root / f"{mode}-{dry_run}"
+                    home.mkdir()
+                    self.events.unlink(missing_ok=True)
+                    (self.bin / "git").unlink(missing_ok=True)
+                    result = self.run_installer(
+                        USER_HOME=str(home), REPO_BRANCH="devel", LOG_LEVEL="INFO",
+                        BINARY_SOURCE=mode, DRY_RUN=dry_run,
+                        BINARY_RELEASE_TAG="v4.0.0-beta.1" if mode == "release" else "",
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    lines = result.stdout.splitlines()
+                    info = [i for i, line in enumerate(lines) if "[INFO ]" in line]
+                    progress = [i for i, line in enumerate(lines)
+                                if "Running:" in line or "Complete:" in line]
+                    self.assertTrue(info, result.stdout)
+                    self.assertTrue(progress, result.stdout)
+                    self.assertLess(max(info), min(progress), result.stdout)
+                    self.assertIn("[INFO ] Managing required packages (this may take a few minutes).",
+                                  result.stdout)
+                    self.assertNotIn("[INFO ] Resolved RP1", result.stdout)
 
     def test_clone_failure_stops_before_validation_and_provider_changes(self) -> None:
         result = self.run_installer(FAIL_AT="clone")
@@ -421,7 +394,7 @@ print("release v4.0.0-beta.1 "+"a"*64 if result=="release" else "build")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.recorded_events(), [
             *self.package_events(), "clone", "precompiled-packages", "age-validation",
-            "picotool", "rp1-dependencies", "neutral-runtime", "provider", "application",
+            "picotool", "application",
         ])
 
     def test_existing_checkout_is_used_without_cloning(self) -> None:
@@ -450,8 +423,7 @@ support_bundle_validate_age_dependency() {
         self.checkout.mkdir()
         sentinel = self.checkout / "operator-work"
         sentinel.write_text("preserve me")
-        result = self.run_installer(ACTION="uninstall", REPO_BRANCH="devel",
-                                    REMOVE_RP1_GPCLK_DKMS="false")
+        result = self.run_installer(ACTION="uninstall", REPO_BRANCH="devel")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         events = self.recorded_events()
         self.assertEqual(events[:5], ["confirmation", "model-info", "system-info",
@@ -469,8 +441,7 @@ support_bundle_validate_age_dependency() {
         cases = [("uninstall-fetch", ""), ("python-syntax", ""),
                  ("shell-syntax", ""), ("policy", ""), ("picotool-policy", ""),
                  ("shell-entry", "")]
-        for name in ("udp_log_control.py", "rp1_qualification.py", "install_runtime_reconcile.py",
-                     "runtime_reconcile.py", "route_application.py", "rp1_gpclk_dkms_install.py",
+        for name in ("udp_log_control.py", "install_ownership.py",
                      "pico_usb_deploy.py", "pico_usb_bundle.py", "picotool_install.py", "precompiled_binary.py",
                      "support_bundle_runtime_install.sh", "pico_usb_runtime_install.sh",
                      "../config/pico-usb-installer.json", "../config/picotool-release.json"):
@@ -492,7 +463,6 @@ support_bundle_validate_age_dependency() {
         shutil.copytree(ROOT / "scripts", checkout / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
         (checkout / "config").mkdir()
         shutil.copyfile(ROOT / "config/pico-usb-installer.json", checkout / "config/pico-usb-installer.json")
-        shutil.copyfile(ROOT / "config/rp1-provider-requirements.json", checkout / "config/rp1-provider-requirements.json")
         shutil.copyfile(ROOT / "config/picotool-release.json", checkout / "config/picotool-release.json")
         result = run_fixture_shell(r'''
 source "$INSTALLER"
@@ -544,22 +514,22 @@ manage_pico_usb_runtime
         return ["confirmation", "resources", "model-info", "system-info", "version-info",
                 "parallelism-info", "apache-mode", "build-resources", "apt-update", "apt-repair", "packages"]
 
-    def test_fresh_pi5_installs_git_before_rp1_planning(self) -> None:
+    def test_fresh_pi5_ignores_legacy_provider_request(self) -> None:
         self.assertIsNone(shutil.which("git", path=str(self.bin)))
-        result = self.run_installer(REPO_BRANCH="devel", RP1_SELECTED="true")
+        result = self.run_installer(REPO_BRANCH="devel")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.recorded_events(), [
-            *self.package_events(), "clone", "rp1-plan", "age-validation",
-            "picotool", "rp1-dependencies", "stop-services", "neutral-runtime", "provider", "application",
+            *self.package_events(), "clone", "age-validation",
+            "picotool", "application",
         ])
 
-    def test_package_failures_stop_before_rp1_planning(self) -> None:
+    def test_package_failures_stop_before_application_install(self) -> None:
         for failure in ("apt-update", "apt-repair", "packages"):
             with self.subTest(failure=failure):
                 self.events.unlink(missing_ok=True)
-                result = self.run_installer(FAIL_AT=failure, RP1_SELECTED="true")
+                result = self.run_installer(FAIL_AT=failure)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("rp1-plan", self.recorded_events())
+                self.assertNotIn("application", self.recorded_events())
                 self.assertNotIn("provider", self.recorded_events())
                 self.assertNotIn("application", self.recorded_events())
 
@@ -567,33 +537,11 @@ manage_pico_usb_runtime
         for failure in ("confirmation", "resources", "build-resources"):
             with self.subTest(failure=failure):
                 self.events.unlink(missing_ok=True)
-                result = self.run_installer(FAIL_AT=failure, RP1_SELECTED="true")
+                result = self.run_installer(FAIL_AT=failure)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("apt-update", self.recorded_events())
-                self.assertNotIn("rp1-plan", self.recorded_events())
+                self.assertNotIn("application", self.recorded_events())
                 self.assertFalse((self.bin / "git").exists())
-
-    def test_planning_failure_reports_helper_diagnostic_and_stops_installation(self) -> None:
-        result = self.run_installer(FAIL_AT="plan", RP1_SELECTED="true")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.recorded_events(), [*self.package_events(), "clone", "rp1-plan"])
-        self.assertIn("RP1-GPCLK-DKMS operation refused: fixture source rejected", result.stderr)
-        self.assertIn("https://github.com/WsprryPi/RP1-GPCLK-DKMS", result.stderr)
-        self.assertIn("Failed: Resolve RP1-GPCLK-DKMS installation plan.", result.stdout)
-        self.assertNotIn("Resolved RP1", result.stdout)
-        self.assertNotIn("Complete: Resolve RP1-GPCLK-DKMS installation plan.", result.stdout)
-        self.assertNotIn("before package mutation", result.stderr)
-
-    def test_pi5_dry_run_does_not_install_git_or_execute_the_planner(self) -> None:
-        result = self.run_installer(DRY_RUN="true", RP1_SELECTED="true")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.recorded_events(), [
-            "confirmation", "resources", "model-info", "system-info", "version-info",
-            "parallelism-info", "apache-mode", "build-resources",
-            "rp1-dependencies", "neutral-runtime", "provider", "application",
-        ])
-        self.assertFalse((self.bin / "git").exists())
-        self.assertFalse(self.checkout.exists())
 
     def test_precompiled_package_failure_stops_before_application_changes(self) -> None:
         result = self.run_installer(BINARY_SOURCE="local", FAIL_AT="precompiled-packages")
@@ -601,28 +549,6 @@ manage_pico_usb_runtime
         self.assertEqual(self.recorded_events(), [
             *self.package_events(), "clone", "precompiled-packages",
         ])
-
-    def test_planning_failure_is_retained_in_the_real_installer_log(self) -> None:
-        log_file = self.root / "installer.log"
-        result = subprocess.run(
-            ["bash", "-c", r'''
-source "$INSTALLER"
-LOCAL_REPO_DIR="$(dirname "$(dirname "$INSTALLER")")"
-init_log() { :; }
-setup_log
-rp1_gpclk_dkms_installation_selected() { return 0; }
-python3() { printf 'RP1-GPCLK-DKMS operation refused: fixture source rejected\n' >&2; return 17; }
-if prepare_rp1_gpclk_dkms_installation; then exit 1; fi
-[[ -z "$RP1_GPCLK_DKMS_STATE_DIR" ]]
-'''],
-            env={**os.environ, "INSTALLER": str(INSTALLER), "LOG_FILE": str(log_file),
-                 "LOG_OUTPUT": "both", "LOG_LEVEL": "INFO", "TERM": "dumb", "COLUMNS": "200",
-                 "ACTION": "install", "DRY_RUN": "false"},
-            text=True, capture_output=True, timeout=30, check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for output in (result.stdout, log_file.read_text(encoding="utf-8")):
-            self.assertIn("fixture source rejected", output)
 
 
 if __name__ == "__main__":

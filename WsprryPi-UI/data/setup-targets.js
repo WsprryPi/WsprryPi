@@ -98,12 +98,11 @@
         const sharedTab = fleet || insights;
         const staleForm = canDraftOffline();
         const conflict = root.hasConfigRevisionConflict?.() === true;
-        const handback = own && root.Rp1Handback?.visible;
         const showLocal = own || staleForm;
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
         node('setup-device').disabled = hostBlocked || recovery || locked || !root.DeviceCatalogUi?.catalogReady && !managedPis.length && !managedProfiles.length;
-        node('wsprform').hidden = !showLocal || (!localReady && !initial && !handback) || scheduling || insights;
-        node('wsprform').inert = !showLocal || (!initial && !handback && (!localReady || recovery || locked));
+        node('wsprform').hidden = !showLocal || (!localReady && !initial) || scheduling || insights;
+        node('wsprform').inert = !showLocal || (!initial && (!localReady || recovery || locked));
         node('setup-pico-workspace').hidden = !pico || sharedTab || recovery;
         node('setup-pico-workspace').inert = hostBlocked || locked || recovery;
         if(node('setup-pi-workspace')){node('setup-pi-workspace').hidden=!pi||scheduling||sharedTab||recovery;node('setup-pi-workspace').inert=hostBlocked||locked||recovery;}
@@ -117,9 +116,8 @@
             const tab = node(tabs[i]);if (!tab) continue;
             const pane = pi ? (i===1?'setup-scheduling':'setup-pi-workspace') : pico ? picoPanes[i] : localPanes[i];
             tab.setAttribute('data-bs-target','#'+pane);tab.setAttribute('aria-controls',pane);
-            const reviewTab = handback && ['radio-tab','transmitter-hardware-tab','pi-hardware-tab'].includes(tab.id);
             const deferred = initial && tab.id === 'scheduling-tab';
-            const unavailable = deferred || (hostBlocked && !staleForm) || (recovery && !initial && !reviewTab) || !(showLocal || pi || pico && state?.profile === current?.id);
+            const unavailable = deferred || (hostBlocked && !staleForm) || (recovery && !initial) || !(showLocal || pi || pico && state?.profile === current?.id);
             tab.closest('li').hidden = deferred || !showLocal && !pi && !pico;
             tab.disabled = unavailable;tab.setAttribute('aria-disabled',String(unavailable));
             for (const id of [localPanes[i],picoPanes[i]]) {
