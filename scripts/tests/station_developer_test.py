@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-"""Unprivileged local version and hold-ownership regressions."""
+"""Unprivileged local version regressions."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -11,7 +11,6 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import apt_enrollment as apt
 import build_station_debs as build
 
 
@@ -58,27 +57,6 @@ class Developer(unittest.TestCase):
                             build.allocate(Path(work), base, suite), upstream+'-'+str(int(revision)+1)]
                 for left, right in zip(versions, versions[1:]):
                     subprocess.run(['dpkg', '--compare-versions', left, 'lt', right], check=True)
-
-    def test_no_install_on_profile_suite_or_hold_conflict(self):
-        with patch.object(apt, 'developer_state', return_value={'suite':'trixie'}), \
-                patch.object(apt, 'installed_application', return_value={apt.CORE:'1-1'}), \
-                patch.object(apt.os.path, 'lexists', return_value=False), \
-                patch.object(apt, 'run', return_value=apt.CORE), patch.object(apt.subprocess, 'run') as run:
-            for profile, suite in [('full','trixie'), ('core','bookworm'), ('core','trixie')]:
-                with self.assertRaises(ValueError):
-                    apt.developer_action('developer-install', profile, '1-1+'+suite+'.local2')
-            run.assert_not_called()
-
-    def test_hold_record_cannot_release_foreign_packages(self):
-        with patch.object(apt, 'lock'), patch.object(apt, 'developer_state'), \
-                patch.object(apt, 'installed_application', return_value={apt.CORE:'1'}), \
-                patch.object(apt, 'split_receipt', return_value={apt.CORE:{'version':'1'}}), \
-                patch.object(apt, 'run', return_value=apt.DRIVER), patch.object(apt, 'hold_identity', return_value=[1]), \
-                patch.object(apt, 'contents', return_value=json.dumps(dict(installed={apt.CORE:'1'}, identity=[1], owned=[apt.DRIVER]))), \
-                patch.object(apt.subprocess, 'run') as run:
-            with self.assertRaisesRegex(ValueError, 'ownership changed'):
-                apt.change_developer_holds('core', '1', release=True)
-            run.assert_not_called()
 
 
 if __name__ == '__main__':

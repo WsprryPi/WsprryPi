@@ -26,6 +26,27 @@ class Contract(unittest.TestCase):
         for path in ('/socket', '/other/wsprrypi/api', '/wsprrypi/socket-other', '/wsprrypi/api2'):
             self.assertNotRegex(path, pattern)
 
+    def test_proxy_only_replaces_exact_legacy_output(self):
+        settings = dict(web_port=31415, socket_port=31416)
+        with tempfile.TemporaryDirectory() as directory, patch.object(provision, 'check'), \
+                patch.object(provision, 'run'), patch.object(provision, 'CONFIG', Path(directory)), \
+                patch.object(provision.history, 'safe'), \
+                patch.object(provision.state, 'read_listeners', return_value=settings):
+            target = Path(directory)/'apache-proxy.conf'
+            current = provision.proxy(settings)
+            anchor = 'ProxyPass /wsprrypi/api/control/v1 '
+            legacy = current.replace(anchor,
+                'ProxyPass /wsprrypi/api/rp1-gpclk-route http://127.0.0.1:31415/api/rp1-gpclk-route\n'
+                'ProxyPassReverse /wsprrypi/api/rp1-gpclk-route http://127.0.0.1:31415/api/rp1-gpclk-route\n'+anchor)
+            for modified in (legacy+'# local\n', current+'# local\n', legacy.replace('31415','31417')):
+                target.write_text(modified)
+                with self.assertRaisesRegex(ValueError, 'review existing'):
+                    provision.web()
+                self.assertEqual(target.read_text(), modified)
+            target.write_text(legacy)
+            provision.web()
+            self.assertEqual(target.read_text(), current)
+
     def test_retained_daemon_checks_live_listener_settings(self):
         live = {'schema':'advanced-settings/1', 'role':'pi', 'settings':{
             'Operation.Web Port':{'saved':31415}, 'Operation.Socket Port':{'saved':31416}}}
@@ -35,47 +56,6 @@ class Contract(unittest.TestCase):
             live['settings']['Operation.Web Port']['saved'] = 31417
             with self.assertRaises(ValueError):
                 provision.check_live_listeners()
-
-    def test_armhf_daemon_start_budget(self):
-        for arch, bits, budget in (('armhf', 32, 330), ('arm64', 64, 90)):
-            with self.subTest(arch=arch), patch.object(provision.sys, 'maxsize', 2**(bits-1)-1), \
-                    patch.object(provision, 'check'), patch.object(provision, 'hardware'), \
-                    patch.object(provision, 'permitted', return_value=True), \
-                    patch.object(provision, 'active', return_value=True), \
-                    patch.object(provision.subprocess, 'check_output', return_value='loaded'), \
-                    patch.object(provision.subprocess, 'run') as run, \
-                    tempfile.TemporaryDirectory() as temp, patch.object(provision, 'UNITS', Path(temp)):
-                dropin = stage.hardware_unit(arch)
-                self.assertIn('provision.py boot', dropin)
-                if arch == 'armhf':
-                    self.assertIn('TimeoutStartSec=300', dropin.splitlines())
-                    self.assertGreater(budget, 300)
-                else:
-                    self.assertNotIn('TimeoutStartSec', dropin)
-                provision.start()
-                self.assertEqual([c.kwargs['timeout'] for c in run.call_args_list],
-                                 [90, 90, 90, 90, budget])
-
-    def test_fresh_handback_after_dpkg(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(provision, 'UNITS', Path(temp)), \
-                patch.object(provision, 'hardware'), patch.object(provision, 'ready'), \
-                patch.object(provision, 'permitted', return_value=True), patch.object(provision, 'active', return_value=True), \
-                patch.object(provision, 'check'), patch.object(provision, 'run') as run, \
-                patch.object(provision.subprocess, 'check_output', return_value='loaded'):
-            for web in (False, True):
-                units = ['wsprrypi-maintenance.service', 'wsprrypi.service']
-                if web:
-                    (Path(temp)/provision.WEB).touch()
-                    units.append(provision.WEB)
-                run.reset_mock()
-                provision.start()
-                expected = [('/usr/bin/systemctl', 'daemon-reload')]
-                for unit in units:
-                    expected.extend([('/usr/bin/systemctl', 'enable', unit),
-                                     ('/usr/bin/deb-systemd-invoke', 'start', unit)])
-                if web:
-                    expected.append(('/usr/bin/deb-systemd-invoke', 'reload', 'apache2.service'))
-                self.assertEqual([c.args for c in run.call_args_list], expected)
 
     def test_hardware_completion_only_runs_for_pending_request(self):
         for phase in (None, 'complete'):
@@ -126,23 +106,6 @@ class Contract(unittest.TestCase):
                 provision.hardware()
                 self.assertEqual(audio.read_text(), '# local override')
 
-    def test_service_denial_covers_indirect_start(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(provision, 'UNITS', Path(temp)), \
-                patch.object(provision, 'check'), patch.object(provision, 'hardware'), \
-                patch.object(provision, 'store') as store, patch.object(provision, 'run') as run, \
-                patch.object(provision, 'active', return_value=True), patch.object(provision, 'ready'), \
-                patch.object(provision.subprocess, 'check_output', return_value='loaded'), \
-                patch.object(provision, 'permitted') as permitted:
-            (Path(temp)/provision.WEB).touch()
-            permitted.side_effect = lambda unit, *args: unit != 'wsprrypi-maintenance.service'
-            provision.start()
-            self.assertEqual(store.call_args.args[0].name, 'maintenance-inactive')
-            run.reset_mock()
-            permitted.side_effect = lambda unit, *args: unit != 'wsprrypi.service'
-            provision.start()
-            self.assertEqual([call.args[-1] for call in run.call_args_list if 'start' in call.args],
-                             ['wsprrypi-maintenance.service'])
-
     def test_shared_diagnostic_uploader_in_core(self):
         with tempfile.TemporaryDirectory() as work:
             core = Path(work)
@@ -189,8 +152,9 @@ def main(args, schema_bytes):
             adapter = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(adapter)
             self.assertEqual(adapter.FRAGMENT, Path('/usr/lib/systemd/system/wsprrypi.service'))
-            self.assertEqual(adapter.POLICY, stage.LIB.resolve()/'history-station.json')
-            self.assertTrue(adapter.POLICY.is_file())
+            self.assertFalse((stage.LIB/'history-station.json').exists())
+            with self.assertRaisesRegex(ValueError, 'independent'):
+                adapter.install('on', 'unused')
             self.assertEqual(adapter.STATION_PYTHON, Path('/opt/wsprry-history/bin/python'))
             command = '/usr/bin/wsprrypi -J --state-directory /var/lib/wsprrypi/application-state'
             with self.assertRaises(ValueError):

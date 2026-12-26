@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
-if [ "$1" = remove ]; then
-    /usr/bin/python3 -I -B /usr/local/lib/wsprrypi-apt/enrollment.py remove-check "$DPKG_MAINTSCRIPT_PACKAGE"
-fi
 #DEBHELPER#
+if [ "$1" = remove ]; then
+    a2disconf -q wsprrypi
+    /usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py unweb
+    if [ -d /run/systemd/system ]; then
+        deb-systemd-invoke try-reload-or-restart apache2.service
+    fi
+fi

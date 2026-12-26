@@ -1,49 +1,34 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-# RC.2.7 Raspberry Pi station dispatch. Use only through install.sh.
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 
-RAW = 'https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/'
 ARCHIVE = 'wsprrypi-archive-keyring_1_all.deb'
-PINS = {
-    'apt_enrollment.py': 'e4484f422a68c6630168b79cbf8e116f919858f19f8e2db3ab88e43892d0dcb2',
-}
-# Published executable identities by userspace, RC.2.3 through RC.2.6.
-BRIDGES = {
-    ('bookworm', 'arm64'): (
-        '5ffbdd20584778cd628dd8173688b20d0a8ec199eaa3bef1d785265816fe5e99',
-        'a6bb80b6b4bba6a7d7402387cf893a29f07f00602a27e3742145553f2415c615',
-        '3386577ebaeddf9443f820ff04a4ad8ab165f83176162f2b77f4519b48b46dc0',
-        '86c397fe6c9e021077fbd67a1d70b7e8416f06b87fc0d405942aac6f39ff57b6',
-    ),
-    ('trixie', 'arm64'): (
-        '17f2d4c537430fe00f0d4780204d0919f135e66b58079b121b7b608cfe2b8a6a',
-        '19d446ec62b5dad99fc19d1728c25e653684959419d65bdb7ff68ba1ed121c72',
-        'b9c609059d6f6c48266d0c59d36dd8bed90e66508df213ac5052d11249f02752',
-        'd31a8f2d4a9a597194614267f2334e1d56e797ec39781f98d64f428b18254afc',
-    ),
-    ('bookworm', 'armhf'): (
-        '2e2e3601e1b4a4f6f0de7d517826d302156c66abd1e5fe4352c91ffebb76d393',
-        'eddee980a2e43df90042d27eb1299a852fc9198eb8bbf099350a04b8e356cb5e',
-        'f33e8f4fdef33098d9b5532349aa98e694868399f4b92679852747e8764bfb49',
-        '9d1c95a5c3a092ea2affde485f31c35bd44c41ade178078291f3a6861befa134',
-    ),
-    ('trixie', 'armhf'): (
-        'a969dc2bebded1767561419a6c3ced23b658ee9b4f7c2bad7ca21d9074abe6d8',
-        'cb702caf0549b9179bd55de906f37c427d8cfe0e0e75663ce5688af5229b4f43',
-        '479639525ae5559cb915fd7f4b388dbe1b7e2935bcef86bc9ac6919e974047c7',
-        '7cb4e57160605c19ea241c1f59319ef6e998fa8de2d629a297f658e3937ccadc',
-    ),
-}
+ROOT = Path('/var/lib/wsprrypi-apt')
+CONFIG = ROOT/'enrollment.json'
+TOOL = Path('/usr/local/lib/wsprrypi-apt/enrollment.py')
+SOURCE = Path('/etc/apt/sources.list.d/wsprrypi.sources')
+APT = Path('/etc/apt/apt.conf.d/92wsprrypi-admission')
+DPKG = Path('/etc/dpkg/dpkg.cfg.d/92wsprrypi-admission')
+ARCHIVE_KEY = Path('/usr/share/keyrings/wsprrypi-archive-keyring.gpg')
+PRODUCTION_REPO = 'https://apt.wsprrypi.net'
+PRODUCTION_PRIMARY = '4AF5999703D84086E3881119F1FC18BB1890DC46'
+PUBLIC_SHA256 = 'f3813b0f31b426fca8364a88105c65997789d88dd0e302df1096681e9b34ca95'
+BOOTSTRAP_SHA256 = 'ed3c3d2b304ff90f3a0d2cdfbda5b731229273be95282846d36671c933be8fec'
+DROPINS = tuple(Path('/etc/systemd/system')/f'wsprrypi{suffix}.service.d/93-wsprrypi-package.conf'
+                for suffix in ('', '-maintenance', '-web'))
+RETIRED = (*DROPINS, Path('/etc/systemd/system/wsprrypi-apt-recovery.service'),
+           Path('/etc/systemd/system/multi-user.target.d/93-wsprrypi-apt.conf'),
+           TOOL.with_name('rp1_coordinator.py'), TOOL.with_name('station_reader.py'),
+           TOOL.with_name('apt_first_install.py'))
+INFO = Path('/var/lib/dpkg/info')
+PACKAGES = ('wsprrypi-core', 'wsprrypi-web', 'wsprrypi')
 
 
 def require(ok, message):
@@ -51,241 +36,123 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def fetch(path, url, digest, local=None):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if local is not None:
-        data = local.read_bytes()
-    else:
-        data = subprocess.check_output(['curl', '-q', '--proto', '=https', '--proto-redir', '=https',
-                                        '-fsSL', '--max-time', '120', url])
-    require(hashlib.sha256(data).hexdigest() == digest, f'Unexpected digest for {path.name}')
-    path.write_bytes(data)
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
 
 
-def prepare(work, local):
-    for name, digest in PINS.items():
-        fetch(work/name, RAW+name, digest, local/name if local else None)
-    spec = importlib.util.spec_from_file_location('apt_enrollment', work/'apt_enrollment.py')
-    apt = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(apt)
-    key = 'apt/'+apt.ARCHIVE_KEY.name
-    fetch(work/key, RAW+key, apt.PUBLIC_SHA256, local/key if local else None)
-    return apt
+def trusted(path):
+    for directory in path.parents:
+        info = directory.lstat()
+        require(directory.is_dir() and not directory.is_symlink() and not info.st_uid
+                and not info.st_mode & 0o022, f'Unsafe directory {directory}')
+    info = path.lstat()
+    require(path.is_file() and not path.is_symlink() and not info.st_uid and info.st_nlink == 1
+            and not info.st_mode & 0o022, f'Unsafe file {path}')
+    return path.read_bytes()
 
 
-def installed(name):
-    query = subprocess.run(['dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', name],
-                           text=True, capture_output=True)
-    if query.returncode == 1 and not query.stdout:
-        return None
-    require(query.returncode == 0, f'Cannot inspect {name}')
-    status, _, version = query.stdout.partition(' ')
-    if status in ('not-installed', 'config-files'):
-        return None
-    require(status == 'installed' and version, f'Finish dpkg recovery for {name} before retrying')
-    return version
+def enroll():
+    suite = output('sh', '-c', '. /etc/os-release; echo "$VERSION_CODENAME"')
+    arch = output('dpkg', '--print-architecture')
+    require(suite in ('bookworm', 'trixie') and arch in ('arm64', 'armhf'), 'Unsupported station')
+    prefix = f'Types: deb\nURIs: {PRODUCTION_REPO}\nSuites: {suite}\nComponents: '
+    suffix = f'\nArchitectures: {arch}\nSigned-By: {ARCHIVE_KEY}\n'
+    existing = os.path.lexists(SOURCE)
+    if existing:
+        source = trusted(SOURCE).decode()
+        require(source.startswith(prefix) and source.endswith(suffix)
+                and source[len(prefix):-len(suffix)].split()[:1] == ['main']
+                and '\n' not in source[len(prefix):-len(suffix)], 'Review existing APT source')
+    keyring = 'wsprrypi-archive-keyring'
+    if not os.path.lexists(ARCHIVE_KEY):
+        require(keyring not in output('dpkg-query', '-W', '-f=${Package}\\n').splitlines(),
+                'Restore the installed archive keyring first')
+        require(not existing, 'Restore the installed archive keyring first')
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory)/ARCHIVE
+            subprocess.check_call(['curl', '-q', '--proto', '=https', '--proto-redir', '=https',
+                                   '-fsSL', '--max-time', '120', '-o', archive,
+                                   PRODUCTION_REPO+'/pool/apt-20261222.1/'+ARCHIVE])
+            require(hashlib.sha256(archive.read_bytes()).hexdigest() == BOOTSTRAP_SHA256,
+                    'Unexpected bootstrap keyring package')
+            subprocess.check_call(['dpkg', '-i', archive])
+    require(trusted(ARCHIVE_KEY) and output('dpkg-query', '-W', '-f=${db:Status-Status}', keyring) == 'installed'
+            and str(ARCHIVE_KEY) in output('dpkg-query', '-L', keyring).splitlines()
+            and not output('dpkg', '--verify', keyring), 'Review installed archive keyring')
+    if not existing:
+        with SOURCE.open('x') as stream:
+            stream.write(prefix+'main testing'+suffix)
+        SOURCE.chmod(0o644)
 
 
-def predecessor(apt, cell, previous):
-    print('Checking script ownership for mandatory APT conversion. Settings will be retained. Services may restart.', flush=True)
-    manifest = {}
-    for path in (*apt.PREDECESSOR, *apt.COMPANIONS):
-        if os.path.lexists(path):
-            apt.verify_file(path)
-            manifest[str(path)] = apt.file_digest(path)
-    require(manifest.get(str(apt.OLD_BINARY)) in BRIDGES[cell],
-            'Unrecognized script binary. RC.2.2 requires the pinned v4.0.0-rc.2.3 installer first.')
-    require(not previous or previous == manifest, 'Script installation changed since enrollment')
-    apt.verify_script_station(manifest)
-    services = apt.legacy_services()
-    web = apt.UNITS[2] in services and '--no-web' not in services[apt.UNITS[1]]['arguments'].split()
-    profile = 'full' if web else 'core'
-    apt.verify_takeover_profile(apt.developer_packages(profile), manifest)
-    return manifest, profile
+def retirement():
+    for name in ('transaction.json', 'handback', 'finished-handback', 'driver-preparation.json'):
+        require(not os.path.lexists(ROOT/name), 'Finish the previous package operation first')
+    paths = [p for p in (APT, DPKG, *RETIRED, TOOL) if os.path.lexists(p)]
+    if not os.path.lexists(CONFIG):
+        require(not paths, 'Review unrecognized station hooks')
+        return []
+    require(not paths or TOOL in paths, 'Missing legacy helper')
+    hashes = json.loads(trusted(CONFIG))['files']
+    for path in [SOURCE, *paths]:
+        require(hashlib.sha256(trusted(path)).hexdigest() == hashes[str(path)], f'Review changed {path}')
+    return paths
 
 
-def inspect_station(apt, args, cell):
-    exists = os.path.lexists
-    require(not any(exists(p) for p in (apt.PENDING, apt.RESUME)), 'Finish pending station recovery before retrying')
-    require(not apt.run('dpkg', '--audit'), 'Resolve outstanding dpkg work before enrollment')
-    config = json.loads(apt.contents(apt.CONFIG)) if exists(apt.CONFIG) else {}
-    source_missing = not exists(apt.SOURCE)
-    if exists(apt.CONFIG):
-        require(isinstance(config, dict) and config and config['repo'] == apt.PRODUCTION_REPO and
-                config['fingerprint'] == apt.PRODUCTION_PRIMARY and
-                (config['suite'], config['arch']) == cell and config['channel'] in apt.CHANNELS,
-                'Conflicting enrollment. Review repository ownership and channel first.')
-        if source_missing:
-            # The enrollment writer makes the source visible last. Only a
-            # matching unfinished initial enrollment may recreate it.
-            require(str(apt.SOURCE) in config['files'], 'Missing recorded source identity')
-            apt.verify_enrollment(dict(config, files={k:v for k,v in config['files'].items()
-                                                       if k != str(apt.SOURCE)}))
-        else:
-            apt.verify_enrollment(config)
-    else:
-        require(not exists(apt.SOURCE) and not exists(apt.APT) and not exists(apt.DPKG),
-                'Unmanaged repository or transaction hooks. Review enrollment first.')
-    packages = apt.installed_application()
-    retained = apt.removed_services()
-    previous = config.get('predecessor')
-    manifest = None
-    if exists(apt.OLD_BINARY):
-        require(not packages and not retained and not args.repository_only,
-                'Script station detected. Use the station bootstrap for mandatory conversion.')
-        manifest, profile = predecessor(apt, cell, previous)
-        require(not config or (previous == manifest and not apt.takeover_complete(previous)),
-                'Conflicting or completed script takeover. Review existing ownership.')
-        web = 'preserve'
-        action = 'convert'
-    else:
-        apt.application_ownership()
-        require(not previous or apt.takeover_complete(previous), 'Complete interrupted takeover first')
-        if packages or retained:
-            require(config and not source_missing, 'Missing APT ownership record. Repair enrollment first.')
-            require(not packages or (apt.CORE in packages and len(set(packages.values())) == 1 and
-                    ('wsprrypi' not in packages or apt.WEB in packages)), 'Repair partial station first')
-            profile = 'full' if apt.WEB in packages or (not packages and apt.WEB in retained) else 'core'
-            web = config['web']
-            action = 'existing' if packages else 'restore'
-        else:
-            web = config.get('web', 'disabled' if args.no_web else 'enabled')
-            profile = 'core' if web == 'disabled' else 'full'
-            apt.check_fresh_station(dict(web=web), apt.developer_packages(profile))
-            action = 'fresh'
-    require(not args.no_web or profile == 'core', 'Profile conflict. Use the packaged web removal procedure.')
-    if args.repository_only and config and not source_missing:
-        action = 'enrolled'
-    elif args.repository_only:
-        action = 'repository'
-    elif action != 'existing':
-        require(config.get('channel', 'testing') == 'testing',
-                'RC.2.7 requires testing. Review the existing subscription before installing.')
-        apt.check_holds(apt.developer_packages(profile))
-    return action, profile, web, manifest, config
-
-
-def check_optional_driver(metadata):
-    fields = re.findall(r'^(?:Pre-Depends|Depends|Recommends):[ \t]*(.+)$', re.sub(r'\n[ \t]+', ' ', metadata), re.M | re.I)
-    require(fields and not any(re.search(r'(?<![\w.+-])rp1-gpclk-dkms(?![\w.+-])', field) for field in fields),
-            'The signed station package still requires a managed driver. Enrollment stopped.')
-
-
-
-def verify_candidates(apt, config, profile, work):
-    suite, arch = config['suite'], config['arch']
-    targets = {}
-    versions = {}
-    for name in apt.developer_packages(profile):
-        policy = apt.run('apt-cache', 'policy', name)
-        candidates = re.findall(r'^\s*Candidate: (\S+)', policy, re.M)
-        require(len(candidates) == 1 and candidates[0] != '(none)', f'Missing candidate for {name}')
-        expected = versions[name] = candidates[0]
-        listing = apt.run('apt-cache', 'show', name+'='+expected)
-        check_optional_driver(listing)
-        digests = set(re.findall(r'^SHA256: ([a-f0-9]{64})$', listing, re.M))
-        require(len(digests) == 1, f'Conflicting package bytes for {name}')
-        targets[name] = dict(version=expected, arch=arch if name == apt.CORE else 'all', sha=digests.pop())
-    apt.authenticate(targets, config)
-    return versions
-
-
-def preflight_index(apt, work, cell):
-    # Reject the old public snapshot before installing a keyring or activating
-    # any hooks. APT validates the signature and expiry with isolated lists.
-    suite, arch = cell
-    key = work/'apt'/apt.ARCHIVE_KEY.name
-    if os.path.lexists(apt.ARCHIVE_KEY):
-        apt.verify_file(apt.ARCHIVE_KEY)
-        key = apt.ARCHIVE_KEY
-    # Let APT's sandbox traverse to the public key and partial lists.
-    work.chmod(0o711)
-    (work/'apt').chmod(0o711)
-    if key.parent == work/'apt':
-        key.chmod(0o644)
-    source = work/'review.list'
-    source.write_text(f'deb [arch={arch} signed-by={key}] {apt.PRODUCTION_REPO} {suite} main testing\n')
-    lists = work/'lists'
-    (lists/'partial').mkdir(parents=True)
-    lists.chmod(0o755)
-    opts = ['-o', f'Dir::Etc::sourcelist={source}', '-o', 'Dir::Etc::sourceparts=-',
-            '-o', f'Dir::State::lists={lists}', '-o', 'Dir::State::status=/dev/null',
-            '-o', 'Dir::Cache::pkgcache=', '-o', 'Dir::Cache::srcpkgcache=']
-    run_apt(*opts, '-o', 'APT::Update::Error-Mode=any', 'update')
-    index = apt.run('apt-cache', *opts, 'show', '--no-all-versions', apt.CORE)
-    check_optional_driver(index)
-
-
-def run_apt(*args):
-    subprocess.run(['apt-get', *args], stdin=subprocess.DEVNULL, check=True)
-
-
-def migrate(apt, profile, versions):
-    target = 'wsprrypi' if profile == 'full' else apt.CORE
-    options = ['--no-install-recommends', '--no-remove', 'install']
-    requested = [target+'='+versions[target]]
-    plan = apt.run('apt-get', '-s', *options, *requested)
-    dependencies = []
-    for line in plan.splitlines():
-        if line.startswith('Inst '):
-            name = line.split()[1]
-            require(re.fullmatch(r'[a-z0-9][a-z0-9+.-]*(?::[a-z0-9]+)?', name), 'Unknown APT plan')
-            if name.split(':')[0] not in apt.NAMES:
-                dependencies.append(name)
-    if dependencies:
-        preview = apt.run('apt-get', '-s', *options, *dependencies)
-        require(not any(line.split()[1].split(':')[0] in apt.NAMES
-                        for line in preview.splitlines() if line.startswith('Inst ')),
-                'Cannot isolate migration prerequisites')
-        run_apt('-y', *options, *dependencies)
-    run_apt('-y', *options, *requested)
-
-
-def bootstrap(apt, args, work):
-    cell = apt.platform()
-    action, profile, web, manifest, existing = inspect_station(apt, args, cell)
-    channel = existing.get('channel', 'testing')
-    if action == 'enrolled':
-        print(f'Already enrolled ({channel}). No station changes.')
+def bootstrap(args):
+    if args.repository_only:
+        enroll()
         return
-    if action == 'existing':
-        print(f'Already managed by APT ({profile}, {channel}). Keeping settings and holds. Use APT for updates.')
+    for name in ('/usr/local/bin/wsprrypi', '/usr/local/bin/wsprrypi_debug',
+                 '/usr/local/etc/wsprrypi.ini', '/var/lib/wsprrypi-controller-install'):
+        require(not os.path.lexists(name), f'Separate conversion required for {name}')
+    paths = retirement()
+    installed = output('dpkg-query', '-W', '-f=${Package} ${db:Status-Status}\\n').splitlines()
+    names = [p for p in PACKAGES if p+' installed' in installed]
+    for line in installed:
+        package, status = line.split()
+        if package in PACKAGES:
+            require(status in ('installed', 'not-installed', 'config-files'), 'Finish dpkg recovery first')
+            if status == 'config-files' and paths:
+                raise ValueError(f'Review residual {package} configuration before retiring hooks')
+    if names and not os.path.lexists(CONFIG):
+        print('Already managed by APT. Use APT for updates.')
         return
-    if action == 'repository':
-        print(f'Enroll repository only ({channel}). No station installation or conversion.', flush=True)
+    require(not set(output('apt-mark', 'showhold').split()).intersection(PACKAGES),
+            'Review station package holds first')
+    enroll()
+    subprocess.check_call(['apt-get', '-o', 'APT::Update::Error-Mode=any', 'update'])
+    # Request only the top-level package so automatic dependencies stay automatic.
+    target = names[-1] if names else ('wsprrypi-core' if args.no_web else 'wsprrypi')
+    # The requested package selects the whole station through exact dependencies.
+    # Its candidate can differ from core under administrator pinning.
+    for line in output('apt-cache', 'policy', target).splitlines():
+        if line.strip().startswith('Candidate:'):
+            version = line.split()[1]
+            require(version != '(none)' and subprocess.call(
+                ['dpkg', '--compare-versions', version, 'ge', '4.0.0~rc.2.8-1']) == 0,
+                'No hook-free station candidate')
+            break
     else:
-        verb = {'fresh': 'Install', 'convert': 'Convert the script installation to', 'restore': 'Restore'}[action]
-        print(f'{verb} APT ({channel}, {profile}). Settings are retained. Services may restart.', flush=True)
-    archive = work/ARCHIVE
-    fetch(archive, apt.PRODUCTION_REPO+'/pool/apt-20261222.1/'+ARCHIVE, apt.BOOTSTRAP_SHA256)
-    preflight_index(apt, work, cell)
-    if not installed('gpg'):
-        run_apt('-o', 'APT::Update::Error-Mode=any', 'update')
-        run_apt('-y', '--no-remove', 'install', 'gpg')
-    # Do not let a concurrent subscription or profile change become a channel switch.
-    current = json.loads(apt.contents(apt.CONFIG)) if os.path.lexists(apt.CONFIG) else {}
-    require(current == existing, 'Station enrollment changed. Review it and retry.')
-    apt.enrollment(apt.PRODUCTION_REPO, None, None, web=web,
-                   predecessor=manifest, archive=archive, channel=None if existing else channel)
-    config = json.loads(apt.contents(apt.CONFIG))
-    apt.verify_enrollment(config)
-    require((config['channel'], config['web'], config.get('predecessor')) ==
-            (channel, web, manifest or existing.get('predecessor')), 'Enrollment changed during bootstrap')
-    run_apt('-o', 'APT::Update::Error-Mode=any', 'update')
-    if action == 'repository':
-        return
-    versions = verify_candidates(apt, config, profile, work)
-    if action == 'fresh':
-        apt.fresh_install(profile)
-    elif action == 'convert':
-        migrate(apt, profile, versions)
-        require(apt.takeover_complete(manifest), 'Finish station takeover recovery')
-    else:
-        target = 'wsprrypi' if profile == 'full' else apt.CORE
-        run_apt('-y', '--no-remove', 'install', target+'='+versions[target])
-    require(apt.installed_application() == versions, 'Installed station differs from the signed candidate.')
-    require(not apt.PENDING.exists() and not apt.RESUME.exists(), 'Station recovery is still pending')
-    print('APT installation complete. Use APT for future updates.')
+        raise ValueError('No station candidate')
+    install = ['apt-get', '-y', '--no-remove', '--no-install-recommends', 'install', f'{target}={version}']
+    if paths:
+        subprocess.check_call([*install, '--download-only'])
+        require(retirement() == paths, 'Station hooks changed during download')
+        for path in paths:
+            if path != TOOL:
+                path.unlink()
+    subprocess.check_call(install)
+    if os.path.lexists(CONFIG):
+        for script in INFO.iterdir():
+            if script.name.startswith('wsprrypi') and script.suffix in ('.preinst', '.postinst', '.prerm', '.postrm'):
+                require(bytes(TOOL) not in script.read_bytes(), f'Legacy helper still required by {script}')
+        require(not any(p != TOOL for p in retirement()), 'Station hooks reappeared')
+        TOOL.unlink(missing_ok=True)
+        for name in ('configured-application.json', 'configured-packages.json', 'removed-services.json',
+                     'managed-proxy.json', 'rp1-application-takeover.json'):
+            (ROOT/name).unlink(missing_ok=True)
+        CONFIG.unlink()
 
 
 def main():
@@ -300,10 +167,7 @@ def main():
             (args.binary_source != 'release' and not args.release_tag), 'Expected v4.0.0-rc.2.7')
     require(os.geteuid() == 0 and not os.environ.get('DPKG_FRONTEND_LOCKED'), 'Run under sudo outside APT')
     os.environ.update(LC_ALL='C', DEBIAN_FRONTEND='noninteractive', NEEDRESTART_MODE='l')
-    with tempfile.TemporaryDirectory(prefix='wsprrypi-rc-', dir='/var/tmp') as directory:
-        work = Path(directory)
-        local = None if str(args.checkout) == '-' else args.checkout
-        bootstrap(prepare(work, local), args, work)
+    bootstrap(args)
 
 
 if __name__ == '__main__':

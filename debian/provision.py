@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-"""Package configuration for an enrolled station. No package or driver installs."""
+"""Package configuration for a Debian station. No package or driver installs."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 
 import application_state_install as state
 import history_install as history
@@ -18,9 +17,6 @@ import history_install as history
 ROOT = Path('/var/lib/wsprrypi')
 CONFIG = Path('/etc/wsprrypi')
 LISTENERS = ROOT / 'listeners.json'
-UNITS = Path('/usr/lib/systemd/system')
-WEB = 'wsprrypi-web.service'
-TRANSACTION = Path('/var/lib/wsprrypi-apt/transaction.json')
 
 
 def directory(path, mode):
@@ -59,16 +55,6 @@ def check_picotool():
     picotool_install.validate(path)
 
 
-def retained_daemon():
-    if not os.path.lexists(TRANSACTION):
-        return False
-    history.safe(TRANSACTION.parent, directory=True)
-    history.safe(TRANSACTION)
-    tx = json.loads(TRANSACTION.read_bytes())
-    return (tx.get('phase') == 'held' and 'wsprrypi-core' in tx['targets']
-            and 'wsprrypi.service' in tx.get('unchanged', []))
-
-
 def check_live_listeners():
     # The live owner holds exclusive state admission. A byte-identical
     # reinstall must not open its database offline or rewrite its bootstrap.
@@ -86,12 +72,6 @@ def configure():
     check_picotool()
     directory(CONFIG, 0o755)
     directory(ROOT, 0o700)
-    if os.path.lexists(TRANSACTION):
-        history.safe(TRANSACTION.parent, directory=True)
-        history.safe(TRANSACTION)
-        tx = json.loads(TRANSACTION.read_bytes())
-        if tx.get('newStation') and hardware_record() is None:
-            store(ROOT/'hardware-setup.json', b'{"phase":"pending"}\n', 0o600)
     try:
         user = pwd.getpwnam('wsprrylog')
     except KeyError:
@@ -100,10 +80,14 @@ def configure():
         user = pwd.getpwnam('wsprrylog')
     if not user.pw_uid or user.pw_shell != '/usr/sbin/nologin' or user.pw_dir != '/nonexistent':
         raise ValueError('unrecognized logging account')
-    if retained_daemon():
+    database = ROOT/'application-state'
+    if not os.path.lexists(database) and hardware_record() is None:
+        store(ROOT/'hardware-setup.json', b'{"phase":"pending"}\n', 0o600)
+    if Path('/run/systemd/system').is_dir() and subprocess.run(
+            ['systemctl', 'is-active', '--quiet', 'wsprrypi.service']).returncode == 0:
         check_live_listeners()
     else:
-        state.admit('/usr/bin/wsprrypi', ROOT/'application-state', '/usr/local/etc/wsprrypi.ini', LISTENERS)
+        state.admit('/usr/bin/wsprrypi', database, '/usr/local/etc/wsprrypi.ini', LISTENERS)
     if state.read_listeners(LISTENERS)['role'] != 'pi':
         raise ValueError('controller state is not a station')
 
@@ -121,14 +105,31 @@ def proxy(settings):
     return '\n'.join(lines)+'\n'
 
 
+def unweb():
+    target = CONFIG/'apache-proxy.conf'
+    if os.path.lexists(target) and LISTENERS.exists():
+        history.safe(target)
+        if target.read_bytes() == proxy(state.read_listeners(LISTENERS)).encode():
+            target.unlink()
+
+
 def web():
     check()
     target = CONFIG/'apache-proxy.conf'
-    data = proxy(state.read_listeners(LISTENERS)).encode()
+    settings = state.read_listeners(LISTENERS)
+    data = proxy(settings).encode()
     if os.path.lexists(target):
         history.safe(target)
-        if target.read_bytes() != data:
-            raise ValueError('review existing Apache proxy settings')
+        previous = target.read_bytes()
+        if previous != data:
+            # RC.2.7 generated exactly two more directives for the retired route.
+            route = 'api/rp1-gpclk-route'
+            extra = ''.join(f"{verb} /wsprrypi/{route} http://127.0.0.1:{settings['web_port']}/{route}\n"
+                            for verb in ('ProxyPass', 'ProxyPassReverse')).encode()
+            anchor = b'ProxyPass /wsprrypi/api/control/v1 '
+            if previous != data.replace(anchor, extra + anchor):
+                raise ValueError('review existing Apache proxy settings')
+            history.write(target, data)
     else:
         history.write(target, data)
     run('/usr/sbin/a2enmod', '-q', 'proxy_http', 'proxy_wstunnel', 'headers')
@@ -220,93 +221,7 @@ def hardware():
     store(ROOT/'hardware-setup.json', b'{"phase":"complete"}\n', 0o600)
 
 
-def permitted(unit, action='start'):
-    policy = '/usr/sbin/policy-rc.d'
-    if not os.access(policy, os.X_OK):
-        return True
-    result = subprocess.run([policy, unit, action], timeout=15)
-    if result.returncode not in (0, 100, 101, 104):
-        raise ValueError('cannot establish service policy for '+unit)
-    return result.returncode != 101
-
-
-def active(unit):
-    return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
-
-
-def ready(web):
-    import http.client
-    deadline = time.monotonic()+40
-    ports = state.read_listeners(LISTENERS)
-    endpoints = [(ports['web_port'], '/version')]
-    if web:
-        endpoints.append((80, '/wsprrypi/version'))
-    for port, path in endpoints:
-        while True:
-            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
-            try:
-                conn.request('GET', path)
-                response = conn.getresponse()
-                if response.status == 200 and response.read():
-                    break
-            except (OSError, http.client.HTTPException):
-                pass
-            finally:
-                conn.close()
-            if time.monotonic() >= deadline:
-                raise ValueError(f'station listener unavailable on port {port} at {path}')
-            time.sleep(.5)
-
-
-def start():
-    check()
-    offline = os.environ.get('SYSTEMD_OFFLINE') == '1'
-    if offline and Path('/run/systemd/system').exists():
-        raise ValueError('offline image has a running system manager')
-    if not offline:
-        run('/usr/bin/systemctl', 'daemon-reload')
-        hardware()
-    units = ['wsprrypi-maintenance.service', 'wsprrypi.service']
-    if (UNITS/WEB).exists():
-        units.append(WEB)
-    started = set()
-    for unit in units:
-        if offline:
-            if (Path('/etc/systemd/system')/unit).is_symlink() and (Path('/etc/systemd/system')/unit).resolve() == Path('/dev/null'):
-                continue
-            run('/usr/bin/systemctl', '--root=/', 'enable', unit)
-            continue
-        status = subprocess.check_output(['systemctl', 'show', '--property=LoadState', '--value', unit], text=True).strip()
-        if status == 'masked':
-            continue
-        if status != 'loaded':
-            raise ValueError('unavailable station service: '+unit)
-        run('/usr/bin/systemctl', 'enable', unit)
-        if not permitted(unit):
-            if unit == units[0]:
-                # The daemon Wants maintenance even when direct start is denied.
-                store(TRANSACTION.parent/'handback/maintenance-inactive', b'1\n', 0o600)
-            continue
-        if unit == WEB and units[1] not in started:
-            continue
-        # Allow systemd to finish both pre-start helpers before the caller
-        # times out, including on low-memory armhf hosts during APT work.
-        timeout = 330 if unit == 'wsprrypi.service' and sys.maxsize == 2**31-1 else 90
-        run('/usr/bin/deb-systemd-invoke', 'start', unit, timeout=timeout)
-        if not active(unit):
-            raise ValueError('station service not active: '+unit)
-        started.add(unit)
-    proxy_active = WEB in started and active('apache2.service') and permitted('apache2.service', 'reload')
-    if proxy_active:
-        run('/usr/bin/deb-systemd-invoke', 'reload', 'apache2.service')
-    if WEB in started:
-        ready(proxy_active)
-    for unit in started:
-        if not active(unit):
-            raise ValueError('station service exited during startup: '+unit)
-
-
 if __name__ == '__main__':
     if os.geteuid() or len(sys.argv) != 2:
         raise SystemExit('expected a root package operation')
-    {'check': check, 'core': configure, 'web': web, 'start': start, 'boot': hardware}[sys.argv[1]]()
+    {'core': configure, 'web': web, 'unweb': unweb, 'boot': hardware}[sys.argv[1]]()

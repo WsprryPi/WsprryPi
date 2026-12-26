@@ -11,7 +11,7 @@ on:
       - 'scripts/apt/distribution.py'
       - 'scripts/apt/candidate.py'
       - 'scripts/apt/wsprrypi-archive-keyring.gpg'
-      - 'scripts/apt_enrollment.py'
+      - 'scripts/station_bootstrap.py'
 
 permissions:
   contents: read

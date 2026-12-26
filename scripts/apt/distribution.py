@@ -11,9 +11,9 @@ import re
 import subprocess
 import tempfile
 
-from candidate import VALIDITY_DAYS, component, package, release_tag, require, run, selected, sha, validate
+from candidate import VALIDITY_DAYS, component, package_fields, release_tag, require, run, selected, sha, validate
 from check_expiry import KEYRING, ROLES, assess, inspect_export
-from apt_enrollment import BOOTSTRAP_SHA256, PRODUCTION_PRIMARY
+from station_bootstrap import BOOTSTRAP_SHA256, PRODUCTION_PRIMARY
 
 # Historical metadata refreshes must retain the original immutable pool.
 PREVIOUS_TAG = 'apt-20261222.1'
@@ -86,11 +86,10 @@ def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
     cells = {(s, a): [] for s in SUITES for a in CPUS}
     for name, digest in sorted(pins(tag).items()):
         path = assets/name
-        if name == BOOT:
-            raw = run('dpkg-deb', '-f', path)
-            pkg, version, arch, deps = 'wsprrypi-archive-keyring', '1', 'all', ''
-        else:
-            pkg, version, arch, raw, deps = package(path)
+        # These immutable RC archives predate the optional driver contract.
+        require(sha(path.read_bytes()) == digest, 'wrong asset ' + name)
+        pkg, version, arch, raw, fields = package_fields(path)
+        deps = fields.get('Depends', '')
         stanza = (f'{raw}\nFilename: pool/{tag}/{name}\nSize: {path.stat().st_size}\n'
                   f'SHA256: {digest}\n\n')
         for (suite, cpu), cell in cells.items():

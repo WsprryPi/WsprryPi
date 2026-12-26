@@ -2,5 +2,17 @@
 set -eu
 if [ "$1" = configure ]; then
     /usr/bin/python3 -EsB /usr/lib/wsprrypi/provision.py web
+    # Import existing enablement when upgrading from the pre-debhelper installer.
+    if [ -n "$2" ] && ! deb-systemd-helper debian-installed wsprrypi-web.service; then
+        deb-systemd-helper update-state wsprrypi-web.service
+    fi
 fi
 #DEBHELPER#
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    # Only a running headless daemon needs to pick up the new web drop-in.
+    pid=$(systemctl show --value -p MainPID wsprrypi.service)
+    if [ "$pid" != 0 ] && grep -zFxq -- --no-web "/proc/$pid/cmdline"; then
+        deb-systemd-invoke try-restart wsprrypi.service
+    fi
+    deb-systemd-invoke try-reload-or-restart apache2.service
+fi

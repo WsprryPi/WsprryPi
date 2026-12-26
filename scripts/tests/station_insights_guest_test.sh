@@ -149,6 +149,7 @@ PYQUEUE
 # The migration fixture supplies the installer adapter and its own lifecycle.
 if [[ ${1:-} == takeover-functions ]];then return;fi
 [[ $scenario == insights-* && $web == enabled ]] || exit 2
+set -E
 trap 'echo "FAILED-at-$LINENO"; journalctl -u wsprrypi -n 5 --no-pager' ERR
 drop=/etc/systemd/system/wsprrypi.service.d/60-history-observation.conf
 base=/etc/wsprry-history
@@ -165,13 +166,7 @@ read_target(){
  return 1
 }
 packages=(wsprrypi-core wsprrypi-web wsprrypi)
-feed old
-if [[ $scenario == insights-alone ]];then
- mkdir -p "${drop%/*}"
- echo '# foreign observation' >"$drop"
- refuse 'existing station requires ownership review'
- unlink "$drop"
-fi
+feed new
 transaction(){
  apt-get -s --no-install-recommends install "$@" >/run/plan
  if grep -Ei '^Inst (wsprry-history|wsprry-insights|postgresql|grafana)' /run/plan;then exit 1;fi
@@ -195,7 +190,7 @@ systemctl start wsprrypi wsprrypi-web wsprrypi-maintenance
 id=$(python3 -c 'import json;print(json.load(open("/var/lib/wsprrypi/listeners.json"))["device_id"])')
 ready(){
  for attempt in {1..60};do
-  if curl -fs --max-time 5 "$url/host/readiness" |grep -q '"state":"ready"';then return;fi
+  if curl -fs --max-time 5 "$url/host/readiness" |grep '"state":"ready"' >/dev/null;then return;fi
   sleep 1
  done
  return 1
@@ -311,72 +306,25 @@ test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" = "$version"
 verify
 snapshot >/run/after
 cmp /run/before /run/after
-feed new
-if [[ $scenario == insights-on ]];then
- # Require a pre-dpkg refusal even with a legitimate station receipt.
- cp -p "$drop" /run/owned
- echo '# foreign edit' >>"$drop"
- snapshot >/run/conflict
- if install_station "${packages[@]}" >/run/refusal 2>&1;then exit 1;fi
- grep -F "unrecognized observation override" /run/refusal
- test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" = "$version"
- test "$(systemctl show -p MainPID --value wsprrypi)" = "$pid"
- test ! -e "$aptroot/transaction.json"
- snapshot >/run/refused
- cmp /run/conflict /run/refused
- cp -p /run/owned "$drop"
- echo PASS-installed-refusal
-fi
-if [[ -e /input/interrupt-upgrade && $scenario != insights-alone ]];then
- # Check the independent owners while the station is deliberately unavailable.
- absent_snapshot >/run/independent
- cat >/root/break-after-unpack <<'DPKG'
-#!/bin/bash
-set -eu
-/usr/bin/dpkg "$@"
-case " $* " in *" --unpack "*) exit 43;; esac
-DPKG
- chmod 700 /root/break-after-unpack
- if install_station -o Dir::Bin::dpkg=/root/break-after-unpack "${packages[@]}";then exit 1;fi
- test -s "$aptroot/transaction.json"
- test "$(dpkg-query -W -f='${db:Status-Status}' wsprrypi-core)" = unpacked
- for unit in wsprrypi wsprrypi-maintenance wsprrypi-web;do
-  test "$(systemctl is-active "$unit")" = inactive
- done
- absent_snapshot |cmp /run/independent -
- echo PASS-insights-unpacked
- if [[ $scenario == insights-on ]];then
-  test ! -e /usr/sbin/policy-rc.d
-  printf '%s\n' '#!/bin/sh' 'case "$1:$2" in wsprrypi.service:start|wsprrypi:start) exit 101;; esac' 'exit 0' >/usr/sbin/policy-rc.d
-  chmod 755 /usr/sbin/policy-rc.d
-  dpkg --configure -a || test -s "$aptroot/handback/transaction.json"
-  test -s "$aptroot/handback/transaction.json"
-  test -z "$(dpkg --audit)"
-  test "$(systemctl is-active wsprrypi)" = inactive
-  absent_snapshot |cmp /run/independent -
-  unlink /usr/sbin/policy-rc.d
-  dpkg --configure -a
-  test ! -e "$aptroot/handback"
-  echo PASS-insights-handback
- else
-  transaction "${packages[@]}"
-  echo PASS-insights-apt-retry
- fi
-else
- transaction "${packages[@]}"
-fi
+feed next
+transaction wsprrypi
 dpkg --compare-versions "$(dpkg-query -W -f='${Version}' wsprrypi-core)" gt "$version"
 verify
-snapshot >/run/after
-cmp /run/before /run/after
-if [[ $scenario != insights-alone ]];then
- # Exercise the candidate's own preflight and maintainer scripts on reinstall.
- candidate=$(dpkg-query -W -f='${Version}' wsprrypi-core)
- transaction --reinstall "${packages[@]}"
- test "$(dpkg-query -W -f='${Version}' wsprrypi-core)" = "$candidate"
+snapshot |cmp /run/before -
+if [[ $scenario != insights-off ]];then
+ # A foreign drop-in must survive a failed package configure and a normal retry.
+ mkdir -p "${drop%/*}"
+ if [[ $scenario == insights-on ]];then cp -p "$drop" /run/owned;fi
+ echo '# foreign edit' >>"$drop"
+ cp -p "$drop" /run/conflict
+ if install_station --reinstall wsprrypi-core >/run/refusal 2>&1;then exit 1;fi
+ grep -E 'unrecognized observation override|observation override without station receipt' /run/refusal
+ cmp /run/conflict "$drop"
+ if [[ $scenario == insights-on ]];then cp -p /run/owned "$drop";else unlink "$drop";fi
+ dpkg --configure -a
+ check_idle
  verify
- snapshot >/run/after
- cmp /run/before /run/after
+ snapshot |cmp /run/before -
 fi
 if [[ -e /input/remove_station.py && $scenario == insights-off ]];then
  # Use only the independent Insights owner's tool. Keep WsprryPi running.
@@ -413,7 +361,7 @@ if [[ -e /input/qualify-removal && $scenario != insights-alone ]];then
   systemctl show -p UnitFileState -p ActiveState -p MainPID -p NRestarts wsprry-history-{reader,forwarder}
  }
  workers >/run/workers
- python3 -IB /usr/local/lib/wsprrypi-apt/enrollment.py remove-station
+ apt-get -y remove "${packages[@]}"
  test ! -e /usr/bin/wsprrypi
  workers |cmp /run/workers -
  transaction wsprrypi

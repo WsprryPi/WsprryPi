@@ -1,3 +1,9 @@
+wsprrypi (4.0.0~rc.2.8-1) UNRELEASED; urgency=medium
+
+  * Return station service and package management to Debian.
+
+ -- WsprryPi Project <noreply@github.com>  Sat, 26 Dec 2026 16:00:00 +0000
+
 wsprrypi (4.0.0~rc.2.4-1) UNRELEASED; urgency=medium
 
   * Declare protocol 2 for issue uploads from the LAN console and SSH.

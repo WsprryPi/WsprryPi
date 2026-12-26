@@ -47,7 +47,7 @@ def immutable(path, data):
         tmp.unlink()
 
 
-def package(path):
+def package_fields(path):
     raw = run('dpkg-deb', '-f', path)
     fields = dict(line.split(': ', 1) for line in re.sub(r'\n[ \t]+', ' ', raw).splitlines()
                   if ': ' in line and not line.startswith(' '))
@@ -56,6 +56,11 @@ def package(path):
             re.fullmatch(r'[a-z0-9][a-z0-9.+~-]*_[a-zA-Z0-9.+~-]+_(arm64|armhf|all)\.deb', path.name),
             'unexpected package filename')
     require(not {'Filename','Size','SHA256','MD5sum','SHA1'} & fields.keys(), 'reserved fields')
+    return name, version, arch, raw, fields
+
+
+def package(path):
+    name, version, arch, raw, fields = package_fields(path)
     if name == 'rp1-gpclk-dkms':
         require(arch == 'all', 'unsupported provider')
     elif name == 'wsprrypi-archive-keyring':
@@ -84,7 +89,8 @@ def component(name, version):
 
 def selected(name, version, suite):
     if name == 'picotool':
-        return version == '2.3.1-1+wsprrypi' + ('12' if suite == 'bookworm' else '13') + 'u1'
+        # The suffix identifies the Debian ABI, independently of tool releases.
+        return re.search(r'\+wsprrypi' + {'bookworm':'12', 'trixie':'13'}[suite] + r'u[0-9]+$', version) is not None
     if name in ('wsprrypi', 'wsprrypi-core', 'wsprrypi-web'):
         require(re.search(r'\+(bookworm|trixie)\.', version), 'suite missing')
         return '+' + suite + '.' in version

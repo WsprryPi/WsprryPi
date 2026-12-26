@@ -61,7 +61,7 @@ station_bootstrap() {
     fi
     case "${1:-}" in
         -h|--help)
-            printf '%s\n' 'RC.2.7 enrolls new stations in testing and converts eligible script installations to APT.' \
+            printf '%s\n' 'Enroll new stations in testing or upgrade an enrolled RC.2.7 station through APT.' \
                 'Settings are retained. Services may restart. Running the installer is consent.' \
                 'RP1 is installed separately. Use --no-web for core only. Use --repository-only to stop after enrollment.' \
                 'Local checkout only: --binary-source build [--debug] builds packages without installing.'
@@ -101,7 +101,7 @@ station_bootstrap() {
     else
         cp -- "$directory/station_bootstrap.py" "$staged/bootstrap.py"
     fi
-    digest=63ee1a89b966a394d529265c4eb630d2de5056c24e15d9b6db172ebbf02344ce
+    digest=fae6c90197458b96e1968414fec61fdf5786ebec0cf825608c423bb5016af448
     if ! printf '%s  %s\n' "$digest" "$staged/bootstrap.py" | sha256sum --check --status; then
         printf '%s\n' 'Station bootstrap checksum mismatch. Obtain a matching installer.' >&2
         return 1
@@ -125,7 +125,7 @@ if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then
         exec /usr/bin/python3 -B "$controller_script_directory/$controller_entry" "$@"
     fi
     if [[ -e /etc/rpi-issue || ( -e /proc/device-tree/model && $(head -c 12 /proc/device-tree/model) == 'Raspberry Pi' ) ]]; then
-        if [[ -e /var/lib/wsprrypi-apt/enrollment.json &&
+        if [[ ( -e /var/lib/wsprrypi-apt/enrollment.json || -e /usr/lib/wsprrypi/provision.py ) &&
               ( ${1:-} == --uninstall || ( ${3:-} == --release-tag && ${4:-} != v4.0.0-rc.2.7 ) ) ]]; then
             printf '%s\n' 'This station is managed by APT. Use APT for changes to WsprryPi.' >&2
             exit 1

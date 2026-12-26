@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from apt_enrollment import ARCHIVE_KEY, PUBLIC_SHA256, BOOTSTRAP_SHA256
+from station_bootstrap import ARCHIVE_KEY, PUBLIC_SHA256, BOOTSTRAP_SHA256
 
 
 def build(destination):

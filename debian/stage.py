@@ -51,6 +51,8 @@ def unit(root, template, name, args, version):
     text = rendered("systemd/" + template + ".service", {
         "%SEMANTIC_VERSION%": version, "%SYSLOG_IDENTIFIER%": name,
         "%EXEC_START%": "/usr/bin/wsprrypi " + args}).replace("%DAEMON_NAME%", name)
+    # Each packaged unit follows its own policy-rc.d decision.
+    text = text.replace("Wants=wsprrypi-maintenance.service\n", "").replace("Wants=wsprrypi.service\n", "")
     if re.search(r"%[A-Z_]+%", text):
         raise ValueError("unresolved unit template")
     put(root / UNITS / (name + ".service"), text)
@@ -88,8 +90,6 @@ def stage_helpers():
             changes["PACKAGED = False"] = "PACKAGED = True"
         mode = 0o644 if name == "support_upload.py" else 0o755
         put(LIB / name, rendered("scripts/" + name, changes), mode)
-    for name in ("history-station.json",):
-        put(LIB / name, Path("config", name).read_bytes())
     usb = LIB / "pico-usb"
     usb_paths = {**private, "PICOTOOL = None": "PICOTOOL = '/usr/bin/picotool'"}
     files = {"entry.py": rendered("scripts/pico_usb_entry.py", usb_paths).encode(),

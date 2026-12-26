@@ -22,31 +22,13 @@ The tool copies tracked and nonignored untracked sources into a disposable local
 
 Build as a normal user and review the manifest. Keep the original checkout for source-level debugging. Debug core includes `/usr/lib/debug/usr/bin/wsprrypi.debug` and the executable carries its GNU debug link. Use the exact package identifier from the manifest. Local builds share one output directory per builder. Its locked `.sequence` reserves a number even if a build fails. Preserve this file and do not reuse a revision across separate builders.
 
-For the private qualification feed, include the three matching packages and the supported dependencies in the enrolled, authenticated index. Refresh that index first. Installation by loose file path would bypass the required source selection. Use the enrollment helper installed during guest setup. Use `full` for the metapackage, core, and web, or `core` for a headless station. Keep the existing profile and channel. The command requests the exact local build and never requests removal, downgrade, or an override of administrator holds.
-
-```sh
-tool=/usr/local/lib/wsprrypi-apt/enrollment.py
-version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$BUILD/manifest.json")
-sudo python3 -EsB "$tool" developer-install --profile full --version "$version"
-```
-
-The default install leaves holds alone. Append `--hold` to request holds after successful installation, or use the separate commands below. Only the installed application packages are eligible. Existing holds stay with their administrator. The provider, picotool, OS, and kernel are outside this operation.
-
-```sh
-sudo python3 -EsB "$tool" developer-hold --profile full --version "$version"
-apt-mark showhold
-sudo python3 -EsB "$tool" developer-unhold --profile full --version "$version"
-```
-
-The private record at `/var/lib/wsprrypi-apt/developer-holds.json` identifies the holds added by the tool. A changed dpkg status file, even after unrelated package activity, can make ownership ambiguous. Automatic release then refuses to change selections. Review current revisions, the record, and independent administrator decisions before resolving the holds manually. Never delete the record as a shortcut to releasing a hold. Returning to an official package requires separate compatibility and recovery checks.
-
-For qualification, run `python3 -B scripts/tests/station_developer_test.py` in each unprivileged Linux builder. Use separate disposable systemd overlays for `dev-core` and `dev-full` with the provisioning fixture below. Supply the earlier debug build in `/input/debug` and the later release build in `/input/release` in place of `old/` and `new/`. Require the expected debug symbols, exact installed revisions, preservation of administrator holds, refusal of a held upgrade and a downgrade, selective release, and refusal after an administrator unholds and re-holds the same package.
+Use a signed private feed with the three matching station packages. Run `apt update`, inspect `apt-cache policy wsprrypi-core` and `apt-mark showhold`, then simulate the intended installation with `apt-get -s install wsprrypi`. For a headless station request `wsprrypi-core` instead. Install with APT after reviewing the transaction. Only the administrator should change holds with `apt-mark hold` or `apt-mark unhold`. Test revision ordering with `python3 -B scripts/tests/station_developer_test.py` in the Linux builder.
 
 ## Inspect a candidate
 
 ```sh
 python3 -B debian/test_package.py
-python3 -B -m unittest scripts.tests.history_install_test scripts.tests.apt_retry_test scripts.tests.udp_log_control_test scripts.tests.rp1_qualification_test
+python3 -B -m unittest scripts.tests.history_install_test scripts.tests.station_bootstrap_test scripts.tests.station_lifecycle_test scripts.tests.udp_log_control_test scripts.tests.rp1_qualification_test
 python3 -B scripts/tests/controller_profile_entry_test.py
 python3 -B scripts/tests/controller_build_profile_test.py
 ```
@@ -62,17 +44,17 @@ WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B src/tests/history_observation_runt
 WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B src/tests/history_observation_runtime_test.py /usr/bin/wsprrypi --linux-fixture provisioned
 ```
 
-The Insights adapter belongs to WsprryPi. Packaged builds invoke `/usr/lib/wsprrypi/history_install.py` with the vendor unit under `/usr/lib/systemd/system`. The optional Insights runtime remains under `/opt/wsprry-history`. The reader connects to `/run/wsprrypi-observation/producer.sock`. The administrator drop-in at `/etc/systemd/system/wsprrypi.service.d/60-history-observation.conf` requires a matching activation receipt. For a reviewed script takeover, the enrollment hook checks the exact stock service arguments, installer receipt, installed Insights revision, and matching activation record under the Insights installation lock. It retires the installer units before replacing the executable path in the owned override and activation record. It leaves the forwarding choice, destination, credentials, and queue with Insights. Resolve pending Insights operations and review foreign overrides before retrying.
+The Insights adapter belongs to WsprryPi. Packaged builds invoke `/usr/lib/wsprrypi/history_install.py` with the vendor unit under `/usr/lib/systemd/system`. The optional Insights runtime remains under `/opt/wsprry-history`. The reader connects to `/run/wsprrypi-observation/producer.sock`. The administrator drop-in at `/etc/systemd/system/wsprrypi.service.d/60-history-observation.conf` requires a matching activation receipt. Configuration refuses an unrecognized override and leaves it in place. Correct the conflict and run `dpkg --configure -a`. The station package ships no Insights release policy. The pinned installer in the test fixture establishes artifact identity only.
 
 Use the disposable systemd setup below with [the Insights guest checks](../../scripts/tests/station_insights_guest_test.sh) alongside the provisioning script on the read-only input disk. Supply `station.ini` from `config/wsprrypi.ini` with valid fixture call sign and locator, transmission off, and boot scheduling disabled. Run `insights-alone` on all four targets. The fixture imports only the guest's WsprryPi test configuration. It selects the simulator with a temporary unit override after initial installation.
 
-On arm64, run `insights-off` and `insights-on` in independent fresh guests. Supply the station archive from [the pinned policy](../../config/history-station.json), the same revision's `tests/` tree for the software capture, and an offline `wheels/` directory for the guest Python interpreter, including build dependencies. Require the pinned digest before installation. Use only the guest's disposable CA and token. The off case explicitly disables an enrolled station before package replacement. The on case keeps the collector endpoint offline until after replacement and validates the delivered records and producer checkpoint with a guest-local HTTPS receiver. This receiver does not exercise collector storage or queries. No Insights migration or shared collector installation is involved.
+On arm64, run `insights-off` and `insights-on` in independent fresh guests. Supply the station archive from [the pinned policy](../../config/history-station.json), the same revision's `tests/` tree for the software capture, and an offline `wheels/` directory for the guest Python interpreter, including build dependencies. Require the pinned digest before installation. Include an empty `qualify-removal` file to check worker continuity during station removal and reinstall. The disposable guest makes `/run` shared for systemd credential delivery and verifies a harmless test credential before enrollment. Use only the guest's disposable CA and token. The off case explicitly disables an enrolled station before package replacement. The on case keeps the collector endpoint offline until after replacement and validates the delivered records and producer checkpoint with a guest-local HTTPS receiver. This receiver does not exercise collector storage or queries. No Insights migration or shared collector installation is involved.
 
 ## Recheck a payload change
 
 For a packaging-only change in a disposable builder with the same compiled inputs, advance the local changelog revision and run `dpkg-buildpackage -b -nc -us -uc`. Use a fresh build for changed compiled inputs. Compare the architecture-independent packages byte for byte within each suite. Inspect both ELF binaries through `scripts.precompiled_binary.inspect` and check the armhf recovery executable with `go version -m` for `GOARM=6` and `CGO_ENABLED=0`. Inspect eager symbol binding with `LD_BIND_NOW=1 LD_DEBUG=bindings /usr/bin/wsprrypi --version` inside the fixture.
 
-In a minimal target with refreshed suite indexes, use `apt-get -s --no-install-recommends install` with the matching local core and provider archives, then repeat with web and metapackage added. Repeat both with `--install-recommends`. Inspect every dependency error. Rejection leaves installation and lifecycle qualification open.
+In a minimal target with refreshed suite indexes, use `apt-get -s --no-install-recommends install` with the local core archive, then repeat with web and metapackage added. Repeat both with `--install-recommends`. Inspect every dependency error. Rejection leaves installation and lifecycle qualification open.
 
 Check that the packaged adapter refuses script-era commands and preserves foreign overrides. A verified station must still be able to stop forwarding before reporting an override conflict. An ambiguous installation must receive no control request.
 
@@ -93,19 +75,21 @@ The test uses an unsigned guest-only file feed. It changes the disposable guestâ
 
 ## Check station provisioning in systemd guests
 
-Use [the destructive guest fixture](../../scripts/tests/station_provision_guest_test.sh) only in disposable QEMU virt guests with systemd as PID 1, no network adapter, no device passthrough, and a private writable overlay per scenario. Boot Raspberry Pi OS Lite with matching suite indexes, cached dependencies, dpkg-dev, GnuPG, and a dedicated `check.target` that mounts the read-only input disk and runs the test as root. Keep normal multi-user startup out of this target. Set `root=/dev/vda systemd.unit=check.target round=1` on the kernel command line. Mount `/dev/vdb` at `/input` with the test script, `scripts/apt_enrollment.py` at its root, a compatible USB-capable picotool package and the offline dependency archives, and the lower and candidate station package sets in `old/` and `new/`. The fixture binds a synthetic Pi identity over the guest device tree and signs its local file feed with a disposable key.
+Build both architectures on both suites. Bookworm's `dh_installsystemd` needs a temporary `lib` link during packaging. Check the extracted archives for a single set of vendor units under `usr/lib/systemd/system`, no top-level `lib` entry, and one generated start and stop action per unit. On ARMhf, verify dynamic relocations inside the guest with `ldd -r /usr/bin/wsprrypi` and `LD_BIND_NOW=1 /usr/bin/wsprrypi --version`.
 
-Run the following inside the guest, once for each of `live`, `mask`, `deny`, `upgrade`, `retry`, and `offline`. Use the dpkg architecture (`armhf` or `arm64`) and suite (`bookworm` or `trixie`). Require a zero exit status and the final PASS marker. Preserve the serial log and power down after each invocation.
+Use [the destructive guest fixture](../../scripts/tests/station_provision_guest_test.sh) only in a disconnected disposable QEMU ARM guest running systemd with a synthetic device tree and no hardware passthrough. Mount a read-only virtio disk at `/input` with the fixture, `station_bootstrap.py`, dependency archives, and the candidate packages in `new/`. The upgrade case requires the original `v4.0.0-rc.2.7:scripts/apt_enrollment.py` in the input root and verified revision 7 station archives, inactive RP1 2.0.6-1, and DKMS in `old/`. Keep historical tooling outside the candidate. Supply `station_factory_reset.py` for the post-purge preview. Include a higher station revision in `next/`, `station_insights_guest_test.sh`, and a configured, transmission-disabled `station.ini` for the observation tests.
+
+Run the following inside the guest, once for each of `live`, `mask`, `deny`, `upgrade`, `retry`, `insights-alone`, and `offline`. Use the dpkg architecture (`armhf` or `arm64`) and suite (`bookworm` or `trixie`). Require a zero exit status and the final PASS marker. Preserve the serial log and power down after each invocation.
 
 ```sh
 bash /input/station_provision_guest_test.sh --disposable-guest "$scenario" "$suite" "$arch"
 ```
 
-For `offline`, keep the same writable overlay across three boots and advance `round` to 2 and 3. Require `PASS-deferred`, `PASS-resume`, and `PASS-final-boot` in order. This exercises an already enrolled, machine-ID-bound fresh image with service starts denied, `SYSTEMD_OFFLINE=1`, and no visible `/run/systemd/system` during package installation. The test starts the enabled unit explicitly after injecting board identity. An unsafe sound configuration interrupts setup after the boot file update. The next start must finish setup and preserve the reboot request. The third boot must leave the completed settings and administrator edits untouched. This fixture does not cover cloning an unenrolled image or booting actual Pi firmware.
+For `offline`, keep the same writable overlay across three boots and advance `round` to 2 and 3. Require `PASS-deferred`, `PASS-resume`, and `PASS-final-boot` in order. This exercises a freshly enrolled image with service starts denied, `SYSTEMD_OFFLINE=1`, and no visible `/run/systemd/system` during package installation. The test starts the enabled unit explicitly after injecting board identity. An unsafe sound configuration interrupts setup after the boot file update. The next start must finish setup and preserve the reboot request. The third boot must leave the completed settings and administrator edits untouched. This fixture does not cover cloning an unenrolled image or booting actual Pi firmware.
 
-Keep RP1 out of the initial feed. The live Pi 5 fixture installs the full station without RP1, installs and upgrades an inert package named `rp1-gpclk-dkms`, and checks that the service PIDs survive both driver transactions and an exact station reinstall. Station removal must preserve the independent package. The upgrade fixture detects unexpected route commands and exercises replacement before initial Setup has finished. These checks cover package ownership only. They cannot qualify a kernel module, a physical route, or RF output.
+The live fixture checks operation with RP1 absent, independent inert driver upgrades without a station restart, exact station reinstall, profile changes, and purge. The historical upgrade checks signature failure, changed hooks, held packages, service policy, proxy replacement, and continued ownership of the independent driver. These tests cover package behavior only.
 
-Live installation respects service masks and host start policy. The web profile checks the configured local listener and the Apache proxy when available and permitted. Core-only installation checks maintenance and daemon operation independently of the web endpoints. Upgrades must preserve local service choices and refuse protected replacement when maintenance cannot confirm readiness. Resolve the reported cause of a configuration failure before retrying with `dpkg --configure -a` inside the guest. Keep unrelated failed units and reboot requests intact.
+Exercise configure failure and retry with `dpkg --configure -a`. Check service masks, independent start policy, optional logging, unrelated failed units, and reboot notices. Validate the Apache endpoint after startup.
 
 ## Historical managed-station guest fixtures
 

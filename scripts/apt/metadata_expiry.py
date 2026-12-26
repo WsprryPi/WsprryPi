@@ -7,7 +7,7 @@ import sys
 import time
 
 from distribution import KEYRING, LIFETIME, ROLES, SUITES, require, sha, verified_signer
-from apt_enrollment import PRODUCTION_PRIMARY, PRODUCTION_REPO, PUBLIC_SHA256
+from station_bootstrap import PRODUCTION_PRIMARY, PRODUCTION_REPO, PUBLIC_SHA256
 
 DAY = 86400
 

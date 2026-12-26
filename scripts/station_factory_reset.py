@@ -23,7 +23,6 @@ STATION = Path('/var/lib/wsprrypi')
 HISTORY = Path('/var/lib/wsprrypi-history')
 STATE = STATION/'application-state'
 AUTHORITY = STATE/'authority.json'
-RECEIPT = APT/'removed-services.json'
 
 
 def require(ok, reason):
@@ -52,7 +51,7 @@ def digest(path):
 
 def offline():
     for path in (APT/'transaction.json', APT/'handback', APT/'finished-handback',
-                 APT/'driver-preparation.json', APT/'developer-holds.json',
+                 APT/'driver-preparation.json', APT/'developer-holds.json', APT/'enrollment.json',
                  Path('/var/lib/wsprrypi-apt-status/reboot'), STATION/'rp1-apt-takeover.json',
                  Path('/usr/bin/wsprrypi'), Path('/usr/local/bin/wsprrypi'),
                  Path('/usr/local/bin/wsprrypi_debug')):
@@ -114,6 +113,9 @@ def private_state(files):
         require(isinstance(data, dict), f'invalid record {path}')
         return data
 
+    listener = document(STATION/'listeners.json')
+    require(listener['schema'] == 'listener-bootstrap/1' and listener['role'] == 'pi'
+            and listener['device_id'] == identity, 'different station authority')
     pairing = HOME/('.wsprrypi-pairing-'+identity)
     peers = list(HOME.glob(pairing.name+'.ns-*'))
     if os.path.lexists(pairing) or peers:
@@ -161,12 +163,9 @@ def private_state(files):
 
 
 def inventory():
-    if not os.path.lexists(RECEIPT):
-        require(not os.path.lexists(STATE), 'no attributable removal record')
+    if not os.path.lexists(STATE):
         return {}
-    files = {RECEIPT: digest(RECEIPT), AUTHORITY: digest(AUTHORITY)}
-    receipt = json.loads(RECEIPT.read_bytes())
-    require(receipt['wsprrypi-core']['authority'] == files[AUTHORITY], 'different station authority')
+    files = {AUTHORITY: digest(AUTHORITY)}
     private_state(files)
     generation = re.compile(r'generation-[1-9][0-9]*')
     sources = {'source-'+name for name in ('configuration','operations','catalog','managed-settings',
@@ -175,6 +174,12 @@ def inventory():
         if generation.fullmatch(path.name):
             directory(path)
             for entry in path.iterdir():
+                if entry.name == 'confirmed-pi-serial':
+                    files[entry] = digest(entry)
+                    serial = entry.read_bytes()
+                    require(not entry.lstat().st_mode & 0o077 and re.fullmatch(b'[0-9a-f]{16}', serial)
+                            and serial not in (b'0'*16, b'f'*16), 'review board identity')
+                    continue
                 if entry.name == 'configuration.pi-recurrence-progress':
                     directory(entry)
                     require(not any(entry.iterdir()), 'review recurrence evidence')
@@ -185,9 +190,9 @@ def inventory():
         else:
             require(path == AUTHORITY or path.name in sources, f'review {path}')
             files[path] = digest(path)
-    for path in (STATION/'listeners.json', STATION/'hardware-setup.json', APT/'configured-packages.json'):
-        if os.path.lexists(path):
-            files[path] = digest(path)
+    hardware = STATION/'hardware-setup.json'
+    if os.path.lexists(hardware):
+        files[hardware] = digest(hardware)
     if os.path.lexists(HISTORY):
         directory(HISTORY)
         names = {entry.name for entry in HISTORY.iterdir()}
@@ -196,7 +201,7 @@ def inventory():
                 'review history store or pending retirement')
         files[HISTORY] = None
         # Open a private copy so preview cannot checkpoint or rewrite shared memory.
-        with tempfile.TemporaryDirectory(dir=APT) as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             for name in names:
                 files[HISTORY/name] = digest(HISTORY/name)
                 if not name.endswith('-shm'):
@@ -274,7 +279,7 @@ def reset(backup, apply):
     offline()
     require(inventory() == files, 'station changed during review')
     for path in files:
-        if files[path] is not None and path not in (AUTHORITY, RECEIPT):
+        if files[path] is not None and path != AUTHORITY:
             path.unlink()
     for folder in sorted((p for p in files if files[p] is None), key=lambda p: -len(p.parts)):
         folder.rmdir()
@@ -288,7 +293,6 @@ def reset(backup, apply):
         path.rmdir()
     AUTHORITY.unlink()
     STATE.rmdir()
-    RECEIPT.unlink()
     require(not any(os.path.lexists(p) for p in files), 'incomplete reset')
     print('Reset verified.')
 
@@ -301,8 +305,8 @@ def main():
     require(os.geteuid() == 0, 'root required')
     os.umask(0o077)
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
-    directory(APT)
-    lock = os.open(APT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory(STATION)
+    lock = os.open(STATION, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         reset(args.backup, args.apply)

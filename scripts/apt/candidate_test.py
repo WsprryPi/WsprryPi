@@ -10,11 +10,16 @@ import tempfile
 import unittest
 
 from unittest.mock import patch
-from candidate import package, release_tag, check_authority, build, sha, immutable
+from candidate import selected, package, release_tag, check_authority, build, sha, immutable
 from select_snapshot import select
 
 
 class Authority(unittest.TestCase):
+    def test_picotool_suite_is_independent_of_version(self):
+        for version in ('2.3.1-1+wsprrypi13u1', '2.4.0-3+wsprrypi13u12'):
+            self.assertTrue(selected('picotool', version, 'trixie'))
+            self.assertFalse(selected('picotool', version, 'bookworm'))
+
     def test_optional_driver(self):
         path = Path('wsprrypi-core_1_arm64.deb')
         header = "Package: wsprrypi-core\nVersion: 1\nArchitecture: arm64\n"

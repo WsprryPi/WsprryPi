@@ -2,9 +2,9 @@
 
 ## Station bootstrap
 
-This is an engineering procedure for the unpublished installer. Running the station bootstrap enrolls fresh or eligible script stations in testing and converts eligible script installations to APT. Settings are retained and services may restart. Existing APT installations keep their subscriptions and use normal APT updates. Keep operator instructions unchanged until cutover.
+The unpublished station bootstrap enrolls fresh stations in testing. Existing APT subscriptions remain unchanged. Run the [one-time transition](../../docs/development/station-packaging.md#installation-and-conversion) before updating an RC.2.7 station with admission hooks. Script conversion is separate.
 
-The installer authenticates `station_bootstrap.py` by SHA-256. The bootstrap verifies its enrollment helper and signed package inputs before activation. Station packages requiring or recommending the managed RP1 driver are refused.
+The installer authenticates `station_bootstrap.py` by SHA-256. The bootstrap authenticates the initial keyring package. APT verifies indexes and packages using the scoped source.
 
 Use `--no-web` for core only and `--repository-only` for enrollment alone. Install the optional RP1 package independently.
 
@@ -14,7 +14,7 @@ Run `python3 -B scripts/apt/check_expiry.py` before signing. Follow the [maintai
 
 Build separately from disposable fixtures with `python3 -B scripts/apt/build_keyring.py OUTPUT_DIRECTORY` in Debian with dpkg-deb. The directory must exist and the output must be new. Version 1 contains only the reviewed binary public export. The builder refuses changed input or output hashes.
 
-Preserve `apt/wsprrypi-archive-keyring.gpg` relative to `apt_enrollment.py` in the authenticated bootstrap bundle. Enrollment at `https://apt.wsprrypi.net` takes `--archive-keyring PATH` and uses built-in pins. Validate the bootstrap independently before execution. Run `bash scripts/apt/keyring_test.sh` only inside a fresh offline Debian arm64 or armhf Docker container with Python, dpkg, and GnuPG. The test modifies container enrollment and package state.
+Run `bash scripts/apt/keyring_test.sh` only inside a fresh offline Debian arm64 or armhf Docker container with Python, dpkg, and GnuPG. The test modifies container enrollment and package state.
 
 ## Historical RC.2.7 distribution fixtures
 

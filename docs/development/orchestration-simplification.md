@@ -15,7 +15,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | ✅ | 1. Make RP1 independent | RP1-GPCLK-DKMS |
 | ✅ | 2. Activate driver upgrades at reboot | RP1-GPCLK-DKMS |
 | ✅ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
-| ▧ | 4. Return package management to Debian | WsprryPi |
+| ✅ | 4. Return package management to Debian | WsprryPi |
 | ▧ | 5. Convert legacy installations directly | WsprryPi |
 | ▧ | 6. Replace install.sh outright | WsprryPi |
 | ▧ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
@@ -70,9 +70,23 @@ The following SHA-256 values identify the tested inputs and evidence for this ch
 
 ## 4. Return package management to Debian
 
-Use a signed APT source with scoped `Signed-By`, normal package dependencies, and `dh_installsystemd`. Let APT and dpkg resolve versions, verify packages, install files, and run standard service actions. Preserve shared Insights resources and administrator holds.
+**Accepted on 2026-12-26.** APT authenticates the scoped `Signed-By` source and resolves dependencies and administrator holds. dpkg and `dh_installsystemd` own installation and service actions. Both global admission hooks, the enrollment helper, transaction receipts, and custom service handback are retired. The three station packages match because they share files and provisioning behavior. Insights and RP1 upgrade independently. The picotool CLI constraint protects the supported command interface.
 
-Retire both `92wsprrypi-admission` hooks and `apt_enrollment.py`. Remove transaction files, duplicate receipts, and custom global admission checks. For installed RC.2.7 packages, keep the old enrollment helper available until the last installed maintainer script that calls it has finished. Remove the obsolete hooks and helper together when those dependencies end. Leave no permanent compatibility framework.
+**Guest qualification passed on 2026-12-26.** The final disconnected QEMU matrix passed 32 scenarios across 40 boots. Bookworm and Trixie each passed nine scenarios on ARM64 and seven on ARMhf. All four exercised signed APT installation, RC.2.7 revision 7 hook retirement, exact reinstall, revision upgrade, holds, service recovery, profile changes, removal, and standalone operation without Insights. Both ARM64 suites also preserved installed Insights with forwarding enabled and disabled. ARMhf used 32-bit userspace on an emulated ARM64 kernel. Debian `4.0.0~rc.2.8-1` is unreleased and `-2` is a test fixture only.
+
+**Physical qualification passed on wspr5a.** P4-A through P4-D exercised a signed local installation with 22 dependencies, exact reinstall, three-package upgrade, full to headless and back, purge, and restoration on Trixie ARM64 with kernel `6.18.65+rpt-rpi-2712`. The saved settings and revision survived. The unconfigured station stayed in startup hold. All 27 observations of RP1 `9d1c4fb` showed the same resident pair and session, generation 12, no route, and immutable `output_inhibit=1`. There was no reboot, GPIO operation, DMA, or RF test.
+
+Restoration matched 1,614 package, mark, and unit records, 12,863 inventory records, two TCP listeners, and four UDP sockets. No new error-level journal entries or failed units remained. Logs grew and randomized timer deadlines shifted. Timer settings and last triggers were unchanged. One Bookworm ARMhf guest logged a GPIO udev error during shutdown after the test passed. The guest matrix qualifies package behavior only.
+
+Private evidence set `orchestration-phase4-417a67e74b17` contains the raw logs, signed indexes, inputs, and independent checks. SHA-256 identifies each inventory.
+
+| Inventory | Entries | SHA-256 |
+| --- | ---: | --- |
+| Guest matrix | 158 | `417a67e74b171ee06fa002a23b20c5c6d02c2b7ff051c39a76960ed4d16b2a73` |
+| Physical qualification | 47 | `6fe2c8c05ebe5f7fc7e4e05f970e700b9ab4acf2dfa56a19accce0c4f95f5bc3` |
+| Physical package inputs | 28 | `edc8828c0d87286f7cbfe9e92fbc94130c0cf4c884b2468fb181bbfdabfb0334` |
+
+Existing hook users run the updated bootstrap once before ordinary APT upgrades. APT reads its hooks before dpkg can replace the old scripts. The bootstrap downloads the packages before detaching verified hooks and retains the helper until no installed station maintainer script calls it.
 
 ## 5. Convert legacy installations directly
 

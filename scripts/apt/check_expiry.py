@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from apt_enrollment import ARCHIVE_KEY, PRODUCTION_PRIMARY, PUBLIC_SHA256
+from station_bootstrap import ARCHIVE_KEY, PRODUCTION_PRIMARY, PUBLIC_SHA256
 
 KEYRING = Path(__file__).with_name(ARCHIVE_KEY.name)
 ROLES = {

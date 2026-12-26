@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Hardware-free RC installer policy, pinned bundle and APT orchestration."""
+"""Test the hook retirement boundary without running any package command."""
 from argparse import Namespace
 import hashlib
 import json
@@ -8,190 +8,116 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-import apt_enrollment as e
 import station_bootstrap as b
 
 
 class Bootstrap(unittest.TestCase):
     def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
         self.args = Namespace(no_web=False, repository_only=False)
-        self.cell = ('trixie', 'arm64')
-        self.files = set()
-        self.config = dict(channel='testing', suite='trixie', arch='arm64',
-                           repo=e.PRODUCTION_REPO, fingerprint=e.PRODUCTION_PRIMARY,
-                           web='enabled', insights_channel='development')
-        self.installed = {}
-        self.driver = None
-        self.apt = Mock(wraps=e)
-        for name in ('CONFIG', 'SOURCE', 'APT', 'DPKG', 'PENDING', 'RESUME',
-                     'OLD_BINARY', 'PRODUCTION_REPO',
-                     'PRODUCTION_PRIMARY', 'CHANNELS', 'CORE', 'WEB', 'PREDECESSOR', 'COMPANIONS',
-                     'UNITS', 'RUNTIME', 'NAMES', 'BOOTSTRAP_SHA256'):
-            setattr(self.apt, name, getattr(e, name))
-        self.apt.platform.return_value = self.cell
-        self.apt.contents.side_effect = lambda path: json.dumps(self.config).encode()
-        self.apt.run.return_value = ''
-        self.apt.installed_application.side_effect = lambda: self.installed
-        self.apt.removed_services.return_value = {}
-        for name in ('verify_enrollment', 'application_ownership', 'check_fresh_station',
-                     'check_holds', 'enrollment', 'verify_script_station',
-                     'verify_takeover_profile', 'verify_file', 'fresh_install'):
-            setattr(self.apt, name, Mock())
-        for name, replacement in [('os.path.lexists', self.files.__contains__),
-                                  ('installed', lambda name: 'installed' if name == 'gpg' else self.driver),
-                                  ('run_apt', Mock()), ('preflight_index', Mock()),
-                                  ('verify_candidates', Mock()), ('fetch', Mock())]:
-            ctx = patch('station_bootstrap.'+name, replacement)
-            ctx.start()
-            self.addCleanup(ctx.stop)
+        self.status = 'wsprrypi-core installed'
+        self.holds = 'rp1-gpclk-dkms'
+        self.commands = []
+        for context in (patch.multiple(b, ROOT=root, INFO=root, CONFIG=root/'enrollment.json',
+                                       SOURCE=root/'source', TOOL=root/'tool', RETIRED=(),
+                                       APT=root/'apt', DPKG=root/'dpkg'),
+                        patch.object(b, 'trusted', Path.read_bytes), patch.object(b, 'enroll'),
+                        patch.object(b, 'output', self.output),
+                        patch.object(b.subprocess, 'call', return_value=0),
+                        patch.object(b.subprocess, 'check_call', side_effect=self.commands.append)):
+            context.start()
+            self.addCleanup(context.stop)
 
-    def inspect(self):
-        return b.inspect_station(self.apt, self.args, self.cell)
+    def output(self, command, *args):
+        return {'dpkg-query':self.status, 'apt-mark':self.holds,
+                'apt-cache':'Candidate: 4.0.0~rc.2.8-1'}[command]
 
-    def invoke(self):
-        b.bootstrap(self.apt, self.args, SCRIPTS)
+    def legacy(self):
+        files = {}
+        for path in (b.SOURCE, b.TOOL, b.APT, b.DPKG):
+            path.write_text(path.name)
+            files[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        b.CONFIG.write_text(json.dumps(dict(files=files)))
 
-    def test_fresh_profiles_and_optout(self):
-        self.assertEqual(self.inspect()[:3], ('fresh','full','enabled'))
-        self.args.no_web = True
-        self.assertEqual(self.inspect()[:3], ('fresh','core','disabled'))
+    def test_profiles_and_no_automatic_upgrades(self):
+        b.bootstrap(self.args)
+        self.assertEqual(self.commands, [])
+        self.status = ''
+        for headless, target in ((False, 'wsprrypi'), (True, 'wsprrypi-core')):
+            self.args.no_web = headless
+            b.bootstrap(self.args)
+            self.assertEqual(self.commands[-1][-2:], ['install', target+'=4.0.0~rc.2.8-1'])
+            self.assertIn('--no-remove', self.commands[-1])
 
-    def test_fresh_order(self):
-        events = []
-        self.apt.enrollment.side_effect = lambda *a,**kw: events.append(kw['channel'])
-        b.run_apt.side_effect = lambda *a: events.append(a[-1])
-        versions = dict.fromkeys(e.APPLICATION, 'release')
-        def fresh(profile):
-            events.append(profile)
-            self.installed = dict.fromkeys(e.APPLICATION, 'release')
-            self.driver = 'release'
-        self.apt.fresh_install.side_effect = fresh
-        self.apt.run.side_effect = ['']
-        b.verify_candidates.return_value = versions
-        with patch.object(e.PENDING.__class__, 'exists', return_value=False):
-            self.invoke()
-        self.assertEqual(events, ['testing','update','full'])
+    def test_transition_uses_requested_candidate(self):
+        self.legacy()
+        for target in b.PACKAGES:
+            self.status = target+' installed'
+            with patch.object(b, 'output', wraps=self.output) as query:
+                with patch.object(b.subprocess, 'check_call') as run:
+                    run.side_effect = [None, subprocess.CalledProcessError(100, 'download')]
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        b.bootstrap(self.args)
+                    query.assert_any_call('apt-cache', 'policy', target)
+                    self.assertEqual(run.call_args.args[0][-2:], [target+'=4.0.0~rc.2.8-1', '--download-only'])
+            self.assertTrue(b.APT.exists() and b.DPKG.exists())
 
-    def test_repository_only(self):
-        self.args.repository_only = True
-        self.invoke()
-        self.apt.fresh_install.assert_not_called()
-        b.verify_candidates.assert_not_called()
-        self.assertEqual(b.run_apt.call_count, 1)
-        self.files.add(e.OLD_BINARY)
-        with self.assertRaisesRegex(ValueError, 'mandatory conversion'):
-            self.invoke()
-        self.assertEqual(self.apt.enrollment.call_count, 1)
-
-    def test_existing_apt_noop(self):
-        self.files.update((e.CONFIG,e.SOURCE))
-        self.config.update(channel='stable')
-        for names in ((e.CORE,), (e.CORE,e.WEB), e.APPLICATION):
-            self.installed = dict.fromkeys(names, 'held.local1')
-            self.invoke()
-        self.apt.enrollment.assert_not_called()
-        b.run_apt.assert_not_called()
-        self.args.no_web = True
-        with self.assertRaisesRegex(ValueError, 'Profile conflict'):
-            self.inspect()
-
-    def test_preserve_channel_and_retained_profile(self):
-        self.files.update((e.CONFIG,e.SOURCE))
-        self.apt.removed_services.return_value = {e.CORE: {}}
-        self.assertEqual(self.inspect()[:2], ('restore','core'))
-        self.config.update(channel='stable')
-        with self.assertRaisesRegex(ValueError, 'requires testing'):
-            self.invoke()
-        self.args.repository_only = True
-        self.invoke()
-        self.apt.enrollment.assert_not_called()
-
-    def test_partial_source_and_changed_subscription(self):
-        self.files.add(e.CONFIG)
-        self.config['files'] = {str(e.SOURCE): 'digest'}
-        self.assertEqual(self.inspect()[0], 'fresh')
-        self.apt.verify_enrollment.assert_called_once_with(dict(self.config, files={}))
-        self.files.add(e.SOURCE)
-        self.apt.contents.side_effect = [json.dumps(self.config), json.dumps(dict(self.config, channel='stable'))]
-        with self.assertRaisesRegex(ValueError, 'enrollment changed'):
-            self.invoke()
-        self.apt.enrollment.assert_not_called()
-
-    def test_hold_refuses_before_enrollment(self):
-        self.apt.check_holds.side_effect = ValueError('held')
-        with self.assertRaisesRegex(ValueError, 'held'):
-            self.invoke()
-        self.apt.enrollment.assert_not_called()
-
-    def test_pending_foreign_and_driver(self):
-        for path in (e.PENDING, e.RESUME, e.SOURCE, e.APT, e.DPKG):
-            self.files.add(path)
+    def test_incomplete_or_held_station(self):
+        self.legacy()
+        for status in ('config-files', 'half-configured', 'unpacked', 'installed'):
+            self.status = 'wsprrypi-core '+status
+            self.holds = 'wsprrypi-core'
             with self.assertRaises(ValueError):
-                self.invoke()
-            self.files.clear()
-        self.installed = {e.CORE: '1'}
-        with self.assertRaisesRegex(ValueError, 'ownership'):
-            self.invoke()
-        self.apt.enrollment.assert_not_called()
+                b.bootstrap(self.args)
+            self.assertTrue(b.APT.exists() and b.DPKG.exists())
+        self.assertFalse(self.commands)
 
-    def test_bridge_and_dormant_web(self):
-        self.files.update(e.PREDECESSOR)
-        self.apt.file_digest.return_value = 'unknown'
-        with self.assertRaisesRegex(ValueError, 'v4.0.0-rc.2.3'):
-            self.invoke()
-        self.apt.file_digest.return_value = b.BRIDGES[self.cell][0]
-        for args, profile in (('--no-web','core'), ('','full')):
-            self.apt.legacy_services.return_value = {e.UNITS[1]:dict(arguments=args), e.UNITS[2]:{}}
-            self.assertEqual(self.inspect()[:3], ('convert',profile,'preserve'))
-    def test_driver_is_optional(self):
-        b.check_optional_driver("Depends: rp1-gpclk-dkms-doc")
-        with self.assertRaises(ValueError):
-            b.check_optional_driver("Depends: python3,\n rp1-gpclk-dkms:any")
-        b.check_optional_driver("Depends: python3\nSuggests: rp1-gpclk-dkms")
-        for field in ("Pre-Depends", "Depends", "Recommends"):
-            with self.assertRaisesRegex(ValueError,"managed driver"):
-                b.check_optional_driver(f"Depends: python3\n{field}: rp1-gpclk-dkms (>= 2)")
+    def test_gate_before_removal(self):
+        self.legacy()
+        with patch.object(b.subprocess, 'call', return_value=1):
+            with self.assertRaisesRegex(ValueError, 'hook-free'):
+                b.bootstrap(self.args)
+        (b.ROOT/'transaction.json').touch()
+        with self.assertRaisesRegex(ValueError, 'previous package'):
+            b.bootstrap(self.args)
+        self.assertTrue(b.APT.exists() and b.DPKG.exists())
 
-    def test_stop_before_changes(self):
-        b.preflight_index.side_effect = ValueError('stale feed')
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            self.invoke()
-        self.apt.enrollment.assert_not_called()
-        b.run_apt.assert_not_called()
+    def test_failure_and_retry(self):
+        self.legacy()
+        def fail(command):
+            if 'install' in command and '--download-only' not in command:
+                self.assertTrue(b.TOOL.exists())
+                self.assertFalse(b.APT.exists() or b.DPKG.exists())
+                raise subprocess.CalledProcessError(100, command)
 
-    def test_migration_dependency_boundary(self):
-        self.apt.run.side_effect = ['Inst libusb (1)\nInst wsprrypi-core (1)', 'Inst wsprrypi-web (1)']
-        with self.assertRaisesRegex(ValueError, 'isolate'):
-            b.migrate(self.apt,'core',dict.fromkeys((e.CORE,),'1'))
-        b.run_apt.assert_not_called()
+        with patch.object(b.subprocess, 'check_call', side_effect=fail):
+            with self.assertRaises(subprocess.CalledProcessError):
+                b.bootstrap(self.args)
+        self.assertTrue(b.TOOL.exists() and b.CONFIG.exists())
+        b.bootstrap(self.args)
+        self.assertFalse(b.TOOL.exists() or b.CONFIG.exists())
+        self.assertTrue(b.SOURCE.exists())
 
+    def test_residual_caller_retains_helper(self):
+        self.legacy()
+        script = b.INFO/'wsprrypi-web.postrm'
+        script.write_text(str(b.TOOL))
+        with self.assertRaisesRegex(ValueError, 'still required'):
+            b.bootstrap(self.args)
+        self.assertTrue(b.TOOL.exists() and b.CONFIG.exists())
+        script.unlink()
+        b.bootstrap(self.args)
+        self.assertFalse(b.TOOL.exists() or b.CONFIG.exists())
 
-class Bundle(unittest.TestCase):
-    def test_pins(self):
-        script = (SCRIPTS/'install.sh').read_text()
+    def test_bundle_digest(self):
         digest = hashlib.sha256((SCRIPTS/'station_bootstrap.py').read_bytes()).hexdigest()
-        self.assertIn('digest='+digest, script)
-        for name, sha in b.PINS.items():
-            self.assertEqual(e.file_digest(SCRIPTS/name), sha)
-
-    def test_reject_download_before_execution(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'check_output', return_value=b'wrong'):
-            path = Path(d)/'helper'
-            with self.assertRaisesRegex(ValueError, 'digest'):
-                b.fetch(path,'https://example.invalid','0'*64)
-            self.assertFalse(path.exists())
-
-    def test_reject_wrong_revision(self):
-        apt = Mock(wraps=e)
-        apt.CORE = e.CORE
-        apt.run.return_value = 'Candidate: 4.0.0~rc.2.7-1+trixie.3'
-        with self.assertRaisesRegex(ValueError, 'managed driver'):
-            b.verify_candidates(apt,dict(suite='trixie',arch='armhf'),'core',SCRIPTS)
-        apt.authenticate.assert_not_called()
+        self.assertIn('digest='+digest, (SCRIPTS/'install.sh').read_text())
 
 
 if __name__ == '__main__':

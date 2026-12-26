@@ -13,8 +13,8 @@ refuse() {
     if "$@" >out 2>&1; then echo "Unexpected success: $*"; exit 1; fi
     grep -F "$expected" out >/dev/null || { cat out; exit 1; }
 }
-bash install.sh --help | grep 'mandatory\|converts eligible'
-bash -s -- --version <install.sh | grep -F 'revision 7'
+bash install.sh --help | grep 'Enroll new stations'
+bash -s -- --version <install.sh | grep -F 'v4.0.0-rc.2.7'
 expected='Build from a local checkout'
 refuse bash install.sh --binary-source build
 refuse env SUDO_USER=root SUDO_UID=0 bash install.sh --binary-source build

@@ -21,8 +21,15 @@ override_dh_auto_test:
 override_dh_auto_install:
 	python3 debian/stage.py $(profile)
 
-# Handback is controlled by station admission, never by implicit unit starts.
 override_dh_installsystemd:
+	# Bookworm's debhelper looks only under lib. Keep the installed /usr paths.
+	ln -s usr/lib debian/wsprrypi-core/lib
+	ln -s usr/lib debian/wsprrypi-web/lib
+	dh_installsystemd -pwsprrypi-core wsprrypi-maintenance.service
+	dh_installsystemd -pwsprrypi-core wsprrypi.service
+	dh_installsystemd -pwsprrypi-core --no-enable wsprrypi-log.service
+	dh_installsystemd -pwsprrypi-web wsprrypi-web.service
+	rm debian/wsprrypi-core/lib debian/wsprrypi-web/lib
 
 override_dh_fixperms:
 	dh_fixperms

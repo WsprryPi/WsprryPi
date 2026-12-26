@@ -25,8 +25,7 @@ STATE = Path("/etc/wsprry-history")
 RECORD = STATE / "backend-activation.json"
 CACHE = Path("/var/cache/wsprry-history")
 FLAG = "--history-observation"
-POLICY = (Path(__file__).resolve().with_name("history-station.json") if PACKAGED else
-          Path(__file__).resolve().parents[1] / "config/history-station.json")
+POLICY = Path(__file__).resolve().parents[1] / "config/history-station.json"
 
 
 def output(*args):
