@@ -240,6 +240,10 @@ Use Shutdown=True
             library = core / stage.LIB.relative_to(stage.CORE)
             with patch.multiple(stage, CORE=core, LIB=library):
                 stage.stage_helpers()
+            collector = library / 'collect-support-bundle.sh'
+            self.assertEqual(collector.stat().st_mode & 0o7777, 0o755)
+            self.assertIn('/usr/bin/wsprrypi', collector.read_text())
+            self.assertNotIn('/usr/local/bin/wsprrypi', collector.read_text())
             uploader = core / 'usr/lib/wsprrypi/support_upload.py'
             self.assertFalse(uploader.is_symlink())
             self.assertEqual(uploader.stat().st_mode & 0o7777, 0o644)

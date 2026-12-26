@@ -73,53 +73,11 @@ make php2shell-test SUDO=
 
 When ShellCheck is installed, the suite also checks the generated shell commands without executing them. Otherwise that check is reported as skipped; the remaining Python tests still run.
 
-## Installer dry runs
+## Installation
 
-Set `DRY_RUN=true` to inspect the selected install or uninstall workflow without changing the checkout or system. Dry runs write no installer log, temporary merge output, staged executable, installed configuration, package, service, boot, web, GPIO, or provider state. Passing `debug` prints the planned commands to the console with shell-safe quoting that preserves exact argument boundaries. Successful dry runs end with an explicit notice that the selected plan completed without applying changes; they do not report an installation or uninstallation as completed.
+Run `bash scripts/install.sh --help` for the development installer. Read [installation and conversion](../docs/development/station-packaging.md#installation-and-conversion) before enrolling a Raspberry Pi OS station. Conversion stops services and removes imported files without making a backup. Use APT for simulations, updates, profile changes, and removal. The bootstrap no longer provisions swap or installs individual release binaries.
 
-## Default executable selection
-
-The installer downloads the newest released executable matching the selected branch and the Pi's OS/userspace architecture. Branch identity comes from the publication manifest's executable source or a branch-named release target. It builds only when no matching binary is published, or when `--binary-source build`, `--release`, or a debug build override explicitly requests compilation. Failed lookups and invalid downloads stop installation; they do not trigger a source build. Explicit local and release-tag selections remain supported. See [precompiled installation](../docs/precompiled-installation.md) for validation, checksum, and dry-run behavior.
-
-## Low-memory build preflight
-
-Before an approved installation changes packages, services, or compiled artifacts, the installer records total and available RAM and inventories active swap. Resource planning and other INFO notices appear before command progress begins; any required temporary swap is created after these notices and before package installation. Compressed RAM swap such as `/dev/zram0` is reported but is not counted as independently backed capacity for the compile gate. Systems below 1.5 GiB of RAM are forced to single-job compilation. They must also have this much *free* file- or partition-backed swap:
-
-- below 768 MiB RAM: 2 GiB
-- from 768 MiB up to, but not including, 1.5 GiB RAM: 1 GiB
-
-`ALLOW_TEMP_BUILD_SWAP` defaults to `auto`. When compilation is required on a system below 1.5 GiB RAM and existing independently backed swap is insufficient, the installer logs the automatic selection and creates invocation-owned temporary swap. At or above 1.5 GiB, or when existing swap meets the target, no temporary swap is created. These thresholds are build-resource policy, not a guarantee that every build will succeed under other memory pressure.
-
-Temporary swap can slow compilation and increase disk or flash writes. To prevent its creation, explicitly opt out:
-
-```sh
-sudo env ALLOW_TEMP_BUILD_SWAP=false ./scripts/install.sh
-```
-
-With `false`, insufficient existing swap stops installation before packages, services, or compiled artifacts are changed. `true` remains supported as explicit permission to use temporary swap under the same thresholds; it does not force allocation on larger systems or when swap is already sufficient:
-
-```sh
-sudo env ALLOW_TEMP_BUILD_SWAP=true ./scripts/install.sh
-```
-
-Only `auto`, `true`, and `false` are accepted when build-resource checks run. Precompiled installation skips these checks.
-
-The installer allocates only the shortfall plus a small allowance for kernel swap metadata, rounded up to 1 MiB, and requires another 512 MiB of free storage as a safety reserve. It creates a mode-0600 file with a unique name beneath the protected `/var/lib/wsprrypi/build-swap` directory, preserves every pre-existing swap device and file, and removes only its own swap when the installer exits. The same invocation can repeat the preflight without creating a second file.
-
-If disabling the temporary swap fails, the installer returns failure and preserves the active file instead of risking its removal. The log gives the exact path and recovery command; run that command only after confirming the named file is the installer-owned path. `DRY_RUN=true` reports the planned size and lifecycle without creating or enabling swap. Insufficient storage or a failure to create or enable the temporary swap stops installation; the installer does not proceed past a failed resource preflight.
-
-## RP1-GPCLK-DKMS provider
-
-Install the [optional RP1 driver](../docs/rp1-gpclk-dkms-installation.md) separately. Station installation does not select a route.
-Real installation success requires the resulting WsprryPi service to be active. When web mode is enabled, Apache REST and WebSocket targets are rendered from the effective installed `[Operation]` `Web Port` and `Socket Port`, including valid values preserved from an earlier INI. The configured direct `/version` endpoint and installed loopback `/wsprrypi/version` proxy must both respond. A condition-skipped systemd start is not application readiness, and diagnostics distinguish a service listener failure from an Apache proxy failure.
-
-The canonical INI includes the optional `RP1 Drive mA = 2` setting. Upgrades build the active file from that current schema, so configurations created before the RP1 setting inherit the default without a startup warning. Explicit operator values, including values that must still be rejected or repaired, remain preserved for normal validation.
-
-Run its offline hardware-free contract coverage with:
-
-```sh
-python3 scripts/tests/installer_dry_run_purity_test.py
-```
+From a local checkout, put `--controller-only` first for the Linux or macOS controller. The separate Linux `--binary-source build [--debug]` path runs the package build as the invoking non-root user under sudo and leaves packages in `~/wsprrypi-packages` without installing them.
 
 ## Support-bundle collector
 

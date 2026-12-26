@@ -78,12 +78,12 @@ Browser consent isolation has separate [operational qualification](https://githu
 
 ### Shared support uploader
 
-Install the matched backend, Maintenance assets, and root-owned `support_upload.py` beside the collector under `/usr/local/lib/wsprrypi` for the source installer or `/usr/lib/wsprrypi` for the station package. The backend invokes `/usr/bin/python3 -I -S` with a private input channel. Python 3 with SSL, the system CA trust store, and the existing age dependency are required. The existing Apache support proxy covers submission. No new service or listener is required. The [standalone package](../../support/dropbox-issuer/README.md) includes its own copy of the same source.
+Install the matched backend, Maintenance assets, and root-owned `support_upload.py` beside the collector under `/usr/lib/wsprrypi` for the station package. The backend invokes `/usr/bin/python3 -I -S` with a private input channel. Python 3 with SSL, the system CA trust store, and the existing age dependency are required. The existing Apache support proxy covers submission. No new service or listener is required. The [standalone package](../../support/dropbox-issuer/README.md) includes its own copy of the same source.
 
 Run the case isolation tests above. In a fresh disposable Debian build container with networking disabled, only synthetic data, the candidate at `/work`, the compiled HTTP test, and Debian age installed, run the following from `/work`. The offline fixture requires an empty helper destination and writes a test double there only inside that container.
 
 ```sh
-bash scripts/tests/support_bundle_runtime_install_test.sh
+python3 -B debian/test_package.py
 python3 -B support/dropbox-issuer/client_test.py
 python3 -B scripts/tests/support_upload_offline.py
 ```

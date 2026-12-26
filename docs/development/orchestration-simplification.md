@@ -17,7 +17,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | ✅ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
 | ✅ | 4. Return package management to Debian | WsprryPi |
 | ✅ | 5. Convert legacy installations directly | WsprryPi |
-| ⏳ | 6. Replace install.sh outright | WsprryPi |
+| ✅ | 6. Replace install.sh outright | WsprryPi |
 | ▧ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
 | ▧ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
 
@@ -129,6 +129,20 @@ The final 20 guest runs repeated all 68 settings and idle checks. The last inven
 ## 6. Replace install.sh outright
 
 Keep the public `scripts/install.sh` URL. Dispatch controller installs for Linux and macOS, keep native builds separate, and support full, core-only, no-RP1, repository-only, and channel choices. Reject obsolete historical pins clearly. Invoke the direct conversion path only when needed, then use APT. Delete the old installer. Aim for 350–700 lines across general installation code combined, counting helpers wherever they live. Exclude actual application and driver functionality.
+
+**Accepted on 2026-12-26.** The installer retains the public URL and gives station enrollment to one verified Python entry point. Debian owns installation and script conversion. Linux and macOS controllers use their existing local entry points. Native builds run separately without root privileges. The old ownership classifier, direct binary installation, swap management, support collector installer, Pico USB runtime installer, and their obsolete installer tests are gone. RP1 remains separate in every profile. The companion and initial keyring digests protect bootstrap integrity. The station floor excludes packages requiring the retired admission hooks, and the downloaded candidate stays fixed through that transaction only.
+
+General dispatch and enrollment total 310 lines (105 shell and 205 Python). Including the separate 158-line native builder and counting deleted helpers, the production change is 10,812 to 468 lines, down 10,344. Including unchanged platform controllers (1,072), Debian staging and provisioning (520), and application state and history helpers (680) expands that boundary to 2,740 lines. No implementation moved into those owners. Across both repositories including tests and documentation, WsprryPi removes 14,399 lines net and RP1 changes by zero.
+
+Offline checks cover local and streamed dispatch, rejected historical pins, profile and channel conflicts, enrollment integrity, package requests, unprivileged build dispatch, and controller selection. Network-disabled Linux containers exercised fixture keyrings and recorded APT requests. A separate real APT run used inert local packages and empty hook fixtures to verify core and full installs, profile refusal, held transition refusal, hook retirement, and reruns after metapackage removal. Regression tests also cover incomplete dependency sets, dpkg error flags, pending removal, and package or hook changes during download. ShellCheck and focused Python, CI graph, package, and proxy tests passed.
+
+**Debian lifecycle passed on 2026-12-26.** Sixteen disconnected systemd guests covered Bookworm and Trixie on ARM64 and ARMhf. ARMhf ran 32-bit userspace on an emulated ARM64 kernel. Each platform exercised fresh core, fresh full, direct v2 conversion, and historical RC.2.7 revision 7 retirement. The first three used the exact local or streamed installer, a local transport fixture, the verified bootstrap keyring, signed local indexes, and unchanged Phase 5 packages. They covered exact reinstall, synthetic revision upgrade, and purge. Historical tests called the current Python bootstrap with guest repository and key paths. They verified four pre-retirement refusals, preserved administrator settings and the independently held driver, then exercised reinstall, web removal, and purge. All 48 idle checks passed. Independent review rejected 144 altered histories.
+
+The historical harness no longer supplies a stray argument to the parser. The fresh-install harness verifies hold state through dpkg directly. The historical harness intentionally fails an unrelated unit and corrupts one repository signature. It also logs package scanner and Apache hostname warnings. After purge all 16 disks lacked station packages and admission hooks. Only the historical cases retained the administrator fixture and two RC.2.7 Python cache files under the old helper directory. Neither helper source remained. No live repository delivery, native 32-bit kernel, or RF claim is made.
+
+Private evidence under `~/Release-Evidence/WsprryPi/orchestration-phase6-e5ece4d8` contains 396 entries. The inventory SHA-256 is `e5ece4d8e7aa3fcb9c26aa2bf425f1de7268f7725406afd7c8b6347108e5408e`.
+
+**[P6-A through P6-D](orchestration-phase-6-physical.md) passed on wspr5a.** Core, full, and legacy conversion trials preserved disabled transmission and neutral RP1 through reinstall and upgrade. The standalone baseline was restored. Final review verified both evidence inventories, compared installer bytes, replayed the guest and physical checks, and checked all eight station package subsets with and without holds and hook retirement. Publication and RF operation remain outside this qualification.
 
 ## 7. Delete the leftovers
 

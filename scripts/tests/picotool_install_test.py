@@ -259,57 +259,5 @@ class PicotoolTest(unittest.TestCase):
             self.assertEqual((destination/'picotool').stat().st_mode & 0o777, 0o755)
 
 
-class InstallerTest(unittest.TestCase):
-    def run_shell(self, **settings):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root/'scripts').mkdir()
-            (root/'scripts/picotool_install.py').write_text('''import os, sys
-from pathlib import Path
-assert sys.argv[1:] == ['--policy', str(Path(os.environ['LOCAL_REPO_DIR'])/'config/picotool-release.json')]
-Path(os.environ['EVENTS']).write_text('download-helper\\n')
-sys.exit(int(os.environ['INSTALL_FAILURE']))
-''')
-            environment = {**os.environ, 'INSTALLER': str(ROOT/'scripts/install.sh'),
-                           'LOCAL_REPO_DIR': str(root), 'EVENTS': str(root/'events'),
-                           'ACTION': 'install', 'DRY_RUN': 'false', 'INSTALL_FAILURE': '0', **settings}
-            result = subprocess.run(['bash', '-c', r'''
-set -euo pipefail
-source "$INSTALLER"
-debug_start() { printf ''; }
-debug_filter() { printf ' %q' "$@"; }
-exec_command() {
-    shift
-    local arguments=() argument
-    for argument in "$@"; do
-        [[ -z "$argument" ]] || arguments+=("$argument")
-    done
-    [[ "$DRY_RUN" == true ]] || "${arguments[@]}"
-}
-apt-get() { return 99; }
-cmake() { return 99; }
-make() { return 99; }
-ensure_picotool
-'''], env=environment, text=True, capture_output=True)
-            events = (root/'events').read_text() if (root/'events').exists() else ''
-            return result, events
-
-    def test_install_uses_only_download_helper(self):
-        result, events = self.run_shell()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(events, 'download-helper\n')
-
-    def test_dry_run_and_uninstall_never_invoke_helper(self):
-        for settings in ({'DRY_RUN': 'true'}, {'ACTION': 'uninstall'}):
-            result, events = self.run_shell(**settings)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(events, '')
-
-    def test_download_failure_stops_installer(self):
-        result, events = self.run_shell(INSTALL_FAILURE='1')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(events, 'download-helper\n')
-
-
 if __name__ == '__main__':
     unittest.main()

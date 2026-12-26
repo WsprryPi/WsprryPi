@@ -2,11 +2,11 @@
 
 ## Station bootstrap
 
-The unpublished station bootstrap enrolls fresh stations in testing. Existing APT subscriptions remain unchanged. Run the [one-time transition](../../docs/development/station-packaging.md#installation-and-conversion) before updating an RC.2.7 station with admission hooks. Script conversion is separate.
+The unpublished station bootstrap enrolls fresh stations in testing. Existing APT subscriptions remain unchanged. Run the [one-time transition](../../docs/development/station-packaging.md#installation-and-conversion) before updating an RC.2.7 station with admission hooks. Station package setup handles script conversion directly.
 
 The installer authenticates `station_bootstrap.py` by SHA-256. The bootstrap authenticates the initial keyring package. APT verifies indexes and packages using the scoped source.
 
-Use `--no-web` for core only and `--repository-only` for enrollment alone. Install the optional RP1 package independently.
+Use `--core-only` or `--no-web` for core only and `--repository-only` for enrollment alone. Install the optional RP1 package independently.
 
 ## Production bootstrap inputs
 
@@ -14,7 +14,7 @@ Run `python3 -B scripts/apt/check_expiry.py` before signing. Follow the [maintai
 
 Build separately from disposable fixtures with `python3 -B scripts/apt/build_keyring.py OUTPUT_DIRECTORY` in Debian with dpkg-deb. The directory must exist and the output must be new. Version 1 contains only the reviewed binary public export. The builder refuses changed input or output hashes.
 
-Run `bash scripts/apt/keyring_test.sh` only inside a fresh offline Debian arm64 or armhf Docker container with Python, dpkg, and GnuPG. The test modifies container enrollment and package state.
+Run `bash scripts/apt/keyring_test.sh` only inside a fresh offline Debian arm64 or armhf Docker container with Python, dpkg, and GnuPG. Include scripts/install.sh and scripts/station_bootstrap.py alongside scripts/apt. The test changes container enrollment and installs real fixture keyrings. Station package requests use command doubles.
 
 ## Historical RC.2.7 distribution fixtures
 

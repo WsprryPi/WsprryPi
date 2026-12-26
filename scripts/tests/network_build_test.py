@@ -685,50 +685,6 @@ with open(os.environ['TOKEN_LOG'],'a') as log:
                 self.assertIn('known-owned-state',str(caught.exception))
             child.communicate.assert_has_calls([mock.call(None,timeout=10),mock.call(timeout=2)])
 
-    def test_installer_forwards_selected_budget_and_refuses_invalid_counts(self):
-        repo = self.root/'installer-repo'
-        (repo/'executables').mkdir(parents=True)
-        script = r'''source "$INSTALLER"
-debug_start() { :; }
-debug_filter() { printf '%q ' "$@"; }
-debug_end() { :; }
-debug_print() { :; }
-logE() { printf '%s\n' "$*" >&2; }
-runuser() { printf '%s\0' "$@" >> "$READS"; printf '%s\n' "$COUNT"; }
-exec_command() {
- local label=$1; shift
- case "$label" in
-  'Create executable staging directory'|'Move binary to staging') return 0 ;;
-  'Compile release binary') printf '%s\0' "$@" >> "$COMPILE" ;;
-  *) return 99 ;;
- esac
-}
-DRY_RUN=false
-SUDO_USER=fixture
-WSPR_BUILD_TYPE=RELEASE
-LOCAL_SOURCE_DIR="$FIXTURE_SOURCE"
-LOCAL_REPO_DIR="$FIXTURE_REPO"
-compile_binary wsprrypi
-'''
-        reads,compiled = self.root/'read-commands',self.root/'compile-commands'
-        for count in ('2','0','invalid'):
-            reads.unlink(missing_ok=True);compiled.unlink(missing_ok=True)
-            result = run_shell(script,cwd=self.src,stage='installer-build-boundary',watchdog=30,
-                env=self.env|{'INSTALLER':str(ROOT/'scripts/install.sh'),'COUNT':count,
-                'FIXTURE_SOURCE':str(self.src),'FIXTURE_REPO':str(repo),'READS':str(reads),'COMPILE':str(compiled)})
-            self.assertTrue(reads.exists(),result.stdout+result.stderr)
-            self.assertEqual(reads.read_bytes().split(b'\0')[:-1],
-                [value.encode() for value in ('-u','fixture','--','make','-s','--no-print-directory',
-                    '-C',str(self.src),'build-job-count','SUDO=')])
-            if count=='2':
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-                self.assertEqual(compiled.read_bytes().split(b'\0')[:-1],
-                    [value.encode() for value in ('runuser','-u','fixture','--','make','-j2','-C',str(self.src),'RELEASE','')])
-            else:
-                self.assertNotEqual(result.returncode,0)
-                self.assertIn('Invalid compilation job count',result.stderr)
-                self.assertFalse(compiled.exists())
-
     def test_actual_parent_and_recursive_jobserver_honor_explicit_budget(self):
         _, _, probe = self.jobserver_probe()
         base = self.parent_probe_command(probe)

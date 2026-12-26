@@ -49,16 +49,15 @@ int main(int argc, char **argv) {
     const auto source_root = std::filesystem::current_path();
     const std::string stock_vhost =
         read_file(source_root / "../config/wsprrypi.conf");
-    const std::string installer =
-        read_file(source_root / "../scripts/install.sh");
+    const std::string provision =
+        read_file(source_root / "../debian/provision.py");
     assert(stock_vhost.find("ProxyPreserveHost On") != std::string::npos);
     assert(stock_vhost.find(
         "Include /usr/local/etc/wsprrypi-apache-network-policy.conf") !=
         std::string::npos);
-    assert(installer.find(
-        "a2enmod headers proxy proxy_http proxy_wstunnel") !=
-        std::string::npos);
-    for (const std::string *source : {&stock_vhost, &installer}) {
+    assert(provision.find("run('/usr/sbin/a2enmod', '-q', 'proxy_http', 'proxy_wstunnel', 'headers')") !=
+           std::string::npos);
+    for (const std::string *source : {&stock_vhost, &provision}) {
         assert(source->find("RequestHeader set Host") == std::string::npos);
         assert(source->find("RequestHeader set Origin") == std::string::npos);
         assert(source->find("RemoteIPHeader") == std::string::npos);

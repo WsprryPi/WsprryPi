@@ -16,13 +16,14 @@ case "$scenario" in
     offline|deny|retry) web=disabled; target=wsprrypi-core ;;
     *) exit 2 ;;
 esac
+# shellcheck source=/dev/null
 . /etc/os-release
 [[ $VERSION_CODENAME == "$3" && $(dpkg --print-architecture) == "$4" ]]
 if [[ $scenario != offline ]] || grep -qw round=1 /proc/cmdline; then
     [[ ! -e /usr/bin/wsprrypi && ! -e /var/lib/wsprrypi-apt && ! -e /usr/sbin/policy-rc.d ]]
 fi
 systemctl set-environment WSPRRYPI_DISABLE_HARDWARE_ACCESS=1
-echo GUEST $(cat /proc/1/comm) $(dpkg --print-architecture)
+echo GUEST "$(cat /proc/1/comm)" "$(dpkg --print-architecture)"
 echo "PLATFORM $PRETTY_NAME $(uname -r) $(getconf LONG_BIT)"
 mkdir /run/pi
 printf 'Raspberry Pi 4 Model B Rev 1.1\0' >/run/pi/model
@@ -43,8 +44,8 @@ check_independent(){
 }
 # Type=simple becomes active before the local control socket is accepting requests.
 check_idle(){
- local attempt value
- for attempt in {1..30};do
+ local value
+ for _ in {1..30};do
   systemctl is-active --quiet wsprrypi
   if value=$(wsprrypi --route-observation 2>/run/observation-error);then
    echo "$value"
@@ -110,6 +111,7 @@ systemd-run --unit=foreign-error --wait /bin/false || :
 systemctl is-failed foreign-error
 boot=$(cat /proc/sys/kernel/random/boot_id)
 if [[ $scenario == deny ]];then
+ # shellcheck disable=SC2016 # Expand arguments inside the guest policy script.
  printf '#!/bin/sh\necho "$@" >>/run/policy.log\ncase "$1" in wsprrypi-maintenance*) exit 101;; esac\nexit 0\n' >/usr/sbin/policy-rc.d
  chmod 755 /usr/sbin/policy-rc.d
 fi
@@ -127,7 +129,8 @@ if [[ $web == enabled ]];then
  echo '# admin site' >/etc/apache2/sites-available/custom.conf
  ln -s ../sites-available/custom.conf /etc/apache2/sites-enabled/custom.conf
 fi
-export GNUPGHOME=$(mktemp -d)
+GNUPGHOME=$(mktemp -d)
+export GNUPGHOME
 gpg --batch --passphrase '' --quick-gen-key 'Disposable guest <guest@example.invalid>' ed25519 sign 1d
 fp=$(gpg --with-colons --list-keys|awk -F: '/^fpr/{print $10;exit}')
 gpg --export >/run/key.gpg
@@ -140,7 +143,7 @@ cp /run/key.gpg "/run/ring$key"
 (cd /run/ring; md5sum "${key#/}" >DEBIAN/md5sums)
 dpkg-deb -b /run/ring /run/ring.deb
 dpkg -i /run/ring.deb
-boot_station(){ (cd /input; python3 -B -c 'import station_bootstrap as b; b.PRODUCTION_REPO="file:/feed"; b.ARCHIVE_KEY=b.Path("/etc/apt/keyrings/wsprrypi.gpg"); b.main()' - "$@"); }
+boot_station(){ (cd /input; python3 -B -c 'import station_bootstrap as b; b.PRODUCTION_REPO="file:/feed"; b.ARCHIVE_KEY=b.Path("/etc/apt/keyrings/wsprrypi.gpg"); b.main()'); }
 if [[ $scenario == upgrade ]];then
  python3 /input/apt_enrollment.py enroll --repo file:/feed --key /run/key.gpg --fingerprint "$fp" --web "$web" --rp1 disabled
 else
@@ -156,7 +159,7 @@ feed(){
  mkdir -p "$dir/main/binary-$arch"
  dpkg-scanpackages . /dev/null >"$dir/$f"
  cd "$dir"
- printf 'Suite: %s\nCodename: %s\nArchitectures: %s\nComponents: main\nDate: %s\nSHA256:\n %s %s %s\n' "$VERSION_CODENAME" "$VERSION_CODENAME" "$arch" "$(date -Ru)" "$(sha256sum $f|cut -d' ' -f1)" "$(stat -c%s $f)" "$f" >Release
+ printf 'Suite: %s\nCodename: %s\nArchitectures: %s\nComponents: main\nDate: %s\nSHA256:\n %s %s %s\n' "$VERSION_CODENAME" "$VERSION_CODENAME" "$arch" "$(date -Ru)" "$(sha256sum "$f"|cut -d' ' -f1)" "$(stat -c%s "$f")" "$f" >Release
  gpg --batch --yes --clearsign -o InRelease Release
  cd /
  apt-get -o Dir::Etc::sourcelist=sources.list.d/wsprrypi.sources -o Dir::Etc::sourceparts=- --no-list-cleanup update
@@ -171,6 +174,7 @@ if [[ $scenario == insights-* ]];then
  mount --make-shared /run
  systemd-run --wait --pipe -p User=nobody -p LoadCredential=probe:/etc/os-release \
   /bin/sh -c 'cmp /etc/os-release "$CREDENTIALS_DIRECTORY/probe"'
+ # shellcheck source=/dev/null
  source /input/station_insights_guest_test.sh
  exit 0
 fi

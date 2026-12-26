@@ -22,12 +22,18 @@ mkdir /tmp/mock
 cat >/tmp/mock/curl <<'SH'
 #!/bin/bash
 set -eu
-while [[ $1 != -o ]];do shift;done
-cp "$fixture" "$2"
+case "$*" in
+    *https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/station_bootstrap.py*)
+        cp station_bootstrap.py "${!#}" ;;
+    *https://apt.wsprrypi.net/pool/*)
+        while [[ $1 != -o ]];do shift;done
+        cp "$fixture" "$2" ;;
+    *) exit 2 ;;
+esac
 SH
 chmod 755 /tmp/mock/curl
 export PATH=/tmp/mock:$PATH
-enroll(){ python3 -IB station_bootstrap.py - --repository-only; }
+enroll(){ bash install.sh --repository-only "$@"; }
 source_file=/etc/apt/sources.list.d/wsprrypi.sources
 export fixture=/tmp/bad.deb
 cp "$deb" "$fixture"
@@ -36,9 +42,19 @@ if enroll >/tmp/refusal 2>&1; then exit 1; fi
 grep -F 'Unexpected bootstrap' /tmp/refusal
 test ! -e "$source_file"
 export fixture="$deb"
-enroll
+REPO_BRANCH=devel bash -s -- --repository-only <install.sh
 grep -Fx "Signed-By: /usr/share/keyrings/$key" "$source_file"
 grep -Fx 'Components: main testing' "$source_file"
+for channel in stable development testing; do
+    rm "$source_file"
+    enroll --channel "$channel"
+    case $channel in
+        stable) expected=main ;;
+        testing) expected='main testing' ;;
+        development) expected='main testing development' ;;
+    esac
+    grep -Fx "Components: $expected" "$source_file"
+done
 cmp apt/"$key" /usr/share/keyrings/"$key"
 test ! -e /etc/apt/apt.conf.d/92wsprrypi-admission
 test ! -e /etc/dpkg/dpkg.cfg.d/92wsprrypi-admission
@@ -48,8 +64,35 @@ sed -i 's/^Version: 1$/Version: 2/' /tmp/next/DEBIAN/control
 dpkg-deb -b /tmp/next /tmp/next.deb
 dpkg -i /tmp/next.deb
 export fixture=/tmp/bad.deb
+cp "$source_file" /tmp/original
+if enroll --channel stable >/tmp/refusal 2>&1; then exit 1; fi
+grep -F 'Existing channel differs' /tmp/refusal
+enroll --channel testing
 enroll
+cmp "$source_file" /tmp/original
 grep -Fx 'Components: main testing insights-testing' "$source_file"
+# Real dispatch, dpkg queries and key verification. Record APT intent only.
+cat >/tmp/mock/apt-cache <<'SH'
+#!/bin/bash
+[[ $1 == policy && $2 == "$target" ]] || exit 1
+echo '  Candidate: 4.0.0~rc.2.8-5'
+SH
+cat >/tmp/mock/apt-get <<'SH'
+#!/bin/bash
+echo "$*" >>/tmp/transactions
+SH
+chmod 755 /tmp/mock/apt-{cache,get}
+for option in --full --core-only --no-web; do
+    export target=wsprrypi-core
+    if [[ $option == --full ]]; then target=wsprrypi; fi
+    : >/tmp/transactions
+    REPO_BRANCH=devel bash -s -- "$option" --no-rp1 --channel testing <install.sh
+    diff - /tmp/transactions <<EXPECTED
+-o APT::Update::Error-Mode=any update
+-y --no-remove --no-install-recommends install $target=4.0.0~rc.2.8-5
+EXPECTED
+    cmp "$source_file" /tmp/original
+done
 echo tamper >>/usr/share/keyrings/"$key"
 if enroll >/tmp/refusal 2>&1; then exit 1; fi
 grep -F 'Review installed archive keyring' /tmp/refusal

@@ -1346,7 +1346,7 @@ endif
 .PHONY: clean debug test test-tone test-oneshot install-binary FORCE_PROFILE_BINARY
 .PHONY: semantics-test rp1-web-backend-persistence-test mailbox-memory-flag-test legacy-gpio-clock-model-test gpio-frequency-correction-test machine-power-control-test websocket-lifecycle-test web-server-network-lifecycle-test wspr-band-catalog-test gpio-band-policy-test
 .PHONY: support-request-guard-test privileged-network-policy-test backend-http-guard-test websocket-upgrade-guard-test apache-privileged-network-policy-test privileged-network-transaction-test privileged-network-runtime-test privileged-network-runtime-wiring-test privileged-network-admin-test support-bundle-job-manager-test support-bundle-result-validator-test
-.PHONY: support-bundle-collector-executor-test support-bundle-runtime-test support-bundle-runtime-installer-test
+.PHONY: support-bundle-collector-executor-test support-bundle-runtime-test station-package-test
 .PHONY: installer-dependency-test installer-ownership-test ui-publication-test support-bundle-age-dependency-test support-bundle-http-test support-bundle-web-server-wiring-test
 .PHONY: support-bundle-download-file-test support-bundle-checksum-file-test support-bundle-archive-digest-test
 .PHONY: support-bundle-download-preparation-test support-bundle-job-directory-remover-test support-bundle-startup-cleanup-test
@@ -1764,8 +1764,8 @@ support-bundle-collector-executor-test: $(BIN_DIR)/$(SUPPORT_BUNDLE_COLLECTOR_EX
 support-bundle-runtime-test: $(BIN_DIR)/$(SUPPORT_BUNDLE_RUNTIME_TEST_OUT)
 	$(Q)./$(BIN_DIR)/$(SUPPORT_BUNDLE_RUNTIME_TEST_OUT)
 
-support-bundle-runtime-installer-test:
-	$(Q)bash ../scripts/tests/support_bundle_runtime_install_test.sh
+station-package-test:
+	$(Q)cd .. && python3 -B debian/test_package.py
 
 installer-dependency-test:
 	$(Q)bash ../scripts/tests/installer_dependency_test.sh
@@ -1775,7 +1775,6 @@ php2shell-test:
 	$(Q)python3 -B ../scripts/tests/php2shell_mitigate_test.py
 
 installer-ownership-test:
-	$(Q)python3 -B ../scripts/tests/install_ownership_test.py
 	$(Q)python3 -B ../scripts/tests/copy_exe_notice_test.py
 
 ui-publication-test:
@@ -2854,7 +2853,7 @@ mcp2221a-transport-test:
 ci-focused-state-test: guarded-mode-change-persistence-test band-gpio-default-convergence-test band-gpio-rotation-test selector-shutdown-cleanup-test monitor-file-regression-test gpio-line-resolver-test non-wspr-repeat-policy-test
 ci-network-policy-test: support-request-guard-test privileged-network-policy-test backend-http-guard-test websocket-upgrade-guard-test privileged-network-transaction-test privileged-network-runtime-test privileged-network-admin-test
 ci-support-lifecycle-test: support-bundle-result-validator-test support-bundle-runtime-test support-bundle-download-file-test support-bundle-checksum-file-test support-bundle-archive-digest-test support-bundle-download-preparation-test support-bundle-job-directory-remover-test support-bundle-startup-cleanup-test
-ci-installer-offline-test: application-state-installer-test recovery-runtime-package-test support-bundle-runtime-installer-test pico-usb-installer-offline-test controller-binary-test
+ci-installer-offline-test: application-state-installer-test recovery-runtime-package-test station-package-test pico-usb-installer-offline-test controller-binary-test
 	$(Q)python3 -B ../scripts/tests/apache_privileged_network_policy_renderer_test.py
 
 controller-binary-test:
@@ -2865,7 +2864,7 @@ controller-binary-test:
 .PHONY: application-state-installer-test browser-service-installer-test
 application-state-installer-test: browser-service-installer-test
 	$(Q)python3 -B ../scripts/tests/application_state_install_test.py
-	$(Q)python3 -B ../scripts/tests/application_state_install_shell_test.py
+	$(Q)python3 -B ../scripts/tests/station_bootstrap_test.py
 
 browser-service-installer-test:
 	$(Q)python3 -B ../scripts/tests/browser_service_install_test.py

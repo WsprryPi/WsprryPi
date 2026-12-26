@@ -229,8 +229,6 @@ int main()
         read_repo_text_file("/WsprryPi-UI/data/header.php");
     const std::string apache_proxy_source =
         read_repo_text_file("/config/wsprrypi.conf");
-    const std::string installer_source =
-        read_repo_text_file("/scripts/install.sh");
     const std::string stock_ini_source =
         read_repo_text_file("/config/wsprrypi.ini");
     const std::string transmit_branch = "if (msg.type === \"transmit\")";
@@ -253,11 +251,7 @@ int main()
             apache_proxy_source.find("ProxyPass        /wsprrypi/api ") == std::string::npos &&
             apache_proxy_source.find("Access-Control-Allow-Origin *") == std::string::npos &&
             apache_proxy_source.find("RequestHeader set Host") == std::string::npos &&
-            apache_proxy_source.find("RequestHeader set Origin") == std::string::npos &&
-            installer_source.find("ProxyPass        /wsprrypi/api/support-bundles http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-bundles") != std::string::npos &&
-            installer_source.find("ProxyPassReverse /wsprrypi/api/support-bundles http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-bundles") != std::string::npos &&
-            installer_source.find("ProxyPass        /wsprrypi/api/support-intake http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-intake") != std::string::npos &&
-            installer_source.find("ProxyPassReverse /wsprrypi/api/support-intake http://127.0.0.1:${WSPRRYPI_WEB_PORT}/api/support-intake") != std::string::npos,
+            apache_proxy_source.find("RequestHeader set Origin") == std::string::npos,
         "Support Bundle must use the same-origin guarded proxy family without broad API proxying, CORS relaxation, or Host/Origin rewriting");
     require(
         count_occurrences(site_source, ":31415") == 1 &&

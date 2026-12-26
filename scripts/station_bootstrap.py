@@ -1,13 +1,12 @@
-#!/usr/bin/python3
 # SPDX-License-Identifier: MIT
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ARCHIVE = 'wsprrypi-archive-keyring_1_all.deb'
 ROOT = Path('/var/lib/wsprrypi-apt')
@@ -51,7 +50,10 @@ def trusted(path):
     return path.read_bytes()
 
 
-def enroll():
+CHANNELS = {'stable': 'main', 'testing': 'main testing', 'development': 'main testing development'}
+
+
+def enroll(channel):
     suite = output('sh', '-c', '. /etc/os-release; echo "$VERSION_CODENAME"')
     arch = output('dpkg', '--print-architecture')
     require(suite in ('bookworm', 'trixie') and arch in ('arm64', 'armhf'), 'Unsupported station')
@@ -60,9 +62,14 @@ def enroll():
     existing = os.path.lexists(SOURCE)
     if existing:
         source = trusted(SOURCE).decode()
+        components = source[len(prefix):-len(suffix)]
         require(source.startswith(prefix) and source.endswith(suffix)
-                and source[len(prefix):-len(suffix)].split()[:1] == ['main']
-                and '\n' not in source[len(prefix):-len(suffix)], 'Review existing APT source')
+                and components.split()[:1] == ['main'] and '\n' not in components,
+                'Review existing APT source')
+        if channel:
+            selected = set(components.split()) & {'main', 'testing', 'development'}
+            require(selected == set(CHANNELS[channel].split()),
+                    'Existing channel differs. Review the APT source before changing channels.')
     keyring = 'wsprrypi-archive-keyring'
     if not os.path.lexists(ARCHIVE_KEY):
         require(keyring not in output('dpkg-query', '-W', '-f=${Package}\\n').splitlines(),
@@ -76,12 +83,13 @@ def enroll():
             require(hashlib.sha256(archive.read_bytes()).hexdigest() == BOOTSTRAP_SHA256,
                     'Unexpected bootstrap keyring package')
             subprocess.check_call(['dpkg', '-i', archive])
-    require(trusted(ARCHIVE_KEY) and output('dpkg-query', '-W', '-f=${db:Status-Status}', keyring) == 'installed'
+    require(trusted(ARCHIVE_KEY) and output('dpkg-query', '-W', '-f=${Status}', keyring)
+            in ('install ok installed', 'hold ok installed')
             and str(ARCHIVE_KEY) in output('dpkg-query', '-L', keyring).splitlines()
             and not output('dpkg', '--verify', keyring), 'Review installed archive keyring')
     if not existing:
         with SOURCE.open('x') as stream:
-            stream.write(prefix+'main testing'+suffix)
+            stream.write(prefix+CHANNELS[channel or 'testing']+suffix)
         SOURCE.chmod(0o644)
 
 
@@ -99,29 +107,48 @@ def retirement():
     return paths
 
 
+def station(transition):
+    names = set()
+    held = False
+    for line in output('dpkg-query', '-W', '-f=${Package} ${Status}\\n').splitlines():
+        package, selection, error, status = line.split()
+        if package not in PACKAGES:
+            continue
+        require(error == 'ok' and status in ('installed', 'not-installed', 'config-files'),
+                'Finish dpkg recovery first')
+        held |= selection == 'hold'
+        if transition:
+            require(status != 'config-files', f'Review residual {package} configuration before retiring hooks')
+        if status == 'installed':
+            require(selection in ('install', 'hold'), 'Review pending station removal first')
+            names.add(package)
+    require(not held or (names and not transition), 'Review station package holds first')
+    require(names == set(PACKAGES[:len(names)]), 'Repair incomplete station dependencies first')
+    return PACKAGES[:len(names)]
+
+
 def bootstrap(args):
     if args.repository_only:
-        enroll()
+        enroll(args.channel)
         return
     require(not os.path.lexists('/var/lib/wsprrypi-controller-install'), 'Controller installation is not a station')
     paths = retirement()
-    installed = output('dpkg-query', '-W', '-f=${Package} ${db:Status-Status}\\n').splitlines()
-    names = [p for p in PACKAGES if p+' installed' in installed]
-    for line in installed:
-        package, status = line.split()
-        if package in PACKAGES:
-            require(status in ('installed', 'not-installed', 'config-files'), 'Finish dpkg recovery first')
-            if status == 'config-files' and paths:
-                raise ValueError(f'Review residual {package} configuration before retiring hooks')
-    if names and not os.path.lexists(CONFIG):
+    transition = os.path.lexists(CONFIG)
+    names = station(transition)
+    if names:
+        require(not (args.core_only and 'wsprrypi-web' in names) and
+                not (args.full and 'wsprrypi-web' not in names),
+                'Use APT to change the installed station profile.')
+    if names and not transition:
+        if args.channel:
+            require(os.path.lexists(SOURCE), 'Missing station APT source. Review enrollment first.')
+            enroll(args.channel)
         print('Already managed by APT. Use APT for updates.')
         return
-    require(not set(output('apt-mark', 'showhold').split()).intersection(PACKAGES),
-            'Review station package holds first')
-    enroll()
+    enroll(args.channel)
     subprocess.check_call(['apt-get', '-o', 'APT::Update::Error-Mode=any', 'update'])
     # Request only the top-level package so automatic dependencies stay automatic.
-    target = names[-1] if names else ('wsprrypi-core' if args.no_web else 'wsprrypi')
+    target = names[-1] if names else ('wsprrypi-core' if args.core_only else 'wsprrypi')
     # The requested package selects the whole station through exact dependencies.
     # Its candidate can differ from core under administrator pinning.
     for line in output('apt-cache', 'policy', target).splitlines():
@@ -136,12 +163,13 @@ def bootstrap(args):
     install = ['apt-get', '-y', '--no-remove', '--no-install-recommends', 'install', f'{target}={version}']
     if paths:
         subprocess.check_call([*install, '--download-only'])
+        require(station(True) == names, 'Station packages changed during download')
         require(retirement() == paths, 'Station hooks changed during download')
         for path in paths:
             if path != TOOL:
                 path.unlink()
     subprocess.check_call(install)
-    if os.path.lexists(CONFIG):
+    if transition:
         for script in INFO.iterdir():
             if script.name.startswith('wsprrypi') and script.suffix in ('.preinst', '.postinst', '.prerm', '.postrm'):
                 require(bytes(TOOL) not in script.read_bytes(), f'Legacy helper still required by {script}')
@@ -155,14 +183,16 @@ def bootstrap(args):
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument('--repository-only', action='store_true')
-    parser.add_argument('--no-web', action='store_true')
-    parser.add_argument('--binary-source', choices=('auto', 'release'))
-    parser.add_argument('--release-tag')
-    parser.add_argument('checkout', type=Path)
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument('--repository-only', action='store_true')
+    profile.add_argument('--full', action='store_true')
+    profile.add_argument('--core-only', '--no-web', action='store_true')
+    parser.add_argument('--channel', choices=CHANNELS, action='append')
+    parser.add_argument('--no-rp1', action='store_true', help='RP1 is independently installed')
     args = parser.parse_args()
-    require((args.binary_source == 'release' and args.release_tag == 'v4.0.0-rc.2.7') or
-            (args.binary_source != 'release' and not args.release_tag), 'Expected v4.0.0-rc.2.7')
+    if args.channel:
+        require(len(args.channel) == 1, 'Select one station channel')
+        args.channel = args.channel[0]
     require(os.geteuid() == 0 and not os.environ.get('DPKG_FRONTEND_LOCKED'), 'Run under sudo outside APT')
     os.environ.update(LC_ALL='C', DEBIAN_FRONTEND='noninteractive', NEEDRESTART_MODE='l')
     bootstrap(args)

@@ -697,20 +697,13 @@ class SourceIdentityTests(unittest.TestCase):
         installer = jobs['debian-installer-support']
         steps = installer['steps']
         prepare = next(step for step in steps if step.get('name') == 'Prepare writable installer build directory')
-        reference = next(step for step in steps if step.get('with', {}).get('path') == 'src/build/rp1-provider-reference')
         self.assertIn('runuser -u wsprrypi-ci', installer['defaults']['run']['shell'])
         self.assertNotIn('shell', prepare)
         self.assertEqual(prepare['run'], 'mkdir -p src/build')
-        self.assertLess(steps.index(prepare), steps.index(reference))
-        pin = next(step for step in steps if step.get('id') == 'rp1-pin')
-        self.assertLess(steps.index(pin), steps.index(reference))
-        self.assertIn('client.default_release()', pin['run'])
-        self.assertEqual(reference['with']['repository'], 'WsprryPi/RP1-GPCLK-DKMS')
-        self.assertEqual(reference['with']['ref'], '${{ steps.rp1-pin.outputs.commit }}')
-        self.assertEqual(reference['with']['fetch-depth'], 0)
-        verify = next(step for step in steps if 'client.validate_source(' in step.get('run', ''))
-        self.assertLess(steps.index(reference), steps.index(verify))
-        self.assertLess(steps.index(verify), steps.index(next(step for step in steps if step.get('id') == 'traced-installer')))
+        self.assertLess(steps.index(prepare), steps.index(next(step for step in steps if step.get('id') == 'traced-installer')))
+        for step in steps:
+            self.assertNotEqual(step.get('id'), 'rp1-pin')
+            self.assertNotEqual(step.get('with', {}).get('repository'), 'WsprryPi/RP1-GPCLK-DKMS')
         for name in ('non-hardware-validation', 'debian-installer-support', 'debian-browser-validation',
                      'linux-native-contracts', 'linux-simulated-management'):
             job = jobs[name]
@@ -810,7 +803,7 @@ class MakeDispatchTests(unittest.TestCase):
         targets = ('$(BIN_DIR)/host_configuration_http_test', 'host-configuration-http-test', 'pico-management-http-test',
             'pico-management-config-test', 'pico-management-http-suite', 'pico-management-config-suite',
             'pico-target-summary-ui-test', 'pico-management-ui-test', 'pico-usb-installer-cpp-test',
-            'pico-usb-installer-offline-test', 'pico-usb-installer-test', 'support-bundle-runtime-installer-test',
+            'pico-usb-installer-offline-test', 'pico-usb-installer-test', 'station-package-test',
             'application-state-installer-test', 'recovery-runtime-package-test',
             'browser-service-installer-test', 'ci-installer-offline-test')
         rules = '\n'.join(rule(source, target) for target in targets)
@@ -825,9 +818,8 @@ if sys.argv[1] != 'compiler':
     allowed = {
       'node': [('..', 'WsprryPi-UI', 'tests', x) for x in ('pico_target_summary_ui_test.js', 'pico_management_ui_test.js', 'pico_firmware_test.js')],
       'python3': [('..', 'scripts', 'tests', x) for x in ('pico_usb_deploy_test.py', 'pico_usb_bundle_test.py', 'apache_privileged_network_policy_renderer_test.py',
-         'application_state_install_test.py', 'application_state_install_shell_test.py',
-         'recovery_runtime_install_test.py', 'recovery_proxy_test.py', 'browser_service_install_test.py')],
-      'bash': [('..', 'scripts', 'tests', 'support_bundle_runtime_install_test.sh')],
+         'application_state_install_test.py', 'station_bootstrap_test.py',
+         'recovery_runtime_install_test.py', 'recovery_proxy_test.py', 'browser_service_install_test.py')] + [('debian', 'test_package.py')],
     }
     program = pathlib.Path(sys.argv[0]).name
     args = sys.argv[1:]
@@ -874,8 +866,8 @@ name.chmod(0o755)
 
     def test_offline_installer_owner_keeps_cpp_python_shell_and_standalone_ui(self):
         expected = ['pico_usb_installer_test', 'pico_usb_deploy_test.py', 'pico_usb_bundle_test.py',
-                    'support_bundle_runtime_install_test.sh', 'apache_privileged_network_policy_renderer_test.py',
-                    'application_state_install_test.py', 'application_state_install_shell_test.py',
+                    'test_package.py', 'apache_privileged_network_policy_renderer_test.py',
+                    'application_state_install_test.py', 'station_bootstrap_test.py',
                     'recovery_runtime_install_test.py', 'recovery_proxy_test.py', 'browser_service_install_test.py']
         self.dispatch(['ci-installer-offline-test'], expected)
         self.dispatch(['pico-usb-installer-test'], expected[:3]+['pico_firmware_test.js'])
