@@ -17,7 +17,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | ✅ | 3. Reduce WsprryPi to an optional RP1 client | WsprryPi |
 | ✅ | 4. Return package management to Debian | WsprryPi |
 | ✅ | 5. Convert legacy installations directly | WsprryPi |
-| ▧ | 6. Replace install.sh outright | WsprryPi |
+| ⏳ | 6. Replace install.sh outright | WsprryPi |
 | ▧ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
 | ▧ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
 
