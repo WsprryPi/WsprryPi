@@ -119,6 +119,8 @@ Remove dead entry points, obsolete tests covering only deleted behavior, stale r
 
 ## 8. One-time release order for the transition
 
+**Do not begin phase 8 until [TODO item 2](../../TODO.md) is complete.** After phase 7, verify that each independently maintained component can release and upgrade without a WsprryPi release whenever its interfaces remain compatible. Resolve any remaining unnecessary coupling before publishing the independent driver.
+
 For the transition from managed to independent RP1, publish the independent driver first, compatible WsprryPi packages second, and the installer and redirects last. Once the redirects are live, compatible releases and upgrades proceed independently. Do not enforce this sequence in routine release workflows.
 
 Update the handbook and release notes with direct conversion, optional RP1, when to reboot, and how to re-enable transmission. Remove bridge and backup requirements. Use controller and node throughout.
