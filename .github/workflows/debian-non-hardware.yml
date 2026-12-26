@@ -904,8 +904,7 @@ jobs:
             support-bundle-intake-identity-ceremony-preflight-test support-bundle-maintainer-intake-inspection-test \
             support-bundle-maintainer-processing-test support-bundle-retention-audit-test \
             support-bundle-retention-deletion-test support-bundle-collector-contract-test SUDO=
-          make support-bundle-age-dependency-test installer-dependency-test \
-            installer-ownership-test SUDO=
+          make installer-dependency-test installer-ownership-test SUDO=
           make support-bundle-intake-validation-test support-bundle-intake-state-test \
             support-bundle-intake-retrieval-test support-bundle-intake-controller-test \
             support-bundle-intake-runtime-test support-bundle-intake-production-test SUDO=

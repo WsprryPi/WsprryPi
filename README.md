@@ -16,6 +16,8 @@ A Pi can also serve as a network transmitter while running its own schedule. The
 
 ## Installation and use
 
+The following instructions apply to the published RC.2.7 installer. The [unpublished development installer](docs/development/station-packaging.md#installation-and-conversion) rejects historical release pins.
+
 **Raspberry Pi OS only.** WsprryPi v4.0.0-rc.2.7 is a release candidate. Running the command enrolls new stations in WsprryPi’s `testing` channel and converts eligible script installations to APT in place without another prompt. Settings and scheduling intent are retained. Services may restart and enabled schedules can resume after validation. Disable transmission first if the station must stay silent.
 
 **Before conversion**, finish pending recovery and save an encrypted backup off the Pi. [Check the migration prerequisites](https://pidocs.wsprrypi.net/devel/Install/index.html#before-conversion). RC.2.2 needs the pinned RC.2.3 bridge first. RP1 1.x requires separate removal by its original owner.
@@ -40,7 +42,7 @@ Local settings and coordinated application state use backend-owned SQLite. HTTP 
 
 The [development guide](docs/development/README.md) covers builds, components, contracts, and hardware-free validation. The explicit [simulated backend](docs/simulated-backend.md) exercises planning, scheduling, cancellation, status, and failure handling on Debian without hardware access. Simulation does not qualify timing, GPIO, installation, services, or RF output.
 
-[Container builds](docs/container-builds.md) target Raspberry Pi OS Bookworm and Trixie on ARMv6 and AArch64, including 32-bit Pi 1/A+ and Pi Zero. The [historical precompiled installer](docs/precompiled-installation.md) verifies artifact identity and compatibility before deployment.
+[Container builds](docs/container-builds.md) target Raspberry Pi OS Bookworm and Trixie on ARMv6 and AArch64, including 32-bit Pi 1/A+ and Pi Zero.
 
 Selected work and release gates are maintained in the [release punchlist](release_tools/Release%20Punchlist.md).
 

@@ -15,10 +15,9 @@ import uuid
 
 from container_build import TARGETS, check_destination
 import picotool_install as tool
+from precompiled_binary import host_target
 
 REPO = Path(__file__).resolve().parents[1]
-PICOTOOL_REVISION = '2041936441b48a3cc53ae3da9e805229fe8f4e18'  # 2.3.1
-SDK_REVISION = 'a1438dff1d38bd9c65dbd693f0e5db4b9ae91779'  # 2.2.0 headers
 
 
 def run(*arguments, **kwargs):
@@ -58,7 +57,7 @@ def package(payload, output, target):
 
 
 def inside(target, output):
-    tool.require('-'.join(tool.host_target()) == target, 'Wrong build userspace')
+    tool.require('-'.join(host_target()) == target, 'Wrong build userspace')
     if target.startswith('armv6-'):
         release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines()
                        if '=' in line)
@@ -68,8 +67,8 @@ def inside(target, output):
     with tempfile.TemporaryDirectory(prefix='picotool-build-') as temporary:
         root = Path(temporary)
         source, sdk, build, staging = (root/name for name in ('picotool', 'pico-sdk', 'build', 'stage'))
-        checkout(source, 'picotool', PICOTOOL_REVISION)
-        checkout(sdk, 'pico-sdk', SDK_REVISION)
+        checkout(source, 'picotool', os.environ['PICOTOOL_REVISION'])
+        checkout(sdk, 'pico-sdk', os.environ['SDK_REVISION'])
         run('cmake', '-S', source, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
             '-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG', '-DCMAKE_INSTALL_PREFIX=' + str(tool.PREFIX.parent),
             '-DPICOTOOL_FLAT_INSTALL=ON', '-DPICO_SDK_PATH=' + str(sdk),
@@ -105,6 +104,11 @@ def inside(target, output):
 def build(target, output):
     output = Path(os.path.abspath(output))
     check_destination(output)
+    policy = json.loads((REPO/'config/picotool-release.json').read_text())
+    revisions = {key: policy.get(key) for key in ('picotool_revision', 'sdk_revision')}
+    for revision in revisions.values():
+        tool.require(isinstance(revision, str) and re.fullmatch('[0-9a-f]{40}', revision),
+                     'Invalid source revision')
     source = (REPO/'containers'/target/'Dockerfile').read_text()
     base = re.search(r'^FROM (\S+) AS build$', source, re.M).group(1)
     container = 'picotool-export-' + uuid.uuid4().hex
@@ -113,7 +117,9 @@ def build(target, output):
             iid = Path(temporary)/'image-id'
             run('docker', 'buildx', 'build', '--platform', TARGETS[target], '--file',
                 REPO/'containers/picotool/Dockerfile', '--build-arg', 'BASE_IMAGE=' + base,
-                '--build-arg', 'PICOTOOL_TARGET=' + target, '--iidfile', iid,
+                '--build-arg', 'PICOTOOL_TARGET=' + target,
+                '--build-arg', 'PICOTOOL_REVISION=' + revisions['picotool_revision'],
+                '--build-arg', 'SDK_REVISION=' + revisions['sdk_revision'], '--iidfile', iid,
                 '--tag', 'wsprrypi-picotool:' + target, '--load', REPO)
             image = iid.read_text().strip()
             tool.require(re.fullmatch(r'sha256:[0-9a-f]{64}', image), 'Missing build image identity')
@@ -142,7 +148,7 @@ def build(target, output):
                     tool.unpack(archive, record, Path(verify))
                 (stage/'build.json').write_text(json.dumps({
                     'target': target, 'image': image, 'base_image': base,
-                    'picotool_revision': PICOTOOL_REVISION, 'sdk_revision': SDK_REVISION,
+                    **revisions,
                     'builder_sha256': tool.sha(Path(__file__).read_bytes()),
                     'dockerfile_sha256': tool.sha((REPO/'containers/picotool/Dockerfile').read_bytes())},
                     indent=2, sort_keys=True) + '\n')
@@ -154,43 +160,14 @@ def build(target, output):
     print(target + ' picotool package exported to ' + str(output))
 
 
-def stage_release(exports, output, tag):
-    check_destination(output)
-    policy = {'schema': 'wsprrypi-picotool-release/1', 'version': tool.VERSION,
-              'release_tag': tag, 'picotool_revision': PICOTOOL_REVISION,
-              'sdk_revision': SDK_REVISION, 'targets': {}}
-    for target in TARGETS:
-        directory = exports/target
-        record = json.loads((directory/'package.json').read_text())
-        data = (directory/record['asset']).read_bytes()
-        tool.require(tool.sha(data) == record['sha256'] and len(data) == record['bytes'],
-                     'Changed exported picotool archive')
-        policy['targets'][target] = record
-    for target in TARGETS:
-        tool.policy_record(policy, target)
-    output.mkdir(parents=True, exist_ok=True)
-    checksums = []
-    for target, record in policy['targets'].items():
-        shutil.copyfile(exports/target/record['asset'], output/record['asset'])
-        checksums.append(record['sha256'] + '  ' + record['asset'])
-    (output/'picotool-SHA256SUMS').write_text('\n'.join(checksums) + '\n')
-    (output/'picotool-manifest.json').write_text(json.dumps(policy, indent=2, sort_keys=True) + '\n')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=(*TARGETS, 'stage'))
+    parser.add_argument('target', choices=TARGETS)
     parser.add_argument('output', type=Path)
     parser.add_argument('--inside', action='store_true')
-    parser.add_argument('--exports', type=Path)
-    parser.add_argument('--release-tag')
     args = parser.parse_args()
     if args.inside:
         inside(args.target, args.output)
-    elif args.target == 'stage':
-        if not (args.exports and args.release_tag):
-            parser.error('stage requires --exports and --release-tag')
-        stage_release(args.exports, args.output, args.release_tag)
     else:
         build(args.target, args.output)
 

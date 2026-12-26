@@ -82,13 +82,10 @@ def stage_helpers():
         if name in ("collect-support-bundle.sh",
                     "udp_log_control.py"):
             changes.update(private)
-        if name in ("collect-support-bundle.sh", "udp_log_control.py"):
             changes["/usr/local/bin/wsprrypi"] = "/usr/bin/wsprrypi"
         if name == "collect-support-bundle.sh":
             changes["/etc/systemd/system/wsprrypi.service"] = "/usr/lib/systemd/system/wsprrypi.service"
-        if name == "history_install.py":
-            changes["PACKAGED = False"] = "PACKAGED = True"
-        mode = 0o644 if name == "support_upload.py" else 0o755
+        mode = 0o644 if name in ("support_upload.py", "picotool_install.py", "precompiled_binary.py") else 0o755
         put(LIB / name, rendered("scripts/" + name, changes), mode)
     usb = LIB / "pico-usb"
     usb_paths = {**private, "PICOTOOL = None": "PICOTOOL = '/usr/bin/picotool'"}

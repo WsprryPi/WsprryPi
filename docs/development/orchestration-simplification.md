@@ -18,7 +18,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | ✅ | 4. Return package management to Debian | WsprryPi |
 | ✅ | 5. Convert legacy installations directly | WsprryPi |
 | ✅ | 6. Replace install.sh outright | WsprryPi |
-| ▧ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
+| ✅ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
 | ▧ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
 
 ## 1. Make RP1 independent
@@ -147,6 +147,18 @@ Private evidence under `~/Release-Evidence/WsprryPi/orchestration-phase6-e5ece4d
 ## 7. Delete the leftovers
 
 Remove dead entry points, obsolete tests covering only deleted behavior, stale references, and duplicate documentation. Review both repositories together for relocated logic. Report total lines added and removed, surviving hooks, and the specific reason for each remaining exception. Do not defer deletion to this phase when the replacement already works.
+
+**Offline review, 2026-12-26.** Removed the local update shortcut, release executable resolver, picotool installer and four-platform release staging, Insights archive installer and manifest, unused age dependency helper, and obsolete managed-station guests, tests, and instructions. Current guest coverage retains predecessor hook retirement and independent driver upgrades. No logic moved to RP1. Across both repositories the change adds 270 lines and removes 7,832, a net reduction of 7,562. Top-level production scripts account for 553 fewer lines before counting tests, fixtures, packaging, and documentation. RP1 changes by zero.
+
+**Remaining package hooks.** Core postinst provisions application state and converts legacy installations. Both postinst scripts import pre-debhelper enablement. Web postinst activates its proxy and switches a running headless daemon to web mode. Web prerm withdraws its owned proxy and postrm returns the daemon to headless mode. Debhelper owns ordinary service actions. Picotool preinst protects diverted and unmanaged executables. RP1 preinst admits incoming packages before replacement, prerm checks outgoing removal or upgrade, and postinst handles eligibility, DKMS builds, and module indexes. No station APT or dpkg admission hook is installed. The bootstrap recognizes historical hooks solely to retire verified copies.
+
+**Independent inputs.** The Pico USB installer requires USB-enabled picotool 2.3 through 2.x and checks its command options. Exact build sources and archive and member hashes authenticate package inputs. The Insights schema digest prevents incompatible observations from entering the installed queue. Its guest archive digest authenticates one test fixture. Neither dependency requires a matching WsprryPi release. The RP1 client retains GPIO route and endpoint checks for safe access. Historical distribution hashes identify immutable published artifacts only.
+
+**Disconnected Debian qualification passed on 2026-12-26.** On devel `0b36ba81` the SHA-256 of `git diff --binary --full-index HEAD -- .github config debian scripts src` was `bbca9875d1452aef73dcc2d3d5f58a0e2afe7a3a7752182eee96a5dce5a36051`. The eight core archives reused verified Phase 6 binaries. Only the three staged Python helpers and package checksums changed. Bookworm and Trixie ARM64 and ARMhf userspaces passed 46 systemd scenarios across 54 QEMU boots, plus four Lite picotool package runs. Installed Insights and interrupted conversion ran on ARM64 only. All four platforms exercised independent driver upgrades with inert fixtures and historical hook retirement. Replay rejected 332 altered results. Independent inspection covered 14 installed and 32 purged disks. All 16 bootstrap and historical purge reports matched Phase 6, including retained enrollment and the historical operator file and two legacy bytecode files. No live admission hooks remained.
+
+**Builder reassessment.** The maintainer builder and Debian packager now read picotool and SDK source identities from the same authenticated build inputs. The builder passes the exact commits to Docker and records them in the export. The revised SHA-256 of `git diff --binary --full-index HEAD -- .github config debian scripts src containers` is `136414f27279ca710c75267c6930a33cd519ffc0b7e0321cb918ab4116496de5`. Offline export simulations used the four verified archives. No new upstream compilation was performed. The station payload and lifecycle inputs are unchanged.
+
+**Accepted on 2026-12-26.** [P7-A through P7-D](orchestration-phase-7-physical.md#outcome-and-evidence) passed on wspr5a. Final review verified both private evidence inventories, authenticated both signed file indexes and matched each of their 25 packages to the qualified inputs, replayed the guest and physical results, and rejected 122 independent mutations of the physical logs. The original standalone RP1 baseline was restored. No publication or RF qualification is implied.
 
 ## 8. One-time release order for the transition
 

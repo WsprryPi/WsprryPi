@@ -1,6 +1,5 @@
 {
   "picotool_revision": "2041936441b48a3cc53ae3da9e805229fe8f4e18",
-  "release_tag": "v4.0.0-beta.1",
   "schema": "wsprrypi-picotool-release/1",
   "sdk_revision": "a1438dff1d38bd9c65dbd693f0e5db4b9ae91779",
   "targets": {

@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Hardware-free release-download, package-integrity and rollback coverage."""
+"""Hardware-free picotool command and archive checks."""
 import io
-import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -27,64 +24,10 @@ def fixture(directory, target='armv6-bookworm'):
     (payload/'licenses/NOTICE').write_text('upstream notice')
     record = builder.package(payload, output, target)
     data = (output/record['asset']).read_bytes()
-    policy = {'schema': 'wsprrypi-picotool-release/1', 'version': '2.3.1',
-              'release_tag': 'v4.0.0-beta.1', 'targets': {
-                  name: {**record, 'asset': 'picotool-' + name + '.tar.gz'} for name in tool.TARGETS}}
-    return policy, data
+    return {'schema': 'wsprrypi-picotool-release/1', 'targets': {target: record}}, data
 
 
 class PicotoolTest(unittest.TestCase):
-    def test_legacy_owned_tool_moves_with_licenses_and_does_not_download(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary).resolve();policy,data=fixture(root)
-            old=root/tool.LEGACY_PREFIX.relative_to('/');old.mkdir(parents=True)
-            record=policy['targets']['armv6-bookworm'];tool.unpack(data,record,old)
-            (old/'installation.json').write_text(json.dumps({'schema':'wsprrypi-picotool-installation/1',
-                'target':'armv6-bookworm','version':tool.VERSION,'archive_sha256':record['sha256']}))
-            command=root/'usr/local/bin/picotool';command.parent.mkdir(parents=True)
-            command.symlink_to('../lib/wsprrypi/picotool/picotool')
-            with patch.object(tool,'host_target',return_value=('armv6','bookworm')),patch.object(tool,'validate'):
-                self.assertEqual(tool.relocate_legacy(policy,root),'relocated')
-            self.assertFalse(old.exists())
-            self.assertEqual(command.resolve(),root/tool.PREFIX.relative_to('/')/'picotool')
-            self.assertEqual((command.resolve().parent/'licenses/NOTICE').read_text(),'upstream notice')
-
-    def test_interrupted_legacy_move_recovers_before_reusing_tool(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary).resolve();policy,data=fixture(root)
-            dest=root/tool.PREFIX.relative_to('/');dest.mkdir(parents=True)
-            record=policy['targets']['armv6-bookworm'];tool.unpack(data,record,dest)
-            (dest/'installation.json').write_text(json.dumps({'schema':'wsprrypi-picotool-installation/1',
-                'target':'armv6-bookworm','version':tool.VERSION,'archive_sha256':record['sha256']}))
-            command=root/'usr/local/bin/picotool';command.parent.mkdir(parents=True)
-            command.symlink_to('../lib/wsprrypi/picotool/picotool')
-            with patch.object(tool,'host_target',return_value=('armv6','bookworm')),patch.object(tool,'validate'):
-                self.assertEqual(tool.relocate_legacy(policy,root),'relocated')
-                self.assertEqual(tool.relocate_legacy(policy,root),'unchanged')
-            self.assertEqual(command.resolve(),dest/'picotool')
-
-    def test_modified_legacy_tool_and_foreign_entries_are_not_moved(self):
-        for bad in ['modified','symlink','foreign-directory','launcher-parent-symlink','launcher-parent-writable']:
-            with self.subTest(bad=bad),tempfile.TemporaryDirectory() as temporary:
-                root=Path(temporary).resolve();policy,data=fixture(root)
-                old=root/tool.LEGACY_PREFIX.relative_to('/');old.mkdir(parents=True)
-                record=policy['targets']['armv6-bookworm'];tool.unpack(data,record,old)
-                (old/'installation.json').write_text(json.dumps({'schema':'wsprrypi-picotool-installation/1',
-                    'target':'armv6-bookworm','version':tool.VERSION,'archive_sha256':record['sha256']}))
-                command=root/'usr/local/bin/picotool';command.parent.mkdir(parents=True)
-                command.symlink_to('../lib/wsprrypi/picotool/picotool')
-                if bad=='modified':(old/'picotool').write_bytes(b'operator binary')
-                elif bad=='symlink':(old/'foreign').symlink_to(root,target_is_directory=True)
-                elif bad=='launcher-parent-symlink':
-                    command.unlink();command.parent.rmdir()
-                    actual=root/'operator-bin';actual.mkdir()
-                    (actual/'picotool').symlink_to(old/'picotool')
-                    command.parent.symlink_to(actual,target_is_directory=True)
-                elif bad=='launcher-parent-writable':command.parent.chmod(0o777)
-                else:(old/'foreign').mkdir()
-                with patch.object(tool,'host_target',return_value=('armv6','bookworm')),patch.object(tool,'validate'):
-                    with self.assertRaises(ValueError):tool.relocate_legacy(policy,root)
-                self.assertTrue(old.exists());self.assertTrue(command.is_symlink())
 
     @staticmethod
     def output(*arguments, **_kwargs):
@@ -100,6 +43,25 @@ class PicotoolTest(unittest.TestCase):
         self.assertEqual([call.args[1:] for call in run.call_args_list],
                          [('version',), *(('help', name) for name in tool.OPTIONS)])
 
+    def test_independent_compatible_upgrade(self):
+        def newer(*args):
+            return self.output(*args).replace('v2.3.1', 'v2.9.4')
+        with patch.object(tool, 'run', side_effect=newer):
+            self.assertEqual(tool.validate('picotool'), '2.9.4')
+
+    def test_one_target_without_station_tag(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            policy, data = fixture(root)
+            record = tool.policy_record(policy, 'armv6-bookworm')
+            with self.assertRaisesRegex(ValueError, 'Unsupported picotool target'):
+                tool.policy_record(policy, 'aarch64-trixie')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                tool.unpack(data[:-1], record, root/'bad')
+            self.assertFalse((root/'bad').exists())
+            tool.unpack(data, record, root/'valid')
+            self.assertEqual((root/'valid/picotool').read_bytes(), b'picotool')
+
     def test_reject_incompatible_or_usbless_tool(self):
         for report in ('picotool v2.2.0 (Linux)', 'picotool v3.0.0 (Linux)',
                        'picotool v2.3.1 (Linux) without USB support', 'unknown'):
@@ -114,54 +76,6 @@ class PicotoolTest(unittest.TestCase):
             with self.subTest(operation=operation), patch.object(tool, 'run', side_effect=output):
                 with self.assertRaises(ValueError):
                     tool.validate('picotool')
-
-    def test_missing_broken_and_hung_installed_tool(self):
-        with patch.object(tool.shutil, 'which', return_value=None):
-            self.assertFalse(tool.existing_tool())
-        for error in (OSError('missing library'), subprocess.TimeoutExpired('picotool', 30)):
-            with patch.object(tool.shutil, 'which', return_value='/fixture/picotool'), \
-                    patch.object(tool, 'validate', side_effect=error):
-                self.assertFalse(tool.existing_tool())
-
-    def test_compatible_tool_is_kept_without_network_or_host_detection(self):
-        with patch.object(tool, 'existing_tool', return_value=True), \
-                patch.object(tool, 'download') as fetch, patch.object(tool, 'host_target') as host:
-            self.assertEqual(tool.install({}), 'reused')
-        fetch.assert_not_called()
-        host.assert_not_called()
-
-    def test_all_four_targets_download_and_install_complete_support_files(self):
-        for target in tool.TARGETS:
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                policy, data = fixture(root)
-                urls = []
-                def fetch(url, limit):
-                    urls.append((url, limit))
-                    return data
-                with patch.object(tool, 'existing_tool', return_value=False), \
-                        patch.object(tool, 'host_target', return_value=tuple(target.split('-'))), \
-                        patch.object(tool, 'validate_elf') as elf, patch.object(tool, 'validate'):
-                    self.assertEqual(tool.install(policy, root=root, fetch=fetch), 'installed')
-                destination = root/tool.PREFIX.relative_to('/')
-                self.assertTrue((root/'usr/local/bin/picotool').is_symlink())
-                self.assertEqual((destination/'xip_ram_perms.elf').read_bytes(), b'xip_ram_perms.elf')
-                self.assertEqual(elf.call_args.args[1], target)
-                self.assertEqual(urls, [('https://github.com/WsprryPi/WsprryPi/releases/download/'
-                                        'v4.0.0-beta.1/picotool-' + target + '.tar.gz', len(data))])
-
-    def test_corrupt_download_never_executes_or_replaces_command(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            policy, data = fixture(root)
-            for corrupted in (data[:-1], b'x' + data[1:]):
-                with patch.object(tool, 'existing_tool', return_value=False), \
-                        patch.object(tool, 'host_target', return_value=('armv6', 'bookworm')), \
-                        patch.object(tool, 'validate') as validate:
-                    with self.assertRaisesRegex(ValueError, 'SHA-256'):
-                        tool.install(policy, root=root, fetch=lambda *_: corrupted)
-                    validate.assert_not_called()
-                self.assertFalse((root/'usr/local/bin/picotool').exists())
 
     def test_unsafe_archive_entries_and_incomplete_inventory_are_refused(self):
         for name, kind in (('../escape', tarfile.REGTYPE), ('/escape', tarfile.REGTYPE),
@@ -179,85 +93,6 @@ class PicotoolTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tool.unpack(data, record, root/'unpacked')
                 self.assertFalse((root/'escape').exists())
-
-    def test_wrong_cpu_and_failed_final_validation_restore_previous_install(self):
-        for fail_at in ('elf', 'final'):
-            with self.subTest(fail_at=fail_at), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                policy, data = fixture(root)
-                destination = root/tool.PREFIX.relative_to('/')
-                destination.mkdir(parents=True)
-                (destination/'installation.json').write_text('{"schema":"wsprrypi-picotool-installation/1"}')
-                (destination/'picotool').write_text('previous-tool')
-                command = root/'usr/local/bin/picotool'
-                command.parent.mkdir(parents=True)
-                command.write_text('previous-command')
-                with patch.object(tool, 'existing_tool', return_value=False), \
-                        patch.object(tool, 'host_target', return_value=('armv6', 'bookworm')), \
-                        patch.object(tool, 'validate_elf', side_effect=ValueError('wrong CPU') if fail_at == 'elf' else None), \
-                        patch.object(tool, 'validate', side_effect=[None, ValueError('final check failed')]):
-                    with self.assertRaises(ValueError):
-                        tool.install(policy, root=root, fetch=lambda *_: data)
-                self.assertEqual(command.read_text(), 'previous-command')
-                self.assertEqual((destination/'picotool').read_text(), 'previous-tool')
-
-    def test_unknown_directory_and_symlink_are_preserved(self):
-        for symlink in (False, True):
-            with self.subTest(symlink=symlink), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                policy, data = fixture(root)
-                destination = root/tool.PREFIX.relative_to('/')
-                destination.parent.mkdir(parents=True)
-                if symlink:
-                    destination.symlink_to(root/'payload')
-                else:
-                    destination.mkdir()
-                    (destination/'keep').write_text('custom')
-                with patch.object(tool, 'existing_tool', return_value=False), \
-                        patch.object(tool, 'host_target', return_value=('armv6', 'bookworm')):
-                    with self.assertRaises(ValueError):
-                        tool.install(policy, root=root, fetch=lambda *_: data)
-                self.assertTrue(destination.is_symlink() if symlink else (destination/'keep').exists())
-
-    def test_unsupported_host_and_download_failure_never_compile(self):
-        for failure in (ValueError('unsupported host'), OSError('download unavailable')):
-            with patch.object(tool, 'existing_tool', return_value=False), \
-                    patch.object(tool, 'host_target', side_effect=failure), patch.object(tool, 'run') as run:
-                with self.assertRaises((ValueError, OSError)):
-                    tool.install({})
-                run.assert_not_called()
-
-    def test_download_refusal_never_executes_a_candidate(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            policy, _data = fixture(root)
-            def refused(*_args):
-                raise OSError('release asset unavailable')
-            with patch.object(tool, 'existing_tool', return_value=False), \
-                    patch.object(tool, 'host_target', return_value=('armv6', 'bookworm')), \
-                    patch.object(tool, 'run') as run:
-                with self.assertRaisesRegex(OSError, 'unavailable'):
-                    tool.install(policy, root=root, fetch=refused)
-                run.assert_not_called()
-            self.assertFalse((root/'usr').exists())
-
-    def test_install_is_readable_with_a_restrictive_umask(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            policy, data = fixture(root)
-            previous = os.umask(0o077)
-            try:
-                with patch.object(tool, 'existing_tool', return_value=False), \
-                        patch.object(tool, 'host_target', return_value=('armv6', 'bookworm')), \
-                        patch.object(tool, 'validate_elf'), patch.object(tool, 'validate'):
-                    tool.install(policy, root=root, fetch=lambda *_: data)
-            finally:
-                os.umask(previous)
-            destination = root/tool.PREFIX.relative_to('/')
-            self.assertEqual(destination.stat().st_mode & 0o777, 0o755)
-            self.assertEqual((destination/'licenses').stat().st_mode & 0o777, 0o755)
-            self.assertEqual((destination/'picotool').stat().st_mode & 0o777, 0o755)
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -15,4 +15,6 @@ RUN apt-get update \
 WORKDIR /builder
 COPY scripts/build_picotool.py scripts/picotool_install.py scripts/precompiled_binary.py \
      scripts/container_build.py scripts/generate_build_metadata.py ./
+ARG PICOTOOL_REVISION
+ARG SDK_REVISION
 RUN python3 -B build_picotool.py --inside "$PICOTOOL_TARGET" /artifact

@@ -1,13 +1,11 @@
-"""Manage WsprryPi's optional backend activation for a pinned Insights station artifact."""
+"""Manage WsprryPi's optional backend activation for an independently installed Insights station."""
 
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 import re
 import shlex
-import shutil
 import stat
 import subprocess
 import sys
@@ -17,15 +15,12 @@ from urllib.parse import urlsplit
 import ipaddress
 
 SERVICE = "wsprrypi.service"
-PACKAGED = False  # Selected at build time, never from host file presence.
-EXECUTABLE = "/usr/bin/wsprrypi" if PACKAGED else "/usr/local/bin/wsprrypi"
-FRAGMENT = Path("/usr/lib/systemd/system" if PACKAGED else "/etc/systemd/system") / SERVICE
+EXECUTABLE = "/usr/bin/wsprrypi"
+FRAGMENT = Path("/usr/lib/systemd/system") / SERVICE
 DROP = Path("/etc/systemd/system/wsprrypi.service.d/60-history-observation.conf")
 STATE = Path("/etc/wsprry-history")
 RECORD = STATE / "backend-activation.json"
-CACHE = Path("/var/cache/wsprry-history")
 FLAG = "--history-observation"
-POLICY = Path(__file__).resolve().parents[1] / "config/history-station.json"
 
 
 def output(*args):
@@ -103,46 +98,6 @@ def loaded_observation():
     return FLAG in argv if argv and argv[0] == EXECUTABLE else None
 
 
-def check_active(argv, running):
-    if loaded_arguments() != argv:
-        raise ValueError("effective backend arguments differ from selected command")
-    if running:
-        pid = int(output("systemctl", "show", "--value", "-p", "MainPID", SERVICE))
-        actual = Path(f"/proc/{pid}/cmdline").read_bytes().rstrip(b"\0").split(b"\0")
-        if actual != list(map(os.fsencode, argv)):
-            raise ValueError("running backend arguments differ from selected command")
-
-
-def install_archive(choice, installed):
-    policy = json.loads(POLICY.read_text())
-    CACHE.mkdir(mode=0o755, exist_ok=True)
-    safe(CACHE, directory=True)
-    cached = CACHE / policy["filename"]
-    source = Path(os.environ.get("HISTORY_STATION_ARTIFACT") or cached)
-    with tempfile.NamedTemporaryFile(dir=CACHE, delete=False) as handle:
-        stage = Path(handle.name)
-        try:
-            with os.fdopen(os.open(source, os.O_RDONLY | os.O_NONBLOCK), "rb") as inp:
-                if not stat.S_ISREG(os.fstat(inp.fileno()).st_mode):
-                    raise ValueError("expected a regular station artifact")
-                shutil.copyfileobj(inp, handle)
-            handle.flush()
-            digest = hashlib.sha256(stage.read_bytes()).hexdigest()
-            # An older cached installer remains usable for an explicit opt-out.
-            if not os.environ.get("HISTORY_STATION_ARTIFACT") and installed and choice == "off" and digest == policy["previous_station"]["sha256"]:
-                policy = policy["previous_station"]
-            if digest != policy["sha256"]:
-                raise ValueError("station artifact digest differs from the pinned candidate")
-            if output(sys.executable, "-I", stage, "--version").split() != ["station", policy["version"], policy["insights_revision"]]:
-                raise ValueError("incompatible station artifact")
-            os.replace(stage, cached)
-        finally:
-            stage.unlink(missing_ok=True)
-    options = [] if choice == "preserve" else ["--forwarding", choice]
-    subprocess.run([sys.executable, "-I", cached, *options], check=True)
-
-
-# setup-enable runs from the standalone installed helper, outside the source checkout.
 OBSERVATION_SCHEMA_SHA256 = "12fa60ba38005754e075808448c0a019357f0e09d00959a2b01a33779b9063d8"
 
 
@@ -152,7 +107,7 @@ def check_station_contract():
                     "print(hashlib.sha256(files('wsprry_history').joinpath("
                     "'contract-1.schema.json').read_bytes()).hexdigest())")
     if actual != OBSERVATION_SCHEMA_SHA256:
-        raise ValueError("drain the previous station queue and install the pinned station artifact before enabling forwarding")
+        raise ValueError("drain the previous station queue and install a station with the matching observation schema before enabling forwarding")
 
 
 def check_producer_support(executable):
@@ -162,6 +117,21 @@ def check_producer_support(executable):
     help_text = subprocess.run([executable, "--help"], capture_output=True, text=True, check=True)
     if not re.search(r"(?m)^\s*--history-observation\s", help_text.stdout + help_text.stderr):
         raise ValueError("installed backend lacks the required observation capability")
+
+
+def owned_override():
+    if not os.path.lexists(DROP):
+        return None
+    safe(STATE, directory=True)
+    safe(RECORD)
+    safe(DROP.parent, directory=True)
+    safe(DROP)
+    record = json.loads(RECORD.read_text())
+    actual = DROP.read_text()
+    if (not actual or not isinstance(record, dict) or not isinstance(record.get("drop"), str)
+            or not record["drop"] or actual not in (record["drop"], record.get("prior_drop"))):
+        raise ValueError("unrecognized observation override")
+    return actual
 
 
 def check_packaged_observation(*, convert=False):
@@ -175,96 +145,37 @@ def check_packaged_observation(*, convert=False):
     if os.path.lexists(DROP):
         if presence != "installed":
             raise ValueError("observation override without station receipt")
-        safe(STATE, directory=True)
-        safe(RECORD)
-        safe(DROP.parent, directory=True)
-        safe(DROP)
-        record = json.loads(RECORD.read_text())
-        if not isinstance(record, dict) or DROP.read_text() not in (record.get("drop"), record.get("prior_drop")):
-            raise ValueError("unrecognized observation override")
-        commands = re.findall(r"(?m)^ExecStart=(.+)$", DROP.read_text())
+        commands = re.findall(r"(?m)^ExecStart=(.+)$", owned_override() or "")
         if convert and len(commands) == 1 and commands[0].startswith("/usr/local/bin/wsprrypi "):
-            if not record.get("drop"):
-                raise ValueError("missing legacy observation owner")
-            safe(FRAGMENT)
-            base, = re.findall(r"(?m)^ExecStart=(.+)$", FRAGMENT.read_text())
-            install("preserve", base, runtime=True)
+            marker = STATE / "forwarding.enabled"
+            enabled = os.path.lexists(marker)
+            if enabled:
+                safe(marker)
+            configure_observation(enabled)
             return
         if len(commands) != 1 or FLAG not in arguments(commands[0]):
             raise ValueError("unrecognized observation command")
 
 
-def install(choice, base, *, runtime=False, check_only=False):
-    if PACKAGED and not runtime:
-        raise ValueError("Insights installation is independent of the station package")
-    installed = os.path.lexists(STATE / "station-install.json")
-    explicit = choice != "preserve"
-    supplied = bool(os.environ.get("HISTORY_STATION_ARTIFACT"))
-    if installed:
-        safe(STATE, directory=True)
-        safe(STATE / "station-install.json")
-    # An ordinary WsprryPi upgrade need not reinstall an independent station package.
-    requested = choice
-    if not explicit:
-        enabled = os.path.lexists(STATE / "forwarding.enabled")
-        if enabled:
-            safe(STATE / "forwarding.enabled")
-        choice = "on" if enabled or (not installed and DROP.exists()) else "off"
-    previous = {}
-    if os.path.lexists(RECORD):
-        safe(RECORD)
-        previous = json.loads(RECORD.read_text())
-    managed = previous.get("drop")
-    if os.path.lexists(DROP):
-        safe(DROP.parent, directory=True)
-        safe(DROP)
-        if managed and DROP.read_text() not in (managed, previous.get("prior_drop")):
-            raise ValueError(f"administrator modified {DROP}")
-    preserve_base = False
-    fragment = FRAGMENT
-    if os.path.lexists(fragment):
-        safe(fragment)
-        text = fragment.read_text()
-        starts = re.findall(r"(?m)^ExecStart=(.+)$", text)
-        if len(starts) != 1:
-            raise ValueError("review the existing backend unit before changing forwarding")
-        old = starts[0]
-        old_args = arguments(old)
-        template = None if runtime else (POLICY.parents[1] / "systemd/generic.service").read_text()
-        rendered = "" if runtime else template.replace("%DAEMON_NAME%", "wsprrypi").replace("%SYSLOG_IDENTIFIER%", "wsprrypi").replace("%EXEC_START%", old)
-        standard = re.sub(r"(?m)^# Created for WsprryPi version .*", "", rendered) == re.sub(
-            r"(?m)^# Created for WsprryPi version .*", "", text)
-        stock = [EXECUTABLE, "-J", "--state-directory", "/var/lib/wsprrypi/application-state"]
-        preserve_base = not standard or old_args not in (stock, stock + ["--no-web"]) or (
-            "--no-web" in old_args and "--no-web" not in arguments(base))
-        if preserve_base or runtime:
-            base = old
+def configure_observation(enabled, *, check_only=False):
+    safe(STATE, directory=True)
+    safe(STATE / "station-install.json")
+    safe(FRAGMENT)
+    base, = re.findall(r"(?m)^ExecStart=(.+)$", FRAGMENT.read_text())
+    arguments(base)
+    managed = owned_override()
     paths = [Path(p) for p in output("systemctl", "show", "--value", "-p", "DropInPaths", SERVICE).split()]
-    if DROP.exists():
-        paths.append(DROP)
-    command, argv = select_command(base, paths, managed, enabling=choice == "on")
-    if choice == "on":
+    command, argv = select_command(base, paths, managed, enabling=enabled)
+    if enabled:
         check_producer_support(argv[0])
-        if installed and (runtime or not supplied):
-            check_station_contract()
+        check_station_contract()
     # An explicit opt-out stops forwarding even when an administrator retains the producer switch.
     desired = None
-    if choice == "on" and FLAG not in argv:
-        if DROP.exists() and not managed:
-            raise ValueError(f"preserving administrator-owned {DROP}")
+    if enabled and FLAG not in argv:
         desired = "[Service]\nExecStart=\nExecStart=" + command + " " + FLAG + "\n"
         argv.append(FLAG)
     if check_only:
         return
-    if not runtime and (supplied or not installed):
-        install_archive(requested, installed)
-    elif not runtime and explicit:
-        if not station_control_installed():
-            # Phase 1 installations can still use the previously pinned offline installer.
-            install_archive(requested, installed)
-        else:
-            station_command("enable" if choice == "on" else "disable")
-    safe(STATE, directory=True)
     # Record ownership before replacement so retries can finish an interrupted first install.
     write(RECORD, json.dumps({"argv": argv, "drop": desired or managed, "prior_drop": managed}).encode())
     if desired:
@@ -273,7 +184,7 @@ def install(choice, base, *, runtime=False, check_only=False):
         write(DROP, desired.encode())
     elif managed:
         DROP.unlink(missing_ok=True)
-    write(RECORD, json.dumps({"argv": argv, "drop": desired, "preserve_base": preserve_base}).encode())
+    write(RECORD, json.dumps({"argv": argv, "drop": desired}).encode())
 
 
 STATION_PYTHON = Path("/opt/wsprry-history/bin/python")
@@ -296,13 +207,6 @@ def collector_address(address):
     if port == 0:
         raise ValueError("invalid collector port")
     return "https://" + host + (f":{port}" if port not in (None,443) else "")
-
-
-def station_control_installed():
-    probe = subprocess.run([str(STATION_PYTHON), "-I", "-c",
-                            "from importlib.util import find_spec; print(find_spec('wsprry_history.station_control') is not None)"],
-                           check=True, capture_output=True, text=True, timeout=5)
-    return probe.stdout.strip() == "True"
 
 
 def station_document(action, *args, probe=False):
@@ -494,39 +398,29 @@ def setup(action, device, collector=None, revision=None, ticket=None):
         result = None
         if action == "disable":
             # An administrator-owned producer option cannot prevent the station from stopping delivery.
-            if PACKAGED and package_presence() != "installed":
+            if package_presence() != "installed":
                 raise ValueError("unable to verify Insights station")
             station_command("disable")
-        if PACKAGED:
-            check_packaged_observation()
-        safe(FRAGMENT)
-        command, = re.findall(r"(?m)^ExecStart=(.+)$", FRAGMENT.read_text())
+        check_packaged_observation()
         if action == "enable":
             # Validate the startup change before asking Insights to activate the reviewed destination.
-            install("on", command, runtime=True, check_only=True)
+            configure_observation(True, check_only=True)
             result = station_document("enable-destination", device, revision, collector)
             route_status(result, device)
-        install("on" if action == "enable" else "off", command, runtime=True)
+        configure_observation(action == "enable")
         subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True, timeout=5)
         return station_snapshot(device, result)
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("operation", choices=("on", "off", "preserve", "loaded", "running", "base-policy", "setup-presence", "setup-status", "setup-enable", "setup-disable", "setup-reassign", "setup-restart"))
+    cli.add_argument("operation", choices=("setup-presence", "setup-status", "setup-enable", "setup-disable", "setup-reassign", "setup-restart"))
     cli.add_argument("command", nargs="?")
     cli.add_argument("collector", nargs="?")
     cli.add_argument("revision", nargs="?")
     cli.add_argument("ticket", nargs="?")
     args = cli.parse_args()
     try:
-        if args.operation.startswith("setup-"):
-            print(json.dumps(setup(args.operation[6:], args.command, args.collector, args.revision, args.ticket)))
-        elif args.operation == "base-policy":
-            print("preserve" if json.loads(RECORD.read_text())["preserve_base"] else "render")
-        elif args.operation in ("loaded", "running"):
-            check_active(json.loads(RECORD.read_text())["argv"], args.operation == "running")
-        else:
-            install(args.operation, args.command)
+        print(json.dumps(setup(args.operation[6:], args.command, args.collector, args.revision, args.ticket)))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         sys.exit(f"Forward station history: {exc}")

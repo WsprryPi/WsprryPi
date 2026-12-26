@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Hardware-free release staging and build/export boundary regressions."""
-import json
+"""Hardware-free build/export boundary regressions."""
 from pathlib import Path
 import subprocess
 import sys
@@ -26,11 +25,21 @@ class BuildTest(unittest.TestCase):
                 run.assert_not_called()
             self.assertEqual((output/'keep').read_text(), 'user export')
 
+    def test_invalid_source_revisions_stop_before_docker(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(builder, 'run') as run:
+            for key in ('picotool_revision', 'sdk_revision'):
+                for invalid in (None, 12, 'main', 'f'*39, 'g'*40):
+                    inputs = {'picotool_revision': '1'*40, 'sdk_revision': '2'*40, key: invalid}
+                    with patch.object(builder.json, 'loads', return_value=inputs):
+                        with self.assertRaisesRegex(ValueError, 'Invalid source revision'):
+                            builder.build('armv6-trixie', Path(root)/'export')
+            run.assert_not_called()
+
     def test_source_revision_mismatch_stops_build(self):
         with patch.object(builder, 'run') as run:
             run.return_value.stdout = '0' * 40
             with self.assertRaises(ValueError):
-                builder.checkout('/unused', 'picotool', builder.PICOTOOL_REVISION)
+                builder.checkout('/unused', 'picotool', '1' * 40)
 
     def test_packages_are_repeatable_and_contain_support_data(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -50,32 +59,6 @@ class BuildTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 builder.package(payload, root/'0', 'armv6-bookworm')
 
-    def test_staging_requires_all_four_unchanged_exports(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            exports, output = root/'exports', root/'release'
-            payload = root/'payload'
-            payload.mkdir()
-            for name in ('picotool', 'enc_bootloader.elf', 'xip_ram_perms.elf', 'rp2350_otp_contents.json'):
-                (payload/name).write_text(name)
-            for target in tool.TARGETS:
-                directory = exports/target
-                directory.mkdir(parents=True)
-                builder.package(payload, directory, target)
-            builder.stage_release(exports, output, 'v4.0.0-beta.1')
-            self.assertEqual(len(list(output.iterdir())), 6)
-            policy = json.loads((output/'picotool-manifest.json').read_text())
-            self.assertEqual(set(policy['targets']), set(tool.TARGETS))
-            for target in tool.TARGETS:
-                tool.policy_record(policy, target)
-            with self.assertRaises(ValueError):
-                builder.stage_release(exports, output, 'v4.0.0-beta.1')
-            corrupted = exports/'armv6-bookworm/picotool-armv6-bookworm.tar.gz'
-            corrupted.write_bytes(b'changed')
-            with self.assertRaises(ValueError):
-                builder.stage_release(exports, root/'second-release', 'v4.0.0-beta.1')
-            self.assertFalse((root/'second-release').exists())
-
     def test_unprivileged_no_network_validation_and_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)/'export'
@@ -85,6 +68,7 @@ class BuildTest(unittest.TestCase):
                 owned = real_temporary(*args, **kwargs)
                 created.append(Path(owned.name))
                 return owned
+            inputs = {'picotool_revision': '1'*40, 'sdk_revision': '2'*40}
             stages = iter(('buildx', 'create', 'cp', 'run'))
             cleanup_runner = StrictCommands(steps=[Command(('docker', 'rm', '-f', 'picotool-export-fixture'), stage='cleanup')])
             self.addCleanup(cleanup_runner.assert_complete)
@@ -101,7 +85,9 @@ class BuildTest(unittest.TestCase):
                     self.assertEqual(tuple(str(arg) for arg in args[:7]), ('docker', 'buildx', 'build', '--platform', 'linux/arm64', '--file', str(builder.REPO/'containers/picotool/Dockerfile')))
                     base = next(line.split()[1] for line in (builder.REPO/'containers/aarch64-bookworm/Dockerfile').read_text().splitlines() if line.startswith('FROM ') and line.endswith(' AS build'))
                     self.assertEqual(args[7:9], ('--build-arg', 'BASE_IMAGE=' + base))
-                    self.assertEqual(tuple(str(arg) for arg in args[9:]), ('--build-arg', 'PICOTOOL_TARGET=aarch64-bookworm', '--iidfile', str(iid), '--tag', 'wsprrypi-picotool:aarch64-bookworm', '--load', str(builder.REPO)))
+                    self.assertEqual(tuple(str(arg) for arg in args[9:]), ('--build-arg', 'PICOTOOL_TARGET=aarch64-bookworm',
+                        '--build-arg', 'PICOTOOL_REVISION=' + inputs['picotool_revision'],
+                        '--build-arg', 'SDK_REVISION=' + inputs['sdk_revision'], '--iidfile', str(iid), '--tag', 'wsprrypi-picotool:aarch64-bookworm', '--load', str(builder.REPO)))
                     iid.write_text('sha256:' + 'a'*64)
                     self.assertEqual(args[args.index('--platform')+1], 'linux/arm64')
                     self.assertTrue(any(str(arg).startswith('BASE_IMAGE=debian:bookworm-slim@sha256:') for arg in args))
@@ -118,7 +104,8 @@ class BuildTest(unittest.TestCase):
                     self.assertEqual(kwargs, {'capture_output': True, 'timeout': 120})
                     raise subprocess.TimeoutExpired(args, 120)
                 return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
-            with patch.object(builder, 'run', side_effect=docker), \
+            with patch.object(builder.json, 'loads', return_value=inputs), \
+                    patch.object(builder, 'run', side_effect=docker), \
                     patch.object(builder.tempfile, 'TemporaryDirectory', side_effect=temporary), \
                     patch.object(builder.uuid, 'uuid4', return_value=type('FixtureId', (), {'hex': 'fixture'})()), \
                     patch.object(builder.subprocess, 'run', side_effect=cleanup):

@@ -285,8 +285,7 @@ def main(args, schema_bytes):
             spec.loader.exec_module(adapter)
             self.assertEqual(adapter.FRAGMENT, Path('/usr/lib/systemd/system/wsprrypi.service'))
             self.assertFalse((stage.LIB/'history-station.json').exists())
-            with self.assertRaisesRegex(ValueError, 'independent'):
-                adapter.install('on', 'unused')
+            self.assertEqual(path.read_bytes(), Path('scripts/history_install.py').read_bytes())
             self.assertEqual(adapter.STATION_PYTHON, Path('/opt/wsprry-history/bin/python'))
             command = '/usr/bin/wsprrypi -J --state-directory /var/lib/wsprrypi/application-state'
             with self.assertRaises(ValueError):
@@ -296,8 +295,6 @@ def main(args, schema_bytes):
                 with patch.object(adapter, 'loaded_arguments', return_value=argv), patch.object(adapter, 'output', return_value='555'), \
                         patch.object(Path, 'read_bytes', return_value=('\0'.join(argv)+'\0').encode()):
                     self.assertEqual(adapter.producer_state(), (expected, expected))
-            with self.assertRaises(ValueError):
-                adapter.install('on', command)
             web = Path(work).resolve()/'50-web.conf'
             web.write_text('[Service]\nExecStart=\nExecStart='+command+'\n')
             with patch.object(adapter, 'safe'):

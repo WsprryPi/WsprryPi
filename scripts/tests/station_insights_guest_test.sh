@@ -1,12 +1,14 @@
+# shellcheck shell=bash
 # SPDX-License-Identifier: MIT
 # Sourced only after the disposable VM guards and private APT enrollment.
 [[ ${BASH_SOURCE[0]} != "$0" ]] || exit 2
+: "${web:?}" "${root:?}" "${aptroot:?}"
 install_history_station(){
  local archive
-[[ $arch == arm64 ]]
+[[ ${arch:?} == arm64 ]]
 archive=/input/wsprry-history-station-0.1.0.pyz
 echo "67b96dd30350a6e4a2a6aef7faebcb7da30021919c34b94f0962cb97d7ab5428  $archive" |sha256sum -c -
-python3 -I "$archive" --wheelhouse /input/wheels
+python3 -I "$archive" --wheelhouse /input/wheels "$@"
 }
 
 seed_history(){
@@ -130,24 +132,6 @@ print("PASS-delivery",len(want),"checkpoint matches producer")
 PY
 }
 
-absent_snapshot(){
-  local unit
-  for unit in wsprry-history-{reader,forwarder};do
-   systemctl show -p ActiveState -p UnitFileState -p MainPID -p NRestarts "$unit"
-   systemctl cat "$unit" |sha256sum
-  done
-  find "$base" -type f -exec sha256sum {} + |sort
-  sha256sum /var/lib/wsprrypi-history/incarnation
-  python3 - <<'PYQUEUE'
-import json,sqlite3
-with sqlite3.connect("file:/var/lib/wsprry-history-forwarder/queue.sqlite?mode=ro",uri=True) as queue:
-    rows=[json.loads(r[0]) for r in queue.execute("SELECT payload FROM queue")]
-    assert all(r in rows for r in json.load(open("/run/expected"))["records"])
-PYQUEUE
- }
-
-# The migration fixture supplies the installer adapter and its own lifecycle.
-if [[ ${1:-} == takeover-functions ]];then return;fi
 [[ $scenario == insights-* && $web == enabled ]] || exit 2
 set -E
 trap 'echo "FAILED-at-$LINENO"; journalctl -u wsprrypi -n 5 --no-pager' ERR
@@ -156,8 +140,8 @@ base=/etc/wsprry-history
 url=http://127.0.0.1/wsprrypi/api/control/v1
 # Read-only requests can contend with the station during startup.
 read_target(){
- local attempt code
- for attempt in {1..10};do
+ local code
+ for _ in {1..10};do
   code=$(curl -sS --max-time 30 -o "$2" -w '%{http_code}' "$url/targets/$id/$1")
   if [[ $code == 200 ]];then return;fi
   [[ $code == 409 ]] && grep -q '"code":"capacity"' "$2" || return 1
@@ -189,7 +173,7 @@ systemctl daemon-reload
 systemctl start wsprrypi wsprrypi-web wsprrypi-maintenance
 id=$(python3 -c 'import json;print(json.load(open("/var/lib/wsprrypi/listeners.json"))["device_id"])')
 ready(){
- for attempt in {1..60};do
+ for _ in {1..60};do
   if curl -fs --max-time 5 "$url/host/readiness" |grep '"state":"ready"' >/dev/null;then return;fi
   sleep 1
  done
@@ -206,7 +190,7 @@ verify(){
  # Discovery caches successful replies for three seconds across external changes.
  local wanted=installed
  if [[ $scenario == insights-alone ]];then wanted=missing;fi
- for attempt in {1..6};do
+ for _ in {1..6};do
   read_target insights-presence /run/presence
   grep -q "\"package\":\"$wanted\"" /run/presence && break
   sleep 1
@@ -242,13 +226,12 @@ PY
 }
 ready
 setup_station(){
- local attempt
  install_history_station
  seed_history /usr/lib/wsprrypi/history_install.py
 systemctl restart wsprrypi
 ready
 wsprrypi history-enrollment initialize
-for attempt in {1..30};do
+for _ in {1..30};do
  if [[ -S /run/wsprrypi-observation/producer.sock ]] && journalctl -u wsprry-history-forwarder --no-pager |grep -F 'Insights delivery pending';then break;fi
  sleep 1
 done
@@ -266,7 +249,7 @@ snapshot(){
  sha256sum /etc/apache2/sites-available/custom.conf "$root/listeners.json"
  if [[ $scenario != insights-alone ]];then
   readlink -f /opt/wsprry-history
-  test "$(cat /opt/wsprry-history/.complete)" = 785c2c44009d5d319b094e0f0d92d0a7ab2d76a9
+  test -s /opt/wsprry-history/.complete
   sha256sum /opt/wsprry-history/.complete /opt/wsprry-history/bin/python
   history=/var/lib/wsprrypi-history
   sha256sum "$history/incarnation"
@@ -345,7 +328,7 @@ if [[ -e /input/remove_station.py && $scenario == insights-off ]];then
  scenario=insights-alone
  verify
  scenario=insights-off
- python3 -I /input/wsprry-history-station-0.1.0.pyz --wheelhouse /input/wheels --forwarding off
+ install_history_station --forwarding off
  verify
  snapshot |cmp /run/before -
  test "$stationpid" = "$(systemctl show -p MainPID --value wsprrypi)"

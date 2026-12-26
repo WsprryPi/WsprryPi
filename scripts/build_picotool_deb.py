@@ -10,20 +10,19 @@ import subprocess
 import tempfile
 
 import picotool_install as tool
+from precompiled_binary import host_target
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def build(archives, output):
-    cpu, suite = tool.host_target()
+    cpu, suite = host_target()
     target = f'{cpu}-{suite}'
     arch = {'armv6': 'armhf', 'aarch64': 'arm64'}[cpu]
     release = {'bookworm': 12, 'trixie': 13}[suite]
-    version = f'{tool.VERSION}-1+wsprrypi{release}u1'
     policy = json.loads((ROOT / 'config/picotool-release.json').read_text())
     record = tool.policy_record(policy, target)
     output.mkdir(parents=True, exist_ok=True)
-    result = output.resolve() / f'picotool_{version}_{arch}.deb'
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         source = work / 'verified'
@@ -31,7 +30,10 @@ def build(archives, output):
             tool.unpack(stream.read(record['bytes'] + 1), record, source)
         binary = source / 'picotool'
         tool.validate_elf(binary, target)
-        tool.validate(binary)
+        upstream = tool.validate(binary)
+        tool.require(upstream == policy['version'], 'Unexpected picotool version')
+        version = f'{upstream}-1+wsprrypi{release}u1'
+        result = output.resolve() / f'picotool_{version}_{arch}.deb'
         package = work / 'package'
         package.mkdir()
         package.chmod(0o755)

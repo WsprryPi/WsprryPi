@@ -3,7 +3,7 @@
 # Run only in a fresh, offline Docker guest. See station-package-build.md.
 set -euo pipefail
 [[ ${1:-} == --disposable-guest && -f /.dockerenv && $EUID == 0 && $(wc -l </proc/net/route) == 1 && ! -e /sys/class/net/eth0 ]]
-[[ -d /out && -d /archives && -d /rp && -d /station && -n ${2:-} ]]
+[[ -d /out && -d /archives && -d /station && -n ${2:-} ]]
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH=/src/scripts:/src/debian
 cd "$(mktemp -d)"
@@ -15,7 +15,8 @@ cmp /out/picotool_*.deb feed/*.deb
 version=$(dpkg-deb -f feed/*.deb Version)
 # shellcheck source=/dev/null
 . /etc/os-release
-[[ $version == "2.3.1-1+wsprrypi${VERSION_ID}u1" ]]
+upstream=$(python3 -c 'import json; print(json.load(open("/src/config/picotool-release.json"))["version"])')
+[[ $version == "$upstream-1+wsprrypi${VERSION_ID}u1" ]]
 [[ $(dpkg-deb -f feed/*.deb Architecture) == "$(dpkg --print-architecture)" ]]
 for f in /archives/*.tar.gz; do head -c 32 "$f" > "bad/${f##*/}"; done
 if python3 /src/scripts/build_picotool_deb.py bad rejected >error 2>&1; then exit 1; fi
@@ -34,9 +35,10 @@ from pathlib import Path
 import json
 import picotool_install as t
 import provision
+from precompiled_binary import host_target
 
-record = t.policy_record(json.loads(Path('/src/config/picotool-release.json').read_text()),
-                         '-'.join(t.host_target()))
+target = '-'.join(host_target())
+record = t.policy_record(json.loads(Path('/src/config/picotool-release.json').read_text()), target)
 exe = Path('/usr/bin/picotool')
 for name, expected in record['files'].items():
     if name.endswith('.cmake'):  # SDK exports point at the source install layout.
@@ -44,12 +46,13 @@ for name, expected in record['files'].items():
     path = exe if name == 'picotool' else Path('/usr/share/doc/picotool' if name.startswith('licenses/')
                                                else '/usr/share/picotool') / name
     assert t.sha(path.read_bytes()) == expected['sha256']
-t.validate_elf(exe, '-'.join(t.host_target()))
+t.validate_elf(exe, target)
 provision.check_picotool()
 PY
 }
 resolve() {
-    tool_apt -s install "$@" /rp/rp1-gpclk-dkms_*.deb >plan
+    tool_apt -s install "$@" >plan
+    if grep -q '^Inst rp1-gpclk-dkms ' plan; then exit 1; fi
     grep -q '^Inst wsprrypi-core ' plan
     if [[ $profile == full ]]; then
         grep -q '^Inst wsprrypi-web ' plan
@@ -83,7 +86,7 @@ candidate=$2
 for profile in core full; do
     station=(/station/wsprrypi-core_*"$candidate"*.deb)
     if [[ $profile == full ]]; then station=(/station/wsprrypi*_*"$candidate"*.deb); fi
-    apt-get -s --install-recommends install "${station[@]}" /rp/rp1-gpclk-dkms_*.deb >recommended
+    apt-get -s --install-recommends install "${station[@]}" >recommended
     grep '^Inst picotool ' recommended | grep -F "$version"
     resolve "${station[@]}"
     grep '^Inst picotool ' plan | grep -F "$version"
@@ -108,7 +111,7 @@ for profile in core full; do
     echo "PASS $profile"
 done
 # A compatible installed package must not be downgraded by the station.
-fixture 2.3.1-99
+fixture "$upstream-99"
 resolve "${station[@]}"
 if grep '^Inst picotool ' plan; then exit 1; fi
 python3 -c 'import provision; provision.check_picotool()'
@@ -117,7 +120,7 @@ if python3 -c 'import provision; provision.check_picotool()' >error 2>&1; then e
 grep -q 'expected a package-owned picotool' error
 chmod o-w /usr/bin/picotool
 fixture 3.0.0-1
-if tool_apt -s install "${station[@]}" /rp/rp1-gpclk-dkms_*.deb >error 2>&1; then exit 1; fi
+if tool_apt -s install "${station[@]}" >error 2>&1; then exit 1; fi
 grep -E 'picotool \(<{1,2} 3~\)' error
 [[ $(cat /usr/local/bin/picotool) == sentinel ]]
 echo "PASS $VERSION_CODENAME $(dpkg --print-architecture)"

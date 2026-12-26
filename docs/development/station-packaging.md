@@ -35,7 +35,6 @@ WsprryPi owns observation production, local History and receipts, the station co
 
 ## Package ownership
 
-
 ### Package layout and provisioning
 
 - **Application set.** Build and publish three matching packages together from one verified WsprryPi source revision and coordinated build. Keep `WsprryPi-UI` in this repository. The `wsprrypi` metapackage depends on the same package revision of both `wsprrypi-core` and `wsprrypi-web`. Web requires that exact core and owns UI assets and web integration. Use `sudo apt install wsprrypi` for full installations and `sudo apt install wsprrypi-core` for new headless stations. Preserve the installed profile on upgrades. Changing an existing profile requires explicit intent.
@@ -47,7 +46,7 @@ WsprryPi owns observation production, local History and receipts, the station co
 
 ### Local development and lifecycle
 
-- **Local builds.** A dedicated developer tool builds and tests the actual checkout unprivileged, including intentional edits and debug builds. Record branch, commit, and dirty input identity. Produce the same three packages. Only an explicit installation uses privileged APT. Keep uninstalled Makefile development and route `sudo ./scripts/install.sh --binary-source build` to this tool at cutover. Never replace the checkout or silently substitute a download.
+- **Local builds.** A dedicated developer tool builds and tests the actual checkout unprivileged, including intentional edits and debug builds. Record branch, commit, and dirty input identity. Produce the same three packages. Only an explicit installation uses privileged APT. From a local checkout, `sudo ./scripts/install.sh --binary-source build` runs the builder as the invoking user. Never replace the checkout or silently substitute a download.
 - **Local build ordering.** Assign increasing local revisions above their base and below the next corresponding official revision. Use `apt-mark showhold` to inspect holds. Leave changes to the administrator.
 - **Removal.** Removing the metapackage alone leaves its dependencies installed. For headless operation mark core manual before removing web and the metapackage. Remove all three packages explicitly for full removal. Purge removes dpkg configuration. Preserve station data, administrator files, the shared repository, and independently installed products.
 - **Factory reset.** Provide a separate explicit action usable after uninstall and purge. Preview deletion and retention, offer backup, require destructive confirmation, and verify the result. Clear attributable WsprryPi operational data, credentials, and managed support bundles except those retained with backups in the common backup tree. Preserve exported bundles, operator backups, and recovery archives. Across all actions protect administrator overrides, custom sites, shared tools, other products, independent RP1, and repository enrollment. Preserve ambiguous objects and report conflicts.
@@ -75,7 +74,7 @@ Reserve `support.wsprrypi.net` for independent diagnostic intake. Dropbox, the s
 
 ## Maintainer references
 
-- [Build and exercise packages](station-package-build.md) using disposable systemd guests. The historical [lifecycle fixtures](../../scripts/tests/apt_lifecycle/) require their matching historical checkout and disposable guests.
+- [Build and exercise packages](station-package-build.md) using disposable systemd guests.
 - [Build and verify distribution metadata](../../scripts/apt/README.md). Use the existing signed inventory for metadata renewal. Rebuild packages only when their inputs change.
 - [Signing, expiration, and recovery](apt-signing-recovery.md) covers scheduled checks, renewal, and emergency recovery.
 - [Acceptance record](station-package-acceptance.md) separates live repository tests from physical qualification.

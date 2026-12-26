@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import history_install as history
 
-BASE = "/usr/local/bin/wsprrypi -J --state-directory /var/lib/custom --no-web"
+BASE = "/usr/bin/wsprrypi -J --state-directory /var/lib/custom --no-web"
 
 
 class HistoryCommand(unittest.TestCase):
@@ -55,36 +55,69 @@ class HistoryCommand(unittest.TestCase):
                 if supported:
                     run.return_value.stdout = "  --history-observation  Publish observations\n"
                     run.return_value.stderr = ""
-                    history.check_producer_support("/usr/local/bin/wsprrypi")
+                    history.check_producer_support("/usr/bin/wsprrypi")
                     run.return_value.stdout = ""
                     with self.assertRaisesRegex(ValueError, "lacks the required observation capability"):
-                        history.check_producer_support("/usr/local/bin/wsprrypi")
+                        history.check_producer_support("/usr/bin/wsprrypi")
                 else:
                     with self.assertRaisesRegex(ValueError, "arm64 Bookworm or Trixie"):
-                        history.check_producer_support("/usr/local/bin/wsprrypi")
+                        history.check_producer_support("/usr/bin/wsprrypi")
                     run.assert_not_called()
 
-    def test_no_choice_rerun_preserves_station_and_custom_command(self):
+    def test_owned_override_and_interrupted_disable(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             record = root / "backend-activation.json"
-            drop = root / "service.d" / "60-history-observation.conf"
-            (root / "station-install.json").write_text('{"role":"station"}')
-            def output(*args):
-                return "arm64" if args[0] == "dpkg" else ""
-            for enabled in (False, True):
-                with self.subTest(enabled=enabled), patch.object(history, "STATE", root), \
-                        patch.object(history, "RECORD", record), patch.object(history, "DROP", drop), \
-                        patch.object(history, "safe"), patch.object(history, "output", side_effect=output), \
-                        patch.object(history, "install_archive") as install_archive, \
-                        patch.object(history, "check_station_contract"), patch.object(history, "check_producer_support"):
-                    if enabled:
-                        (root / "forwarding.enabled").touch()
-                    history.install("preserve", BASE)
-                    install_archive.assert_not_called()
-                    self.assertEqual(json.loads(record.read_text())["argv"],
-                                     history.arguments(BASE) + ([history.FLAG] if enabled else []))
-                    self.assertEqual(drop.exists(), enabled)
+            drop = root / "service.d" / history.DROP.name
+            unit = root / history.SERVICE
+            unit.write_text("[Service]\nExecStart=" + BASE + "\n")
+            with patch.multiple(history, STATE=root, RECORD=record, DROP=drop, FRAGMENT=unit), \
+                    patch.object(history, "safe"), patch.object(history, "output", return_value=""), \
+                    patch.object(history, "check_station_contract"), patch.object(history, "check_producer_support"):
+                history.configure_observation(True, check_only=True)
+                self.assertFalse(record.exists() or drop.exists())
+                history.configure_observation(True)
+                self.assertEqual(json.loads(record.read_text())["drop"], drop.read_text())
+                self.assertIn(BASE + " " + history.FLAG, drop.read_text())
+                drop.unlink()
+                history.configure_observation(False)
+                self.assertEqual(json.loads(record.read_text())["argv"], history.arguments(BASE))
+                self.assertFalse(drop.exists())
+
+    def test_repeated_interruption_keeps_the_actual_owned_override(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            record, drop, unit = root / "receipt", root / history.DROP.name, root / history.SERVICE
+            unit.write_text("[Service]\nExecStart=" + BASE + "\n")
+            old = "[Service]\nExecStart=\nExecStart=" + BASE.replace("/usr/bin/", "/usr/local/bin/") + " " + history.FLAG + "\n"
+            drop.write_text(old)
+            record.write_text(json.dumps({"drop": old}))
+            write = history.write
+
+            def interrupt(path, data):
+                if path == drop:
+                    raise OSError("interrupted")
+                write(path, data)
+
+            with patch.multiple(history, STATE=root, RECORD=record, DROP=drop, FRAGMENT=unit), \
+                    patch.object(history, "safe"), patch.object(history, "output", return_value=""), \
+                    patch.object(history, "check_station_contract"), patch.object(history, "check_producer_support"):
+                with patch.object(history, "write", side_effect=interrupt):
+                    for _ in range(2):
+                        with self.assertRaisesRegex(OSError, "interrupted"):
+                            history.configure_observation(True)
+                        self.assertEqual(json.loads(record.read_text())["prior_drop"], old)
+                history.configure_observation(True)
+                self.assertEqual(json.loads(record.read_text())["drop"], drop.read_text())
+                self.assertNotIn("/usr/local/", drop.read_text())
+                record.write_text(json.dumps({"prior_drop": drop.read_text()}))
+                with self.assertRaisesRegex(ValueError, "unrecognized observation override"):
+                    history.configure_observation(False)
+                record.write_text(json.dumps({"drop": drop.read_text()}))
+                drop.write_text("foreign")
+                with self.assertRaises(ValueError):
+                    history.configure_observation(False)
+                self.assertEqual(drop.read_text(), "foreign")
 
     def test_station_schema_matches_producer_before_activation(self):
         schema = Path(__file__).resolve().parents[2] / "docs/development/history-observation/contract-1.schema.json"
@@ -155,7 +188,7 @@ class HistoryCommand(unittest.TestCase):
             drop = Path(tmp) / history.DROP.name
             drop.write_text("[Service]\nExecStart=\nExecStart=" + BASE + " " + history.FLAG + "\n")
             command, argv = history.select_command(BASE, [drop], False)
-            self.assertEqual(argv, ["/usr/local/bin/wsprrypi","-J","--state-directory","/var/lib/custom","--no-web",history.FLAG])
+            self.assertEqual(argv, ["/usr/bin/wsprrypi","-J","--state-directory","/var/lib/custom","--no-web",history.FLAG])
             drop.write_text("[Service]\nPrivateTmp=yes\n")
             self.assertEqual(history.select_command(BASE, [drop], False)[0], BASE)
             drop.write_text("[Service]\nExecStart=" + BASE + "\n")
