@@ -63,6 +63,25 @@ async function main() {
             await run("WSPRRYPI_PLATFORM = {gpioClockTransmissionSupported:false, si5351Detected:true}; updateBackendPlatformSupportUi()");
             assert(await run('byId("transmit_gpio").disabled && byId("transmit_gpio").checked && !byId("transmit_backend").disabled && transmitBackendForPersistence() === "gpio"'));
             await navigate("maintenance");
+            await run('document.getElementById("backupRestore").scrollIntoView({block:"start",behavior:"instant"}); window.scrollBy({top:-document.querySelector("nav").offsetHeight-12,behavior:"instant"})');
+            assert(await run(`(() => {
+                const form = document.getElementById("backupCreateForm");
+                const intro = form.previousElementSibling;
+                const phrase = document.getElementById("backupPassphrase");
+                const restore = document.getElementById("restorePassphrase");
+                return restore.getAttribute("aria-describedby") === "backupPassphraseReminder" &&
+                    [phrase, document.getElementById("backupConfirmation"), restore].every(el => el.type === "password" && el.required) &&
+                    intro.checkVisibility() && intro.textContent.includes("Backups can include credentials used to connect to paired devices. Your passphrase encrypts the backup to protect those credentials.") &&
+                    intro.textContent.includes("Without it, you cannot restore the backup.") &&
+                    intro.textContent.includes("Remote devices need their own backups.") &&
+                    intro.getBoundingClientRect().bottom <= phrase.getBoundingClientRect().top &&
+                    phrase.getAttribute("aria-describedby") === "backupEncryptionReason backupPassphraseReminder backupPassphraseHint" &&
+                    phrase.getAttribute("aria-describedby").split(" ").every(id => document.getElementById(id)?.textContent.trim());
+            })()`), "Backup guidance precedes passphrase entry");
+            for (const theme of ["dark", "light"]) {
+                await run(`applyThemePreference("${theme}")`);
+                await capture(width + "-backup-" + theme);
+            }
             assert.deepEqual(await run('Array.from(document.querySelectorAll("#controllerAccess h3"),el=>el.textContent)'), ["Manage This Pi","Manage Another Pi"]);
             await run('document.getElementById("controllerAccess").scrollIntoView({block:"center",behavior:"instant"})');
             await capture(width + "-pairing");

@@ -1,11 +1,15 @@
 <?php // SPDX-License-Identifier: MIT ?>
                 <section id="backupRestore" class="maintenance-pane mb-4" aria-labelledby="backupRestoreTitle" aria-busy="false">
                     <h2 id="backupRestoreTitle" class="maintenance-pane__title h5 mb-0">Backup and Restore</h2>
-                    <p class="maintenance-pane__body mb-0">Protect this installation’s saved settings and recovery information. Remote devices need their own backups. Keep the backup and its passphrase safe; a lost passphrase cannot be recovered.</p>
+                    <div class="maintenance-pane__body text-body">
+                        <p id="backupEncryptionReason" class="mb-2">Backups can include credentials used to connect to paired devices. Your passphrase encrypts the backup to protect those credentials.</p>
+                        <p id="backupPassphraseReminder" class="mb-2">Keep your passphrase safe. Without it, you cannot restore the backup.</p>
+                        <p class="mb-0">Remote devices need their own backups.</p>
+                    </div>
                     <form id="backupCreateForm" class="pt-3 border-top" aria-labelledby="backupCreateTitle">
                         <h3 id="backupCreateTitle" class="h6">Create an Encrypted Backup</h3>
                         <div class="row g-3 mb-3">
-                            <div class="col-md-6"><label for="backupPassphrase" class="form-label">Backup Passphrase</label><input id="backupPassphrase" class="form-control" type="password" autocomplete="new-password" required aria-describedby="backupPassphraseHint"></div>
+                            <div class="col-md-6"><label for="backupPassphrase" class="form-label">Backup Passphrase</label><input id="backupPassphrase" class="form-control" type="password" autocomplete="new-password" required aria-describedby="backupEncryptionReason backupPassphraseReminder backupPassphraseHint"></div>
                             <div class="col-md-6"><label for="backupConfirmation" class="form-label">Confirm Passphrase</label><input id="backupConfirmation" class="form-control" type="password" autocomplete="new-password" required></div>
                         </div>
                         <p id="backupPassphraseHint" class="form-text">Use a long, unique passphrase. If this installation transmits locally, stop transmission before creating a backup.</p>
@@ -32,7 +36,7 @@
                             <select id="restorePurpose" class="form-select mb-3"><option value="recover">Recover this installation</option><option value="move">Move settings to another computer</option></select>
                             <p class="form-text">Moving keeps the destination’s hardware settings and identity. Retire the source installation before using relocated credentials.</p>
                             <label for="restorePassphrase" class="form-label">Backup Passphrase</label>
-                            <input id="restorePassphrase" class="form-control mb-3" type="password" autocomplete="off" required>
+                            <input id="restorePassphrase" class="form-control mb-3" type="password" autocomplete="off" required aria-describedby="backupPassphraseReminder">
                             <button id="restoreValidate" class="btn btn-outline-primary" type="submit">Validate backup</button>
                         </form>
                         <section id="restorePreview" class="mt-3" hidden aria-labelledby="restorePreviewTitle">
