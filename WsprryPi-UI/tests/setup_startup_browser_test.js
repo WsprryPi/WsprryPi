@@ -622,7 +622,7 @@ async function main() {
                     !document.getElementById('wsprform').inert && document.getElementById('callsign').getClientRects().length > 0]`).then(states => [link, ...states]),
                     [installOrigin + "/index.php?page=config", true, true], "Warning destination, hidden self-navigation, usable native form");
                 assert(await run("!document.getElementById('initialSave')"), "Initial setup has no save button");
-                assert(await run("document.getElementById('local-band-selector').hidden && !document.getElementById('native-band-table').hidden"),
+                assert(await run("document.getElementById('local-band-selector').hidden && !document.getElementById('native-band-table').hidden && !document.getElementById('native-band-table').disabled"),
                     "Initial setup keeps native assignments available without loading the separate selector");
                 submittedRecovery = undefined;
                 await capture("native-initial-" + output);

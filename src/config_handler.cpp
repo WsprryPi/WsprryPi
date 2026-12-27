@@ -3183,15 +3183,31 @@ nlohmann::json local_band_selector_settings()
     const auto tone_status = current_test_tone_status();
     const bool enabled = config.transmit || saved.configuration.at("Operation").at("Transmit") != false;
     std::string blocked;
+    bool unconfirmed = false;
     {
         std::lock_guard guard(domain.mutex);
         if (enabled) blocked = "Disable transmissions to edit band selection.";
-        else if (local_restore_output_held() || restore_maintenance_active()) blocked = "Finish recovery before editing band selection.";
+        else if (local_restore_output_held()) blocked = "Finish recovery before editing band selection.";
+        else if (restore_maintenance_active()) blocked = "Wait for restore maintenance to finish before editing band selection.";
         else if (domain.restart.load()) blocked = "Restart WsprryPi to resolve the existing output hold.";
-        else if (!domain.rf_quiesced.load()) blocked = "RF output inactivity is unconfirmed. Check output recovery.";
+        else if (!domain.rf_quiesced.load()) unconfirmed = true;
+        else if (tone_status.owned && tone_status.state == "active")
+            blocked = "Stop Test Tone to edit band selection.";
+        else if (tone_status.state == "unknown")
+            blocked = "Test Tone output is unconfirmed. Check the controller log before retrying.";
         else if (!config_selector_coordinator || !domain.transmitter_idle || !domain.transmitter_idle() || domain.output_owned() ||
-                 tone_status.owned || tone_status.state == "unknown" || exiting_wspr.load())
+                 tone_status.owned || exiting_wspr.load())
             blocked = "Wait for local output and cleanup to finish.";
+    }
+    if (unconfirmed) {
+        const auto backend = saved.configuration.at("Operation").value("Transmit Backend", "");
+        if (operator_exposes_rp1_gpio() && (backend == "gpio" || backend == "rp1-gpclk")) {
+            const int pin = saved.configuration.at("GPIO").value("Transmit Pin", 0);
+            blocked = rp1_display_error(pin, platform_supports_gpio_clock_transmission(),
+                                        rp1_route_transaction_inhibited_state());
+        }
+        if (blocked.empty())
+            blocked = "RF output inactivity is unconfirmed. Check the controller log for startup or output errors.";
     }
     return {{"edit_blocked",blocked},{"revision", *record.record_revision}, {"band_selector", profile},
             {"ptt", pi_selector::saved_ptt(saved.configuration)}, {"status", pi_selector::selector_status()}};

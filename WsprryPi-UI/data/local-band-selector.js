@@ -14,6 +14,8 @@
     let saved, draft, pending = false, reading = false;
     let blocked = "Reading local band settings…", generation = 0;
     let attempted = null;
+    let selectorConflict = false;
+    const readFailure = "Local band settings are unavailable.";
     const same = (left,right) => {
         if (left === right) return true;
         if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
@@ -44,15 +46,18 @@
         syncControls();
     }
     function syncControls() {
-        lockInputs(!eligible() || !saved || pending || Boolean(blocked));
+        const locked = !eligible() || !saved || pending || Boolean(blocked);
+        lockInputs(locked || selectorConflict);
+        // First-run setup owns these rows before the local selector is available.
+        document.getElementById("native-band-table").disabled = !window.ConfigurationRecovery?.initializing && locked;
         // This picker only inspects assignments in the current draft.
         field("band").disabled = !saved || !eligible() || pending;
         const lockNotice = field("edit-lock");
         const message = blocked === "Disable transmissions to edit band selection."
             ? "These settings can only be edited when transmissions are disabled."
-            : blocked;
+            : blocked || (selectorConflict ? "Settings changed elsewhere. Reload saved settings to review." : "");
         if (lockNotice.textContent !== message) lockNotice.textContent = message;
-        lockNotice.hidden = !blocked;
+        lockNotice.hidden = !message;
     }
     function displayBand() {
         const band = value("band"), simple = value("mode") === "simple";
@@ -91,13 +96,19 @@
         budget(); displayBand(); updateRoute();
     }
     function renderStatus(data) {
+        // Native rows autosave through the ordinary form with its own revision.
+        // Keep the selector draft pinned without stranding the rows after an autosave.
+        selectorConflict = saved.revision !== data.revision;
         blocked = typeof data.edit_blocked === "string" ? data.edit_blocked : "Local output status is unknown.";
+        if (!blocked && selectorConflict && data.band_selector.route !== saved.band_selector.route)
+            blocked = "Filter selection method changed elsewhere. Reload saved settings to review.";
         const out = data.status.output, active = data.status.active_route;
         const labels = {i2c:"I²C Expander", native:"Native Band GPIO", manual:"Manual Selection"};
         const alert = field("inhibited");
+        const restart = "Restart WsprryPi to resolve the existing output hold.";
         alert.hidden = !(data.status.restart_required || data.status.startup_output_recovery || out.fault);
         alert.textContent = alert.hidden ? "" : "Local transmission inhibited. " +
-            (data.status.restart_required ? "Restart WsprryPi to resolve the existing output hold. " : "") +
+            (data.status.restart_required && blocked !== restart ? restart + " " : "") +
             (data.status.startup_output_recovery ? "Startup output recovery is active. " : "") + (out.fault || "");
         const differences = field("differences");
         differences.replaceChildren();
@@ -124,15 +135,15 @@
                 (out.cleanup_pending ? " Cleanup pending." : "") : "");
         syncControls();
     }
-    function markStale() {
-        blocked = "Local output status is unknown. Reload saved settings to check.";
+    function markStale(message) {
+        blocked = message;
         syncControls();
         if (!saved) return;
         const alert = field("inhibited");
         alert.hidden = false;
-        alert.textContent = "Last observation. Current output and restart status are unknown. Reload saved settings to check.";
+        alert.textContent = "Last observation. Current output and restart status are unknown.";
         field("active").querySelector("summary").textContent = "Last Observed Saved and Active Settings";
-        field("status").textContent = "Last observation is stale. Reload to check the current output state.";
+        field("status").textContent = "Waiting for current output status.";
     }
     async function read() {
         const response = await fetch(path,{cache:"no-store",credentials:"same-origin",redirect:"error",signal:AbortSignal.timeout(5000)});
@@ -147,12 +158,12 @@
         try {
             const data = await read();
             if (id !== generation || !eligible()) return;
+            if (field("feedback").textContent === readFailure) feedback("");
             if (replace || !saved) {
                 populate(data);
                 attempted = null;
                 feedback("");
             } else {
-                renderStatus(data);
                 if (attempted && matches(data,attempted) && (data.revision === attempted.expected_revision ||
                     (/^\d+$/.test(data.revision) && BigInt(data.revision) === BigInt(attempted.expected_revision) + 1n))) {
                     saved = {...data};
@@ -160,13 +171,11 @@
                         feedback("Band selection saved and active.");
                         attempted = null;
                     } else feedback(data.status.output.fault || "Settings saved. Retry activation when local output is idle.");
-                } else if (saved.revision !== data.revision) {
-                    blocked = "Settings changed elsewhere. Reload saved settings to review.";
-                    syncControls();
                 }
+                renderStatus(data);
             }
         } catch (error) {
-            if (id === generation && eligible()) { markStale(); feedback(error.message); }
+            if (id === generation && eligible()) { markStale("Cannot confirm local output status. Check the controller connection. Retrying automatically."); feedback(readFailure); }
         } finally { if (id === generation) reading = false; }
     }
     function request() {
@@ -183,7 +192,7 @@
         return {expected_revision:saved.revision, band_selector:p, ptt};
     }
     async function save() {
-        if (!saved || !eligible() || pending || blocked) return;
+        if (!saved || !eligible() || pending || blocked || selectorConflict) return;
         const invalid = [...root.querySelectorAll("input[type=number]")].find(el=>!el.closest("#selector-amp[hidden]") && !el.validity.valid);
         if (invalid) {
             const group = invalid.closest("details");
@@ -207,6 +216,7 @@
         attempted = data;
         pending = true;
         root.disabled = true;
+        syncControls();
         feedback("Saving band selection…");
         try {
             const response = await fetch(path,{method:"POST",credentials:"same-origin",redirect:"error",
@@ -227,7 +237,7 @@
             attempted = null;
             populate(current); feedback("Band selection saved and active.");
         } catch (error) {
-            if (id === generation && eligible()) { markStale(); feedback(error.message); }
+            if (id === generation && eligible()) { markStale("Checking band selection after an unconfirmed save…"); feedback(error.message); }
         } finally {
             pending = false; root.disabled = false; updateRoute();
         }
@@ -284,7 +294,10 @@
         refresh() {
             if (!eligible()) {
                 ++generation; reading = false;
-                blocked = "Local settings are unavailable."; syncControls();
+                blocked = window.PicoFirmwareSafety?.locked ? "Wait for the firmware update to finish."
+                    : window.ConfigurationRecovery?.active ? "Finish configuration recovery to edit band selection."
+                    : "Local settings are unavailable. Check the controller connection and select This Pi.";
+                syncControls();
                 return;
             }
             if (recoveryEditor || document.getElementById("pi-hardware-tab")?.classList.contains("active"))

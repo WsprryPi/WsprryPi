@@ -222,7 +222,18 @@ int main(int argc,char **argv){
             selector["idle"]=0;selector["binary"]["20m"]=0;
             ptt={{"enabled",true},{"pin",21},{"active_high",true}};
             selector["confirmation"]=pi_selector::confirmation_for(selector,ptt);
+            pi_selector::domain().restart.store(true);
+            check(local_band_selector_settings().at("edit_blocked")=="Restart WsprryPi to resolve the existing output hold.",
+                  "Restart hold explains the required action");
+            pi_selector::domain().restart.store(false);
+            pi_selector::domain().rf_quiesced.store(false);
+            check(!local_band_selector_settings().at("edit_blocked").get<std::string>().empty(),
+                  "Disabled transmission does not prove RF inactivity");
+            refuses([&]{save_selector(view.at("revision"));});
+            pi_selector::domain().rf_quiesced.store(true);
             config.transmit=true;
+            check(local_band_selector_settings().at("edit_blocked")=="Disable transmissions to edit band selection.",
+                  "Enabled transmission explains the lock");
             refuses([&]{save_selector(view.at("revision"));});
             check(fixture->writes.load()==0,"Enabled but idle must refuse before output or storage");
             config.transmit=false;

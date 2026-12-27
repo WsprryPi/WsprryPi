@@ -115,6 +115,9 @@ async function main() {
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("unavailable")'),"failed read");
         assert.match(await evaluate('sel("inhibited").textContent'),/Last observation/);
         assert.match(await evaluate('sel("active").querySelector("summary").textContent'),/Last Observed/);
+        assert(await evaluate('sel("route").disabled && sel("edit-lock").textContent.includes("controller connection")'));
+        await evaluate('window.refuseRead=false');
+        await waitFor(()=>evaluate('!sel("route").disabled && !sel("feedback").textContent'),"automatic reconnect");
         await evaluate('window.refuseRead=false;sel("reload").click()');
         await waitFor(()=>evaluate('sel("inhibited").textContent.includes("Adapter unavailable")'),"fresh observation");
         assert.match(await evaluate('sel("active").querySelector("summary").textContent'),/Compare Saved/);
@@ -157,6 +160,22 @@ async function main() {
         assert(await evaluate('sel("edit-lock").hidden && !sel("edit-lock").textContent'));
         await evaluate('changeSelector("route","native")');
         assert(await evaluate('sel("details").hidden && sel("assignments").hidden && !document.getElementById("native-band-table").hidden'));
+        for (const reason of ["Stop Test Tone to edit band selection.", "Finish recovery before editing band selection.",
+            "RP1 output is disabled by the driver configuration.", "Restart the Raspberry Pi to activate the installed RP1 driver."]) {
+            await evaluate(`selectorView.edit_blocked=${JSON.stringify(reason)}; LocalBandSelector.refresh()`);
+            await waitFor(()=>evaluate(`sel("edit-lock").textContent===${JSON.stringify(reason)} && sel("route").disabled &&
+                document.getElementById("native-band-table").disabled && !sel("reload").disabled`),"native lock " + reason);
+        }
+        if (evidence) for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
+            await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:device==="mobile"});
+            await evaluate('sel("edit-lock").scrollIntoView({block:"center",behavior:"instant"})');
+            assert(await evaluate('sel("edit-lock").checkVisibility() && document.documentElement.scrollWidth<=innerWidth'));
+            const shot = await client.send("Page.captureScreenshot",{format:"png"});
+            fs.writeFileSync(path.join(evidence,device+"-lock.png"),shot.data,"base64");
+        }
+        await evaluate('selectorView.edit_blocked=""');
+        await waitFor(()=>evaluate('!sel("route").disabled && !document.getElementById("native-band-table").disabled'),"native poll unlock");
+        assert.equal(await evaluate('sel("lead_ms").value'),"801");
         await evaluate('changeSelector("route","manual")');
         assert(await evaluate('sel("details").hidden && sel("assignments").hidden && document.getElementById("native-band-table").hidden'));
         assert(await evaluate('!sel("amp").hidden && !sel("amp").closest("[hidden]")'));
@@ -167,8 +186,16 @@ async function main() {
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("Connection lost")'),"lost acknowledgement");
         await evaluate('LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("saved and active")'),"verified readback after lost response");
-        await evaluate('selectorView.revision="9";LocalBandSelector.refresh()');
+        await evaluate('selectorView.revision="9";selectorView.edit_blocked="Stop Test Tone to edit band selection.";LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('sel("edit-lock").textContent.includes("Stop Test Tone")'),"safety lock precedes revision notice");
+        await evaluate('selectorView.edit_blocked=""; LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('sel("save").disabled && sel("edit-lock").textContent.includes("changed elsewhere")'),"external revision conflict");
+        await evaluate('selectorView.band_selector.route="native";sel("reload").click()');
+        await waitFor(()=>evaluate('sel("route").value==="native" && !sel("route").disabled'),"native baseline");
+        await evaluate('selectorView.revision="10";LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('sel("route").disabled && !document.getElementById("native-band-table").disabled'),"native autosave revision");
+        await evaluate('selectorView.revision="11";selectorView.band_selector.route="manual";LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('document.getElementById("native-band-table").disabled && sel("edit-lock").textContent.includes("method changed")'),"external method change");
         await evaluate('selectorView.status.startup_output_recovery=true;selectorView.status.active_route="i2c";selectorView.status.output.fault="Adapter unavailable.";sel("reload").click()');
         await waitFor(()=>evaluate('!sel("save").disabled'),"explicit conflict reload");
         const outputRecovery = {...cases.find(v=>v.valid && v.family==="configuration-recovery" && v.value.binding).value,

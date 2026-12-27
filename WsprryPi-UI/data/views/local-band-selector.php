@@ -3,12 +3,12 @@
     <p class="config-panel__summary">Choose how this Pi selects a filter before transmitting.</p>
     <div class="row g-3">
         <div class="col-md-6"><label for="selector-route" class="form-label">Filter Selection Method</label>
-            <select id="selector-route" class="form-select" disabled>
+            <select id="selector-route" aria-describedby="selector-edit-lock" class="form-select" disabled>
                 <option value="native">Native Band GPIO</option><option value="manual">Manual Selection</option><option value="i2c">I²C Expander</option>
             </select>
         </div>
     </div>
-    <p id="selector-edit-lock" role="status" hidden></p>
+    <p id="selector-edit-lock" class="form-text mt-2 mb-0" role="status" hidden></p>
     <p id="selector-inhibited" class="alert alert-warning mt-3 mb-0" role="status" hidden></p>
     <details class="mt-3" id="selector-active" hidden><summary>Compare Saved and Active Settings</summary>
         <dl id="selector-differences" class="mt-2 text-break"></dl>
