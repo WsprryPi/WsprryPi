@@ -13,13 +13,13 @@ On a new node, the command enrolls APT in testing and installs the full node wit
 
 On an eligible RC.2.7 node with admission hooks, finish recovery and review holds first. Run the command below directly in a shell before using APT to update the node. It retires old hooks during the upgrade. It does not retire managed RP1. Existing subscriptions and profiles are preserved. Conflicting selections are refused.
 
-**New nodes and testing subscribers** can use this command. For an existing subscription on another channel, omit `--channel testing`. Stable does not offer this release candidate.
+New nodes enroll in testing by default. Existing nodes keep their channel. Stable does not offer this release candidate.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo bash -s -- --channel testing
+curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo bash
 ```
 
-The default for fresh enrollment is testing. APT selects the package version. For a fresh node, append `--core-only` to omit the web interface or `--repository-only` to configure the source and keyring without changing node packages, hooks, or script ownership. RP1 is optional and installed separately.
+APT selects the package version. The handbook provides separate commands for [core-only installation](https://pidocs.wsprrypi.net/devel/Install/index.html#core-only) and [repository-only enrollment](https://pidocs.wsprrypi.net/devel/Install/index.html#repository-only-enrollment). RP1 is optional and installed separately.
 
 Existing subscriptions without node components keep their installed node and driver versions. Run the installer once on eligible nodes, including those without old hooks, to enable updates on the same channel. Do not add components by hand.
 
