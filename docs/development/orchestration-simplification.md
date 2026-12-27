@@ -19,7 +19,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | ✅ | 5. Convert legacy installations directly | WsprryPi |
 | ✅ | 6. Replace install.sh outright | WsprryPi |
 | ✅ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
-| ⏳ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
+| ✅ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
 
 ## 1. Make RP1 independent
 
@@ -162,8 +162,6 @@ Remove dead entry points, obsolete tests covering only deleted behavior, stale r
 
 ## 8. One-time release order for the transition
 
-**Do not begin phase 8 until [TODO item 2](../../TODO.md) is complete.** After phase 7, verify that each independently maintained component can release and upgrade without a WsprryPi release whenever its interfaces remain compatible. Resolve any remaining unnecessary coupling before publishing the independent driver.
+The one-time transition is complete. [RP1-GPCLK-DKMS v3.0.0](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v3.0.0) preceded the [signed APT packages](https://github.com/WsprryPi/apt/releases/tag/apt-20261227.1), installer, and redirects. Compatible components now release and upgrade independently. No standing publication order applies.
 
-For the transition from managed to independent RP1, publish the independent driver first, compatible WsprryPi packages second, and the installer and redirects last. Once the redirects are live, compatible releases and upgrades proceed independently. Do not enforce this sequence in routine release workflows.
-
-Update the handbook and release notes with direct conversion, optional RP1, when to reboot, and how to re-enable transmission. Remove bridge and backup requirements. Use controller and node throughout.
+See the [RC.2.8 release](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.8) and [handbook](https://pidocs.wsprrypi.net/devel/Install/index.html) for installation and enrollment. Nodes with managed RP1 or uncertain ownership must stop before upgrading.
