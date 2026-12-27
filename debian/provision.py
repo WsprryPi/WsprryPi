@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Package configuration for a Debian station. No package or driver installs."""
 import configparser
+import hashlib
 import io
 import json
 import shutil
@@ -239,11 +240,45 @@ def proxy(settings):
     return '\n'.join(lines)+'\n'
 
 
+ROOT_INCLUDE = b'Include /usr/share/wsprrypi/apache-root.conf\n'
+# Debian Bookworm and Trixie ship the same 000-default.conf. Unknown
+# revisions stay on direct /wsprrypi/ access until reviewed.
+DEFAULT_SITE_SHA256 = '39fe841a64538ee980ae4ef011bdf6ae7124f63bf44afd65553cf3e0618e952c'
+
+
+def stock_home(root=Path('/')):
+    www = root/'var/www/html'
+    sites = root/'etc/apache2/sites-enabled'
+    default = sites/'000-default.conf'
+    site = root/'etc/apache2/sites-available/000-default.conf'
+    index = www/'index.html'
+    reference = root/'usr/share/apache2/default-site/index.html'
+    try:
+        if (www.resolve() != www or sites.resolve() != sites or
+                any(path != index for path in www.iterdir()) or
+                any(path != default for path in sites.iterdir()) or
+                not default.is_symlink() or default.resolve() != site or
+                any(not path.is_file() or path.is_symlink() for path in (site, index, reference)) or
+                site.stat().st_size > 16384 or not 0 < reference.stat().st_size <= 65536 or
+                hashlib.sha256(site.read_bytes()).hexdigest() != DEFAULT_SITE_SHA256 or
+                index.stat().st_size != reference.stat().st_size or
+                index.read_bytes() != reference.read_bytes()):
+            return False
+    except (OSError, RuntimeError):
+        return False
+    # Also exclude virtual hosts loaded outside sites-enabled.
+    hosts = subprocess.check_output(['/usr/sbin/apache2ctl', '-t', '-D', 'DUMP_VHOSTS'], timeout=90)
+    return bool(re.fullmatch(
+        rb'VirtualHost configuration:\n\*:80[ \t]+\S+ +'
+        rb'\(/etc/apache2/sites-enabled/000-default\.conf:1\)\n?', hosts))
+
+
 def unweb():
     target = CONFIG/'apache-proxy.conf'
     if os.path.lexists(target) and LISTENERS.exists():
         history.safe(target)
-        if target.read_bytes() == proxy(state.read_listeners(LISTENERS)).encode():
+        base = proxy(state.read_listeners(LISTENERS)).encode()
+        if target.read_bytes() in (base, base + ROOT_INCLUDE):
             target.unlink()
 
 
@@ -252,10 +287,11 @@ def web():
     target = CONFIG/'apache-proxy.conf'
     settings = state.read_listeners(LISTENERS)
     data = proxy(settings).encode()
+    previous = None
     if os.path.lexists(target):
         history.safe(target)
         previous = target.read_bytes()
-        if previous != data:
+        if previous not in (data, data + ROOT_INCLUDE):
             # RC.2.7 generated exactly two more directives for the retired route.
             route = 'api/rp1-gpclk-route'
             extra = ''.join(f"{verb} /wsprrypi/{route} http://127.0.0.1:{settings['web_port']}/{route}\n"
@@ -263,12 +299,22 @@ def web():
             anchor = b'ProxyPass /wsprrypi/api/control/v1 '
             if previous != data.replace(anchor, extra + anchor):
                 raise ValueError('review existing Apache proxy settings')
-            history.write(target, data)
-    else:
-        history.write(target, data)
     run('/usr/sbin/a2enmod', '-q', 'proxy_http', 'proxy_wstunnel', 'headers')
+    # Keep the base include present even on a failed first configuration.
+    # Otherwise a2enconf would leave Apache referencing a missing file.
+    if previous not in (data, data + ROOT_INCLUDE):
+        history.write(target, data)
+        previous = data
     run('/usr/sbin/a2enconf', '-q', 'wsprrypi')
-    run('/usr/sbin/apache2ctl', 'configtest')
+    wanted = data + ROOT_INCLUDE if stock_home() else data
+    if previous != wanted:
+        history.write(target, wanted)
+    try:
+        run('/usr/sbin/apache2ctl', 'configtest')
+    except Exception:
+        if previous != wanted:
+            history.write(target, previous)
+        raise
 
 
 def store(path, data, mode, *, public=False):

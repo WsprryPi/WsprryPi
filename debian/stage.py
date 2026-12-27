@@ -32,6 +32,14 @@ Include /etc/wsprrypi/apache-proxy.conf
 """
 
 
+# Include only on a verified default station site. Keep the rule out of
+# the global alias configuration and out of the served UI tree.
+ROOT_REDIRECT = """<Directory /var/www/html>
+    RedirectMatch 301 ^/$ /wsprrypi/
+</Directory>
+"""
+
+
 def put(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data if isinstance(data, bytes) else data.encode())
@@ -145,6 +153,7 @@ def stage(profile):
     policy = runpy.run_path("scripts/render-apache-privileged-network-policy.py")
     put(WEB / "etc/wsprrypi/apache-network-policy.conf", policy["render"]("enforced"))
     put(WEB / "etc/apache2/conf-available/wsprrypi.conf", APACHE_CONFIG)
+    put(WEB / "usr/share/wsprrypi/apache-root.conf", ROOT_REDIRECT)
     stage_ui(commit, version)
     put(CORE / UNITS / "wsprrypi.service.d/40-hardware.conf",
         hardware_unit(subprocess.check_output(["dpkg-architecture", "-qDEB_HOST_ARCH"], text=True).strip()))

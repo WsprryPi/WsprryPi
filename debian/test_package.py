@@ -154,7 +154,94 @@ Use Shutdown=True
         for path in ('/socket', '/other/wsprrypi/api', '/wsprrypi/socket-other', '/wsprrypi/api2'):
             self.assertNotRegex(path, pattern)
 
-    def test_proxy_only_replaces_exact_legacy_output(self):
+    def test_stock_home_requires_default_site_and_unmodified_index(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory, patch.object(provision.subprocess, 'check_output') as dump:
+            root = Path(directory).resolve()
+            def put(name, data):
+                path = root/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                return path
+            site = put('etc/apache2/sites-available/000-default.conf', b'stock')
+            enabled = root/'etc/apache2/sites-enabled'
+            enabled.mkdir()
+            link = enabled/site.name
+            link.symlink_to(site)
+            index = put('var/www/html/index.html', b'It works!')
+            reference = put('usr/share/apache2/default-site/index.html', index.read_bytes())
+            hosts = b'VirtualHost configuration:\n*:80   pi.local (/etc/apache2/sites-enabled/000-default.conf:1)\n'
+            with patch.object(provision, 'DEFAULT_SITE_SHA256', hashlib.sha256(site.read_bytes()).hexdigest()):
+                dump.return_value = hosts
+                self.assertTrue(provision.stock_home(root))
+                for file in (index, site):
+                    original = file.read_bytes()
+                    file.write_bytes(original + b' custom')
+                    self.assertFalse(provision.stock_home(root))
+                    file.write_bytes(original)
+                for extra in (enabled/'custom.conf', index.parent/'index.php', index.parent/'.htaccess'):
+                    extra.touch()
+                    self.assertFalse(provision.stock_home(root))
+                    extra.unlink()
+                dump.return_value = hosts + b'*:443   other (/etc/apache2/conf-enabled/other.conf:1)\n'
+                self.assertFalse(provision.stock_home(root))
+                dump.return_value = hosts
+                index.unlink()
+                self.assertFalse(provision.stock_home(root))
+                index.symlink_to(reference)
+                self.assertFalse(provision.stock_home(root))
+                index.unlink()
+                index.write_bytes(reference.read_bytes())
+                link.unlink()
+                self.assertFalse(provision.stock_home(root))
+                link.symlink_to(link.name)
+                self.assertFalse(provision.stock_home(root))
+
+    def test_redirect_is_scoped_to_the_stock_directory_and_exact_root(self):
+        self.assertNotIn('Redirect', stage.APACHE_CONFIG)
+        self.assertEqual(stage.ROOT_REDIRECT.splitlines(), [
+            '<Directory /var/www/html>',
+            '    RedirectMatch 301 ^/$ /wsprrypi/',
+            '</Directory>',
+        ])
+
+    def test_home_redirect_lifecycle(self):
+        settings = dict(web_port=31415, socket_port=31416)
+        with tempfile.TemporaryDirectory() as directory, patch.object(provision, 'check'), \
+                patch.object(provision, 'run') as run, patch.object(provision, 'CONFIG', Path(directory)), \
+                patch.object(provision.history, 'safe'), patch.object(provision, 'LISTENERS', Path(directory)), \
+                patch.object(provision, 'stock_home', return_value=True) as stock, \
+                patch.object(provision.state, 'read_listeners', return_value=settings):
+            path = Path(directory)/'apache-proxy.conf'
+            base = provision.proxy(settings).encode()
+            managed = base + provision.ROOT_INCLUDE
+            def fail(*args):
+                if args[-1] == 'configtest':
+                    self.assertEqual(path.read_bytes(), managed)
+                    raise RuntimeError('bad config')
+            run.side_effect = fail
+            with self.assertRaisesRegex(RuntimeError, 'bad config'):
+                provision.web()
+            self.assertEqual(path.read_bytes(), base)
+            run.side_effect = None
+            path.unlink()
+            for _ in range(2):
+                provision.web()
+                self.assertEqual(path.read_bytes(), managed)
+            stock.return_value = False
+            provision.web()
+            self.assertEqual(path.read_bytes(), base)
+            stock.return_value = True
+            provision.web()
+            path.write_bytes(managed + b'# local')
+            provision.unweb()
+            self.assertEqual(path.read_bytes(), managed + b'# local')
+            path.write_bytes(managed)
+            provision.unweb()
+            self.assertFalse(path.exists())
+
+    @patch.object(provision, 'stock_home', return_value=False)
+    def test_proxy_only_replaces_exact_legacy_output(self, _stock):
         settings = dict(web_port=31415, socket_port=31416)
         with tempfile.TemporaryDirectory() as directory, patch.object(provision, 'check'), \
                 patch.object(provision, 'run'), patch.object(provision, 'CONFIG', Path(directory)), \
