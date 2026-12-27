@@ -2,7 +2,8 @@
 (function (root) {
     'use strict';
     if (!root.document) return;
-    const control = root.WsprryControl, client = root.ConfigurationRecoveryClient.create({base:root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1'});
+    const control = root.WsprryControl, newClient = () => root.ConfigurationRecoveryClient.create({base:root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1'});
+    let client = newClient();
     const node = id => root.document.getElementById(id);
     let active = false, built = false, busy = false, ready = false, blocked = false, polling = false, observer = null, serial = 0, actionRevision = 0;
     const unknown = value => !!value && typeof value === 'object' && value.state === 'unavailable';
@@ -22,7 +23,73 @@
         return ['initialRetry','initialReturn'].includes(item.id) && item === node(item.id);
     }
     function initialEditable() { return initialOwner() && !blocked && !ready && !busy && !client.operation && initialDocument?.writable; }
-    function feedback(text) { for(const id of ['configurationRecoveryFeedback','configurationRecoveryFeedbackBottom','initialFeedback']) if(node(id)) node(id).textContent = text; }
+    let finishing = false, savedFocus, clearProgress, rendering = false, anchorTop;
+    // Outside WSPR mode the identity fieldset is hidden. Keep feedback available above the tabs.
+    function placeProgress() {
+        const progress = node('initialProgress');
+        if (!installing || !progress) return;
+        const parent = node('op_info').getClientRects().length ? node('op_info') : node('initialSettings');
+        if (progress.parentElement !== parent) parent.append(progress);
+    }
+    node('configTabs')?.addEventListener('shown.bs.tab', placeProgress);
+    const locked = new Set();
+    function feedback(text, spinning = false) {
+        placeProgress();
+        root.clearTimeout(clearProgress);
+        for (const id of ['configurationRecoveryFeedback','configurationRecoveryFeedbackBottom','initialFeedback'])
+            if (node(id)) node(id).textContent = text;
+        if (node('initialProgress')) node('initialProgress').hidden = !text || !installing;
+        if (node('initialSpinner')) node('initialSpinner').hidden = !spinning;
+    }
+    function canFinish() {
+        return finishing && initialOwner() && ready && !blocked && !root.NativeStationSetup?.invalidEdit &&
+            client.operation?.receipt?.state === 'committed' && !client.laterEdits;
+    }
+    function releaseInitialSetup() {
+        if (!canFinish()) return false;
+        observer?.disconnect();
+        rendering = true;
+        anchorTop = node('gridsquare').getBoundingClientRect().top;
+        active = installing = false;
+        pauseInitialAutosave();
+        resumeInitialAutosave = false;
+        root.suppressNextPersistedConfigDraftRestore();
+        for (const item of locked) if (item.isConnected) item.disabled = false;
+        locked.clear();
+        node('initialSettings').hidden = true;
+        node('configSaveStatus').hidden = false;
+        root.document.querySelectorAll('.config-header-actions').forEach(item => {item.hidden = false;});
+        return true;
+    }
+    function readFailed() {
+        if (!finishing) return;
+        if (rendering) {
+            rendering = false;
+            active = installing = true;
+            node('initialSettings').hidden = false;
+            node('configSaveStatus').hidden = true;
+            observer.observe(node('main-content'),{subtree:true,childList:true,attributes:true,attributeFilter:['disabled']});
+            lockOrdinaryControls();
+        }
+        feedback('Settings saved. The station could not be verified. Check the saved result again.');
+    }
+    function showSaved() {
+        rendering = finishing = ready = false;
+        observer = null;
+        client = newClient();
+        initialDocument = null;
+        if (node('initialProgress').parentElement === node('initialSettings'))
+            node('initialSettings').after(node('initialProgress'));
+        const delta = node('gridsquare').getBoundingClientRect().top - anchorTop;
+        if (delta && anchorTop > 0 && anchorTop < root.innerHeight)
+            root.scrollBy({top:delta,behavior:'instant'});
+        node('initialSpinner').hidden = true;
+        node('initialFeedback').textContent = '✓ Station settings saved.';
+        clearProgress = root.setTimeout(() => {node('initialProgress').hidden = true;}, 3500);
+        if (savedFocus && root.document.activeElement === root.document.body && !savedFocus.disabled)
+            savedFocus.focus({preventScroll:true});
+        savedFocus = null;
+    }
     function lockOrdinaryControls() {
         if (!active) return;
         root.renderLastOperationObservation?.();
@@ -33,7 +100,10 @@
                 return;
             }
             if (installing && item === node('initialReturn')) return;
-            if (!item.closest('#configurationRecoveryPanel') && !item.closest('#backupRestore') && !item.disabled) item.disabled = true;
+            if (!item.closest('#configurationRecoveryPanel') && !item.closest('#backupRestore') && !item.disabled) {
+                if (installing) locked.add(item);
+                item.disabled = true;
+            }
         });
         for (const id of ['wsprform','configTabs','operationLocalView']) {
             const item = node(id);if (item) {
@@ -203,7 +273,11 @@
                         feedback('Startup is ready, but this save is not confirmed. Check the saved result before leaving this draft.');return;
                     }
                     if ((!installing || !root.NativeStationSetup?.invalidEdit) && (client.operation ? !client.laterEdits : !client.dirty)) {
-                        reloadSetup();return;
+                        if (installing && initialOwner() && client.operation) {
+                            finishing = true;
+                            root.populateConfig();
+                        } else reloadSetup();
+                        return;
                     }
                     feedback('Startup is ready. Your later edits are retained here and have not been saved.');
                     const back = node(installing && node('initialSettings') ? 'initialReturn' : 'configurationRecoveryReturn');if (back) {back.hidden = false;back.textContent = 'Return to Setup and discard later edits';}return;
@@ -262,13 +336,16 @@
     async function submit(action) {
         if (installing && (!initialOwner() || (action === 'retry' ? blocked || !client.operation :
             action || !initialEditable() || !root.NativeStationSetup || root.NativeStationSetup.invalid))) return;
-        if (busy) return;busy = true;++actionRevision;buttons();feedback(action === 'retry' ? 'Checking the saved result…' : 'Saving settings. Your draft is retained until the result is confirmed.');
+        if (busy) return;
+        if (installing && ['callsign','gridsquare'].includes(root.document.activeElement?.id))
+            savedFocus = root.document.activeElement;
+        busy = true;++actionRevision;buttons();feedback(action === 'retry' ? 'Checking the saved result…' : installing ? 'Saving station settings…' : 'Saving settings. Your draft is retained until the result is confirmed.', true);
         try {
             const epoch = initialEpoch;
             const stillAuthorized = installing ? () => initialOwner() && initialEpoch === epoch && !blocked &&
                 (action === 'retry' || initialDocument.writable && !ready && !root.NativeStationSetup.invalid) : undefined;
             const result = action === 'retry' ? await client.retry(stillAuthorized) : action ? await client.action(action) : await client.save(stillAuthorized, boardReview);
-            if (result.state === 'committed') {feedback('Settings saved. Checking normal startup…');await pollReady();}
+            if (result.state === 'committed') {feedback(installing ? 'Settings saved. Starting controller…' : 'Settings saved. Checking normal startup…', true);await pollReady();}
             else if (['refused','rejected'].includes(result.state)) feedback('Settings were not saved. Review the draft and correct the settings.');
             else feedback('The save result is unconfirmed. Check the saved result before another action.');
         } catch (error) {
@@ -455,5 +532,15 @@
         get installationPending(){return installing;},get initializing(){return initialOwner();},get initialEditable(){return initialEditable();},
         get unsaved(){return installing && !discarding && (client.dirty || !!client.operation || root.NativeStationSetup?.invalidEdit);},
         initialControl(item){return initialOwner() && (initialAction(item) || root.NativeStationSetup?.allowed(item));},get active(){return active;},accept,scheduleInitialAutosave,render:lockOrdinaryControls,
-        normalResponse(){if (!active) return false;void pollReady();return true;}});
+        get finishing(){return canFinish();},
+        releaseInitialSetup, showSaved, readFailed,
+        normalResponse(status){
+            if (canFinish() && status?.state === 'ready' && status.role === 'transmitter' &&
+                status.device_id === initialDocument.binding.device_id && status.boot_id === initialDocument.binding.boot_id) return false;
+            if (!active) return false;
+            if (finishing) readFailed();
+            else void pollReady();
+            return true;
+        }
+    });
 })(typeof window === 'undefined' ? globalThis : window);

@@ -184,7 +184,8 @@ async function main() {
             if (directory) fs.mkdirSync(directory, {recursive:true});
             for (const [name,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
                 await client.send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:name === "mobile"});
-                await run("window.scrollTo({top:0,behavior:'instant'})");
+                if (state.startsWith("identity-")) await run("document.getElementById('gridsquare').scrollIntoView({block:'center',behavior:'instant'})");
+                else await run("window.scrollTo({top:0,behavior:'instant'})");
                 await client.settleRendering();
                 assert(await run("document.documentElement.scrollWidth <= innerWidth"));
                 if (checkLayout) {
@@ -722,6 +723,8 @@ async function main() {
                     assert.equal(submittedRecovery, undefined, "Revocation during session acquisition prevents the PUT");
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'gpio', 'yes')`);
                 }
+                await run("window.initialDocumentMarker = true; document.getElementById('gridsquare').focus()");
+
                 const oldCommands = commands.length;
                 await run(`requestTransmitEnabledChange(true);disableScheduledTransmissionsForTestTone('active');
                     sendTestToneStartPayload({command:'tone_start'});sendCommand({command:'tone_start'});
@@ -743,15 +746,25 @@ async function main() {
                     configStatus = 409;
                 }
                 if (output === "gpio") {
-                    await until("document.getElementById('initialFeedback').textContent.includes('Checking normal startup')", "Committed before readiness");
-                    assert(await run("configAutosaveSuspended && !SetupTargets.localWritable"));
+                    await until("document.getElementById('initialFeedback').textContent.includes('Starting controller')", "Committed before readiness");
+                    assert(await run("configAutosaveSuspended && !SetupTargets.localWritable && !document.getElementById('initialSpinner').hidden"));
+                    await capture("identity-starting");
                     await run("sessionStorage.setItem(CONFIG_DRAFT_STORAGE_KEY,JSON.stringify({version:1,payload:{WSPR:{'Call Sign':'STALE'}}}))");
                     config = {...ordinaryConfig, WSPR:{...ordinaryConfig.WSPR,"Call Sign":"K1ABC"}};
-                    recoveryOutput = undefined;readinessState = "ready";configStatus = 200;
+                    recoveryOutput = undefined;readinessState = "ready";configStatus = 503;
+                    const savedPuts = count("PUT","/api/control/v1/host/configuration-recovery");
+                    await until("document.getElementById('initialFeedback').textContent.includes('could not be verified')", "Failed readback retains the setup lock");
+                    assert(await run("configAutosaveSuspended && !SetupTargets.localWritable && document.getElementById('gridsquare').disabled"));
+                    configStatus = 200;
+                    await run("document.getElementById('initialRetry').click()");
                     await until("window.SetupTargets?.localWritable && !configAutosaveSuspended", "Verified startup restores native Setup");
                     assert(await run("['fleet-tab','scheduling-tab'].every(id => !document.getElementById(id).disabled && !document.getElementById(id).closest('li').hidden)"));
+                    assert.equal(count("PUT","/api/control/v1/host/configuration-recovery"),savedPuts, "Readback retry does not repeat the save");
+                    assert(await run("window.initialDocumentMarker && !document.getElementById('gridsquare').disabled && !document.getElementById('callsign').disabled"), "Initial setup completes in the same document");
                     assert.equal(await run(callField + ".value"), "K1ABC");
                     assert.equal(await run("sessionStorage.getItem(CONFIG_DRAFT_STORAGE_KEY)"), null);
+                    assert(await run("document.activeElement.id==='gridsquare' && document.getElementById('initialFeedback').textContent.includes('Station settings saved')"));
+                    await capture("identity-saved");
                     await run(callField + ".select()");
                     await client.send("Input.insertText",{text:"W1AW"});
                     await h.waitFor(() => config.WSPR["Call Sign"] === "W1AW", "Ordinary edits autosave after initialization");

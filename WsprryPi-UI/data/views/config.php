@@ -35,7 +35,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                     <p class="mb-2">Valid station changes save automatically. Transmission stays off.</p>
                     <button id="initialRetry" type="button" class="btn btn-outline-secondary" hidden>Check saved result</button>
                     <button id="initialReturn" type="button" class="btn btn-outline-secondary" hidden>Reload and discard draft</button>
-                    <p id="initialFeedback" class="form-text mb-0" role="status"></p>
                     <p id="initialValidation" class="form-text mb-0" role="status"></p>
                 </div>
                 <div class="setup-tabs-row">
@@ -183,6 +182,10 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                                 Use a 4-character or 6-character Maidenhead locator such as `EM18` or `EM18IG`.
                                             </div>
                                         </div>
+                                    </div>
+                                    <div id="initialProgress" class="form-text text-body mt-2" role="status" aria-atomic="true" hidden>
+                                        <span id="initialSpinner" class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
+                                        <span id="initialFeedback"></span>
                                     </div>
                                 </fieldset>
 

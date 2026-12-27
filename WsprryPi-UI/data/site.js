@@ -1566,6 +1566,7 @@ function configLoadFailureMessage() {
 }
 
 function setConfigLoadFailureState() {
+    window.ConfigurationRecovery?.readFailed?.();
     configReadFailed = true;
     if (isOperationView()) updateOperationStatusSummary(currentRuntimeStatus);
     if (!isRuntimeControlView()) {
@@ -1703,7 +1704,7 @@ function readSettingsForDisplay() {
     }
     function ordinary(followHold = true) {
         getJsonWithEndpointFallback(SETTINGS_ENDPOINT)
-            .done((...args) => result.resolve(...args))
+            .done((data, status, xhr) => result.resolve(data, status, xhr, null, readiness))
             .fail((xhr, ...rest) => {
                 if (followHold && xhr.status === 409 && window.WsprryControl?.validControllerDocument(xhr.responseJSON, "target-error") &&
                     xhr.responseJSON.error.code === "recovery_required") {
@@ -1751,7 +1752,7 @@ function populateConfig(callback = null) {
                 if (typeof callback === "function") callback();
                 return;
             }
-            if (window.ConfigurationRecovery?.normalResponse()) {
+            if (window.ConfigurationRecovery?.normalResponse(recoveryState)) {
                 invalidateLegacyDriveIdentity();
                 return;
             }
@@ -2081,6 +2082,8 @@ function populateConfig(callback = null) {
                         suspendConfigAutosave(true);
                     }
 
+                    const completingSetup = window.ConfigurationRecovery?.finishing;
+                    if (completingSetup && !window.ConfigurationRecovery.releaseInitialSetup()) return;
                     // Load form elements
                     //
                     if (typeof applyConfigModeSelection === "function") {
@@ -2239,6 +2242,7 @@ function populateConfig(callback = null) {
                     if (typeof resumeConfigAutosaveAfterControllerRecovery === "function") {
                         resumeConfigAutosaveAfterControllerRecovery();
                     }
+                    if (completingSetup) window.ConfigurationRecovery.showSaved();
                 } else if (isOperationView()) {
                     if (typeof setTransmitFromBackend === "function") {
                         setTransmitFromBackend(transmit);
