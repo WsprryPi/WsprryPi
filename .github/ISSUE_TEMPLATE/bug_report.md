@@ -12,6 +12,10 @@ Describe the symptom, what you expected, and the steps that led to the problem. 
 
 ## Private diagnostics (optional)
 
+**Recommended:** After creating this issue, submit a Support Bundle through **Maintenance → Support Bundle** using your new issue number. Once delivery is confirmed, add the case ID as a comment on this issue.
+
+For your privacy, do not attach the bundle directly to GitHub.
+
 You can file this report without a bundle. Support Inbox decides whether the issue number can be used for an initial submission. Opening an issue does not guarantee access.
 
 - [ ] I can use [Maintenance → Support Bundle](https://wsprry-pi.readthedocs.io/en/devel/User_Interface/Maintenance/support_bundle.html#create-the-bundle).
