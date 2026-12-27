@@ -16,10 +16,10 @@ On an eligible RC.2.7 node with admission hooks, finish recovery and review hold
 **New nodes and testing subscribers** can use this command. For an existing subscription on another channel, omit `--channel testing`. Stable does not offer this release candidate.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --channel testing
+curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo bash -s -- --channel testing
 ```
 
-The default for fresh enrollment is testing. `REPO_BRANCH` selects the matching installer companion. APT selects the package version. For a fresh node, append `--core-only` to omit the web interface or `--repository-only` to configure the source and keyring without changing node packages, hooks, or script ownership. RP1 is optional and installed separately.
+The default for fresh enrollment is testing. APT selects the package version. For a fresh node, append `--core-only` to omit the web interface or `--repository-only` to configure the source and keyring without changing node packages, hooks, or script ownership. RP1 is optional and installed separately.
 
 Existing subscriptions without node components keep their installed node and driver versions. Run the installer once on eligible nodes, including those without old hooks, to enable updates on the same channel. Do not add components by hand.
 
