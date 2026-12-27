@@ -1081,7 +1081,17 @@ footer .container {
     color: rgb(var(--wspr-accent-text-rgb));
 }
 
+#aboutUpdateStatus,
+#updateCheckStatus {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    color: var(--bs-body-color);
+}
+
 .footer-meta__panel {
+    max-width: min(26rem, calc(100vw - 1.5rem));
+    max-height: 70vh;
+    overflow-y: auto;
     position: absolute;
     right: 0.75rem;
     bottom: calc(100% + 0.45rem);

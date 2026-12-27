@@ -167,34 +167,9 @@ const TEST_TONE_LIFECYCLE = Object.freeze({
     END_PENDING: "end_pending",
     UNKNOWN: "unknown"
 });
-const UPDATE_CHECK_CACHE_PREFIX = "wsprrypi.updateCheck";
-const UPDATE_CHECK_FAILURE_CACHE_PREFIX = "wsprrypi.updateCheckFailure";
 const UPDATE_CHECK_DISABLED_KEY = "wsprrypi.updateCheckDisabled";
-const UPDATE_MODAL_STATE_KEY = "wsprrypi.updateModalState";
-const UPDATE_CHECK_CACHE_SCHEMA_VERSION = 7;
-const UPDATE_CHECK_CACHE_TTL_MS = 60 * 60 * 1000;
-const UPDATE_CHECK_FAILURE_RATE_LIMIT_MS = 5 * 60 * 1000;
-const UPDATE_MODAL_RATE_LIMIT_MS = 2 * 60 * 60 * 1000;
-const UPDATE_CHECK_RELEASES_URL = "https://github.com/WsprryPi/WsprryPi/releases";
-const UPDATE_CHECK_API_BASE = "https://api.github.com/repos/WsprryPi/WsprryPi";
 const UI_BUILD_POLL_INTERVAL_MS = 60 * 1000;
 const UI_REFRESH_REQUEST_PARAM = "ui_refresh";
-const GITHUB_UPDATE_POLL_INTERVAL_MS = 60 * 60 * 1000;
-const UPDATE_CHECK_ERROR_MESSAGES = Object.freeze({
-    missing_version_data: "Update check failed: local version metadata is incomplete.",
-    missing_commit: "Update check failed: local commit metadata is missing.",
-    missing_branch: "Update check failed: local branch metadata is missing.",
-    branch_missing: "Update check failed: the update branch could not be found on GitHub.",
-    rate_limited: "Update check failed: GitHub API rate limit reached.",
-    network: "Update check failed: GitHub could not be reached.",
-    malformed_response: "Update check failed: GitHub returned malformed update data.",
-    comparison_unavailable: "Update check failed: GitHub could not establish the update relationship.",
-    unsafe_target: "Update check failed: no trustworthy update target could be established.",
-    detached_target_unknown: "Update check failed: detached or unknown branch state has no safe update target.",
-    github_http: "Update check failed: GitHub returned an error.",
-    unknown: "Update check failed."
-});
-
 function warnRestFallback(endpoint, reason) {
     debugConsole(
         "warn",
@@ -422,7 +397,6 @@ let outageBannerArmed = false;
 let pageUnloading = false;
 let dismissedUiRefreshBuildId = null;
 let uiBuildPollTimer = null;
-let githubUpdatePollTimer = null;
 let uiBuildVersionCheckRunning = false;
 let uiRefreshPromptActive = false;
 let uiConsistencyDiagnosticActive = false;
@@ -690,7 +664,6 @@ function loadPage() {
     setConnectionState("disconnected");
     updateClocks();
     initUiBuildChangePolling();
-    initGithubUpdatePolling();
     let transmitterStarted = false;
     function syncHostConnection() {
         if (!window.ControllerMode || window.ControllerMode.available) initPersistedTabState();
@@ -726,7 +699,6 @@ checkUiRefreshConvergence();
 // runs. The shared modal markup is already present before this script is
 // included, and initUiBuildChangePolling() guards against duplicate intervals.
 initUiBuildChangePolling();
-initGithubUpdatePolling();
 
 function getPersistedTabStorageKey(tabList) {
     if (!(tabList instanceof Element)) {
@@ -4380,17 +4352,6 @@ function updateCallsign(forceCallsign) {
     }
 }
 
-function renderUpdateCheckVersionUnavailable() {
-    if (isUpdateCheckDisabled()) {
-        renderUpdateCheckPanelDisabled();
-    } else {
-        renderUpdateCheckPanelFailure({
-            code: "local_version_unavailable",
-            message: "The current application version is unavailable. Retry Check now after the controller reconnects."
-        });
-    }
-}
-
 function updateWsprryPiVersion(verifiedVersion = null) {
     let versionElement = document.getElementById("versionText");
 
@@ -4401,15 +4362,11 @@ function updateWsprryPiVersion(verifiedVersion = null) {
 
     function display(response) {
         if (response && response.wspr_version) {
-            lastWsprryPiVersionResponse = response;
             versionElement.textContent = response.wspr_version;
             versionElement.title = response.wspr_version;
-            checkForWsprryPiUpdate(response);
         } else {
             versionElement.textContent = "Service unavailable";
             versionElement.removeAttribute("title");
-            clearWsprryPiUpdateFooter();
-            renderUpdateCheckVersionUnavailable();
             debugConsole("error", "Invalid JSON format from version.");
         }
         syncFixedChromeOffsets();
@@ -4423,8 +4380,6 @@ function updateWsprryPiVersion(verifiedVersion = null) {
         .fail(function (jqXHR, textStatus, errorThrown) {
             versionElement.textContent = "Service unavailable";
             versionElement.removeAttribute("title");
-            clearWsprryPiUpdateFooter();
-            renderUpdateCheckVersionUnavailable();
 
             debugConsole(
                 "error",
@@ -4470,2338 +4425,209 @@ function initUiBuildChangePolling() {
     });
 }
 
-function initGithubUpdatePolling() {
-    if (githubUpdatePollTimer !== null) {
-        return;
-    }
+const APT_DISMISSED_KEY = "wsprrypi.aptDismissed";
+const APT_MESSAGES = Object.freeze({
+    current: "Up to date in the local APT indexes.",
+    ahead: "Installed version is newer than the APT candidate.",
+    available: "Software update available.",
+    held: "A station package is on hold. Review APT holds.",
+    blocked: "Update blocked. Review package versions, pins, and dependencies.",
+    stale: "Package information is missing or expired. Refresh APT indexes on the station.",
+    configuration: "Review the station’s APT subscription and installed packages.",
+    unknown: "Unable to determine update status. Check APT on the station.",
+    checking: "Checking local APT indexes…",
+    disabled: "Automatic checks are off."
+});
+let aptRequest = null;
+const aptLocalOverrides = new Map();
+let aptModalVersion = "";
+let aptNoticePending = false;
 
-    githubUpdatePollTimer = window.setInterval(
-        updateWsprryPiVersion,
-        GITHUB_UPDATE_POLL_INTERVAL_MS
-    );
+function aptStorage(key) {
+    if (aptLocalOverrides.has(key)) return aptLocalOverrides.get(key);
+    try { return localStorage.getItem(key) || ""; } catch { return ""; }
 }
 
-function forceUpdateCheckNow() {
-    if (isUpdateCheckDisabled()) {
-        renderUpdateCheckPanelDisabled();
-        markWsprryPiUpdateChecksDisabled();
-        return;
-    }
-
-    const elements = updateCheckPanelElements();
-    if (elements) {
-        elements.status.textContent = "Checking...";
-        elements.status.dataset.state = "checking";
-        renderUpdateCheckPanelTitle(elements, null, "Checking Update Status");
-        renderUpdateCheckTechnicalDetails(elements, [
-            {
-                label: "Summary",
-                value: "Checking GitHub now."
-            },
-            {
-                label: "Check now",
-                value: "Bypassing the normal update-check cache and failure rate limit."
-            }
-        ]);
-        elements.checkNowButton.disabled = true;
-    }
-
-    getJsonWithEndpointFallback(VERSION_ENDPOINT)
-        .done(function (response) {
-            lastWsprryPiVersionResponse = response;
-            checkForWsprryPiUpdate(response, {
-                bypassCache: true
-            });
-        })
-        .fail(function (jqXHR, textStatus, errorThrown) {
-            renderUpdateCheckPanelFailure(
-                buildUpdateCheckFailure(
-                    "network",
-                    `Could not load local /version metadata: ${textStatus}${errorThrown ? ` (${errorThrown})` : ""}.`
-                )
-            );
-        })
-        .always(function () {
-            if (elements?.checkNowButton) {
-                elements.checkNowButton.disabled = false;
-            }
-        });
-}
-
-function shortSha(value) {
-    return typeof value === "string" ? value.substring(0, 7) : "";
-}
-
-function findFullShaInValue(value) {
-    if (typeof value === "string") {
-        const match = value.match(/\b[0-9a-f]{40}\b/i);
-        return match ? match[0] : "";
-    }
-
-    if (Array.isArray(value)) {
-        for (const item of value) {
-            const match = findFullShaInValue(item);
-            if (match) {
-                return match;
-            }
-        }
-        return "";
-    }
-
-    if (value && typeof value === "object") {
-        for (const key of Object.keys(value)) {
-            const match = findFullShaInValue(value[key]);
-            if (match) {
-                return match;
-            }
-        }
-    }
-
-    return "";
-}
-
-function buildUpdateCheckFailure(code, detail = "") {
-    return {
-        updateCheckFailed: true,
-        code,
-        message: UPDATE_CHECK_ERROR_MESSAGES[code] || UPDATE_CHECK_ERROR_MESSAGES.unknown,
-        detail
-    };
-}
-
-// Dirty means the local source tree had uncommitted or staged modifications
-// when this binary was built. It is local build metadata, not evidence that a
-// remote update exists.
-function parseBuildDirtyState(response, rawDisplayVersion, rawUiVersion, rawExeVersion) {
-    const structuredDirtyState = response?.wspr_build_dirty_state;
-    if (structuredDirtyState && typeof structuredDirtyState === "object") {
-        if (structuredDirtyState.known === true) {
-            return {
-                known: true,
-                dirty: structuredDirtyState.dirty === true,
-                source: "structured"
-            };
-        }
-        return {
-            known: false,
-            dirty: false,
-            source: "structured"
-        };
-    }
-
-    const structuredDirty = response?.wspr_build_dirty ?? response?.wspr_dirty;
-    if (typeof structuredDirty === "boolean") {
-        return {
-            known: true,
-            dirty: structuredDirty,
-            source: "structured"
-        };
-    }
-
-    if (typeof structuredDirty === "string") {
-        const normalized = structuredDirty.trim().toLowerCase();
-        if (normalized === "true" || normalized === "1" || normalized === "dirty") {
-            return {
-                known: true,
-                dirty: true,
-                source: "structured"
-            };
-        }
-        if (normalized === "false" || normalized === "0" || normalized === "clean") {
-            return {
-                known: true,
-                dirty: false,
-                source: "structured"
-            };
-        }
-    }
-
-    const combinedVersionText = [rawDisplayVersion, rawUiVersion, rawExeVersion]
-        .filter((value) => typeof value === "string" && value)
-        .join(" ");
-    if (/(^|[+.\-\s])dirty(\b|[.\-\s])/i.test(combinedVersionText)) {
-        return {
-            known: true,
-            dirty: true,
-            source: "version_text"
-        };
-    }
-
-    return {
-        known: false,
-        dirty: false,
-        source: "unavailable"
-    };
-}
-
-function parseBranchState(response, currentBranch) {
-    const rawState = typeof response?.wspr_branch_state === "string"
-        ? response.wspr_branch_state.trim().toLowerCase()
-        : "";
-
-    if (rawState === "branch" || rawState === "detached" || rawState === "unknown") {
-        return rawState;
-    }
-
-    if (currentBranch === "HEAD") {
-        return "detached";
-    }
-
-    if (!currentBranch || currentBranch === "unknown") {
-        return "unknown";
-    }
-
-    return "branch";
-}
-
-function parseStructuredSemanticVersion(value) {
-    if (!value || typeof value !== "object" || value.valid !== true) {
-        return null;
-    }
-
-    const major = Number(value.major);
-    const minor = Number(value.minor);
-    const patch = Number(value.patch);
-    if (![major, minor, patch].every(Number.isInteger)) {
-        return null;
-    }
-
-    const prerelease = Array.isArray(value.prerelease)
-        ? value.prerelease.map((identifier) => String(identifier).toLowerCase())
-        : [];
-    const build = Array.isArray(value.build)
-        ? value.build.map((identifier) => String(identifier).toLowerCase())
-        : [];
-    const normalizedPrerelease = normalizeSemanticIdentifiers(prerelease.join("."));
-    const normalizedBuild = normalizeSemanticIdentifiers(build.join("."), true);
-    if (normalizedPrerelease === null || normalizedBuild === null) {
-        return null;
-    }
-
-    return {
-        major,
-        minor,
-        patch,
-        prerelease: normalizedPrerelease,
-        build: normalizedBuild,
-        raw: typeof value.raw === "string" ? value.raw : `${major}.${minor}.${patch}`,
-        normalized: `${major}.${minor}.${patch}${normalizedPrerelease.length ? `-${normalizedPrerelease.join(".")}` : ""}`
-    };
-}
-
-function parseWsprryPiVersionResponse(response) {
-    const rawDisplayVersion = typeof response?.wspr_version === "string"
-        ? response.wspr_version.trim()
-        : "";
-    const rawUiVersion = typeof response?.ui_version === "string"
-        ? response.ui_version.trim()
-        : "";
-    const rawVersion = typeof response?.wspr_version_raw === "string"
-        ? response.wspr_version_raw.trim()
-        : "";
-    const rawExeVersion = rawVersion || (typeof response?.wspr_exe_version === "string"
-        ? response.wspr_exe_version.trim()
-        : "");
-    const branchFieldPresent = Object.prototype.hasOwnProperty.call(response || {}, "wspr_branch");
-    const commitFieldPresent = Object.prototype.hasOwnProperty.call(response || {}, "wspr_commit");
-    const branchStateFieldPresent = Object.prototype.hasOwnProperty.call(response || {}, "wspr_branch_state");
-    const rawBackendBranch = typeof response?.wspr_branch === "string"
-        ? response.wspr_branch.trim()
-        : "";
-    const rawBranchState = typeof response?.wspr_branch_state === "string"
-        ? response.wspr_branch_state.trim().toLowerCase()
-        : "";
-    const rawBackendCommit = typeof response?.wspr_commit === "string"
-        ? response.wspr_commit.trim()
-        : "";
-    const backendCommit = /^[0-9a-f]{7,40}$/i.test(rawBackendCommit)
-        ? rawBackendCommit
-        : "";
-    const currentDisplayVersion = rawDisplayVersion || rawUiVersion;
-    // Update-check precedence is structured backend metadata first. Display
-    // strings are legacy fallback only when the matching structured field is
-    // absent, because display copy is allowed to change for users.
-    const displayVersionForParsing = rawDisplayVersion || rawUiVersion;
-    const versionForShaParsing = rawUiVersion || rawDisplayVersion;
-    const branchMatch = displayVersionForParsing.match(/\(([^()]+)\)/);
-    const displayBranch = branchMatch ? branchMatch[1].trim() : "";
-    const currentBranch = rawBackendBranch || displayBranch;
-    const branchState = parseBranchState(response, currentBranch);
-    const fullSha = findFullShaInValue(response);
-    const shortShaMatch = versionForShaParsing.match(/[+.:-]([0-9a-f]{7,40})(?:\b|[^0-9a-f])/i) ||
-        versionForShaParsing.match(/\b([0-9a-f]{7,40})\b/i);
-    const currentSha = backendCommit || fullSha || (shortShaMatch ? shortShaMatch[1] : "");
-    const dirtyState = parseBuildDirtyState(response, rawDisplayVersion, rawUiVersion, rawExeVersion);
-    const structuredVersionPresent = Object.prototype.hasOwnProperty.call(response || {}, "wspr_version_parsed");
-    const localVersionParsedObject = parseStructuredSemanticVersion(response?.wspr_version_parsed);
-
-    if (!currentDisplayVersion) {
-        return buildUpdateCheckFailure("missing_version_data", "The /version response did not include wspr_version or ui_version.");
-    }
-
-    if (structuredVersionPresent && response?.wspr_version_parsed?.valid === true && !localVersionParsedObject) {
-        return buildUpdateCheckFailure("missing_version_data", "The /version response included malformed wspr_version_parsed metadata.");
-    }
-
-    if (branchFieldPresent && !rawBackendBranch) {
-        return buildUpdateCheckFailure("missing_branch", "The /version response included wspr_branch, but it was empty or malformed.");
-    }
-
-    if (
-        branchStateFieldPresent &&
-        rawBranchState !== "branch" &&
-        rawBranchState !== "detached" &&
-        rawBranchState !== "unknown"
-    ) {
-        return buildUpdateCheckFailure("missing_branch", "The /version response included wspr_branch_state, but it was not branch, detached, or unknown.");
-    }
-
-    if (!currentBranch) {
-        return buildUpdateCheckFailure("missing_branch", "The /version response did not include wspr_branch or a parseable display branch.");
-    }
-
-    if (commitFieldPresent && !backendCommit) {
-        return buildUpdateCheckFailure("missing_commit", "The /version response included wspr_commit, but it was not a valid SHA.");
-    }
-
-    if (!currentSha) {
-        return buildUpdateCheckFailure("missing_commit", "The /version response did not include wspr_commit or a parseable commit SHA.");
-    }
-
-    return {
-        ok: true,
-        currentDisplayVersion,
-        currentModalVersion: rawExeVersion || rawUiVersion || rawDisplayVersion,
-        currentSha,
-        currentBranch,
-        branchState,
-        displayBranch,
-        currentShaIsFull: currentSha.length === 40,
-        localVersionParsedObject,
-        buildDirtyKnown: dirtyState.known,
-        buildDirty: dirtyState.dirty,
-        buildDirtySource: dirtyState.source
-    };
-}
-
-function updateCheckShaMatches(currentSha, targetHeadSha) {
-    if (typeof currentSha !== "string" || typeof targetHeadSha !== "string") {
-        return false;
-    }
-
-    const normalizedCurrent = currentSha.trim().toLowerCase();
-    const normalizedHead = targetHeadSha.trim().toLowerCase();
-
-    if (!normalizedCurrent || !normalizedHead) {
-        return false;
-    }
-
-    if (normalizedCurrent.length >= 40) {
-        return normalizedCurrent === normalizedHead;
-    }
-
-    return normalizedHead.startsWith(normalizedCurrent);
-}
-
-function updateCheckNoUpdateResult() {
-    return {
-        updateAvailable: false
-    };
-}
-
-function updateCheckCommitComparisonResult(currentSha, headSha, status = "") {
-    if (updateCheckShaMatches(currentSha, headSha) || status === "identical") {
-        return {
-            updateAvailable: false,
-            versionComparisonStatus: "equal"
-        };
-    }
-
-    // GitHub compare direction is base=currentSha, head=target branch HEAD.
-    // In this direction, status "ahead" means the target branch contains the
-    // installed commit and has newer commits, including empty commits.
-    if (status === "ahead") {
-        return {
-            updateAvailable: true,
-            versionComparisonStatus: "update_available"
-        };
-    }
-
-    // Status "behind" means the installed commit is ahead of the target branch.
-    // Diverged is a distinct successful no-update result because neither
-    // history is a safe upgrade path from the other.
-    return {
-        updateAvailable: false,
-        versionComparisonStatus: status === "behind"
-            ? "local_ahead"
-            : status === "diverged"
-                ? "diverged"
-                : "commit_fallback"
-    };
-}
-
-function branchAllowsCommitUpdate(branch) {
-    return branch !== "main";
-}
-
-function formatSemanticVersion(version) {
-    if (!version) {
-        return "";
-    }
-
-    const prerelease = version.prerelease.length ? `-${version.prerelease.join(".")}` : "";
-    return `${version.major}.${version.minor}.${version.patch}${prerelease}`;
-}
-
-function normalizeSemanticIdentifiers(value, allowLeadingZeroNumeric = false) {
-    if (!value) {
-        return [];
-    }
-
-    const identifiers = value.split(".");
-    for (const identifier of identifiers) {
-        if (
-            !identifier ||
-            !/^[0-9A-Za-z-]+$/.test(identifier) ||
-            (!allowLeadingZeroNumeric && /^\d+$/.test(identifier) && identifier.length > 1 && identifier.startsWith("0"))
-        ) {
-            return null;
-        }
-    }
-
-    return identifiers.map((identifier) => identifier.toLowerCase());
-}
-
-function parseSemanticVersion(value) {
-    const source = typeof value === "string" ? value.trim() : "";
-    const match = source.match(/(?:^|[^0-9A-Za-z])v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?(?=$|[^0-9A-Za-z.-])/);
-    if (!match) {
-        return null;
-    }
-
-    const prerelease = normalizeSemanticIdentifiers(match[4]);
-    const build = normalizeSemanticIdentifiers(match[5], true);
-    if (prerelease === null || build === null) {
-        return null;
-    }
-
-    return {
-        major: Number(match[1]),
-        minor: Number(match[2]),
-        patch: Number(match[3]),
-        prerelease,
-        build,
-        raw: match[0].replace(/^[^v0-9]*/, ""),
-        normalized: `${match[1]}.${match[2]}.${match[3]}${prerelease.length ? `-${prerelease.join(".")}` : ""}`
-    };
-}
-
-function comparePrereleaseIdentifier(left, right) {
-    const leftNumeric = /^\d+$/.test(left);
-    const rightNumeric = /^\d+$/.test(right);
-
-    if (leftNumeric && rightNumeric) {
-        return Number(left) - Number(right);
-    }
-
-    if (leftNumeric !== rightNumeric) {
-        return leftNumeric ? -1 : 1;
-    }
-
-    // Known channel names keep the intended prerelease progression explicit.
-    // Unknown channels still fall back to normal lexical SemVer ordering.
-    const knownChannelOrder = new Map([
-        ["alpha", 0],
-        ["beta", 1],
-        ["rc", 2]
-    ]);
-    if (knownChannelOrder.has(left) && knownChannelOrder.has(right)) {
-        return knownChannelOrder.get(left) - knownChannelOrder.get(right);
-    }
-
-    return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function compareSemanticVersions(left, right) {
-    for (const key of ["major", "minor", "patch"]) {
-        if (left[key] !== right[key]) {
-            return left[key] - right[key];
-        }
-    }
-
-    if (!left.prerelease.length && !right.prerelease.length) {
-        return 0;
-    }
-
-    if (!left.prerelease.length) {
-        return 1;
-    }
-
-    if (!right.prerelease.length) {
-        return -1;
-    }
-
-    const length = Math.max(left.prerelease.length, right.prerelease.length);
-    for (let index = 0; index < length; index += 1) {
-        if (left.prerelease[index] === undefined) {
-            return -1;
-        }
-        if (right.prerelease[index] === undefined) {
-            return 1;
-        }
-
-        const result = comparePrereleaseIdentifier(left.prerelease[index], right.prerelease[index]);
-        if (result !== 0) {
-            return result;
-        }
-    }
-
-    return 0;
-}
-
-function newerSemanticRelease(left, right) {
-    if (!left) {
-        return right;
-    }
-    if (!right) {
-        return left;
-    }
-
-    return compareSemanticVersions(left.version, right.version) < 0 ? right : left;
-}
-
-async function fetchGithubReleases() {
-    const releases = await fetchGithubJson(`${UPDATE_CHECK_API_BASE}/releases?per_page=100`);
-    if (!Array.isArray(releases)) {
-        const error = new Error("GitHub releases response was not an array");
-        error.code = "malformed_response";
-        throw error;
-    }
-
-    return releases;
-}
-
-function summarizeSemanticReleases(releases) {
-    let latestStable = null;
-    let latestPrerelease = null;
-    const prereleasesByChannel = new Map();
-
-    for (const release of releases) {
-        const tag = typeof release?.tag_name === "string" ? release.tag_name.trim() : "";
-        const version = parseSemanticVersion(tag);
-        if (!version) {
-            continue;
-        }
-
-        const candidate = {
-            version,
-            release,
-            releaseUrl: typeof release.html_url === "string" && release.html_url
-                ? release.html_url
-                : UPDATE_CHECK_RELEASES_URL,
-            releaseTitle: release.name || release.tag_name || "",
-            normalized: formatSemanticVersion(version)
-        };
-
-        if (version.prerelease.length) {
-            latestPrerelease = newerSemanticRelease(latestPrerelease, candidate);
-            const channel = version.prerelease[0];
-            prereleasesByChannel.set(
-                channel,
-                newerSemanticRelease(prereleasesByChannel.get(channel), candidate)
-            );
-        } else {
-            latestStable = newerSemanticRelease(latestStable, candidate);
-        }
-    }
-
-    return { latestStable, latestPrerelease, prereleasesByChannel };
-}
-
-function updateCheckCacheKey(versionInfo) {
-    const dirtyKey = versionInfo.buildDirtyKnown
-        ? versionInfo.buildDirty ? "dirty" : "clean"
-        : "dirty-unknown";
-    // Site-global key: do not include page path so navigation between pages
-    // cannot bypass update-check success or failure rate limits.
-    return `${UPDATE_CHECK_CACHE_PREFIX}:${versionInfo.branchState || "branch"}:${versionInfo.currentBranch}:${versionInfo.currentSha}:${dirtyKey}`;
-}
-
-function updateCheckFailureCacheKey(versionInfo) {
-    // Use the same site-global identity as successful checks, but store failure
-    // state separately so a failed check can never masquerade as no-update.
-    return updateCheckCacheKey(versionInfo).replace(
-        `${UPDATE_CHECK_CACHE_PREFIX}:`,
-        `${UPDATE_CHECK_FAILURE_CACHE_PREFIX}:`
-    );
-}
-
-function readUpdateCheckCache(versionInfo) {
+function setAptStorage(key, value) {
     try {
-        const raw = window.localStorage.getItem(updateCheckCacheKey(versionInfo));
-        if (!raw) {
-            return null;
-        }
-
-        const cached = JSON.parse(raw);
-        if (
-            !cached ||
-            cached.schemaVersion !== UPDATE_CHECK_CACHE_SCHEMA_VERSION ||
-            cached.currentSha !== versionInfo.currentSha ||
-            cached.currentBranch !== versionInfo.currentBranch ||
-            cached.branchState !== versionInfo.branchState ||
-            Date.now() - Number(cached.checkedAt || 0) >= UPDATE_CHECK_CACHE_TTL_MS
-        ) {
-            return null;
-        }
-
-        return cached;
+        localStorage.setItem(key, value);
+        aptLocalOverrides.delete(key);
     } catch {
-        return null;
+        aptLocalOverrides.set(key, value);
     }
 }
-
-function readUpdateCheckFailureCache(versionInfo) {
-    try {
-        const raw = window.localStorage.getItem(updateCheckFailureCacheKey(versionInfo));
-        if (!raw) {
-            return null;
-        }
-
-        const cached = JSON.parse(raw);
-        if (
-            !cached ||
-            cached.schemaVersion !== UPDATE_CHECK_CACHE_SCHEMA_VERSION ||
-            cached.currentSha !== versionInfo.currentSha ||
-            cached.currentBranch !== versionInfo.currentBranch ||
-            cached.branchState !== versionInfo.branchState ||
-            cached.updateCheckFailed !== true ||
-            Date.now() - Number(cached.checkedAt || 0) >= UPDATE_CHECK_FAILURE_RATE_LIMIT_MS
-        ) {
-            return null;
-        }
-
-        return cached;
-    } catch {
-        return null;
-    }
-}
-
-function writeUpdateCheckCache(versionInfo, result) {
-    try {
-        window.localStorage.removeItem(updateCheckFailureCacheKey(versionInfo));
-        window.localStorage.setItem(
-            updateCheckCacheKey(versionInfo),
-            JSON.stringify(Object.assign(
-                {
-                    schemaVersion: UPDATE_CHECK_CACHE_SCHEMA_VERSION,
-                    branchState: versionInfo.branchState || "branch"
-                },
-                result
-            ))
-        );
-    } catch {
-    }
-}
-
-function writeUpdateCheckFailureCache(versionInfo, error) {
-    const failure = normalizeUpdateCheckFailure(error);
-
-    try {
-        window.localStorage.setItem(
-            updateCheckFailureCacheKey(versionInfo),
-            JSON.stringify(Object.assign(
-                {
-                    schemaVersion: UPDATE_CHECK_CACHE_SCHEMA_VERSION,
-                    checkedAt: Date.now(),
-                    currentSha: versionInfo.currentSha,
-                    currentBranch: versionInfo.currentBranch,
-                    branchState: versionInfo.branchState || "branch"
-                },
-                failure
-            ))
-        );
-    } catch {
-    }
-
-    return failure;
-}
-
-async function fetchGithubJson(url, options = {}) {
-    let response;
-    try {
-        response = await fetch(url, {
-            headers: {
-                Accept: "application/vnd.github+json"
-            },
-            cache: options.cache || "no-store"
-        });
-    } catch (error) {
-        const networkError = new Error("GitHub network request failed");
-        networkError.code = "network";
-        networkError.cause = error;
-        throw networkError;
-    }
-
-    if (!response.ok) {
-        const error = new Error(`GitHub returned HTTP ${response.status}`);
-        error.status = response.status;
-        error.code = response.status === 403 &&
-            response.headers.get("x-ratelimit-remaining") === "0"
-            ? "rate_limited"
-            : "github_http";
-        const reset = response.headers.get("x-ratelimit-reset");
-        if (reset) {
-            error.rateLimitReset = reset;
-        }
-        throw error;
-    }
-
-    try {
-        return await response.json();
-    } catch (error) {
-        const parseError = new Error("GitHub returned malformed JSON");
-        parseError.code = "malformed_response";
-        parseError.cause = error;
-        throw parseError;
-    }
-}
-
-async function lookupGithubBranch(branch) {
-    const branchUrl = `${UPDATE_CHECK_API_BASE}/branches/${encodeURIComponent(branch)}`;
-    debugConsole("debug", `Update check branch lookup: ${branchUrl}`);
-
-    let data;
-    try {
-        data = await fetchGithubJson(branchUrl);
-    } catch (error) {
-        const status = typeof error?.status === "number" ? `HTTP ${error.status}` : "network error";
-        debugConsole("debug", `Update check branch lookup failed for ${branch}: ${status}`);
-        if (error?.status === 404) {
-            error.code = "branch_missing";
-        }
-        throw error;
-    }
-
-    const sha = typeof data?.commit?.sha === "string" ? data.commit.sha : "";
-
-    if (!sha) {
-        const error = new Error(`GitHub branch ${branch} did not include a HEAD SHA`);
-        error.code = "malformed_response";
-        throw error;
-    }
-
-    debugConsole("debug", `Update check branch lookup result for ${branch}: ${sha}`);
-
-    return {
-        branch,
-        headSha: sha
-    };
-}
-
-async function isCurrentShaReachableFromBranchHead(currentSha, branchInfo) {
-    const normalizedCurrent = typeof currentSha === "string" ? currentSha.trim().toLowerCase() : "";
-    const normalizedHead = typeof branchInfo?.headSha === "string" ? branchInfo.headSha.trim().toLowerCase() : "";
-
-    if (normalizedCurrent.length >= 40 && normalizedHead.length >= 40 && normalizedCurrent === normalizedHead) {
-        return {
-            contained: true,
-            status: "identical",
-            uncertain: false
-        };
-    }
-
-    if (
-        normalizedCurrent &&
-        normalizedCurrent.length < 40 &&
-        normalizedHead.startsWith(normalizedCurrent)
-    ) {
-        return {
-            contained: true,
-            status: "short_sha_match",
-            uncertain: true
-        };
-    }
-
-    try {
-        // GitHub compare direction is base=currentSha, head=branch HEAD.
-        // In this direction, status "ahead" means the branch HEAD is ahead of
-        // currentSha, so currentSha is reachable from that branch. Status
-        // "behind" means currentSha is ahead of the branch and is not contained.
-        const data = await fetchGithubJson(
-            `${UPDATE_CHECK_API_BASE}/compare/${encodeURIComponent(currentSha)}...${encodeURIComponent(branchInfo.headSha)}`
-        );
-        const status = typeof data?.status === "string" ? data.status : "";
-        if (!["ahead", "behind", "identical", "diverged"].includes(status)) {
-            const error = new Error("GitHub compare response did not include a supported relationship");
-            error.code = "malformed_response";
-            throw error;
-        }
-
-        return {
-            contained: status === "identical" || status === "ahead",
-            status,
-            uncertain: false
-        };
-    } catch {
-        return {
-            contained: false,
-            status: "unavailable",
-            uncertain: false
-        };
-    }
-}
-
-function selectedUpdateBranch(branchInfo, reason, fallbackUsed = false) {
-    return Object.assign({}, branchInfo, {
-        fallbackUsed,
-        selectionReason: reason
-    });
-}
-
-async function selectContainedFallbackBranch(versionInfo, branchInfo, reason) {
-    const containment = await isCurrentShaReachableFromBranchHead(versionInfo.currentSha, branchInfo);
-    if (!containment.contained) {
-        throw buildUpdateCheckFailure(
-            "unsafe_target",
-            `The running commit is not proven reachable from upstream ${branchInfo.branch} (status ${containment.status || "unknown"}).`
-        );
-    }
-
-    const certainty = containment.uncertain ? "uncertain short SHA match" : "exact/compare-confirmed match";
-    return selectedUpdateBranch(
-        branchInfo,
-        `${reason}; running commit reachable from upstream ${branchInfo.branch} (${certainty}, status ${containment.status || "unknown"})`,
-        true
-    );
-}
-
-function isDetachedOrUnknownBranchBuild(versionInfo) {
-    return versionInfo.branchState === "detached" ||
-        versionInfo.branchState === "unknown" ||
-        versionInfo.currentBranch === "HEAD" ||
-        versionInfo.currentBranch === "unknown";
-}
-
-async function selectDetachedOrUnknownUpdateBranch(versionInfo) {
-    // Detached HEAD and unknown-branch builds do not have a trustworthy
-    // same-name upstream branch. Commit fallback is allowed only after proving
-    // the local commit is reachable from a known upstream branch.
-    const candidates = ["main", "devel"];
-    let lastFailure = null;
-
-    for (const branch of candidates) {
-        let branchInfo;
-        try {
-            branchInfo = await lookupGithubBranch(branch);
-        } catch (error) {
-            if (error.status !== 404) {
-                throw error;
-            }
-            lastFailure = error;
-            debugConsole("debug", `Update check detached/unknown branch target probe skipped missing upstream ${branch}.`);
-            continue;
-        }
-
-        const containment = await isCurrentShaReachableFromBranchHead(versionInfo.currentSha, branchInfo);
-        if (containment.contained) {
-            const certainty = containment.uncertain ? "uncertain short SHA match" : "exact/compare-confirmed match";
-            debugConsole("debug", `Update check detached/unknown build resolved to upstream ${branch} because current SHA is reachable (${certainty}, status ${containment.status || "unknown"}).`);
-            return selectedUpdateBranch(
-                branchInfo,
-                `detached/unknown branch commit reachable from upstream ${branch} (${certainty}, status ${containment.status || "unknown"})`,
-                true
-            );
-        }
-
-        debugConsole("debug", `Update check detached/unknown build is not reachable from upstream ${branch} (compare status ${containment.status || "unknown"}).`);
-    }
-
-    const failure = buildUpdateCheckFailure(
-        "detached_target_unknown",
-        `Local branch state '${versionInfo.branchState || "unknown"}' with branch '${versionInfo.currentBranch || "unknown"}' is not reachable from upstream main or devel.`
-    );
-    if (lastFailure?.status === 404) {
-        failure.detail += " One or more known upstream branches were missing.";
-    }
-    throw failure;
-}
-
-async function selectGithubUpdateBranch(versionInfo) {
-    const currentBranch = versionInfo.currentBranch;
-
-    if (isDetachedOrUnknownBranchBuild(versionInfo)) {
-        return selectDetachedOrUnknownUpdateBranch(versionInfo);
-    }
-
-    // Rule 1: local main tracks upstream main directly.
-    if (currentBranch === "main") {
-        return selectedUpdateBranch(await lookupGithubBranch("main"), "local main targets upstream main");
-    }
-
-    // Rule 2: local devel tracks upstream devel unless the local commit is
-    // proven reachable from upstream main. This prevents devel builds that are
-    // ahead of or diverged from main from being compared against the wrong head.
-    if (currentBranch === "devel") {
-        let develBranch;
-        try {
-            develBranch = await lookupGithubBranch("devel");
-        } catch (error) {
-            if (error.status !== 404) {
-                throw error;
-            }
-
-            debugConsole("debug", "Update check local devel probing upstream main because upstream devel returned HTTP 404.");
-            return selectContainedFallbackBranch(
-                versionInfo,
-                await lookupGithubBranch("main"),
-                "upstream devel missing; containment-gated fallback to upstream main"
-            );
-        }
-
-        try {
-            const mainBranch = await lookupGithubBranch("main");
-            const mainContainment = await isCurrentShaReachableFromBranchHead(versionInfo.currentSha, mainBranch);
-            if (mainContainment.contained) {
-                const certainty = mainContainment.uncertain ? "uncertain short SHA match" : "exact/compare-confirmed match";
-                debugConsole("debug", `Update check local devel resolved to upstream main because current SHA is reachable from main (${certainty}, status ${mainContainment.status || "unknown"}).`);
-                return selectedUpdateBranch(
-                    mainBranch,
-                    `local devel commit reachable from upstream main (${certainty}, status ${mainContainment.status || "unknown"})`
-                );
-            }
-            debugConsole("debug", `Update check local devel staying on upstream devel because current SHA is not reachable from main (compare status ${mainContainment.status || "unknown"}).`);        } catch (error) {
-            const status = typeof error?.status === "number" ? `HTTP ${error.status}` : "network error";
-            debugConsole("debug", `Update check local devel staying on upstream devel because main containment probe failed (${status}).`);
-        }
-
-        debugConsole("debug", "Update check local devel target remains upstream devel.");
-        return selectedUpdateBranch(develBranch, "local devel targets upstream devel");
-    }
-
-    // Rule 3: feature and release local branches target the same-name upstream
-    // branch first. Detached HEAD and unknown branch-state builds are handled
-    // above so they cannot accidentally probe an upstream branch literally
-    // named "HEAD" or "unknown".
-    try {
-        return selectedUpdateBranch(
-            await lookupGithubBranch(currentBranch),
-            "local branch targets same-name upstream branch"
-        );
-    } catch (error) {
-        if (error.status !== 404) {
-            throw error;
-        }
-
-        try {
-            // Rule 4: if a non-main/non-devel branch is missing upstream,
-            // probe devel as a fallback, but select it only after proving that
-            // it contains the running commit. Missing branch or differing SHA
-            // alone never establishes an update relationship.
-            return selectContainedFallbackBranch(
-                versionInfo,
-                await lookupGithubBranch("devel"),
-                `same-name upstream branch '${currentBranch}' missing; containment-gated fallback to upstream devel`
-            );
-        } catch (fallbackError) {
-            if (fallbackError.status === 404) {
-                fallbackError.code = "branch_missing";
-            }
-            throw fallbackError;
-        }
-    }
-}
-
-async function compareGithubCommits(currentSha, headSha) {
-    if (updateCheckShaMatches(currentSha, headSha)) {
-        return updateCheckCommitComparisonResult(currentSha, headSha, "identical");
-    }
-
-    try {
-        const data = await fetchGithubJson(
-            `${UPDATE_CHECK_API_BASE}/compare/${encodeURIComponent(currentSha)}...${encodeURIComponent(headSha)}`
-        );
-        const status = typeof data?.status === "string" ? data.status : "";
-        if (!["ahead", "behind", "identical", "diverged"].includes(status)) {
-            const error = new Error("GitHub compare response did not include a supported relationship");
-            error.code = "malformed_response";
-            throw error;
-        }
-        return updateCheckCommitComparisonResult(currentSha, headSha, status);
-    } catch (error) {
-        if (error.status === 404) {
-            throw buildUpdateCheckFailure(
-                "comparison_unavailable",
-                `GitHub could not compare running commit ${shortSha(currentSha)} with target ${shortSha(headSha)}.`
-            );
-        }
-
-        throw error;
-    }
-}
-
-async function resolveReleaseTargetSha(targetCommitish, memo = null) {
-    const target = typeof targetCommitish === "string" ? targetCommitish.trim() : "";
-    if (!target) {
-        return "";
-    }
-
-    if (/^[0-9a-f]{40}$/i.test(target)) {
-        return target;
-    }
-
-    if (memo instanceof Map && memo.has(target)) {
-        return memo.get(target);
-    }
-
-    function rememberResolvedTarget(resolvedSha) {
-        if (memo instanceof Map) {
-            memo.set(target, resolvedSha);
-        }
-
-        return resolvedSha;
-    }
-
-    try {
-        return rememberResolvedTarget((await lookupGithubBranch(target)).headSha);
-    } catch (error) {
-        if (error.status !== 404) {
-            throw error;
-        }
-    }
-
-    try {
-        const tagRef = await fetchGithubJson(
-            `${UPDATE_CHECK_API_BASE}/git/ref/tags/${encodeURIComponent(target)}`
-        );
-        const tagObject = tagRef?.object || {};
-
-        if (tagObject.type === "commit" && typeof tagObject.sha === "string") {
-            return rememberResolvedTarget(tagObject.sha);
-        }
-
-        if (tagObject.type === "tag" && typeof tagObject.url === "string") {
-            const tagData = await fetchGithubJson(tagObject.url);
-            if (tagData?.object?.type === "commit" && typeof tagData.object.sha === "string") {
-                return rememberResolvedTarget(tagData.object.sha);
-            }
-        }
-    } catch (error) {
-        if (error.status !== 404) {
-            throw error;
-        }
-    }
-
-    return rememberResolvedTarget("");
-}
-
-async function findReleaseForHead(headSha) {
-    const releases = await fetchGithubReleases();
-    const resolvedTargets = new Map();
-
-    for (const release of releases) {
-        const target = typeof release?.target_commitish === "string"
-            ? release.target_commitish.trim()
-            : "";
-        let resolvedSha = target === headSha ? target : "";
-
-        if (!resolvedSha) {
-            resolvedSha = await resolveReleaseTargetSha(target, resolvedTargets);
-        }
-
-        if (resolvedSha === headSha) {
-            return {
-                releaseUrl: typeof release.html_url === "string" && release.html_url
-                    ? release.html_url
-                    : UPDATE_CHECK_RELEASES_URL,
-                releaseTitle: release.name || release.tag_name || ""
-            };
-        }
-    }
-
-    return null;
-}
-
-function semanticComparisonFallback(reason, localVersion = null) {
-    return {
-        useCommitFallback: true,
-        reason,
-        localVersionParsed: localVersion ? formatSemanticVersion(localVersion) : "",
-        remoteVersionSelected: ""
-    };
-}
-
-async function semanticUpdateResultFromCandidate(versionInfo, localVersion, candidate, status) {
-    let targetHeadSha = "";
-    try {
-        targetHeadSha = await resolveReleaseTargetSha(candidate.release?.target_commitish);
-    } catch (error) {
-        logUpdateCheckWarning(error);
-    }
-
-    return {
-        useCommitFallback: false,
-        checkedAt: Date.now(),
-        currentSha: versionInfo.currentSha,
-        currentBranch: versionInfo.currentBranch,
-        targetBranch: "release",
-        targetHeadSha,
-        updateAvailable: compareSemanticVersions(localVersion, candidate.version) < 0,
-        releaseUrl: candidate.releaseUrl,
-        releaseTitle: candidate.releaseTitle,
-        fallbackUsed: false,
-        selectionReason: `semantic version compared against GitHub release ${candidate.normalized}`,
-        versionComparisonUsed: "semver",
-        versionComparisonStatus: status,
-        localVersionParsed: formatSemanticVersion(localVersion),
-        remoteVersionSelected: candidate.normalized
-    };
-}
-
-async function buildSemanticVersionUpdateResult(versionInfo, options = {}) {
-    const localVersion = versionInfo.localVersionParsedObject ||
-        parseSemanticVersion(versionInfo.currentModalVersion) ||
-        parseSemanticVersion(versionInfo.currentDisplayVersion);
-    if (!localVersion) {
-        return semanticComparisonFallback("local semantic version could not be parsed");
-    }
-
-    if (localVersion.build.length && options.ignoreLocalBuildMetadata !== true) {
-        return semanticComparisonFallback("local semantic version has build metadata/commits past tag", localVersion);
-    }
-
-    let releases;
-    try {
-        releases = await fetchGithubReleases();
-    } catch (error) {
-        logUpdateCheckWarning(error);
-        return semanticComparisonFallback("GitHub release data unavailable", localVersion);
-    }
-
-    const summary = summarizeSemanticReleases(releases);
-    const localIsPrerelease = localVersion.prerelease.length > 0;
-    const localVersionParsed = formatSemanticVersion(localVersion);
-
-    // Semantic version flow is primary when the local build is at a parseable
-    // tag. Stable builds compare only with latest stable release and never
-    // upgrade to a prerelease. Prerelease builds compare with newer stable
-    // releases first, then newer prereleases from the same prerelease channel
-    // (alpha stays on alpha, beta stays on beta, rc stays on rc). Different
-    // prerelease channels are intentionally ignored by default. Commit/branch
-    // comparison is fallback only and must not override a valid semantic
-    // decision.
-    if (!localIsPrerelease) {
-        if (!summary.latestStable) {
-            return semanticComparisonFallback("no stable semantic GitHub release was available", localVersion);
-        }
-
-        const comparison = compareSemanticVersions(localVersion, summary.latestStable.version);
-        if (comparison < 0) {
-            return semanticUpdateResultFromCandidate(versionInfo, localVersion, summary.latestStable, "update_available");
-        }
-
-        return {
-            useCommitFallback: false,
-            checkedAt: Date.now(),
-            currentSha: versionInfo.currentSha,
-            currentBranch: versionInfo.currentBranch,
-            targetBranch: "release",
-            targetHeadSha: "",
-            updateAvailable: false,
-            releaseUrl: summary.latestStable.releaseUrl,
-            releaseTitle: summary.latestStable.releaseTitle,
-            fallbackUsed: false,
-            selectionReason: "semantic stable version compared against latest stable GitHub release",
-            versionComparisonUsed: "semver",
-            versionComparisonStatus: comparison === 0 ? "equal" : "local_ahead",
-            localVersionParsed,
-            remoteVersionSelected: summary.latestStable.normalized
-        };
-    }
-
-    if (summary.latestStable && compareSemanticVersions(localVersion, summary.latestStable.version) < 0) {
-        return semanticUpdateResultFromCandidate(versionInfo, localVersion, summary.latestStable, "update_available");
-    }
-
-    const channel = localVersion.prerelease[0];
-    const latestSameChannelPrerelease = summary.prereleasesByChannel.get(channel);
-    if (latestSameChannelPrerelease) {
-        const comparison = compareSemanticVersions(localVersion, latestSameChannelPrerelease.version);
-        if (comparison < 0) {
-            return semanticUpdateResultFromCandidate(versionInfo, localVersion, latestSameChannelPrerelease, "update_available");
-        }
-
-        return {
-            useCommitFallback: false,
-            checkedAt: Date.now(),
-            currentSha: versionInfo.currentSha,
-            currentBranch: versionInfo.currentBranch,
-            targetBranch: "release",
-            targetHeadSha: "",
-            updateAvailable: false,
-            releaseUrl: latestSameChannelPrerelease.releaseUrl,
-            releaseTitle: latestSameChannelPrerelease.releaseTitle,
-            fallbackUsed: false,
-            selectionReason: "semantic prerelease version compared against same-channel GitHub prerelease",
-            versionComparisonUsed: "semver",
-            versionComparisonStatus: comparison === 0 ? "equal" : "local_ahead",
-            localVersionParsed,
-            remoteVersionSelected: latestSameChannelPrerelease.normalized
-        };
-    }
-
-    const bestRemote = summary.latestStable || summary.latestPrerelease;
-    return {
-        useCommitFallback: false,
-        checkedAt: Date.now(),
-        currentSha: versionInfo.currentSha,
-        currentBranch: versionInfo.currentBranch,
-        targetBranch: "release",
-        targetHeadSha: "",
-        updateAvailable: false,
-        releaseUrl: bestRemote?.releaseUrl || UPDATE_CHECK_RELEASES_URL,
-        releaseTitle: bestRemote?.releaseTitle || "",
-        fallbackUsed: false,
-        selectionReason: "semantic prerelease version has no newer same-channel prerelease or stable release",
-        versionComparisonUsed: "semver",
-        versionComparisonStatus: "local_ahead",
-        localVersionParsed,
-        remoteVersionSelected: bestRemote?.normalized || ""
-    };
-}
-
-async function buildCommitBasedWsprryPiUpdateResult(versionInfo, semanticFallback = null) {
-    const selectedBranch = await selectGithubUpdateBranch(versionInfo);
-    const comparison = updateCheckShaMatches(versionInfo.currentSha, selectedBranch.headSha)
-            ? updateCheckCommitComparisonResult(versionInfo.currentSha, selectedBranch.headSha, "identical")
-            : await compareGithubCommits(versionInfo.currentSha, selectedBranch.headSha);
-    let releaseUrl = UPDATE_CHECK_RELEASES_URL;
-    let releaseTitle = "";
-
-    if (comparison.updateAvailable) {
-        try {
-            const release = await findReleaseForHead(selectedBranch.headSha);
-            if (release) {
-                releaseUrl = release.releaseUrl;
-                releaseTitle = release.releaseTitle;
-            }
-        } catch (error) {
-            logUpdateCheckWarning(error);
-        }
-    }
-
-    return {
-        checkedAt: Date.now(),
-        currentSha: versionInfo.currentSha,
-        currentBranch: versionInfo.currentBranch,
-        targetBranch: selectedBranch.branch,
-        targetHeadSha: selectedBranch.headSha,
-        updateAvailable: comparison.updateAvailable,
-        releaseUrl,
-        releaseTitle,
-        fallbackUsed: selectedBranch.fallbackUsed === true,
-        selectionReason: selectedBranch.selectionReason || "",
-        versionComparisonUsed: "commit",
-        versionComparisonStatus: comparison.versionComparisonStatus || semanticFallback?.reason || "commit_fallback",
-        localVersionParsed: semanticFallback?.localVersionParsed || "",
-        remoteVersionSelected: semanticFallback?.remoteVersionSelected || ""
-    };
-}
-
-function applyDirtyBuildMetadata(versionInfo, result) {
-    if (!versionInfo.buildDirtyKnown) {
-        return result;
-    }
-
-    const dirtyMetadata = {
-        buildDirtyKnown: true,
-        buildDirty: versionInfo.buildDirty,
-        buildDirtySource: versionInfo.buildDirtySource
-    };
-
-    if (!versionInfo.buildDirty) {
-        return Object.assign(result, dirtyMetadata);
-    }
-
-    debugConsole(
-        "debug",
-        "Update check local build was dirty at compile time; dirty means local modifications, not a remote update."
-    );
-
-    return Object.assign(result, dirtyMetadata, {
-        localBuildState: "dirty_build",
-        selectionReason: `${result.selectionReason || "update check"}; local build had build-time modifications`,
-        versionComparisonStatus: result.updateAvailable ? result.versionComparisonStatus : "local_modified"
-    });
-}
-
-async function buildWsprryPiUpdateResult(versionInfo) {
-    const commitUpdatesAllowed = branchAllowsCommitUpdate(versionInfo.currentBranch);
-    const semanticResult = await buildSemanticVersionUpdateResult(versionInfo, {
-        ignoreLocalBuildMetadata: !commitUpdatesAllowed
-    });
-    const branchCommitComparisonHasPriority = versionInfo.branchState === "branch" &&
-        !isDetachedOrUnknownBranchBuild(versionInfo);
-    if (branchCommitComparisonHasPriority) {
-        const commitResult = await buildCommitBasedWsprryPiUpdateResult(
-            versionInfo,
-            semanticResult.useCommitFallback ? semanticResult : null
-        );
-        if (commitResult.targetBranch === versionInfo.currentBranch && commitResult.fallbackUsed !== true) {
-            if (!commitUpdatesAllowed) {
-                const noReleaseUpdateStatus = commitResult.versionComparisonStatus === "equal"
-                    ? "equal"
-                    : "main_commit_diff_without_release";
-                return applyDirtyBuildMetadata(versionInfo, Object.assign(commitResult, {
-                    updateAvailable: semanticResult.updateAvailable === true,
-                    releaseUrl: semanticResult.releaseUrl || commitResult.releaseUrl,
-                    releaseTitle: semanticResult.releaseTitle || "",
-                    selectionReason: semanticResult.updateAvailable === true
-                        ? semanticResult.selectionReason
-                        : `${commitResult.selectionReason || "local main targets upstream main"}; main branch requires a newer tagged release for update notification`,
-                    versionComparisonStatus: semanticResult.updateAvailable === true
-                        ? semanticResult.versionComparisonStatus
-                        : noReleaseUpdateStatus,
-                    localVersionParsed: semanticResult.localVersionParsed || commitResult.localVersionParsed,
-                    remoteVersionSelected: semanticResult.remoteVersionSelected || commitResult.remoteVersionSelected
-                }));
-            }
-
-            debugConsole(
-                "debug",
-                "Update check using same-branch commit comparison priority over semantic version metadata."
-            );
-            return applyDirtyBuildMetadata(versionInfo, commitResult);
-        }
-
-        if (semanticResult.useCommitFallback) {
-            debugConsole("debug", `Update check using commit fallback: ${semanticResult.reason}`);
-            return applyDirtyBuildMetadata(versionInfo, commitResult);
-        }
-    }
-
-    if (!semanticResult.useCommitFallback) {
-        return applyDirtyBuildMetadata(versionInfo, semanticResult);
-    }
-
-    debugConsole("debug", `Update check using commit fallback: ${semanticResult.reason}`);
-    const commitResult = await buildCommitBasedWsprryPiUpdateResult(versionInfo, semanticResult);
-    return applyDirtyBuildMetadata(versionInfo, commitResult);
-}
-
-function logUpdateCheckWarning(error) {
-    const failure = normalizeUpdateCheckFailure(error);
-    const detail = failure.detail ? ` ${failure.detail}` : "";
-    debugConsole("warn", `${failure.message}${detail}`);
-}
-
-function normalizeUpdateCheckFailure(error) {
-    if (error?.updateCheckFailed === true) {
-        return error;
-    }
-
-    const code = typeof error?.code === "string" && error.code
-        ? error.code
-        : typeof error?.status === "number"
-            ? "github_http"
-            : "unknown";
-    let detail = error && typeof error.message === "string" ? error.message : "";
-
-    if (code === "rate_limited" && error?.rateLimitReset) {
-        const resetSeconds = Number(error.rateLimitReset);
-        if (Number.isFinite(resetSeconds)) {
-            detail += ` Resets at ${new Date(resetSeconds * 1000).toLocaleString()}.`;
-        }
-    }
-
-    if (error?.status === 404 && code === "github_http") {
-        detail = detail || "GitHub returned HTTP 404.";
-    }
-
-    return buildUpdateCheckFailure(code, detail);
-}
-
-function clearWsprryPiUpdateFooter() {
-    const versionElement = document.getElementById("versionText");
-    const updateLink = document.getElementById("versionUpdateLink");
-
-    if (versionElement) {
-        versionElement.classList.remove("update-available");
-        versionElement.classList.remove("update-check-failed");
-        if (versionElement.textContent && versionElement.textContent !== "---") {
-            versionElement.title = versionElement.textContent;
-        } else {
-            versionElement.removeAttribute("title");
-        }
-    }
-
-    if (updateLink) {
-        updateLink.classList.add("d-none");
-        updateLink.href = UPDATE_CHECK_RELEASES_URL;
-        updateLink.title = "An update is available";
-        updateLink.setAttribute("aria-label", "An update is available");
-    }
-}
-
-function buildLocalUpdateStateTitle(result) {
-    if (result?.versionComparisonStatus === "local_modified" || result?.localBuildState === "dirty_build") {
-        return "Local build has modifications. No remote update is being shown.";
-    }
-
-    if (result?.versionComparisonStatus === "local_ahead") {
-        return "Local build is newer than the selected remote version. No update is available.";
-    }
-
-    if (result?.versionComparisonStatus === "diverged") {
-        return "Local and selected branch histories have diverged. No safe branch update is available.";
-    }
-
-    return "";
-}
-
-let fallbackUpdateCheckDisabled = false;
-let lastWsprryPiVersionResponse = null;
 
 function isUpdateCheckDisabled() {
-    try {
-        return window.localStorage.getItem(UPDATE_CHECK_DISABLED_KEY) === "true";
-    } catch {
-        return fallbackUpdateCheckDisabled;
-    }
+    return aptStorage(UPDATE_CHECK_DISABLED_KEY) === "true";
 }
 
 function setUpdateCheckDisabled(disabled) {
-    // Site-global localStorage preference. When enabled, checkForWsprryPiUpdate()
-    // returns before any GitHub update-check API calls are made.
-    fallbackUpdateCheckDisabled = disabled === true;
-    try {
-        if (fallbackUpdateCheckDisabled) {
-            window.localStorage.setItem(UPDATE_CHECK_DISABLED_KEY, "true");
-        } else {
-            window.localStorage.removeItem(UPDATE_CHECK_DISABLED_KEY);
-        }
-    } catch {
-    }
-    syncUpdateCheckToggle();
-}
-
-function updateCheckToggleControls() {
-    return Array.from(document.querySelectorAll("#updateCheckToggle, #updateCheckToggleBtn"));
-}
-
-function syncUpdateCheckToggle() {
-    const toggles = updateCheckToggleControls();
-    if (!toggles.length) {
-        return;
-    }
-
-    const disabled = isUpdateCheckDisabled();
-    // Footer About is the user-facing re-enable path after "Never check again".
-    for (const toggle of toggles) {
-        toggle.textContent = disabled ? "Enable update checks" : "Disable update checks";
-        toggle.setAttribute("aria-pressed", disabled ? "true" : "false");
-    }
-}
-
-function markWsprryPiUpdateChecksDisabled() {
-    const versionElement = document.getElementById("versionText");
-    const updateLink = document.getElementById("versionUpdateLink");
-    const title = "Update checks are disabled.";
-
-    if (versionElement) {
-        versionElement.classList.remove("update-available");
-        versionElement.classList.remove("update-check-failed");
-        versionElement.title = title;
-    }
-
-    if (updateLink) {
-        updateLink.classList.add("d-none");
-        updateLink.href = UPDATE_CHECK_RELEASES_URL;
-        updateLink.title = title;
-        updateLink.setAttribute("aria-label", title);
-    }
-}
-
-function initUpdateCheckControls() {
-    const toggles = updateCheckToggleControls();
-    const checkNowButton = document.getElementById("updateCheckNowBtn");
-    syncUpdateCheckToggle();
-
-    for (const toggle of toggles) {
-        if (toggle.dataset.updateCheckToggleBound === "true") {
-            continue;
-        }
-        toggle.dataset.updateCheckToggleBound = "true";
-        toggle.addEventListener("click", () => {
-            const disabled = !isUpdateCheckDisabled();
-            setUpdateCheckDisabled(disabled);
-            if (disabled) {
-                markWsprryPiUpdateChecksDisabled();
-                renderUpdateCheckPanelDisabled();
-            } else {
-                updateWsprryPiVersion();
-            }
-        });
-    }
-
-    if (checkNowButton && checkNowButton.dataset.updateCheckNowBound !== "true") {
-        checkNowButton.dataset.updateCheckNowBound = "true";
-        checkNowButton.addEventListener("click", forceUpdateCheckNow);
-    }
-
-    window.addEventListener("storage", handleUpdateCheckStorageEvent);
-}
-
-function updateCheckPanelElements() {
-    const panel = document.getElementById("updateCheckPanel");
-    if (!panel) {
-        return null;
-    }
-
-    return {
-        panel,
-        title: document.getElementById("updateCheckPanelTitle"),
-        status: document.getElementById("updateCheckStatus"),
-        technical: document.getElementById("updateCheckTechnical"),
-        technicalSummary: document.getElementById("updateCheckTechnicalSummary"),
-        technicalList: document.getElementById("updateCheckTechnicalList"),
-        action: document.getElementById("updateCheckAction"),
-        checkNowButton: document.getElementById("updateCheckNowBtn")
-    };
-}
-
-function updateCheckPanelCurrentText(versionInfo = null) {
-    if (!versionInfo) {
-        return "Unavailable";
-    }
-
-    const branch = versionInfo.currentBranch ? ` (${versionInfo.currentBranch})` : "";
-    return `${versionInfo.currentModalVersion || versionInfo.currentDisplayVersion || "Unknown"}${branch}`;
-}
-
-function appendUpdateCheckCodeText(parent, value) {
-    const code = document.createElement("code");
-    code.textContent = value;
-    parent.appendChild(code);
-}
-
-function appendUpdateCheckLinkText(parent, value) {
-    const link = document.createElement("a");
-    link.href = value;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.textContent = value;
-    parent.appendChild(link);
-}
-
-function buildUpdateCheckTargetParts(result = null) {
-    const parts = [];
-    if (result?.targetBranch) {
-        parts.push({ label: "Branch", value: result.targetBranch });
-    }
-    if (result?.targetHeadSha) {
-        parts.push({ label: "Commit", value: shortSha(result.targetHeadSha) });
-    }
-    return parts;
-}
-
-function updateCheckPanelTargetText(result = null) {
-    const parts = buildUpdateCheckTargetParts(result);
-    if (parts.length) {
-        return parts.map((part) => `${part.label}: ${part.value}`).join(" - ");
-    }
-    if (!result) {
-        return "Not checked";
-    }
-    if (result.remoteVersionSelected) {
-        return result.remoteVersionSelected;
-    }
-    return "No remote target selected";
-}
-
-function updateCheckPanelStatus(result = null) {
-    if (!result) {
-        return {
-            state: "clean",
-            label: "No update"
-        };
-    }
-    if (result.updateAvailable === true) {
-        return {
-            state: "available",
-            label: result.versionComparisonUsed === "commit" ? "Branch build available" : "Update available"
-        };
-    }
-    if (result.versionComparisonStatus === "local_modified" || result.localBuildState === "dirty_build") {
-        return {
-            state: "local",
-            label: "Local modified"
-        };
-    }
-    if (result.versionComparisonStatus === "local_ahead") {
-        return {
-            state: "local",
-            label: "Local ahead"
-        };
-    }
-    if (result.versionComparisonStatus === "diverged") {
-        return {
-            state: "local",
-            label: "Diverged"
-        };
-    }
-    return {
-        state: "clean",
-        label: "No update"
-    };
-}
-
-function updateCheckPanelTitleText(result = null) {
-    if (!result) {
-        return "You Are on the Current Version";
-    }
-    if (result.updateAvailable === true) {
-        return result.versionComparisonUsed === "commit"
-            ? "A Newer Branch Build Is Available"
-            : "An Update Is Available";
-    }
-    if (result.versionComparisonStatus === "local_modified" || result.localBuildState === "dirty_build") {
-        return "Local Build Has Modifications";
-    }
-    if (result.versionComparisonStatus === "local_ahead") {
-        return "Local Build Is Newer Than the Latest Published Version";
-    }
-    if (result.versionComparisonStatus === "diverged") {
-        return "Local and Selected Branch Histories Have Diverged";
-    }
-    return "You Are on the Current Version";
-}
-
-function updateCheckPanelHasReleaseLink(result = null) {
-    return Boolean(
-        result?.updateAvailable === true &&
-        result.remoteVersionSelected &&
-        result.releaseUrl &&
-        result.versionComparisonUsed === "semver"
-    );
-}
-
-function renderUpdateCheckPanelTitle(elements, result = null, overrideText = "") {
-    if (!elements?.title) {
-        return;
-    }
-
-    elements.title.textContent = "";
-    if (!updateCheckPanelHasReleaseLink(result)) {
-        elements.title.textContent = overrideText || updateCheckPanelTitleText(result);
-        return;
-    }
-
-    elements.title.appendChild(document.createTextNode("An Update Is Available: "));
-    const link = document.createElement("a");
-    link.href = result.releaseUrl;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.textContent = result.remoteVersionSelected;
-    link.setAttribute("aria-label", `View release ${result.remoteVersionSelected}`);
-    elements.title.appendChild(link);
-}
-
-function getUserFacingUpdateSummary(result = null) {
-    if (!result) {
-        return "You are running the latest version.";
-    }
-    if (result.updateAvailable === true) {
-        return result.versionComparisonUsed === "commit"
-            ? "A newer branch build is available."
-            : "A newer version is available.";
-    }
-    if (result.versionComparisonStatus === "local_modified" || result.localBuildState === "dirty_build") {
-        return "This build includes local modifications.";
-    }
-    if (result.versionComparisonStatus === "local_ahead") {
-        return "This build is newer than the latest published version.";
-    }
-    if (result.versionComparisonStatus === "diverged") {
-        return "This build and the selected branch have diverged.";
-    }
-    return "You are running the latest version.";
-}
-
-function appendUpdateCheckTechnicalDetail(details, label, value, options = {}) {
-    if (value === null || value === undefined || value === "") {
-        return;
-    }
-    const text = String(value).trim();
-    if (!text) {
-        return;
-    }
-    details.push(Object.assign({ label, value: text }, options));
-}
-
-function appendUpdateCheckTechnicalParts(details, label, parts) {
-    if (!Array.isArray(parts) || !parts.length) {
-        return;
-    }
-    const value = parts.map((part) => `${part.label}: ${part.value}`).join(" - ");
-    details.push({ label, value, parts });
-}
-
-function formatUpdateCheckTitleCase(value) {
-    return String(value || "")
-        .split(/([\s_-]+)/)
-        .map((part) => /^[a-z0-9]+$/i.test(part)
-            ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()
-            : part)
-        .join("");
-}
-
-function formatUpdateCheckSentence(value) {
-    const text = String(value || "").trim();
-    if (!text) {
-        return "";
-    }
-    const sentence = text.charAt(0).toUpperCase() + text.slice(1);
-    return sentence.endsWith(".") ? sentence : `${sentence}.`;
-}
-
-function dedupeUpdateCheckTechnicalDetails(details) {
-    const seenValues = new Set();
-    return details.filter((detail) => {
-        const key = detail.value.toLowerCase();
-        if (seenValues.has(key)) {
-            return false;
-        }
-        seenValues.add(key);
-        return true;
-    });
-}
-
-function formatUpdateCheckSemver(value) {
-    if (!value) {
-        return "";
-    }
-    if (typeof value === "string") {
-        return value;
-    }
-    if (typeof value.normalized === "string") {
-        return value.normalized;
-    }
-    return "";
-}
-
-function buildTechnicalDetails(versionInfo = null, result = null, failure = null) {
-    const details = [];
-    const normalizedFailure = failure ? normalizeUpdateCheckFailure(failure) : null;
-
-    appendUpdateCheckTechnicalDetail(
-        details,
-        "Current",
-        updateCheckPanelCurrentText(versionInfo),
-        { code: true }
-    );
-    const targetParts = buildUpdateCheckTargetParts(result);
-    appendUpdateCheckTechnicalParts(details, "Target", targetParts);
-    if (!targetParts.length) {
-        appendUpdateCheckTechnicalDetail(
-            details,
-            "Target",
-            normalizedFailure ? "Unknown" : updateCheckPanelTargetText(result),
-            { code: true }
-        );
-    }
-    appendUpdateCheckTechnicalDetail(
-        details,
-        "Summary",
-        normalizedFailure ? "Unable to check for updates." : getUserFacingUpdateSummary(result)
-    );
-    appendUpdateCheckTechnicalDetail(
-        details,
-        "Branch",
-        versionInfo?.currentBranch || result?.currentBranch,
-        { code: true }
-    );
-    appendUpdateCheckTechnicalDetail(details, "Branch state", versionInfo?.branchState);
-    appendUpdateCheckTechnicalDetail(
-        details,
-        "Current SHA",
-        versionInfo?.currentSha || result?.currentSha,
-        { code: true }
-    );
-    appendUpdateCheckTechnicalDetail(details, "Target branch", result?.targetBranch);
-    appendUpdateCheckTechnicalDetail(details, "Target SHA", result?.targetHeadSha);
-    appendUpdateCheckTechnicalDetail(details, "Update URL", result?.releaseUrl, { link: true });
-    appendUpdateCheckTechnicalDetail(
-        details,
-        "Comparison method",
-        formatUpdateCheckTitleCase(result?.versionComparisonUsed)
-    );
-    appendUpdateCheckTechnicalDetail(
-        details,
-        "Comparison status",
-        formatUpdateCheckSentence(result?.versionComparisonStatus)
-    );
-    appendUpdateCheckTechnicalDetail(
-        details,
-        "Local version",
-        result?.localVersionParsed || formatUpdateCheckSemver(versionInfo?.localVersionParsedObject),
-        { code: true }
-    );
-    appendUpdateCheckTechnicalDetail(details, "Remote version", result?.remoteVersionSelected);
-    appendUpdateCheckTechnicalDetail(details, "Selection reason", result?.selectionReason);
-    appendUpdateCheckTechnicalDetail(details, "Failure reason", normalizedFailure?.message);
-    appendUpdateCheckTechnicalDetail(details, "Failure code", normalizedFailure?.code);
-    appendUpdateCheckTechnicalDetail(details, "Failure details", normalizedFailure?.detail);
-
-    return dedupeUpdateCheckTechnicalDetails(details);
-}
-
-function updateTechnicalDetailsToggleLabel(elements) {
-    if (!elements?.technicalSummary || !elements?.technical) {
-        return;
-    }
-    elements.technicalSummary.textContent = elements.technical.open
-        ? "Technical Details ▲"
-        : "Technical Details ▼";
-}
-
-function renderUpdateCheckTechnicalDetails(elements, details) {
-    if (!elements?.technical || !elements?.technicalList) {
-        return;
-    }
-
-    if (elements.technical.dataset.updateCheckTechnicalBound !== "true") {
-        elements.technical.dataset.updateCheckTechnicalBound = "true";
-        elements.technical.addEventListener("toggle", () => {
-            updateTechnicalDetailsToggleLabel(elements);
-        });
-    }
-
-    elements.technical.open = false;
-    elements.technicalList.textContent = "";
-    updateTechnicalDetailsToggleLabel(elements);
-
-    if (!details.length) {
-        elements.technical.classList.add("d-none");
-        return;
-    }
-
-    details.forEach((detail) => {
-        const row = document.createElement("div");
-        row.className = "maintenance-fact";
-
-        const term = document.createElement("dt");
-        term.textContent = detail.label;
-        row.appendChild(term);
-
-        const description = document.createElement("dd");
-        if (Array.isArray(detail.parts) && detail.parts.length) {
-            detail.parts.forEach((part, index) => {
-                if (index > 0) {
-                    description.appendChild(document.createTextNode(" - "));
-                }
-                description.appendChild(document.createTextNode(`${part.label}: `));
-                appendUpdateCheckCodeText(description, part.value);
-            });
-        } else if (detail.code === true) {
-            appendUpdateCheckCodeText(description, detail.value);
-        } else if (detail.link === true) {
-            appendUpdateCheckLinkText(description, detail.value);
-        } else {
-            description.textContent = detail.value;
-        }
-        row.appendChild(description);
-
-        elements.technicalList.appendChild(row);
-    });
-
-    elements.technical.classList.remove("d-none");
-}
-
-function setUpdateCheckPanelAction(result = null) {
-    const elements = updateCheckPanelElements();
-    if (!elements?.action) {
-        return;
-    }
-
-    elements.action.textContent = "";
-    elements.action.classList.add("d-none");
-
-    const url = result?.releaseUrl || "";
-    if (!url || result.updateAvailable !== true) {
-        return;
-    }
-
-    const link = document.createElement("a");
-    link.href = url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.className = "btn btn-sm btn-outline-warning";
-    link.textContent = result.releaseTitle ? "View update" : "View releases";
-    elements.action.appendChild(link);
-    elements.action.classList.remove("d-none");
-}
-
-function renderUpdateCheckPanel(versionInfo = null, result = null) {
-    const elements = updateCheckPanelElements();
-    if (!elements) {
-        return;
-    }
-
-    const status = updateCheckPanelStatus(result);
-    elements.status.textContent = status.label;
-    elements.status.dataset.state = status.state;
-    renderUpdateCheckPanelTitle(elements, result);
-    renderUpdateCheckTechnicalDetails(elements, buildTechnicalDetails(versionInfo, result));
-    setUpdateCheckPanelAction(result);
-    syncUpdateCheckToggle();
-}
-
-function renderUpdateCheckPanelFailure(error, versionInfo = null) {
-    const elements = updateCheckPanelElements();
-    if (!elements) {
-        return;
-    }
-
-    const failure = normalizeUpdateCheckFailure(error);
-    elements.status.textContent = "Check failed";
-    elements.status.dataset.state = "failed";
-    renderUpdateCheckPanelTitle(elements, null, "Unable to Check for Updates");
-    renderUpdateCheckTechnicalDetails(elements, buildTechnicalDetails(versionInfo, null, failure));
-    setUpdateCheckPanelAction(null);
-    syncUpdateCheckToggle();
-}
-
-function renderUpdateCheckPanelDisabled() {
-    const elements = updateCheckPanelElements();
-    if (!elements) {
-        return;
-    }
-
-    elements.status.textContent = "Update checks disabled";
-    elements.status.dataset.state = "disabled";
-    renderUpdateCheckPanelTitle(elements, null, "Update Checks Are Disabled");
-    renderUpdateCheckTechnicalDetails(elements, [
-        {
-            label: "Current",
-            value: "Not checked",
-            code: true
-        },
-        {
-            label: "Target",
-            value: "Disabled",
-            code: true
-        },
-        {
-            label: "Summary",
-            value: "Update checks are disabled."
-        },
-        {
-            label: "Re-enable",
-            value: "Use Enable update checks here or in About to re-enable GitHub update checks."
-        }
-    ]);
-    setUpdateCheckPanelAction(null);
-    syncUpdateCheckToggle();
-}
-
-function markWsprryPiLocalUpdateState(result) {
-    const versionElement = document.getElementById("versionText");
-    const updateLink = document.getElementById("versionUpdateLink");
-    const title = buildLocalUpdateStateTitle(result);
-
-    if (!title) {
-        clearWsprryPiUpdateFooter();
-        return;
-    }
-
-    // Local modified and local-ahead builds are successful no-update outcomes,
-    // but they should not be indistinguishable from a clean remote match.
-    if (versionElement) {
-        versionElement.classList.remove("update-available");
-        versionElement.classList.remove("update-check-failed");
-        versionElement.title = title;
-    }
-
-    if (updateLink) {
-        updateLink.classList.add("d-none");
-        updateLink.href = UPDATE_CHECK_RELEASES_URL;
-        updateLink.title = title;
-        updateLink.setAttribute("aria-label", title);
-    }
-}
-
-function markWsprryPiUpdateFooter(result) {
-    const versionElement = document.getElementById("versionText");
-    const updateLink = document.getElementById("versionUpdateLink");
-    const releaseUrl = result.releaseUrl || UPDATE_CHECK_RELEASES_URL;
-    const title = result.versionComparisonUsed === "commit"
-        ? "A newer branch build is available"
-        : "An update is available";
-
-    if (versionElement) {
-        versionElement.classList.remove("update-check-failed");
-        versionElement.classList.add("update-available");
-        versionElement.title = title;
-    }
-
-    if (updateLink) {
-        updateLink.href = releaseUrl;
-        updateLink.title = title;
-        updateLink.setAttribute("aria-label", title);
-        updateLink.classList.remove("d-none");
-    }
-}
-
-function markWsprryPiUpdateCheckFailed(error) {
-    const versionElement = document.getElementById("versionText");
-    const updateLink = document.getElementById("versionUpdateLink");
-    const failure = normalizeUpdateCheckFailure(error);
-    const title = failure.detail ? `${failure.message} ${failure.detail}` : failure.message;
-
-    if (versionElement) {
-        versionElement.classList.remove("update-available");
-        versionElement.classList.add("update-check-failed");
-        versionElement.title = title;
-    }
-
-    if (updateLink) {
-        updateLink.href = UPDATE_CHECK_RELEASES_URL;
-        updateLink.title = title;
-        updateLink.setAttribute("aria-label", failure.message);
-        updateLink.classList.remove("d-none");
-    }
-}
-
-let fallbackUpdateModalState = null;
-let activeUpdateModalIdentity = null;
-
-function updateModalIdentity(versionInfo, result) {
-    // Modal rate limiting is also site-global; the current page path is not
-    // part of this identity.
-    return {
-        branch: result.targetBranch || "",
-        currentSha: versionInfo.currentSha || result.currentSha || "",
-        targetSha: result.targetHeadSha || result.remoteVersionSelected || "",
-        updateUrl: result.releaseUrl || UPDATE_CHECK_RELEASES_URL
-    };
-}
-
-function updateModalStateMatches(state, identity) {
-    return Boolean(
-        state &&
-        state.branch === identity.branch &&
-        state.currentSha === identity.currentSha &&
-        state.targetSha === identity.targetSha &&
-        state.updateUrl === identity.updateUrl
-    );
-}
-
-function readUpdateModalState() {
-    try {
-        const raw = window.localStorage.getItem(UPDATE_MODAL_STATE_KEY);
-        if (!raw) {
-            return fallbackUpdateModalState;
-        }
-
-        return JSON.parse(raw);
-    } catch {
-        return fallbackUpdateModalState;
-    }
-}
-
-function parseUpdateModalState(raw) {
-    try {
-        return raw ? JSON.parse(raw) : null;
-    } catch {
-        return null;
-    }
-}
-
-function writeUpdateModalState(versionInfo, result, reason) {
-    const state = Object.assign(updateModalIdentity(versionInfo, result), {
-        schemaVersion: UPDATE_CHECK_CACHE_SCHEMA_VERSION,
-        lastSeenAt: Date.now(),
-        reason: reason || "shown"
-    });
-
-    fallbackUpdateModalState = state;
-
-    try {
-        window.localStorage.setItem(UPDATE_MODAL_STATE_KEY, JSON.stringify(state));
-    } catch {
-    }
-}
-
-function shouldShowUpdateModal(versionInfo, result) {
-    const identity = updateModalIdentity(versionInfo, result);
-    const state = readUpdateModalState();
-    const lastSeenAt = Number(state?.lastSeenAt || 0);
-
-    if (!updateModalStateMatches(state, identity)) {
-        return true;
-    }
-
-    if (lastSeenAt > Date.now()) {
-        return true;
-    }
-
-    return Date.now() - lastSeenAt >= UPDATE_MODAL_RATE_LIMIT_MS;
-}
-
-function handleUpdateCheckStorageEvent(event) {
-    if (event.key === UPDATE_CHECK_DISABLED_KEY) {
-        syncUpdateCheckToggle();
-        if (isUpdateCheckDisabled()) {
-            markWsprryPiUpdateChecksDisabled();
-            renderUpdateCheckPanelDisabled();
-            const modalEl = document.getElementById("confirmModal");
-            if (modalEl?.dataset.updateCheckActive === "true") {
-                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
-            }
-        } else if (lastWsprryPiVersionResponse) {
-            checkForWsprryPiUpdate(lastWsprryPiVersionResponse);
-        }
-        return;
-    }
-
-    if (
-        lastWsprryPiVersionResponse &&
-        (event.key?.startsWith(`${UPDATE_CHECK_CACHE_PREFIX}:`) ||
-            event.key?.startsWith(`${UPDATE_CHECK_FAILURE_CACHE_PREFIX}:`))
-    ) {
-        const versionInfo = parseWsprryPiVersionResponse(lastWsprryPiVersionResponse);
-        if (versionInfo?.ok && event.key === updateCheckCacheKey(versionInfo)) {
-            renderUpdateCheckPanel(versionInfo, readUpdateCheckCache(versionInfo));
-        } else if (versionInfo?.ok && event.key === updateCheckFailureCacheKey(versionInfo)) {
-            renderUpdateCheckPanelFailure(readUpdateCheckFailureCache(versionInfo), versionInfo);
-        }
-        return;
-    }
-
-    if (event.key !== UPDATE_MODAL_STATE_KEY || !activeUpdateModalIdentity) {
-        return;
-    }
-
-    const state = parseUpdateModalState(event.newValue);
-    if (
-        updateModalStateMatches(state, activeUpdateModalIdentity) &&
-        (state.reason === "dismissed" || state.reason === "opened")
-    ) {
-        const modalEl = document.getElementById("confirmModal");
-        if (modalEl?.dataset.updateCheckActive === "true") {
-            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
-        }
-    }
-}
-
-function appendUpdateModalBodyLink(body, result, exactRelease) {
-    const link = document.createElement("a");
-    link.href = result.releaseUrl || UPDATE_CHECK_RELEASES_URL;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.textContent = exactRelease && result.releaseTitle
-        ? result.releaseTitle
-        : "GitHub releases";
-
-    body.appendChild(link);
-}
-
-function isTaggedReleaseUpdate(result) {
-    return result?.fallbackUsed !== true &&
-        Boolean(result?.releaseTitle) &&
-        Boolean(result?.remoteVersionSelected);
-}
-
-function formatUpdateModalBranchTarget(result) {
-    const branch = result?.targetBranch || "update";
-    const sha = shortSha(result?.targetHeadSha);
-    return sha ? `${branch}+${sha}` : branch;
-}
-
-function markUpdateCheckModalActive(modalEl) {
-    if (modalEl) {
-        modalEl.dataset.updateCheckActive = "true";
-    }
-}
-
-function clearUpdateCheckModalActive(modalEl) {
-    if (modalEl) {
-        delete modalEl.dataset.updateCheckActive;
-    }
-    activeUpdateModalIdentity = null;
+    setAptStorage(UPDATE_CHECK_DISABLED_KEY, String(disabled));
+    syncAptPreference();
 }
 
 function releaseUpdateCheckModalOwnership(modalEl) {
-    if (!modalEl) {
-        return;
-    }
-
-    clearUpdateCheckModalActive(modalEl);
+    if (!modalEl) return;
+    delete modalEl.dataset.updateCheckActive;
+    aptModalVersion = "";
     $(modalEl).off("hidden.bs.modal.updateCheck");
 }
 
-function showWsprryPiUpdateModal(versionInfo, result) {
-    const modalEl = document.getElementById("confirmModal");
-    if (!modalEl || !shouldShowUpdateModal(versionInfo, result)) {
-        return;
-    }
+function closeAptNotice() {
+    const modal = document.getElementById("confirmModal");
+    if (modal?.dataset.updateCheckActive === "true") bootstrap.Modal.getInstance(modal)?.hide();
+}
 
-    const confirmModal = bootstrap.Modal.getOrCreateInstance(modalEl, {
-        backdrop: "static",
-        keyboard: false
-    });
-    const taggedReleaseUpdate = isTaggedReleaseUpdate(result);
-    const releaseMessage = taggedReleaseUpdate
-        ? "A release is available for this update: "
-        : "Review the update channel given to you for this pre-release version.";
-
-    writeUpdateModalState(versionInfo, result, "shown");
-    activeUpdateModalIdentity = updateModalIdentity(versionInfo, result);
-    markUpdateCheckModalActive(modalEl);
-    document.getElementById("confirmModalLabel").textContent = result.versionComparisonUsed === "commit"
-        ? "Newer branch build available"
-        : "Update available";
-
+function showAptNotice(result) {
+    const modal = document.getElementById("confirmModal");
+    if (!modal || document.hidden || document.querySelector(".modal.show, .modal-backdrop") ||
+        aptStorage(APT_DISMISSED_KEY) === result.candidate) return;
+    resetConfirmationDialogState();
+    aptModalVersion = result.candidate;
+    modal.dataset.updateCheckActive = "true";
+    document.getElementById("confirmModalLabel").textContent = "Software Update Available";
     const body = document.getElementById("confirmModalBody");
-    body.classList.remove("confirm-modal-body--preformatted");
-    body.textContent = "";
-
-    const summaryText = result.versionComparisonUsed === "semver" && result.remoteVersionSelected
-        ? `${result.localVersionParsed || versionInfo.currentModalVersion} is behind release ${result.remoteVersionSelected}.`
-        : `${versionInfo.currentModalVersion} is behind ${formatUpdateModalBranchTarget(result)}.`;
-    body.appendChild(document.createTextNode(summaryText));
-    body.appendChild(document.createElement("br"));
-    if (result.fallbackUsed === true) {
-        debugConsole("DEBUG", "The current branch is not available upstream. Updates are being checked against " + result.targetBranch + ".");
-    }
-    body.appendChild(document.createTextNode(releaseMessage));
-    if (taggedReleaseUpdate) {
-        appendUpdateModalBodyLink(body, result, taggedReleaseUpdate);
-        body.appendChild(document.createElement("br"));
-    }
-    const disableLink = document.createElement("button");
-    disableLink.type = "button";
-    disableLink.id = "disableUpdateChecks";
-    disableLink.className = "btn btn-link btn-sm update-modal__disable-action mt-2";
-    disableLink.textContent = "Never check again (re-enable in About)";
-    disableLink.addEventListener("click", () => {
-        writeUpdateModalState(versionInfo, result, "dismissed");
-        setUpdateCheckDisabled(true);
-        markWsprryPiUpdateChecksDisabled();
-        confirmModal.hide();
+    const summary = document.createElement("p");
+    summary.className = "text-break";
+    summary.textContent = `WsprryPi ${result.candidate} is available on the ${result.channel} channel. You have ${result.installed} installed. Use APT on the station to update.`;
+    const instructions = document.createElement("a");
+    instructions.href = document.getElementById("versionUpdateLink").href;
+    instructions.textContent = "Update Instructions";
+    instructions.target = "_blank";
+    instructions.rel = "noopener";
+    const disable = document.createElement("button");
+    disable.type = "button";
+    disable.id = "disableUpdateChecks";
+    disable.className = "btn btn-link btn-sm d-block update-modal__disable-action mt-2";
+    disable.textContent = "Never check again (re-enable in About)";
+    disable.onclick = () => setUpdateCheckDisabled(true);
+    body.replaceChildren(summary, instructions, disable);
+    $("#confirmActionBtn").addClass("d-none");
+    $("#confirmCancelBtn").text("Dismiss");
+    $(modal).one("hidden.bs.modal.updateCheck", () => {
+        if (aptModalVersion && !isUpdateCheckDisabled()) {
+            setAptStorage(APT_DISMISSED_KEY, aptModalVersion);
+        }
+        releaseUpdateCheckModalOwnership(modal);
+        resetConfirmationDialogState();
     });
-    body.appendChild(disableLink);
-
-    const $cancelBtn = $("#confirmCancelBtn");
-    const $confirmBtn = $("#confirmActionBtn");
-    $cancelBtn
-        .text("Dismiss")
-        .removeClass("d-none")
-        .off("click")
-        .on("click", () => {
-            writeUpdateModalState(versionInfo, result, "dismissed");
-        });
-    $confirmBtn
-        .attr("class", "btn btn-primary")
-        .toggleClass("d-none", !taggedReleaseUpdate)
-        .text("View release")
-        .off("click")
-        .on("click", () => {
-            writeUpdateModalState(versionInfo, result, "opened");
-            confirmModal.hide();
-            window.open(result.releaseUrl || UPDATE_CHECK_RELEASES_URL, "_blank", "noopener");
-        });
-
-    $(modalEl)
-        .off("hidden.bs.modal.updateCheck")
-        .one("hidden.bs.modal.updateCheck", () => {
-            if (modalEl.dataset.updateCheckActive !== "true") {
-                return;
-            }
-
-            writeUpdateModalState(versionInfo, result, "dismissed");
-            clearUpdateCheckModalActive(modalEl);
-            resetConfirmationDialogState();
-        });
-
-    confirmModal.show();
+    bootstrap.Modal.getOrCreateInstance(modal).show();
 }
 
-function applyWsprryPiUpdateResult(versionInfo, result, options = {}) {
-    if (result) {
-        const localStateTitle = buildLocalUpdateStateTitle(result);
-        debugConsole(
-            "debug",
-            `Update check selected targetBranch=${result.targetBranch}, fallbackUsed=${result.fallbackUsed === true}, targetHeadSha=${result.targetHeadSha}, status=${result.versionComparisonStatus || "unspecified"}, reason=${result.selectionReason || "unspecified"}${localStateTitle ? `, displayState=${localStateTitle}` : ""}`
-        );
-    }
+function aptSummary(result) {
+    const text = [APT_MESSAGES[result.status]];
+    if (result.channel) text.push("Channel: " + result.channel[0].toUpperCase() + result.channel.slice(1));
+    if (result.installed) text.push("Installed: " + result.installed);
+    if (result.status === "available") text.push("Available: " + result.candidate);
+    if (result.checked) text.push("Checked: " + new Date(result.checked * 1000).toLocaleString());
+    return text.join("\n");
+}
 
-    if (!result || result.updateAvailable !== true) {
-        markWsprryPiLocalUpdateState(result);
-        return;
+function renderAptStatus(result) {
+    aptNoticePending = false;
+    const available = result.status === "available";
+    const summary = aptSummary(result);
+    for (const el of document.querySelectorAll("#updateCheckStatus, #aboutUpdateStatus")) {
+        el.dataset.state = result.status;
+        el.textContent = summary;
     }
+    document.getElementById("versionUpdateLink").classList.toggle("d-none", !available);
+    document.getElementById("versionText").classList.toggle("update-available", available);
+    document.getElementById("updateCheckAction")?.classList.toggle("d-none", !available);
+    const details = document.getElementById("updateCheckTechnicalList");
+    if (details) {
+        details.replaceChildren();
+        for (const [name, value] of [["Installed", result.installed], ["APT Candidate", result.candidate],
+            ["Index Published", result.published && new Date(result.published * 1000).toLocaleString()],
+            ["Index Expires", result.expires && new Date(result.expires * 1000).toLocaleString()]]) {
+            if (!value) continue;
+            const label = document.createElement("dt"), item = document.createElement("dd");
+            label.textContent = name;
+            item.textContent = value;
+            details.append(label, item);
+        }
+        document.getElementById("updateCheckTechnical").classList.toggle("d-none", !details.children.length);
+    }
+    if (aptModalVersion && (!available || aptModalVersion !== result.candidate)) {
+        aptModalVersion = "";
+        closeAptNotice();
+    }
+    syncFixedChromeOffsets();
+}
 
-    markWsprryPiUpdateFooter(result);
-    if (options.suppressModal !== true) {
-        showWsprryPiUpdateModal(versionInfo, result);
+function aptResult(data) {
+    const unknown = {status:"unknown"};
+    if (!data || !["current","ahead","available","held","blocked","stale","configuration","unknown"].includes(data.status)) return unknown;
+    if (data.status === "unknown") return unknown;
+    const version = text => typeof text === "string" && /^[0-9][0-9a-zA-Z.+:~-]{0,127}$/.test(text);
+    if (!Number.isSafeInteger(data.checked) || data.checked <= 0 ||
+        (data.installed != null && !version(data.installed)) ||
+        (data.candidate != null && !version(data.candidate)) ||
+        (data.status !== "configuration" || data.channel != null) && !["stable","testing","development"].includes(data.channel)) return unknown;
+    if (["current","ahead","available"].includes(data.status) &&
+        (!version(data.installed) || !version(data.candidate) ||
+        (data.status === "current") !== (data.installed === data.candidate) ||
+        !Number.isSafeInteger(data.published) || !Number.isSafeInteger(data.expires) ||
+        data.published > data.checked || data.checked >= data.expires)) return unknown;
+    return data;
+}
+
+async function checkAptUpdates(manual = false) {
+    if (!manual && (isUpdateCheckDisabled() || aptRequest)) return;
+    aptRequest?.abort();
+    const request = new AbortController();
+    aptRequest = request;
+    const timer = setTimeout(() => request.abort(), 15000);
+    if (manual) renderAptStatus({status:"checking"});
+    let result = {status:"unknown"};
+    try {
+        const response = await fetch(APP_BASE_PATH + "/apt-status.php" + (manual ? "?manual=1" : ""),
+            {cache:"no-store", credentials:"same-origin", redirect:"error", signal:request.signal});
+        if (response.ok) result = aptResult(await response.json());
+    } catch { /* The station may be offline. */ }
+    finally { clearTimeout(timer); }
+    if (aptRequest !== request) return;
+    aptRequest = null;
+    renderAptStatus(result);
+    if (!manual && !isUpdateCheckDisabled() && result.status === "available") {
+        aptNoticePending = document.hidden;
+        if (!aptNoticePending) showAptNotice(result);
     }
 }
 
-function checkForWsprryPiUpdate(response, options = {}) {
-    // Disabled update checks are site-global and persisted in localStorage.
-    // The footer About toggle can remove this state and re-enable checks.
-    if (isUpdateCheckDisabled()) {
-        markWsprryPiUpdateChecksDisabled();
-        renderUpdateCheckPanelDisabled();
-        debugConsole("debug", "Update checks disabled by user preference.");
-        return;
+function syncAptPreference() {
+    const disabled = isUpdateCheckDisabled();
+    for (const toggle of document.querySelectorAll("#updateCheckToggle, #updateCheckToggleBtn")) {
+        toggle.textContent = disabled ? "Enable automatic checks" : "Disable automatic checks";
     }
+    if (disabled) {
+        aptRequest?.abort();
+        aptRequest = null;
+        renderAptStatus({status:"disabled"});
+    } else void checkAptUpdates();
+}
 
-    const versionInfo = parseWsprryPiVersionResponse(response);
-    if (!versionInfo?.ok) {
-        markWsprryPiUpdateCheckFailed(versionInfo || buildUpdateCheckFailure("malformed_response", "The /version response was not usable."));
-        renderUpdateCheckPanelFailure(versionInfo || buildUpdateCheckFailure("malformed_response", "The /version response was not usable."));
-        logUpdateCheckWarning(versionInfo || buildUpdateCheckFailure("malformed_response", "The /version response was not usable."));
-        return;
+function initUpdateCheckControls() {
+    const about = document.getElementById("aboutUpdates");
+    if (about?.dataset.apt !== "yes" || about.dataset.bound) return;
+    about.dataset.bound = "true";
+    about.classList.remove("d-none");
+    document.getElementById("updateCheckPanel")?.classList.remove("d-none");
+    for (const id of ["updateCheckToggle", "updateCheckToggleBtn"]) {
+        document.getElementById(id)?.addEventListener("click", () => setUpdateCheckDisabled(!isUpdateCheckDisabled()));
     }
-
-    debugConsole(
-        "debug",
-        `Update check parsed displayBranch=${versionInfo.displayBranch || "(none)"}, rawBranch=${versionInfo.currentBranch}, branchState=${versionInfo.branchState}, currentSha=${versionInfo.currentSha}`
-    );
-
-    const cached = options.bypassCache === true ? null : readUpdateCheckCache(versionInfo);
-    if (cached) {
-        applyWsprryPiUpdateResult(versionInfo, cached, options);
-        renderUpdateCheckPanel(versionInfo, cached);
-        return;
+    for (const id of ["aboutCheckNow", "updateCheckNowBtn"]) {
+        document.getElementById(id)?.addEventListener("click", () => checkAptUpdates(true));
     }
-
-    const cachedFailure = options.bypassCache === true ? null : readUpdateCheckFailureCache(versionInfo);
-    if (cachedFailure) {
-        debugConsole(
-            "debug",
-            `Update check failure rate limit active for ${versionInfo.currentBranch} ${shortSha(versionInfo.currentSha)}: ${cachedFailure.code || "unknown"}`
-        );
-        markWsprryPiUpdateCheckFailed(cachedFailure);
-        renderUpdateCheckPanelFailure(cachedFailure, versionInfo);
-        logUpdateCheckWarning(cachedFailure);
-        return;
-    }
-
-    buildWsprryPiUpdateResult(versionInfo)
-        .then((result) => {
-            writeUpdateCheckCache(versionInfo, result);
-            applyWsprryPiUpdateResult(versionInfo, result, options);
-            renderUpdateCheckPanel(versionInfo, result);
-        })
-        .catch((error) => {
-            const failure = writeUpdateCheckFailureCache(versionInfo, error);
-            markWsprryPiUpdateCheckFailed(failure);
-            renderUpdateCheckPanelFailure(failure, versionInfo);
-            logUpdateCheckWarning(failure);
-        });
+    window.addEventListener("storage", event => {
+        if (event.key === UPDATE_CHECK_DISABLED_KEY) syncAptPreference();
+        if (event.key === APT_DISMISSED_KEY && event.newValue === aptModalVersion) closeAptNotice();
+    });
+    syncAptPreference();
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && aptNoticePending) void checkAptUpdates();
+    });
+    window.setInterval(() => checkAptUpdates(), 60 * 60 * 1000);
 }
 
 function normalizeUiBuildId(value) {

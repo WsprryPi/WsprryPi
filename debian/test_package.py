@@ -6,10 +6,102 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import apt_status
 
 import stage
 import provision
+
+
+class AptStatus(unittest.TestCase):
+    def test_subscription(self):
+        for name, parts in apt_status.CHANNELS.items():
+            source = (f"Types: deb\nURIs: https://apt.wsprrypi.net\nSuites: trixie\n"
+                      f"Components: {parts} insights-testing\nArchitectures: armhf\nSigned-By: {apt_status.KEY}\n")
+            self.assertEqual(apt_status.subscription(source, "trixie", "armhf"), name)
+            for bad in ("", source + "Trusted: yes", source.replace("https:", "http:"),
+                        source.replace("node", "other"), source.replace("armhf", "arm64")):
+                self.assertIsNone(apt_status.subscription(bad, "trixie", "armhf"))
+
+    def test_release(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(apt_status, "LISTS", Path(root)), \
+                patch.object(apt_status.subprocess, "run") as verify, \
+                patch.object(apt_status.subprocess, "check_output", return_value=b"index") as unpack:
+            prefix = apt_status.HOST + "_dists_bookworm_"
+            index = Path(root)/(prefix + "node_binary-arm64_Packages.lz4")
+            digest = apt_status.hashlib.sha256(b"index").hexdigest()
+            (Path(root)/(prefix + "InRelease")).write_text(
+                "Date: Thu, 01 Jan 1970 00:01:00 GMT\nValid-Until: Thu, 01 Jan 1970 00:02:00 GMT\n"
+                f"SHA256:\n {digest} 5 node/binary-arm64/Packages\n")
+
+            def read(now):
+                return apt_status.release("bookworm", "arm64", "stable", now)
+
+            self.assertIsNone(read(90))
+            index.touch()
+            self.assertEqual(read(60), (60, 120))
+            self.assertTrue(verify.call_args.kwargs["check"])
+            self.assertIsNone(read(59))
+            self.assertIsNone(read(120))
+            unpack.return_value = b"other"
+            self.assertIsNone(read(90))
+
+    def test_policy(self):
+        class Cache(dict):
+            broken_count = 0
+
+            def get_changes(self):
+                return list(self.values())
+
+        cache = Cache()
+        policy = Mock(CURSTATE_INSTALLED=6, SELSTATE_INSTALL=1, SELSTATE_HOLD=2)
+        policy.version_compare.return_value = 1
+        for name in apt_status.PACKAGES:
+            pkg = cache[name] = Mock(is_installed=True, marked_upgrade=True,
+                                     marked_delete=False, marked_downgrade=False)
+            pkg._pkg.current_state = 6
+            pkg._pkg.selected_state = 1
+            pkg.installed.version = "1.0-1"
+            pkg.candidate.version = "1.0-2"
+            pkg.candidate.uris = ["https://apt.wsprrypi.net/pool/test.deb"]
+            pkg.candidate.origins = [Mock(archive="trixie", origin="WsprryPi",
+                                          component="node-testing", trusted=True, site=apt_status.HOST)]
+
+        def check(expected):
+            self.assertEqual(apt_status.assess(cache, policy, "trixie", "testing")["status"], expected)
+
+        check("available")
+        core = cache["wsprrypi-core"]
+        for obj, attr, value, expected in [
+                (core, "is_installed", False, "configuration"),
+                (core._pkg, "selected_state", 2, "held"),
+                (core.candidate, "version", "1.0-1", "blocked"),
+                (core.candidate.origins[0], "trusted", False, "blocked"),
+                (core.candidate.origins[0], "component", "node-development", "blocked"),
+                (core, "marked_delete", True, "blocked"),
+                (core, "marked_upgrade", False, "blocked"),
+                (cache, "broken_count", 1, "blocked")]:
+            with patch.object(obj, attr, value):
+                check(expected)
+        del cache["wsprrypi"]
+        check("available")
+        policy.version_compare.return_value = -1
+        check("ahead")
+        for pkg in cache.values():
+            pkg.candidate.version = pkg.installed.version
+        policy.version_compare.return_value = 0
+        check("current")
+
+    def test_cache(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(apt_status, "CACHE_ROOT", Path(root)), \
+                patch.object(apt_status, "fingerprint", return_value=[]), \
+                patch.object(apt_status, "inspect", return_value={"status": "current"}) as inspect:
+            apt_status.query(False)
+            apt_status.query(False)
+            self.assertEqual(inspect.call_count, 1)
+            apt_status.query(True)
+            self.assertEqual(inspect.call_count, 2)
 
 
 class Contract(unittest.TestCase):

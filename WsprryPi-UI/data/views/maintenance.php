@@ -235,34 +235,34 @@ require __DIR__ . '/../card_header.php';
 
                         <section
                             id="updateCheckPanel"
-                            class="maintenance-pane maintenance-pane--update"
+                            class="maintenance-pane maintenance-pane--update d-none"
                             aria-labelledby="updateCheckPanelTitle">
-                            <h2 id="updateCheckPanelTitle" class="maintenance-section-title h5 mb-0">Checking Update Status</h2>
+                            <h2 id="updateCheckPanelTitle" class="maintenance-section-title h5 mb-0">Software Updates</h2>
                             <div
                                 id="updateCheckStatus"
-                                class="maintenance-update-status visually-hidden"
+                                class="maintenance-update-status"
                                 role="status"
                                 aria-live="polite"
                                 aria-atomic="true">
-                                Waiting for version data.
+                                Checking local APT indexes…
                             </div>
                             <details id="updateCheckTechnical" class="maintenance-update-technical d-none">
-                                <summary id="updateCheckTechnicalSummary">Technical Details ▼</summary>
+                                <summary id="updateCheckTechnicalSummary">Technical Details</summary>
                                 <dl id="updateCheckTechnicalList" class="maintenance-update-technical-list"></dl>
                             </details>
-                            <div id="updateCheckAction" class="maintenance-update-action d-none"></div>
+                            <div id="updateCheckAction" class="maintenance-update-action d-none"><a href="https://pidocs.wsprrypi.net/devel/Install/station_updates.html" target="_blank" rel="noopener">Update Instructions</a></div>
                             <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
                                 <button
                                     id="updateCheckNowBtn"
                                     type="button"
                                     class="btn btn-outline-primary">
-                                    Check now
+                                    Check Now
                                 </button>
                                 <button
                                     id="updateCheckToggleBtn"
                                     type="button"
                                     class="btn btn-outline-secondary">
-                                    Disable update checks
+                                    Disable automatic checks
                                 </button>
                             </div>
                         </section>

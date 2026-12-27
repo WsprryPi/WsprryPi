@@ -2,6 +2,14 @@
 
 This is the Bootstrap UI for [Wsprry Pi](https://github.com/WsprryPi/WsprryPi/). It is installed with the current application installation.
 
+## Station Software Updates
+
+On APT-managed stations, **About** and **Maintenance → Software Updates** show the result of checking the station’s configured channel. Automatic checks run on page load and hourly while the page is open. **Check Now** reads the existing local APT indexes even when automatic checks are off. It bypasses the hourly result cache. Neither check refreshes indexes, installs software, nor contacts GitHub. Refresh the station’s indexes through normal APT maintenance to see newly published packages.
+
+**Dismiss** silences the notification for that Debian version in this browser. **Never check again** turns off automatic checks until they are enabled again in About or Maintenance. Other installations hide these controls. Browser refresh prompts for changed local UI files operate independently.
+
+The web package runs the read-only helper through PHP as the web server user. The helper checks the signed release, package indexes, installed station packages, APT policy, and a simulated dependency resolution. A hold, missing metadata, or an unresolved upgrade cannot trigger an update alert.
+
 ## Browser dependencies
 
 The UI serves its browser libraries and fonts locally, including the standalone diagnostic-log viewer. The main interface uses Bootswatch Zephyr; the standalone viewer uses plain Bootstrap CSS and does not load the shared application shell.

@@ -298,14 +298,8 @@ async function reviewIntegratedUi(client, origin, evidence) {
             await waitFor("!!document.querySelector('.logs-line')", "production log record");
         }
         if (view === "maintenance") {
-            await evaluate("setUpdateCheckDisabled(false);updateWsprryPiVersion();");
-            await waitFor("document.getElementById('updateCheckStatus').dataset.state==='failed'", "unavailable version settles panel");
-            assert.equal(await evaluate("document.getElementById('updateCheckPanelTitle').textContent"), "Unable to Check for Updates");
-            // Exercise the malformed-success branch separately from HTTP failure.
-            await evaluate(`window.__oldGetJson=getJsonWithEndpointFallback;getJsonWithEndpointFallback=()=>$.Deferred().resolve({}).promise();updateWsprryPiVersion();getJsonWithEndpointFallback=window.__oldGetJson;`);
-            assert.equal(await evaluate("document.getElementById('updateCheckStatus').dataset.state"), "failed");
-            await evaluate("setUpdateCheckDisabled(true);updateWsprryPiVersion();");
-            await waitFor("document.getElementById('updateCheckStatus').dataset.state==='disabled'", "disabled preference retained");
+            assert(await evaluate('!document.getElementById("updateCheckPanel").checkVisibility() && !document.getElementById("aboutUpdates").checkVisibility()'));
+            assert(await evaluate('!performance.getEntriesByType("resource").some(r=>/apt-status|api.github.com/.test(r.name))'));
         }
         for (const theme of ["light","dark"]) for (const size of [{name:"desktop",width:1440,height:1000},{name:"compact",width:1024,height:1000},{name:"mobile",width:390,height:844}]) {
             await client.send("Emulation.setDeviceMetricsOverride", {width:size.width,height:size.height,deviceScaleFactor:1,mobile:size.name==='mobile'});

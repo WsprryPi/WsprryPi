@@ -10,7 +10,7 @@
                 <a
                     id="versionUpdateLink"
                     class="footer-version-update-link d-none"
-                    href="https://github.com/WsprryPi/WsprryPi/releases"
+                    href="https://pidocs.wsprrypi.net/devel/Install/station_updates.html"
                     target="_blank"
                     rel="noopener"
                     title="An update is available"
@@ -23,9 +23,13 @@
                 <div class="footer-meta__panel">
                     <div>Copyright © 2023 - 2026 Lee Bussy [AA0NT].</div>
                     <div>Licensed under the MIT License.</div>
-                    <button type="button" id="updateCheckToggle" class="btn btn-link btn-sm footer-meta__action px-0">
-                        Disable update checks
-                    </button>
+                    <div id="aboutUpdates" class="d-none border-top mt-2 pt-2" data-apt="<?= __DIR__ === '/usr/share/wsprrypi/web' && is_file('/var/lib/dpkg/info/wsprrypi-web.list') ? 'yes' : 'no' ?>">
+                        <div id="aboutUpdateStatus" role="status"></div>
+                        <div class="d-flex flex-wrap gap-3">
+                            <button type="button" id="aboutCheckNow" class="btn btn-link btn-sm footer-meta__action px-0">Check Now</button>
+                            <button type="button" id="updateCheckToggle" class="btn btn-link btn-sm footer-meta__action px-0">Disable automatic checks</button>
+                        </div>
+                    </div>
                 </div>
             </details>
         </div>

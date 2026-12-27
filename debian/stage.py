@@ -154,6 +154,7 @@ def stage(profile):
     put(WEB / "etc/wsprrypi/apache-network-policy.conf", policy["render"]("enforced"))
     put(WEB / "etc/apache2/conf-available/wsprrypi.conf", APACHE_CONFIG)
     put(WEB / "usr/share/wsprrypi/apache-root.conf", ROOT_REDIRECT)
+    put(WEB / "usr/lib/wsprrypi/apt_status.py", Path("debian/apt_status.py").read_bytes())
     stage_ui(commit, version)
     put(CORE / UNITS / "wsprrypi.service.d/40-hardware.conf",
         hardware_unit(subprocess.check_output(["dpkg-architecture", "-qDEB_HOST_ARCH"], text=True).strip()))

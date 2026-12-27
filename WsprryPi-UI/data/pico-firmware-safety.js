@@ -5,7 +5,7 @@
     let maintenance = null, localPending = false, timer = null, closed = false, polling = false, setupLock;
     let maintenanceEpoch = 0;
     const held = new Map();
-    const safeIds = new Set(["pico-firmware-read", "pico-firmware-recover", "fleet-refresh", "updateCheckToggle", "hostRoleRetry"]);
+    const safeIds = new Set(["pico-firmware-read", "pico-firmware-recover", "fleet-refresh", "updateCheckToggle", "aboutCheckNow", "updateCheckToggleBtn", "updateCheckNowBtn", "hostRoleRetry"]);
     function allowed(control) {
         if(control.closest('#backupRestore')) {
             // Independent maintenance remains reachable through backend loss.

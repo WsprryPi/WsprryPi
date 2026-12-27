@@ -307,15 +307,10 @@ int main()
             site_source.find("let dismissedUiRefreshBuildId = null;") != std::string::npos &&
             site_source.find("const UI_BUILD_POLL_INTERVAL_MS = 60 * 1000;") != std::string::npos &&
             site_source.find("const UI_REFRESH_REQUEST_PARAM = \"ui_refresh\";") != std::string::npos &&
-            site_source.find("const GITHUB_UPDATE_POLL_INTERVAL_MS = 60 * 60 * 1000;") != std::string::npos &&
             site_source.find("window.WSPRRYPI_INSTALLED_UI_BUILD_ID") != std::string::npos &&
             site_source.find("window.WSPRRYPI_UI_BUILD_ID") == std::string::npos &&
-            site_source.find("let githubUpdatePollTimer = null;") != std::string::npos &&
             site_source.find("function checkUiBuildVersion()") != std::string::npos &&
             site_source.find("function initUiBuildChangePolling()") != std::string::npos &&
-            site_source.find("function initGithubUpdatePolling()") != std::string::npos &&
-            site_source.find("if (githubUpdatePollTimer !== null)") != std::string::npos &&
-            site_source.find("githubUpdatePollTimer = window.setInterval(\n        updateWsprryPiVersion,\n        GITHUB_UPDATE_POLL_INTERVAL_MS\n    );") != std::string::npos &&
             site_source.find("document.addEventListener(\"visibilitychange\"") != std::string::npos &&
             site_source.find("function maybePromptForUiRefresh(versionResponse)") != std::string::npos &&
             site_source.find("function sharedConfirmModalIsVisible()") != std::string::npos &&
@@ -325,8 +320,6 @@ int main()
             site_source.find("uiRefreshPromptActive = promptShown === true;") != std::string::npos &&
             site_source.find("getJsonWithEndpointFallback(UI_IDENTITY_ENDPOINT)\n        .done(function (response) {\n            if (response && response.installed_ui_build_id) {\n                maybePromptForUiRefresh(response);") != std::string::npos &&
             site_source.find("// Start UI build polling from global script initialization as soon as site.js") != std::string::npos &&
-            site_source.find("initUiBuildChangePolling();\ninitGithubUpdatePolling();\n\nfunction getPersistedTabStorageKey") != std::string::npos &&
-            site_source.find("initUiBuildChangePolling();\n    initGithubUpdatePolling();\n    let transmitterStarted") != std::string::npos &&
             site_source.find("if (!window.ControllerMode || window.ControllerMode.transmitter)") != std::string::npos &&
             site_source.find("if (uiBuildPollTimer !== null)") != std::string::npos &&
             site_source.find("installedBuildId === dismissedUiRefreshBuildId") != std::string::npos &&
@@ -365,151 +358,15 @@ int main()
             web_server_source.find("j[\"wspr_build_dirty\"] = get_exe_build_dirty();") != std::string::npos &&
             web_server_source.find("j[\"wspr_build_dirty_state\"] = build_dirty_metadata(") != std::string::npos,
         "build metadata must pass sanitized MAKE_BRH for display, raw MAKE_RAW_BRH and branch-state for update lookup, full commit and build-time dirty state to version.cpp, and expose structured version, branch, commit, and dirty metadata in /version");
-    const std::size_t update_footer_pos =
-        site_source.find("markWsprryPiUpdateFooter(result);");
-    const std::size_t update_modal_pos =
-        site_source.find("showWsprryPiUpdateModal(versionInfo, result);");
     require(
-        site_source.find("const UPDATE_MODAL_STATE_KEY = \"wsprrypi.updateModalState\";") != std::string::npos &&
-            site_source.find("const UPDATE_CHECK_DISABLED_KEY = \"wsprrypi.updateCheckDisabled\";") != std::string::npos &&
-            site_source.find("const UPDATE_MODAL_RATE_LIMIT_MS = 2 * 60 * 60 * 1000;") != std::string::npos &&
-            site_source.find("let fallbackUpdateModalState = null;") != std::string::npos &&
-            site_source.find("let activeUpdateModalIdentity = null;") != std::string::npos &&
-            site_source.find("function updateModalIdentity(versionInfo, result)") != std::string::npos &&
-            site_source.find("Modal rate limiting is also site-global; the current page path is not") != std::string::npos &&
-            site_source.find("branch: result.targetBranch || \"\",") != std::string::npos &&
-            site_source.find("currentSha: versionInfo.currentSha || result.currentSha || \"\",") != std::string::npos &&
-            site_source.find("targetSha: result.targetHeadSha || result.remoteVersionSelected || \"\",") != std::string::npos &&
-            site_source.find("updateUrl: result.releaseUrl || UPDATE_CHECK_RELEASES_URL") != std::string::npos &&
-            site_source.find("function updateModalStateMatches(state, identity)") != std::string::npos &&
-            site_source.find("state.targetSha === identity.targetSha") != std::string::npos &&
-            site_source.find("state.updateUrl === identity.updateUrl") != std::string::npos &&
-            site_source.find("function shouldShowUpdateModal(versionInfo, result)") != std::string::npos &&
-            site_source.find("if (!updateModalStateMatches(state, identity))") != std::string::npos &&
-            site_source.find("if (lastSeenAt > Date.now())") != std::string::npos &&
-            site_source.find("return Date.now() - lastSeenAt >= UPDATE_MODAL_RATE_LIMIT_MS;") != std::string::npos &&
-            site_source.find("function handleUpdateCheckStorageEvent(event)") != std::string::npos &&
-            site_source.find("event.key === UPDATE_CHECK_DISABLED_KEY") != std::string::npos &&
-            site_source.find("event.key !== UPDATE_MODAL_STATE_KEY || !activeUpdateModalIdentity") != std::string::npos &&
-            site_source.find("updateModalStateMatches(state, activeUpdateModalIdentity)") != std::string::npos &&
-            site_source.find("state.reason === \"dismissed\" || state.reason === \"opened\"") != std::string::npos &&
-            site_source.find("writeUpdateModalState(versionInfo, result, \"shown\");") != std::string::npos &&
-            site_source.find("activeUpdateModalIdentity = updateModalIdentity(versionInfo, result);") != std::string::npos &&
-            site_source.find("writeUpdateModalState(versionInfo, result, \"dismissed\");") != std::string::npos &&
-            site_source.find("window.localStorage.setItem(UPDATE_MODAL_STATE_KEY, JSON.stringify(state));") != std::string::npos &&
-            site_source.find("Never check again (re-enable in About)") != std::string::npos &&
-            site_source.find("setUpdateCheckDisabled(true);") != std::string::npos &&
-            site_source.find("Site-global localStorage preference. When enabled, checkForWsprryPiUpdate()") != std::string::npos &&
-            site_source.find("returns before any GitHub update-check API calls are made.") != std::string::npos &&
-            site_source.find("Footer About is the user-facing re-enable path after \"Never check again\".") != std::string::npos &&
-            site_source.find("The footer About toggle can remove this state and re-enable checks.") != std::string::npos &&
-            site_source.find("if (isUpdateCheckDisabled())") != std::string::npos &&
-            site_source.find("Update checks disabled by user preference.") != std::string::npos &&
-            site_source.find("function markWsprryPiUpdateChecksDisabled()") != std::string::npos &&
-            site_source.find("function initUpdateCheckControls()") != std::string::npos &&
-            site_source.find("function renderUpdateCheckPanel(versionInfo = null, result = null)") != std::string::npos &&
-            site_source.find("function renderUpdateCheckPanelFailure(error, versionInfo = null)") != std::string::npos &&
-            site_source.find("function renderUpdateCheckPanelDisabled()") != std::string::npos &&
-            site_source.find("function getUserFacingUpdateSummary(result = null)") != std::string::npos &&
-            site_source.find("function updateCheckPanelTitleText(result = null)") != std::string::npos &&
-            site_source.find("function updateCheckPanelHasReleaseLink(result = null)") != std::string::npos &&
-            site_source.find("function renderUpdateCheckPanelTitle(elements, result = null, overrideText = \"\")") != std::string::npos &&
-            site_source.find("title: document.getElementById(\"updateCheckPanelTitle\"),") != std::string::npos &&
-            site_source.find("return \"You Are on the Current Version\";") != std::string::npos &&
-            site_source.find(": \"An Update Is Available\";") != std::string::npos &&
-            site_source.find("? \"A Newer Branch Build Is Available\"") != std::string::npos &&
-            site_source.find("return \"Local Build Has Modifications\";") != std::string::npos &&
-            site_source.find("return \"Local Build Is Newer Than the Latest Published Version\";") != std::string::npos &&
-            site_source.find("elements.title.appendChild(document.createTextNode(\"An Update Is Available: \"));") != std::string::npos &&
-            site_source.find("link.href = result.releaseUrl;") != std::string::npos &&
-            site_source.find("link.textContent = result.remoteVersionSelected;") != std::string::npos &&
-            site_source.find("result.versionComparisonUsed === \"semver\"") != std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, result);") != std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Unable to Check for Updates\");") != std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Update Checks Are Disabled\");") != std::string::npos &&
-            site_source.find("return \"You Are on the Current Version.\";") == std::string::npos &&
-            site_source.find("return \"An Update Is Available.\";") == std::string::npos &&
-            site_source.find("return \"Local Build Has Modifications.\";") == std::string::npos &&
-            site_source.find("return \"Local Build Is Newer Than the Latest Published Version.\";") == std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Unable to Check for Updates.\");") == std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Update Checks Are Disabled.\");") == std::string::npos &&
-            site_source.find("function buildTechnicalDetails(versionInfo = null, result = null, failure = null)") != std::string::npos &&
-            site_source.find("function renderUpdateCheckTechnicalDetails(elements, details)") != std::string::npos &&
-            site_source.find("function appendUpdateCheckCodeText(parent, value)") != std::string::npos &&
-            site_source.find("function appendUpdateCheckLinkText(parent, value)") != std::string::npos &&
-            site_source.find("function formatUpdateCheckTitleCase(value)") != std::string::npos &&
-            site_source.find("function formatUpdateCheckSentence(value)") != std::string::npos &&
-            site_source.find("function buildUpdateCheckTargetParts(result = null)") != std::string::npos &&
-            site_source.find("const code = document.createElement(\"code\");") != std::string::npos &&
-            site_source.find("const link = document.createElement(\"a\");") != std::string::npos &&
-            site_source.find("link.href = value;") != std::string::npos &&
-            site_source.find("label: \"Branch\", value: result.targetBranch") != std::string::npos &&
-            site_source.find("label: \"Commit\", value: shortSha(result.targetHeadSha)") != std::string::npos &&
-            site_source.find("appendUpdateCheckTechnicalDetail(\n        details,\n        \"Current\",\n        updateCheckPanelCurrentText(versionInfo),\n        { code: true }\n    );") != std::string::npos &&
-            site_source.find("appendUpdateCheckTechnicalDetail(\n        details,\n        \"Branch\",\n        versionInfo?.currentBranch || result?.currentBranch,\n        { code: true }\n    );") != std::string::npos &&
-            site_source.find("appendUpdateCheckTechnicalDetail(\n        details,\n        \"Current SHA\",\n        versionInfo?.currentSha || result?.currentSha,\n        { code: true }\n    );") != std::string::npos &&
-            site_source.find("appendUpdateCheckTechnicalDetail(details, \"Update URL\", result?.releaseUrl, { link: true });") != std::string::npos &&
-            site_source.find("formatUpdateCheckTitleCase(result?.versionComparisonUsed)") != std::string::npos &&
-            site_source.find("formatUpdateCheckSentence(result?.versionComparisonStatus)") != std::string::npos &&
-            site_source.find("result?.localVersionParsed || formatUpdateCheckSemver(versionInfo?.localVersionParsedObject),\n        { code: true }") != std::string::npos &&
-            site_source.find("appendUpdateCheckTechnicalParts(details, \"Target\", targetParts);") != std::string::npos &&
-            site_source.find("description.appendChild(document.createTextNode(\" - \"));") != std::string::npos &&
-            site_source.find("description.appendChild(document.createTextNode(`${part.label}: `));") != std::string::npos &&
-            site_source.find("appendUpdateCheckCodeText(description, part.value);") != std::string::npos &&
-            site_source.find("appendUpdateCheckLinkText(description, detail.value);") != std::string::npos &&
-            site_source.find("label: \"Summary\"") != std::string::npos &&
-            site_source.find("Technical Details ▼") != std::string::npos &&
-            site_source.find("Technical Details ▲") != std::string::npos &&
-            site_source.find("A newer version is available.") != std::string::npos &&
-            site_source.find("A newer branch build is available.") != std::string::npos &&
-            site_source.find("This build and the selected branch have diverged.") != std::string::npos &&
-            site_source.find("You are running the latest version.") != std::string::npos &&
-            site_source.find("This build includes local modifications.") != std::string::npos &&
-            site_source.find("This build is newer than the latest published version.") != std::string::npos &&
-            site_source.find("Unable to check for updates.") != std::string::npos &&
-            site_source.find("Update checks are disabled.") != std::string::npos &&
-            site_source.find("dedupeUpdateCheckTechnicalDetails") != std::string::npos &&
-            site_source.find("function forceUpdateCheckNow()") != std::string::npos &&
-            site_source.find("bypassCache: true") != std::string::npos &&
-            site_source.find("suppressModal: true") == std::string::npos &&
-            site_source.find("const checkNowButton = document.getElementById(\"updateCheckNowBtn\");") != std::string::npos &&
-            site_source.find("checkNowButton.addEventListener(\"click\", forceUpdateCheckNow);") != std::string::npos &&
-            site_source.find("renderUpdateCheckPanel(versionInfo, result);") != std::string::npos &&
-            site_source.find("renderUpdateCheckPanelFailure(failure, versionInfo);") != std::string::npos &&
-            site_source.find("lastWsprryPiVersionResponse = response;") != std::string::npos &&
-            site_source.find("event.key?.startsWith(`${UPDATE_CHECK_CACHE_PREFIX}:`)") != std::string::npos &&
-            site_source.find("window.addEventListener(\"storage\", handleUpdateCheckStorageEvent);") != std::string::npos &&
-            site_source.find("fallbackUpdateModalState = state;") != std::string::npos &&
-            update_footer_pos != std::string::npos &&
-            update_modal_pos != std::string::npos &&
-            update_footer_pos < update_modal_pos &&
-            site_source.find("const UPDATE_CHECK_DISMISS_PREFIX") == std::string::npos &&
-            site_source.find("updateDismissalKey") == std::string::npos &&
-            site_source.find("${status.details} ${result.selectionReason}") == std::string::npos,
-        "update-available modal display must use a separate two-hour site-global localStorage state keyed by branch/current SHA/target SHA/update URL, treat future timestamps as expired, allow immediate display when the update URL changes or after unrelated failures, fall back safely when localStorage is unavailable, propagate matching dismissal across tabs, support a site-global never-check-again state, and keep the footer indicator independent from modal suppression");
-    require(
-        site_source.find("local devel probing upstream main because upstream devel returned HTTP 404") != std::string::npos &&
-            site_source.find("local devel resolved to upstream main because current SHA is reachable from main") != std::string::npos &&
-            site_source.find("local devel staying on upstream devel because current SHA is not reachable from main") != std::string::npos &&
-            site_source.find("local devel target remains upstream devel") != std::string::npos,
-        "update checker must log devel fallback, devel-to-main reachability resolution, and devel-stays-devel decisions");
-    require(
-        site_source.find("async function resolveReleaseTargetSha(targetCommitish, memo = null)") != std::string::npos &&
-            site_source.find("if (memo instanceof Map && memo.has(target))") != std::string::npos &&
-            site_source.find("return memo.get(target);") != std::string::npos &&
-            site_source.find("return rememberResolvedTarget((await lookupGithubBranch(target)).headSha);") != std::string::npos &&
-            site_source.find("`${UPDATE_CHECK_API_BASE}/git/ref/tags/${encodeURIComponent(target)}`") != std::string::npos &&
-            site_source.find("const resolvedTargets = new Map();") != std::string::npos &&
-            site_source.find("resolvedSha = await resolveReleaseTargetSha(target, resolvedTargets);") != std::string::npos,
-        "release matching must resolve each target_commitish once per scan, try branch lookup before tag lookup, and preserve tag dereferencing");
-    require(
-        site_source.find("Update check parsed displayBranch=") != std::string::npos &&
-            site_source.find("Update check branch lookup:") != std::string::npos &&
-            site_source.find("Update check branch lookup failed for") != std::string::npos &&
-            site_source.find("Update check branch lookup result for") != std::string::npos &&
-            site_source.find("Update check selected targetBranch=") != std::string::npos,
-        "update checker must log parsed display branch, raw branch/SHA, branch lookup URL/status/result, selected target branch, fallback state, and target HEAD for debugging");
-
+        site_source.find("api.github.com") == std::string::npos &&
+            site_source.find("fetchGithub") == std::string::npos &&
+            site_source.find("compareSemanticVersions") == std::string::npos &&
+            site_source.find("wsprrypi.updateCheckDisabled") != std::string::npos &&
+            site_source.find("apt-status.php") != std::string::npos &&
+            site_source.find("function checkAptUpdates(") != std::string::npos &&
+            site_source.find("function releaseUpdateCheckModalOwnership(") != std::string::npos,
+        "Update checks must use only the station APT endpoint and preserve preference and dialog ownership");
     require(
         config_view_source.find("id=\"modeChangeGuardModal\"") != std::string::npos &&
             config_view_source.find("id=\"modeChangeGuardConfirmBtn\"") != std::string::npos,
@@ -575,8 +432,8 @@ int main()
         footer_source.find("<details class=\"footer-meta\">") != std::string::npos &&
             footer_source.find("<summary>About</summary>") != std::string::npos &&
             footer_source.find("id=\"updateCheckToggle\"") != std::string::npos &&
-            footer_source.find("Disable update checks") != std::string::npos &&
-            site_source.find("toggle.textContent = disabled ? \"Enable update checks\" : \"Disable update checks\";") != std::string::npos &&
+            footer_source.find("Disable automatic checks") != std::string::npos &&
+            site_source.find("toggle.textContent = disabled ? \"Enable automatic checks\" : \"Disable automatic checks\";") != std::string::npos &&
             site_css_source.find(".footer-meta__action") != std::string::npos,
         "footer markup must keep the native click-based About disclosure and provide a site-global update-check toggle for disabling or re-enabling checks");
     require(
@@ -764,9 +621,9 @@ int main()
             maintenance_source.find("id=\"updateCheckPanel\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckPanelTitle\"") != std::string::npos &&
             maintenance_source.find("Review web UI update status.") == std::string::npos &&
-            maintenance_source.find("Checking Update Status</h2>") != std::string::npos &&
+            maintenance_source.find("Software Updates</h2>") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckStatus\"") != std::string::npos &&
-            maintenance_source.find("class=\"maintenance-update-status visually-hidden\"") != std::string::npos &&
+            maintenance_source.find("class=\"maintenance-update-status\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckCurrent\"") == std::string::npos &&
             maintenance_source.find("id=\"updateCheckTarget\"") == std::string::npos &&
             maintenance_source.find("id=\"updateCheckSummary\"") == std::string::npos &&
@@ -777,7 +634,7 @@ int main()
             maintenance_source.find("id=\"updateCheckTechnical\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnicalSummary\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnicalList\"") != std::string::npos &&
-            maintenance_source.find("Technical Details ▼") != std::string::npos &&
+            maintenance_source.find("Technical Details") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnical\" class=\"maintenance-update-technical d-none\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnical\" open") == std::string::npos &&
             maintenance_source.find("id=\"updateCheckAction\"") != std::string::npos &&

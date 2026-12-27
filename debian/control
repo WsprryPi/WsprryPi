@@ -18,7 +18,7 @@ Description: WsprryPi station daemon and maintenance tools
 
 Package: wsprrypi-web
 Architecture: all
-Depends: ${misc:Depends}, wsprrypi-core (= ${binary:Version}), apache2, php, libapache2-mod-php
+Depends: ${misc:Depends}, wsprrypi-core (= ${binary:Version}), apache2, php, libapache2-mod-php, python3-apt, gpgv
 Description: WsprryPi station browser interface
  Browser service and matching web assets for a WsprryPi station.
 

@@ -85,7 +85,6 @@ async function main() {
             assert.deepEqual(await run('Array.from(document.querySelectorAll("#controllerAccess h3"),el=>el.textContent)'), ["Manage This Pi","Manage Another Pi"]);
             await run('document.getElementById("controllerAccess").scrollIntoView({block:"center",behavior:"instant"})');
             await capture(width + "-pairing");
-            assert.equal(await run('updateCheckPanelTitleText({updateAvailable:true,versionComparisonUsed:"commit"})'), "A Newer Branch Build Is Available");
             const sizes = await run(`["disconnected","connecting","connected","transmitting"].map(state=>{
                 setConnectionState(state);
                 const pill = document.querySelector(".navbar-signal-status");
@@ -94,16 +93,54 @@ async function main() {
             })`);
             assert.deepEqual(sizes.map(row=>row[0]), ["Disconnected","Connecting…","Connected","Transmitting"]);
             for (const [,w,height,fits] of sizes) assert(w===sizes[0][1] && height===sizes[0][2] && fits, JSON.stringify(sizes));
-            await run("PicoFirmwareSafety.begin(); setUpdateCheckDisabled(false)");
+            assert(await run('["aboutUpdates","updateCheckPanel","versionUpdateLink"].every(id=>!document.getElementById(id).checkVisibility())'));
+            assert(await run('!performance.getEntriesByType("resource").some(r=>/apt-status|api.github.com/.test(r.name))'));
+            await run(`
+                window.aptCalls = [];
+                window.sample = {status:"current", channel:"testing", installed:"4.0.0~rc.2.8-1+trixie.1",
+                    candidate:"4.0.0~rc.2.8-1+trixie.1", checked:1750000000, published:1749900000, expires:1760000000};
+                const originalFetch = fetch;
+                window.fetch = (url,options) => {
+                    if (!String(url).includes("apt-status.php")) return originalFetch(url,options);
+                    aptCalls.push(url);
+                    return Promise.resolve(new Response(JSON.stringify(sample)));
+                };
+                localStorage.removeItem(APT_DISMISSED_KEY);
+                localStorage.setItem("wsprrypi.updateCheckDisabled","true");
+                document.getElementById("aboutUpdates").dataset.apt="yes";
+                initUpdateCheckControls();
+                document.querySelector(".footer-meta").open=true;
+                window.aptState=()=>document.getElementById("updateCheckStatus").dataset.state;
+            `);
+            assert(await run('aptCalls.length===0 && aptState()==="disabled"'));
+            await run('document.getElementById("aboutCheckNow").click()');
+            await h.waitFor(()=>run('aptState()==="current"'), "manual while disabled");
+            assert(await run('isUpdateCheckDisabled() && aptCalls[0].endsWith("/apt-status.php?manual=1")'));
+            await run('document.querySelector(".footer-meta").scrollIntoView({block:"end",behavior:"instant"})');
+            assert(await run('document.getElementById("aboutCheckNow").getBoundingClientRect().bottom <= innerHeight'));
+            await capture(width+"-about");
+            await run('document.getElementById("updateCheckToggle").click(); closeFooterMetaPanel(); document.getElementById("updateCheckPanel").scrollIntoView({block:"center",behavior:"instant"})');
+            await h.waitFor(()=>run('aptCalls.length===2 && !aptRequest'), "automatic enabled");
+            await capture(width+"-updates");
+            for (const status of ["held","blocked","stale","configuration","unknown"]) {
+                await run(`sample.status="${status}";document.getElementById("updateCheckNowBtn").click()`);
+                await h.waitFor(()=>run(`aptState()==="${status}"`),status);
+                assert(await run('!document.querySelector("#confirmModal.show") && !document.getElementById("versionUpdateLink").checkVisibility()'));
+            }
+            await run("PicoFirmwareSafety.begin()");
             for (const action of ["confirmCancelBtn","disableUpdateChecks"]) {
-                await run(`showWsprryPiUpdateModal({currentModalVersion:"4.0.0-rc.2.8"},{
-                    versionComparisonUsed:"commit", targetBranch:"devel",targetHeadSha:"${width}-${action}"})`);
+                await run(`sample.status="available";sample.candidate="4.0.0~rc.2.9-${action==="confirmCancelBtn"?1:2}+trixie.1";checkAptUpdates()`);
                 await h.waitFor(()=>run('document.querySelector("#confirmModal.show")?.getAnimations({subtree:true}).length === 0'), "dialog open");
                 assert(await run('document.getElementById("confirmActionBtn").disabled'));
+                await capture(width+"-available");
                 await run(`document.getElementById("${action}").click()`);
                 await h.waitFor(()=>run('!document.getElementById("confirmModal").dataset.updateCheckActive'), action);
-                assert.equal(await run("readUpdateModalState().reason"), "dismissed");
                 assert.equal(await run("isUpdateCheckDisabled()"), action==="disableUpdateChecks");
+                if (action==="confirmCancelBtn") {
+                    await run("checkAptUpdates()");
+                    await h.waitFor(()=>run('!aptRequest'),"repeat");
+                    assert(await run('!document.querySelector("#confirmModal.show") && localStorage.getItem(APT_DISMISSED_KEY)===sample.candidate'));
+                }
             }
         }
         console.log("PASS Setup, connection states, pairing headings, and update preferences under firmware hold");
