@@ -1,6 +1,6 @@
 # Raspberry Pi OS station packaging
 
-The [station installer](../../scripts/install.sh) uses a [signed APT repository](https://github.com/WsprryPi/apt) on Raspberry Pi OS Bookworm and Trixie, armhf and arm64. The exact published RC.2.7 command streamed from `devel`, optionally followed by `--no-web`, selects that release’s original bootstrap. Its immutable source and SHA-256 prevent a moving branch from substituting another installer. Revision 7 must still pass the historical signed index checks for installation. Never remove the flags to bypass a refusal. Other historical pins remain unsupported. [Controller and build options](../../scripts/README.md#installation) require a local checkout.
+The [station installer](../../scripts/install.sh) uses a [signed APT repository](https://github.com/WsprryPi/apt) on Raspberry Pi OS Bookworm and Trixie, armhf and arm64. The RC.2.7 installation command is retired. Historical release pins are rejected before fetching the companion. Never remove the flags to bypass a refusal. [Controller and build options](../../scripts/README.md#installation) require a local checkout.
 
 ## Installation and conversion
 

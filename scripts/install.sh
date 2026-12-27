@@ -11,7 +11,7 @@ set -euo pipefail
 fail() { echo "$1" >&2; exit 1; }
 
 main() {
-    local directory=- user home digest entry arg ref=refs/heads/${REPO_BRANCH:-devel}
+    local directory=- user home digest entry arg
     local -a build_flags=()
     if [[ -n $1 ]]; then
         directory=$(cd -- "$(dirname -- "$1")" && pwd -P)
@@ -32,24 +32,14 @@ main() {
         esac
         exec /usr/bin/python3 -B "$directory/$entry" "$@"
     fi
-    # Only the published streamed RC.2.7 invocation owns the revision-7 bootstrap.
-    if [[ $directory == - && ${REPO_BRANCH:-} == devel && ${1:-} == --binary-source &&
-          ${2:-} == release && ${3:-} == --release-tag && ${4:-} == v4.0.0-rc.2.7 &&
-          ( $# == 4 || ( $# == 5 && $5 == --no-web ) ) ]]; then
-        ref=71054519272a90a7e889a7964edb95b4491a0075
-        digest=959ab01f0156ac8a880ec6590586fc529c4c5a6900648160d45006c918ca344b
-        set -- - "$@"
-    else
-        digest=fc08a60c2f03fdb17ba89634b02874b63b25116cd3ab5f0f612cd66dc4f6b39d
-        for arg in "$@"; do
-            case $arg in
-                --controller-only) fail '--controller-only must be the first installer argument.' ;;
-                --release-tag|--release-tag=*|--binary-source=release|release)
-                    fail 'Historical release pins are unsupported. Use a station channel or ordinary APT.' ;;
-                --uninstall) fail 'Use APT to remove station packages.' ;;
-            esac
-        done
-    fi
+    for arg in "$@"; do
+        case $arg in
+            --controller-only) fail '--controller-only must be the first installer argument.' ;;
+            --release-tag|--release-tag=*|--binary-source=release|release)
+                fail 'Historical release pins are unsupported. Use a station channel or ordinary APT.' ;;
+            --uninstall) fail 'Use APT to remove station packages.' ;;
+        esac
+    done
     case ${1:-} in
         -h|--help)
             cat <<'HELP'
@@ -99,11 +89,12 @@ HELP
             *) fail 'Use main or devel for the installer source and --channel for APT.' ;;
         esac
         curl -q --proto '=https' --proto-redir '=https' -fsSL --max-time 120 \
-            "https://raw.githubusercontent.com/WsprryPi/WsprryPi/$ref/scripts/station_bootstrap.py" \
+            "https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/${REPO_BRANCH:-devel}/scripts/station_bootstrap.py" \
             -o "$staged/bootstrap.py"
     else
         cp -- "$directory/station_bootstrap.py" "$staged/bootstrap.py"
     fi
+    digest=fc08a60c2f03fdb17ba89634b02874b63b25116cd3ab5f0f612cd66dc4f6b39d
     if ! printf '%s  %s\n' "$digest" "$staged/bootstrap.py" | sha256sum --check --status; then
         printf '%s\n' 'Station bootstrap checksum mismatch. Obtain a matching installer.' >&2
         return 1
