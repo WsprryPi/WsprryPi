@@ -44,14 +44,14 @@ test ! -e "$source_file"
 export fixture="$deb"
 REPO_BRANCH=devel bash -s -- --repository-only <install.sh
 grep -Fx "Signed-By: /usr/share/keyrings/$key" "$source_file"
-grep -Fx 'Components: main testing' "$source_file"
+grep -Fx 'Components: main testing node node-testing' "$source_file"
 for channel in stable development testing; do
     rm "$source_file"
     enroll --channel "$channel"
     case $channel in
-        stable) expected=main ;;
-        testing) expected='main testing' ;;
-        development) expected='main testing development' ;;
+        stable) expected='main node' ;;
+        testing) expected='main testing node node-testing' ;;
+        development) expected='main testing development node node-testing node-development' ;;
     esac
     grep -Fx "Components: $expected" "$source_file"
 done
@@ -70,7 +70,7 @@ grep -F 'Existing channel differs' /tmp/refusal
 enroll --channel testing
 enroll
 cmp "$source_file" /tmp/original
-grep -Fx 'Components: main testing insights-testing' "$source_file"
+grep -Fx 'Components: main testing node node-testing insights-testing' "$source_file"
 # Real dispatch, dpkg queries and key verification. Record APT intent only.
 cat >/tmp/mock/apt-cache <<'SH'
 #!/bin/bash

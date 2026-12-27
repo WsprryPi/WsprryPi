@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from candidate import (VALIDITY_DAYS, approved_packages, bind_packages, component, package, package_fields,
+from candidate import (COMPONENTS, LEGACY_COMPONENTS, VALIDITY_DAYS, approved_packages, bind_packages, component, package, package_fields,
                        release_tag, require, selected, sha, unique_fields, validate)
 from check_expiry import KEYRING, ROLES, assess, inspect_export
 from station_bootstrap import BOOTSTRAP_SHA256, PRODUCTION_PRIMARY
@@ -26,7 +26,6 @@ HISTORY = {
 BOOT = 'wsprrypi-archive-keyring_1_all.deb'
 SUITES = ('bookworm', 'trixie')
 CPUS = ('arm64', 'armhf')
-COMPONENTS = ('main', 'testing', 'development')
 LIFETIME = VALIDITY_DAYS * 86400
 
 
@@ -99,19 +98,20 @@ def indexes(assets, tag, stamp, inventory, *, lifetime=LIFETIME):
                 cell.append((pkg, version, deps, stanza))
         require(used, 'package not indexed')
     objects = {}
+    components = LEGACY_COMPONENTS if tag in HISTORY else COMPONENTS
     for suite in SUITES:
         prefix = f'dists/{suite}/'
         release = (f'Origin: WsprryPi\nLabel: WsprryPi\nSuite: {suite}\nCodename: {suite}\n'
                    f'Date: {email.utils.formatdate(stamp, usegmt=True)}\n'
                    f'Valid-Until: {email.utils.formatdate(stamp + lifetime, usegmt=True)}\n'
-                   f'Architectures: {" ".join(CPUS)}\nComponents: {" ".join(COMPONENTS)}\n'
+                   f'Architectures: {" ".join(CPUS)}\nComponents: {" ".join(components)}\n'
                    'Acquire-By-Hash: yes\nSHA256:\n')
         for cpu in CPUS:
             cell = cells[suite, cpu]
             validate(cell)
-            for channel in COMPONENTS:
+            for channel in components:
                 plain = ''.join(row for pkg, v, _, row in cell
-                                if component(pkg, v) == channel).encode()
+                                if component(pkg, v, historical=tag in HISTORY) == channel).encode()
                 base = f'{channel}/binary-{cpu}/'
                 for leaf, data in [('Packages', plain), ('Packages.gz', gzip.compress(plain, mtime=0))]:
                     objects[prefix+base+leaf] = data
@@ -242,7 +242,7 @@ def assemble(metadata, signatures, output, previous, keyring, primary, signer):
         require(tree_digest(old) == digest, 'unreviewed previous Pages tree')
         for name, data in old.items():
             if '/by-hash/' in name:
-                require(re.fullmatch(r'dists/(bookworm|trixie)/(main|testing|development)/binary-'
+                require(re.fullmatch(r'dists/(bookworm|trixie)/(main|testing|development|node|node-testing|node-development)/binary-'
                                      r'(arm64|armhf)/by-hash/SHA256/[0-9a-f]{64}', name),
                         'unexpected historical path')
                 require(sha(data) == Path(name).name, 'damaged historical index')

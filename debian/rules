@@ -31,6 +31,13 @@ override_dh_installsystemd:
 	dh_installsystemd -pwsprrypi-web wsprrypi-web.service
 	rm debian/wsprrypi-core/lib debian/wsprrypi-web/lib
 
+# APT can unpack any member of the station trio first.
+execute_after_dh_installdeb:
+	set -e; packages=$$(dh_listpackages); for pkg in $$packages; do \
+		test ! -e debian/$$pkg/DEBIAN/preinst; \
+		install -Dm755 debian/station.preinst debian/$$pkg/DEBIAN/preinst; \
+	done
+
 override_dh_fixperms:
 	dh_fixperms
 	chmod 0755 debian/wsprrypi-core/usr/lib/wsprrypi/*.py

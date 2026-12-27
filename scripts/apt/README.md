@@ -2,7 +2,7 @@
 
 ## Station bootstrap
 
-The unpublished station bootstrap enrolls fresh stations in testing. Existing APT subscriptions remain unchanged. Run the [one-time transition](../../docs/development/station-packaging.md#installation-and-conversion) before updating an RC.2.7 station with admission hooks. Station package setup handles script conversion directly.
+The node bootstrap enrolls fresh nodes in testing. Preserve existing subscriptions. Only node components carry new station packages and the independent driver. Never duplicate them into shared channels. Preserve historical indexes for replay and retain previous by-hash objects for clients with cached metadata. The installed hook can stop services before dpkg can refuse unpack. Verify [transition eligibility](../../docs/development/station-packaging.md#installation-and-conversion) first. Station package setup handles script conversion directly.
 
 The installer authenticates `station_bootstrap.py` by SHA-256. The bootstrap authenticates the initial keyring package. APT verifies indexes and packages using the scoped source.
 

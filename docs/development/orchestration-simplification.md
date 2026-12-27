@@ -19,7 +19,7 @@ Status: ▧ not started · ⏳ in progress · ✅ complete.
 | ✅ | 5. Convert legacy installations directly | WsprryPi |
 | ✅ | 6. Replace install.sh outright | WsprryPi |
 | ✅ | 7. Delete the leftovers | RP1-GPCLK-DKMS, WsprryPi |
-| ▧ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
+| ⏳ | 8. One-time release order for the transition | RP1-GPCLK-DKMS (driver), WsprryPi (packages, installer, redirects, and release notes), WsprryPi-Docs (handbook) |
 
 ## 1. Make RP1 independent
 

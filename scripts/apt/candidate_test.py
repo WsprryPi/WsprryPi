@@ -10,11 +10,19 @@ import tempfile
 import unittest
 
 from unittest.mock import patch
-from candidate import validate, selected, package, release_tag, check_authority, build, sha, immutable
+from candidate import component, validate, selected, package, release_tag, check_authority, build, sha, immutable
 from select_snapshot import select
 
 
 class Authority(unittest.TestCase):
+    def test_node_channels(self):
+        for version, shared, isolated in [('1', 'main', 'node'), ('1~rc', 'testing', 'node-testing'),
+                                          ('1~dev', 'development', 'node-development')]:
+            for name in ('wsprrypi', 'wsprrypi-core', 'wsprrypi-web', 'rp1-gpclk-dkms'):
+                self.assertEqual(component(name, version), isolated)
+                self.assertEqual(component(name, version, historical=True), shared)
+            self.assertEqual(component('picotool', version), shared)
+
     def test_picotool_suite_is_independent_of_version(self):
         for version in ('2.3.1-1+wsprrypi13u1', '2.4.0-3+wsprrypi13u12'):
             self.assertTrue(selected('picotool', version, 'trixie'))
@@ -202,6 +210,9 @@ class Archive(unittest.TestCase):
         log.write_text('\n'.join(lines)+'\n')
         verify(*args)
         good = log.read_text()
+        log.write_text(''.join(line for line in good.splitlines(True) if '/node-testing/' not in line))
+        with self.assertRaisesRegex(ValueError, 'missing index trixie/node-testing/binary-arm64/'):
+            verify(*args)
         source, redirect, receipt = download('rp1-gpclk-dkms')
         log.write_text(good + '\n'.join([source, redirect, receipt]) + '\n')
         verify(*args)

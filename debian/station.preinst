@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+# Direct APT/dpkg and unattended upgrades can bypass the bootstrap.
+for path in \
+            /etc/rp1-gpclk-dkms/runtime-controller.json /var/lib/rp1-gpclk-dkms/provider-installation.json \
+            /var/lib/rp1-gpclk-dkms/provider-installation.json.removal-pending /var/lib/rp1-gpclk-dkms/apt-handoff.json \
+            /var/lib/wsprrypi/rp1-gpclk-dkms-installation.json /var/lib/wsprrypi/rp1-apt-*.json \
+            /etc/apt/apt.conf.d/92wsprrypi-admission /etc/dpkg/dpkg.cfg.d/92wsprrypi-admission; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        echo "Cannot replace station packages with $path present. Stop and review managed RP1 and station ownership." >&2
+        exit 1
+    fi
+done

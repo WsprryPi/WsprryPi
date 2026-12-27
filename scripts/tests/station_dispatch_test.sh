@@ -47,11 +47,35 @@ cat >curl <<'EOF'
 #!/bin/bash
 set -eu
 [[ ${!#} == /var/tmp/wsprrypi-bootstrap.*/bootstrap.py ]]
-cp "$(dirname "$0")/station_bootstrap.py" "${!#}"
+case " $* " in
+    *" https://raw.githubusercontent.com/WsprryPi/WsprryPi/71054519272a90a7e889a7964edb95b4491a0075/scripts/station_bootstrap.py "*)
+        cp "$(dirname "$0")/historical.py" "${!#}" ;;
+    *) cp "$(dirname "$0")/station_bootstrap.py" "${!#}" ;;
+esac
 EOF
 chmod 755 curl
 export PATH="$root:$PATH"
 mkdir empty
+rc=(--binary-source release --release-tag v4.0.0-rc.2.7)
+expected='Historical release pins'
+refuse env REPO_BRANCH=main bash -s -- "${rc[@]}" <install.sh
+refuse env REPO_BRANCH=devel bash -s -- "${rc[@]}" --reset <install.sh
+refuse env REPO_BRANCH=devel bash -s -- "${rc[@]}" --channel stable <install.sh
+refuse env REPO_BRANCH=devel bash -s -- --binary-source release --release-tag v4.0.0-rc.2.3 <install.sh
+expected='checksum mismatch'
+cp station_bootstrap.py historical.py
+refuse env REPO_BRANCH=devel bash -s -- "${rc[@]}" <install.sh
+# Replace only the historical digest in a private shell to observe the exact dispatch.
+cat >historical.py <<'PYTHON'
+import sys
+print('historical', *sys.argv[1:])
+PYTHON
+sed "s/959ab01f0156ac8a880ec6590586fc529c4c5a6900648160d45006c918ca344b/$(sha256sum historical.py | cut -d' ' -f1)/" install.sh >fixture
+for extra in '' --no-web; do
+    args=("${rc[@]}")
+    if [[ $extra ]]; then args+=("$extra"); fi
+    REPO_BRANCH=devel bash -s -- "${args[@]}" <fixture | grep -Fx "historical - ${args[*]}"
+done
 expected='Controller installation requires a local checkout'
 refuse bash -s -- --controller-only <install.sh
 expected='Use main or devel'

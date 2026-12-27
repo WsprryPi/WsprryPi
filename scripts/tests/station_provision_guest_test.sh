@@ -147,7 +147,7 @@ boot_station(){ (cd /input; python3 -B -c 'import station_bootstrap as b; b.PROD
 if [[ $scenario == upgrade ]];then
  python3 /input/apt_enrollment.py enroll --repo file:/feed --key /run/key.gpg --fingerprint "$fp" --web "$web" --rp1 disabled
 else
- printf 'Types: deb\nURIs: file:/feed\nSuites: %s\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/wsprrypi.gpg\n' "$VERSION_CODENAME" "$4" >"$source_file"
+ printf 'Types: deb\nURIs: file:/feed\nSuites: %s\nComponents: main node\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/wsprrypi.gpg\n' "$VERSION_CODENAME" "$4" >"$source_file"
 fi
 feed(){
  cd /feed
@@ -159,7 +159,17 @@ feed(){
  mkdir -p "$dir/main/binary-$arch"
  dpkg-scanpackages . /dev/null >"$dir/$f"
  cd "$dir"
- printf 'Suite: %s\nCodename: %s\nArchitectures: %s\nComponents: main\nDate: %s\nSHA256:\n %s %s %s\n' "$VERSION_CODENAME" "$VERSION_CODENAME" "$arch" "$(date -Ru)" "$(sha256sum "$f"|cut -d' ' -f1)" "$(stat -c%s "$f")" "$f" >Release
+ components=main
+ if [[ $1 != old ]];then
+  components='main node'
+  mkdir -p "node/binary-$arch"
+  mv "$f" "node/binary-$arch/Packages"
+  : >"$f"
+ fi
+ printf 'Suite: %s\nCodename: %s\nArchitectures: %s\nComponents: %s\nDate: %s\nSHA256:\n' "$VERSION_CODENAME" "$VERSION_CODENAME" "$arch" "$components" "$(date -Ru)" >Release
+ for index in */binary-"$arch"/Packages;do
+  printf ' %s %s %s\n' "$(sha256sum "$index"|cut -d' ' -f1)" "$(stat -c%s "$index")" "$index" >>Release
+ done
  gpg --batch --yes --clearsign -o InRelease Release
  cd /
  apt-get -o Dir::Etc::sourcelist=sources.list.d/wsprrypi.sources -o Dir::Etc::sourceparts=- --no-list-cleanup update
@@ -192,20 +202,44 @@ if [[ $scenario == upgrade ]];then
  feed new
  hook=/etc/apt/apt.conf.d/92wsprrypi-admission
  sha256sum "$hook" /etc/dpkg/dpkg.cfg.d/92wsprrypi-admission "$source_file" /usr/local/lib/wsprrypi-apt/enrollment.py >/run/old
+ # Real upgrades on an unmodified legacy source must never enter admission.
+ apt-get -y --no-remove upgrade
+ systemctl is-active wsprrypi
+ test ! -e "$aptroot/transaction.json"
+ sha256sum -c /run/old
  apt-mark hold wsprrypi-core rp1-gpclk-dkms
  if boot_station >/run/err 2>&1;then exit 1;fi
  grep 'Review station package holds' /run/err
  sha256sum -c /run/old
  apt-mark unhold wsprrypi-core
+ # A passive predecessor is allowed. A managed or interrupted owner must keep its client.
+ receipt=/var/lib/rp1-gpclk-dkms/provider-installation.json
+ mkdir -p "${receipt%/*}"
+ test ! -e "$receipt" && test ! -L "$receipt"
+ ln -s /run/missing-owner "$receipt"
+ if boot_station >/run/err 2>&1;then exit 1;fi
+ grep 'Managed RP1' /run/err
+ sha256sum -c /run/old
+ for deb in /input/new/wsprrypi*.deb;do
+  control=$(mktemp -d)
+  dpkg-deb -e "$deb" "$control"
+  test -x "$control/preinst"
+  if sh "$control/preinst" upgrade >/run/err 2>&1;then exit 1;fi
+  grep -F "Cannot replace station packages with $receipt present" /run/err
+ done
+ unlink "$receipt"
  # Core can advance while the requested metapackage stays on the old scripts.
  pin=/etc/apt/preferences.d/station-test
  old=$(dpkg-query -W -f='${Version}' wsprrypi)
  new=$(dpkg-deb -f /input/new/wsprrypi-core_*.deb Version)
  printf 'Package: wsprrypi\nPin: version %s\nPin-Priority: -1\n' "$new" >"$pin"
  apt-cache policy wsprrypi | grep -F "Candidate: $old"
- apt-cache policy wsprrypi-core | grep -F "Candidate: $new"
+ apt-cache policy wsprrypi-core | grep -F "Candidate: $old"
  if boot_station >/run/err 2>&1;then exit 1;fi
  grep 'No hook-free station candidate' /run/err
+ sed 's/^Components: main$/Components: main node/' "$source_file" >/run/review.sources
+ apt-cache -o Dir::Etc::sourcelist=/run/review.sources -o Dir::Etc::sourceparts=- policy wsprrypi-core | grep -F "Candidate: $new"
+ apt-cache policy wsprrypi-core | grep -F "Candidate: $old"
  sha256sum -c /run/old
  rm "$pin"
  cp -p "$hook" /run/original
@@ -223,6 +257,7 @@ if [[ $scenario == upgrade ]];then
  cp -p /run/signed "$signed"
  apt-mark showauto | grep -x wsprrypi-core
  boot_station
+ grep -Fx 'Components: main node' "$source_file"
  apt-mark showauto | grep -x wsprrypi-core
  apt-mark showhold | grep -x rp1-gpclk-dkms
  if grep 'api/rp1-gpclk-route' /etc/wsprrypi/apache-proxy.conf;then exit 1;fi

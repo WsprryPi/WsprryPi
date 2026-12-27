@@ -25,8 +25,11 @@ def verify(log, manifest, digest, suite, cpu, profile):
         if (host, f'dists/{suite}/InRelease') not in requests:
             raise ValueError('missing Release hop')
     # After the initial redirect, APT can request by-hash directly on the object host.
-    for component in ('main', 'testing', 'development', 'insights-testing', 'insights-development'):
+    for component in ('main', 'testing', 'development', 'node', 'node-testing', 'node-development', 'insights-testing', 'insights-development'):
         prefix = f'{suite}/{component}/binary-{cpu}/'
+        # APT skips zero-length indexes, including an unused node channel.
+        if inventory['hashes'][prefix+'Packages'] == hashlib.sha256(b'').hexdigest():
+            continue
         allowed = {('objects', f'dists/{prefix}by-hash/SHA256/{inventory["hashes"][prefix+name]}')
                    for name in ('Packages', 'Packages.gz')}
         if requests.isdisjoint(allowed):

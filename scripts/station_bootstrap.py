@@ -53,6 +53,17 @@ def trusted(path):
 CHANNELS = {'stable': 'main', 'testing': 'main testing', 'development': 'main testing development'}
 
 
+def node_source(components, channel):
+    words = components.split()
+    base = [c for c in words if not c.startswith('insights-') and c != 'node' and not c.startswith('node-')]
+    require(' '.join(base) in CHANNELS.values(), 'Review existing APT channel')
+    require(not channel or ' '.join(base) == CHANNELS[channel], 'Existing channel differs. Review the APT source before changing channels.')
+    wanted = ['node', *('node-' + c for c in base[1:])]
+    current = [c for c in words if c == 'node' or c.startswith('node-')]
+    require(not current or current == wanted, 'Review conflicting node components')
+    return components if current else ' '.join([*words, *wanted])
+
+
 def enroll(channel):
     suite = output('sh', '-c', '. /etc/os-release; echo "$VERSION_CODENAME"')
     arch = output('dpkg', '--print-architecture')
@@ -66,10 +77,9 @@ def enroll(channel):
         require(source.startswith(prefix) and source.endswith(suffix)
                 and components.split()[:1] == ['main'] and '\n' not in components,
                 'Review existing APT source')
-        if channel:
-            selected = set(components.split()) & {'main', 'testing', 'development'}
-            require(selected == set(CHANNELS[channel].split()),
-                    'Existing channel differs. Review the APT source before changing channels.')
+    else:
+        components = CHANNELS[channel or 'testing']
+    desired = prefix + node_source(components, channel) + suffix
     keyring = 'wsprrypi-archive-keyring'
     if not os.path.lexists(ARCHIVE_KEY):
         require(keyring not in output('dpkg-query', '-W', '-f=${Package}\\n').splitlines(),
@@ -89,11 +99,21 @@ def enroll(channel):
             and not output('dpkg', '--verify', keyring), 'Review installed archive keyring')
     if not existing:
         with SOURCE.open('x') as stream:
-            stream.write(prefix+CHANNELS[channel or 'testing']+suffix)
+            stream.write(desired)
         SOURCE.chmod(0o644)
+    elif desired != source:
+        return source, desired
 
 
 def retirement():
+    # A passive DKMS package alone does not own the outgoing station client.
+    for path in ('/etc/rp1-gpclk-dkms/runtime-controller.json',
+                 '/var/lib/rp1-gpclk-dkms/provider-installation.json',
+                 '/var/lib/rp1-gpclk-dkms/provider-installation.json.removal-pending',
+                 '/var/lib/rp1-gpclk-dkms/apt-handoff.json',
+                 '/var/lib/wsprrypi/rp1-gpclk-dkms-installation.json',
+                 *Path('/var/lib/wsprrypi').glob('rp1-apt-*.json')):
+        require(not os.path.lexists(path), f'Managed RP1 state at {path}. Stop and retain the original client and driver.')
     for name in ('transaction.json', 'handback', 'finished-handback', 'driver-preparation.json'):
         require(not os.path.lexists(ROOT/name), 'Finish the previous package operation first')
     paths = [p for p in (APT, DPKG, *RETIRED, TOOL) if os.path.lexists(p)]
@@ -129,6 +149,8 @@ def station(transition):
 
 def bootstrap(args):
     if args.repository_only:
+        if not os.path.lexists(SOURCE):
+            require(not retirement() and not os.path.lexists(CONFIG), 'Review missing legacy source')
         enroll(args.channel)
         return
     require(not os.path.lexists('/var/lib/wsprrypi-controller-install'), 'Controller installation is not a station')
@@ -139,19 +161,40 @@ def bootstrap(args):
         require(not (args.core_only and 'wsprrypi-web' in names) and
                 not (args.full and 'wsprrypi-web' not in names),
                 'Use APT to change the installed station profile.')
-    if names and not transition:
-        if args.channel:
-            require(os.path.lexists(SOURCE), 'Missing station APT source. Review enrollment first.')
-            enroll(args.channel)
+    if names and not transition and not os.path.lexists(SOURCE):
+        require(not args.channel, 'Missing station APT source. Review enrollment first.')
         print('Already managed by APT. Use APT for updates.')
         return
-    enroll(args.channel)
-    subprocess.check_call(['apt-get', '-o', 'APT::Update::Error-Mode=any', 'update'])
+    change = enroll(args.channel)
+    if not change:
+        if names and not transition:
+            print('Already managed by APT. Use APT for updates.')
+            return
+        install_node(args, names, paths, transition, [])
+        return
+
+    # Let only this transaction see the new components. The live source stays
+    # byte-identical for the outgoing owner until the last legacy script exits.
+    original, desired = change
+    with tempfile.TemporaryDirectory(dir=SOURCE.parent, prefix='.wsprrypi-') as folder:
+        for path in SOURCE.parent.iterdir():
+            if path != SOURCE and path.suffix in ('.list', '.sources'):
+                (Path(folder)/path.name).symlink_to(path)
+        staged = Path(folder)/SOURCE.name
+        staged.write_text(desired)
+        staged.chmod(0o644)
+        install_node(args, names, paths, transition, ['-o', 'Dir::Etc::sourceparts=' + folder])
+        require(trusted(SOURCE).decode() == original, 'APT source changed during transition')
+        staged.replace(SOURCE)
+
+
+def install_node(args, names, paths, transition, options):
+    subprocess.check_call(['apt-get', *options, '-o', 'APT::Update::Error-Mode=any', 'update'])
     # Request only the top-level package so automatic dependencies stay automatic.
     target = names[-1] if names else ('wsprrypi-core' if args.core_only else 'wsprrypi')
     # The requested package selects the whole station through exact dependencies.
     # Its candidate can differ from core under administrator pinning.
-    for line in output('apt-cache', 'policy', target).splitlines():
+    for line in output('apt-cache', *options, 'policy', target).splitlines():
         if line.strip().startswith('Candidate:'):
             version = line.split()[1]
             require(version != '(none)' and subprocess.call(
@@ -160,9 +203,12 @@ def bootstrap(args):
             break
     else:
         raise ValueError('No station candidate')
-    install = ['apt-get', '-y', '--no-remove', '--no-install-recommends', 'install', f'{target}={version}']
-    if paths:
+    install = ['apt-get', *options, '-y', '--no-remove', '--no-install-recommends', 'install', f'{target}={version}']
+    if paths or options:
         subprocess.check_call([*install, '--download-only'])
+        if names and not transition:
+            require(not retirement() and station(False) == names, 'Node changed during enrollment')
+            return
         require(station(True) == names, 'Station packages changed during download')
         require(retirement() == paths, 'Station hooks changed during download')
         for path in paths:

@@ -16,6 +16,9 @@ import warnings
 
 
 VALIDITY_DAYS = 180
+LEGACY_COMPONENTS = ('main', 'testing', 'development')
+COMPONENTS = (*LEGACY_COMPONENTS, 'node', 'node-testing', 'node-development')
+TEST_COMPONENTS = (*COMPONENTS, 'insights-testing', 'insights-development')
 
 
 def require(condition, message):
@@ -77,14 +80,16 @@ def package(path, *, production=False):
     return name, version, arch, raw, fields.get('Depends', '')
 
 
-def component(name, version):
-    prefix = 'insights-' if name == 'insights-demo' else ''
+def component(name, version, *, historical=False):
+    # Revision 7's installed hook stops services before dpkg can refuse unpack.
+    node = not historical and name in ('wsprrypi', 'wsprrypi-web', 'wsprrypi-core', 'rp1-gpclk-dkms')
+    prefix = 'node-' if node else 'insights-' if name == 'insights-demo' else ''
     if '~dev' in version or '~alpha' in version:
         return prefix + 'development'
     if '~rc' in version or '~beta' in version:
         return prefix + 'testing'
     require(name == 'wsprrypi-archive-keyring' or '~' not in version, 'unknown release class')
-    return 'main'
+    return 'node' if node else 'main'
 
 
 def selected(name, version, suite):
@@ -249,9 +254,9 @@ def build(inputs, root, approval, fingerprint, signer):
         dist = stage/'dists'/suite
         release = (f'Origin: WsprryPi-Candidate\nLabel: WsprryPi-Candidate\nSuite: {suite}\nCodename: {suite}\n'
                    f'Date: {date(0)}\nValid-Until: {date(VALIDITY_DAYS)}\nArchitectures: armhf arm64\n'
-                   'Components: main testing development insights-testing insights-development\nAcquire-By-Hash: yes\nSHA256:\n')
+                   f'Components: {" ".join(TEST_COMPONENTS)}\nAcquire-By-Hash: yes\nSHA256:\n')
         for arch in ('arm64','armhf'):
-            for comp in ('main','testing','development','insights-testing','insights-development'):
+            for comp in TEST_COMPONENTS:
                 plain = ''.join(p for n,v,_,p in cells[suite,arch] if component(n,v)==comp).encode()
                 for ext, data in (('',plain),('.gz',gzip.compress(plain,mtime=0))):
                     rel = f'{comp}/binary-{arch}/Packages{ext}'

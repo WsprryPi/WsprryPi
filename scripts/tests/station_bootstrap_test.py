@@ -27,7 +27,7 @@ class Bootstrap(unittest.TestCase):
         for context in (patch.multiple(b, ROOT=root, INFO=root, CONFIG=root/'enrollment.json',
                                        SOURCE=root/'source', TOOL=root/'tool', RETIRED=(),
                                        APT=root/'apt', DPKG=root/'dpkg'),
-                        patch.object(b, 'trusted', Path.read_bytes), patch.object(b, 'enroll'),
+                        patch.object(b, 'trusted', Path.read_bytes), patch.object(b, 'enroll', return_value=None),
                         patch.object(b, 'output', self.output),
                         patch.object(b.subprocess, 'call', return_value=0),
                         patch.object(b.subprocess, 'check_call', side_effect=self.commands.append)):
@@ -47,6 +47,52 @@ class Bootstrap(unittest.TestCase):
             path.write_text(path.name)
             files[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
         b.CONFIG.write_text(json.dumps({'files': files}))
+
+    def test_node_components_preserve_subscriptions(self):
+        for channel, base in b.CHANNELS.items():
+            original = base + ' insights-testing'
+            expected = original + {'stable': ' node', 'testing': ' node node-testing',
+                                   'development': ' node node-testing node-development'}[channel]
+            self.assertEqual(b.node_source(original, None), expected)
+            self.assertEqual(b.node_source(expected, channel), expected)
+        for invalid in ('main node-testing', 'main node node-testing', 'main testing node',
+                        'main development', 'main testing testing', 'main node node'):
+            with self.assertRaises(ValueError):
+                b.node_source(invalid, None)
+        with self.assertRaisesRegex(ValueError, 'Existing channel differs'):
+            b.node_source('main testing insights-development', 'development')
+
+    def test_legacy_source_changes_only_after_success(self):
+        self.legacy()
+        original = b.SOURCE.read_text()
+        b.enroll.return_value = original, 'reviewed'
+        other = b.ROOT/'other.list'
+        other.write_text('unrelated')
+        def fail(cmd):
+            staged = Path(cmd[2].split('=', 1)[1])
+            self.assertEqual((staged/b.SOURCE.name).read_text(), 'reviewed')
+            self.assertEqual((staged/other.name).read_text(), 'unrelated')
+            self.assertEqual(b.SOURCE.read_text(), original)
+            if 'install' in cmd and '--download-only' not in cmd:
+                raise subprocess.CalledProcessError(100, cmd)
+        with patch.object(b.subprocess, 'check_call', side_effect=fail), self.assertRaises(subprocess.CalledProcessError):
+            b.bootstrap(self.args)
+        self.assertEqual(b.SOURCE.read_text(), original)
+        self.assertTrue(b.CONFIG.exists() and b.TOOL.exists())
+        self.assertFalse(list(b.ROOT.glob('.wsprrypi-*')))
+        b.bootstrap(self.args)
+        self.assertEqual(b.SOURCE.read_text(), 'reviewed')
+        self.assertFalse(b.CONFIG.exists() or b.TOOL.exists())
+        self.assertEqual(other.read_text(), 'unrelated')
+
+    def test_existing_repository_only_cannot_opt_in(self):
+        self.legacy()
+        self.args.repository_only = True
+        b.enroll.return_value = b.SOURCE.read_text(), 'reviewed'
+        b.bootstrap(self.args)
+        self.assertEqual(b.SOURCE.read_text(), b.SOURCE.name)
+        self.assertFalse(self.commands)
+        self.assertTrue(b.APT.exists() and b.DPKG.exists())
 
     def test_profiles_and_no_automatic_upgrades(self):
         b.bootstrap(self.args)
@@ -151,6 +197,25 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
             self.assertTrue(b.APT.exists() and b.TOOL.exists())
             self.assertEqual(b.DPKG.exists(), reason != 'hooks changed')
+
+    def test_managed_driver_blocks_before_enrollment_and_after_download(self):
+        self.legacy()
+        receipt = '/var/lib/rp1-gpclk-dkms/provider-installation.json'
+        exists = b.os.path.lexists
+        for after in (False, True):
+            self.commands.clear()
+            def present(path):
+                if str(path) == receipt:
+                    return not after or any('--download-only' in cmd for cmd in self.commands)
+                return exists(path)
+            with patch.object(b.os.path, 'lexists', present), self.assertRaisesRegex(ValueError, 'Managed RP1'):
+                b.bootstrap(self.args)
+            if not after:
+                b.enroll.assert_not_called()
+                self.assertFalse(self.commands)
+            else:
+                self.assertEqual(len(self.commands), 2)
+            self.assertTrue(all(p.exists() for p in (b.APT, b.DPKG, b.TOOL, b.CONFIG)))
 
     def test_gate_before_removal(self):
         self.legacy()

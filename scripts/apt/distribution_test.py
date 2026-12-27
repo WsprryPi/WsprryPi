@@ -114,11 +114,30 @@ class Distribution(unittest.TestCase):
             f'Package: picotool\nStatus: install ok installed\nArchitecture: {arch}\n'
             f'Version: {old}\nDescription: installed tool\n\n')
         source = work/'source.list'
-        source.write_text(f'deb [signed-by={key}] file:{repo} {suite} main testing\n')
         apt = ['apt-get', '-o', f'APT::Architecture={arch}', '-o', f'Dir::State::status={status}',
                '-o', f'Dir::State::lists={lists}', '-o', 'Dir::Etc::sourceparts=-',
                '-o', f'Dir::Etc::sourcelist={source}', '-o', 'APT::Update::Error-Mode=any']
-        run(*apt, 'update')
+        policy = ['apt-cache', *apt[1:]]
+        trio = ['wsprrypi', 'wsprrypi-web', 'wsprrypi-core']
+        driver = 'rp1-gpclk-dkms'
+        # Use the same cache for both views. A private refresh cannot enroll another client.
+        def select(components):
+            source.write_text(f'deb [signed-by={key}] file:{repo} {suite} {components}\n')
+            run(*apt, 'update')
+
+        select('main testing development node node-testing node-development')
+        self.assertIn('~rc.3', run(*policy, 'madison', *trio))
+        select('main node')
+        self.assertFalse(run(*policy, 'madison', *trio))
+        if n:
+            self.assertIn('3.2-1', run(*policy, 'madison', driver))
+        select('main testing node node-testing')
+        current = source.read_text()
+        for legacy in ('main', 'main testing', 'main testing development'):
+            source.write_text(f'deb [signed-by={key}] file:{repo} {suite} {legacy}\n')
+            self.assertFalse(run(*policy, 'madison', *trio, driver))
+            self.assertIn('picotool', run(*policy, 'madison', 'picotool'))
+        source.write_text(current)
         request = ['wsprrypi', 'picotool'] if n else ['wsprrypi']
         result = subprocess.run(apt+['-s','--no-remove','install',*request], text=True, capture_output=True)
         if n == 4:
