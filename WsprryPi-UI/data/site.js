@@ -350,6 +350,10 @@ function cloneFetchInit(init = {}) {
 }
 
 async function fetchWithEndpointFallback(endpoint, init = {}) {
+    // Creating a candidate can start an active hardware probe. Never replay
+    // that POST on a second endpoint or discard the controller's refusal.
+    if (endpoint === SUPPORT_BUNDLES_ENDPOINT && init.method === "POST")
+        return fetch(endpoint.proxyUrl, init);
     const primaryInit = cloneFetchInit(init);
     const fallbackInit = cloneFetchInit(init);
 

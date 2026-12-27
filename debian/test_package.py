@@ -156,6 +156,41 @@ Use Shutdown=True
             with self.assertRaisesRegex(ValueError, 'Noncanonical'):
                 provision.legacy_ini(text)
 
+    def test_private_support_storage_install_and_upgrade(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / 'station'
+            bundles = root / 'support-bundles'
+            original = Path.lstat
+            uid = gid = 0
+
+            def metadata(path):
+                return Mock(st_mode=original(path).st_mode, st_uid=uid if path == bundles else 0,
+                            st_gid=gid if path == bundles else 0)
+
+            # Stop before account or service operations. Use real files and simulated ownership.
+            with patch.multiple(provision, ROOT=root, CONFIG=Path(work)/'etc', LISTENERS=root/'listeners.json'), \
+                    patch.object(provision, 'check_picotool'), patch.object(Path, 'lstat', metadata), \
+                    patch.object(provision.pwd, 'getpwnam', side_effect=StopIteration):
+                with self.assertRaises(StopIteration):
+                    provision.configure(True)
+                self.assertEqual(bundles.stat().st_mode & 0o7777, 0o700)
+                (root / 'application-state').mkdir()
+                bundles.rmdir()
+                with self.assertRaises(StopIteration):
+                    provision.configure()
+                (bundles / 'keep').touch()
+                with self.assertRaises(StopIteration):
+                    provision.configure()
+                self.assertTrue((bundles / 'keep').exists())
+                for uid, gid, mode in [(1, 0, 0o700), (0, 1, 0o700), (0, 0, 0o755), (0, 0, 0o770)]:
+                    bundles.chmod(mode)
+                    with self.assertRaises(ValueError):
+                        provision.configure()
+                bundles.rename(root / 'real')
+                bundles.symlink_to(root / 'real')
+                with self.assertRaises(ValueError):
+                    provision.configure()
+
     def test_missing_established_database_never_imports_or_seeds(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

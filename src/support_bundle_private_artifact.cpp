@@ -340,7 +340,8 @@ SupportBundleEncryptionResult encrypt_support_bundle(
     const pid_t pid = fork();
     if (pid < 0) return {SupportBundleEncryptionFailure::launch_failed, {}};
     if (pid == 0) {
-        if (setpgid(0, 0) != 0) _exit(127);
+        // On macOS the parent may already have established our group.
+        if (setpgid(0, 0) != 0 && !(errno == EPERM && getpgrp() == getpid())) _exit(127);
         umask(0077);
         if (fcntl(request.bundle->descriptor(), F_SETFD, flags & ~FD_CLOEXEC) != 0) _exit(127);
         const int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
@@ -349,8 +350,8 @@ SupportBundleEncryptionResult encrypt_support_bundle(
         execv(request.executable.c_str(), argv.data());
         _exit(127);
     }
-    if (setpgid(pid, pid) != 0 &&
-        !(errno == EACCES && getpgid(pid) == pid) && errno != ESRCH) {
+    if (setpgid(pid, pid) != 0 && errno != ESRCH &&
+        !((errno == EACCES || errno == EPERM) && getpgid(pid) == pid)) {
         (void)kill(pid, SIGKILL);
         while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
         unlink(temporary.c_str());

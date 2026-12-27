@@ -660,6 +660,60 @@ async function main() {
                 await client.send("Emulation.clearDeviceMetricsOverride");
                 await client.evaluate('document.getElementById("cancelCreateSupportBundleButton").click()');
             }
+            if (!index) {
+                await client.evaluate(`(() => {
+                    document.getElementById("createSupportBundleButton").click();
+                    document.getElementById("supportBundleExistingIssue").click();
+                    document.getElementById("supportBundleIssueNumber").value = "495";
+                    window.originalSupportFetch = window.fetch;
+                    window.fetch = async (url, options) => {
+                        if (!String(url).endsWith("/api/support-bundles")) return originalSupportFetch(url, options);
+                        window.creationRequests.push(JSON.parse(options.body));
+                        if (!window.creationStatus) throw Error("private network details");
+                        return Response.json({error:window.creationCode, detail:"private server details"}, {status:window.creationStatus});
+                    };
+                })()`);
+                for (const [status,code,message] of [
+                    [409,"job_active","already in progress"], [400,"invalid_request","request details"],
+                    [0,"","No response"], [503,"unavailable","service is unavailable"],
+                    [503,"storage_unavailable","storage is unavailable"]
+                ]) {
+                    await client.evaluate(`window.creationRequests=[];window.creationStatus=${status};window.creationCode="${code}";
+                        document.getElementById("supportBundleProbeI2c").checked=${status===503};
+                        document.getElementById("confirmCreateSupportBundleButton").click()`);
+                    await waitFor(()=>client.evaluate(`document.getElementById("supportBundleAlert").textContent.includes("${message}")`),message);
+                    assert(await client.evaluate(`creationRequests.length===1 && creationRequests[0].probe_i2c===${status===503} &&
+                        !document.getElementById("supportBundleAlert").textContent.includes("private") &&
+                        !document.getElementById("confirmCreateSupportBundleButton").disabled`));
+                }
+                if (output) for (const width of [1440,390]) {
+                    await client.send("Emulation.setDeviceMetricsOverride", {width,height:844,deviceScaleFactor:1,mobile:width<600});
+                    await client.evaluate(`applyThemePreference("${width===390?"dark":"light"}");
+                        document.getElementById("supportBundleAlert").scrollIntoView({block:"center",behavior:"instant"})`);
+                    await client.settleRendering();
+                    const image=await client.send("Page.captureScreenshot",{format:"png"});
+                    fs.writeFileSync(path.join(output,"storage-"+width+".png"),Buffer.from(image.data,"base64"));
+                }
+                await client.send("Emulation.clearDeviceMetricsOverride");
+                await client.evaluate(`window.probePosts=0; window.statusReads=0;
+                    window.fetch = async (url,options) => {
+                        if (String(url).endsWith("/api/support-bundles")) {
+                            ++probePosts;
+                            return Response.json({id:"test-candidate"},{status:202});
+                        }
+                        if (String(url).endsWith("/test-candidate")) {
+                            ++statusReads;
+                            return Response.json({state:"failed",failure_category:"collector_failed"});
+                        }
+                        return originalSupportFetch(url,options);
+                    };
+                    document.getElementById("confirmCreateSupportBundleButton").click()`);
+                await waitFor(()=>client.evaluate('document.getElementById("supportBundleAlert").textContent.includes("collection failed")'),"collector failure");
+                assert(await client.evaluate(`probePosts===1 && statusReads===1 &&
+                    !document.getElementById("createSupportBundleButton").disabled &&
+                    !document.getElementById("createSupportBundleButton").classList.contains("d-none")`));
+                await client.evaluate('window.fetch=originalSupportFetch');
+            }
             await client.evaluate(`(${consentScenario})(${index}, ...${JSON.stringify(scenario)})`);
             console.log("Consent isolation passed", ...scenario);
         }

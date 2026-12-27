@@ -185,7 +185,6 @@ private:
     JobDirectoryRemover remover_;
     std::chrono::milliseconds retention_;
     std::chrono::milliseconds retry_delay_;
-    bool storage_ready_ = false;
     mutable std::mutex mutex_;
     std::optional<SupportBundleJobSnapshot> job_;
     std::filesystem::path job_directory_;

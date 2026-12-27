@@ -209,8 +209,8 @@ void register_job_mutation_routes(
             if (!snapshot) {
                 if (error == "job_active")
                     set_error(response, 409, "job_active");
-                else if (error == "storage_unavailable")
-                    set_error(response, 503, "unavailable");
+                else if (error == "storage_unavailable" || error == "job_setup_failed")
+                    set_error(response, 503, "storage_unavailable");
                 else
                     set_error(response, 500, "unavailable");
                 return;

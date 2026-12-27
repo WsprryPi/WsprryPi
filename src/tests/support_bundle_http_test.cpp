@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
     }
     char template_path[] = "/tmp/wsprrypi-support-bundle-http-test.XXXXXX";
     assert(mkdtemp(template_path) != nullptr);
-    const fs::path storage_root(template_path);
+    const auto storage_root = fs::canonical(template_path);
     assert(chmod(storage_root.c_str(), 0700) == 0);
     const auto fake_age = storage_root / "fake-age";
     assert(fs::copy_file(fs::canonical(argv[0]), fake_age));
@@ -416,6 +416,14 @@ int main(int argc, char **argv) {
     assert(guarded_handoff.get_header_value("Referrer-Policy") == "no-referrer");
     *provider_calls = 0;
 
+    assert(chmod(storage_root.c_str(), 0755) == 0);
+    const auto denied_storage = require_response(client.Post(
+        "/api/support-bundles", headers, "{}", "application/json"));
+    assert(denied_storage.status == 503);
+    assert(response_json(denied_storage)["error"] == "storage_unavailable");
+    assert_restrictive(denied_storage);
+    assert(chmod(storage_root.c_str(), 0700) == 0);
+    *provider_calls = 0;
     const auto created = require_response(client.Post(
         "/api/support-bundles", headers, "{}", "ApPlIcAtIoN/JsOn ; ChArSeT = UtF-8"));
     assert(created.status == 202);
@@ -586,7 +594,7 @@ int main(int argc, char **argv) {
     assert(delete_bundle(client, headers, cleanup_id).status == 204);
 
     executor->reset();
-    const std::string private_body = R"({"probe_i2c":false,"support_context":{"kind":"existing_github_issue","issue_url":"https://github.com/WsprryPi/WsprryPi/issues/414"}})";
+    const std::string private_body = R"({"probe_i2c":true,"support_context":{"kind":"existing_github_issue","issue_url":"https://github.com/WsprryPi/WsprryPi/issues/414"}})";
     const auto private_created = require_response(client.Post(
         "/api/support-bundles", headers, private_body, "application/json"));
     assert(private_created.status == 202);
@@ -600,6 +608,7 @@ int main(int argc, char **argv) {
     wait_for_state(client, headers, private_id, "succeeded");
     assert(response_json(get_status(client, headers, private_id))["workflow_state"] ==
            "candidate_ready");
+    assert(response_json(get_status(client, headers, private_id))["i2c_probe_status"] == "succeeded");
     const auto premature_finalize = finalize_bundle(client, headers, private_id);
     assert(premature_finalize.status == 409 &&
            response_json(premature_finalize)["error"] == "download_required");
@@ -777,6 +786,7 @@ int main(int argc, char **argv) {
     executor->wait_entered();
     executor->release(FakeExecutor::Mode::success);
     wait_for_state(client, headers, anonymous_id, "succeeded");
+    assert(response_json(get_status(client, headers, anonymous_id))["i2c_probe_status"] == "skipped_by_user");
     for (const auto *suffix : {"/encrypted", "/receipt"}) {
         const auto unavailable = require_response(client.Get(base + suffix, headers));
         assert(unavailable.status == 409 && response_json(unavailable)["error"] == "not_ready");

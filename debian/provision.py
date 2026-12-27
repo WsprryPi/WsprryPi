@@ -24,11 +24,13 @@ CONFIG = Path('/etc/wsprrypi')
 LISTENERS = ROOT / 'listeners.json'
 
 
-def directory(path, mode):
+def directory(path, mode, *, private=False):
     path.mkdir(mode=mode, exist_ok=True)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid or info.st_mode & 0o022:
         raise ValueError(f'unsafe station directory {path}')
+    if private and (info.st_gid != 0 or stat.S_IMODE(info.st_mode) != mode):
+        raise ValueError(f'expected private root:root mode {mode:04o} directory at {path}')
 
 
 def check(*, convert=False):
@@ -205,6 +207,7 @@ def configure(first=False):
     check_picotool()
     directory(CONFIG, 0o755)
     directory(ROOT, 0o700)
+    directory(ROOT / 'support-bundles', 0o700, private=True)
     try:
         user = pwd.getpwnam('wsprrylog')
     except KeyError:

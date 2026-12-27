@@ -649,8 +649,12 @@ int main(int argc, char **argv) {
         assert(sequential.finalize_candidate(job->id).status ==
                SupportBundleFinalizationStatus::finalized);
         const auto encrypt = [&](const std::filesystem::path &program) {
-            return sequential.encrypt_candidate(job->id, "wsprrypi-bundle-2026-01",
-                                                "age1test-recipient", program).status;
+            const auto outcome = sequential.encrypt_candidate(job->id, "wsprrypi-bundle-2026-01",
+                                                              "age1test-recipient", program);
+            if (program == fake_age && outcome.status == SupportBundleEncryptionStatus::encryption_failed)
+                std::cerr << "sequential case " << i << " primitive failure="
+                          << static_cast<int>(outcome.primitive_failure) << "\n";
+            return outcome.status;
         };
         assert(encrypt(root / "missing-age") == SupportBundleEncryptionStatus::encryption_failed);
         assert(sequential.encrypted_reference(job->id).status ==

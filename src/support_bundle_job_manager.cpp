@@ -55,14 +55,12 @@ SupportBundleJobManager::SupportBundleJobManager(std::shared_ptr<SupportBundleJo
                                                  std::chrono::milliseconds retry_delay,
                                                  CaseIdGenerator case_ids)
     : executor_(std::move(executor)), ids_(std::move(ids)), case_ids_(std::move(case_ids)),
-      remover_(std::move(remover)),
+      storage_root_(std::move(storage_root)), remover_(std::move(remover)),
       retention_(std::max(retention, std::chrono::milliseconds::zero())),
       retry_delay_(std::max(retry_delay, std::chrono::milliseconds(1))) {
     if (!remover_) {
         remover_ = remove_support_bundle_job_directory;
     }
-    struct stat info{}; if (!storage_root.is_absolute() || lstat(storage_root.c_str(), &info) != 0 || S_ISLNK(info.st_mode) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 0777) != 0700) return;
-    std::error_code error; storage_root_ = std::filesystem::canonical(storage_root, error); storage_ready_ = !error;
     expiration_worker_ = std::thread(&SupportBundleJobManager::expiration_loop, this);
 }
 SupportBundleJobManager::~SupportBundleJobManager() { shutdown(); }
@@ -78,7 +76,16 @@ std::optional<SupportBundleJobSnapshot> SupportBundleJobManager::create_with_lau
     std::lock_guard lock(mutex_);
     error.clear();
     if (shutting_down_) { error = "shutting_down"; return std::nullopt; }
-    if (!storage_ready_) { error = "storage_unavailable"; return std::nullopt; }
+    // Provisioning can repair missing storage while this manager is alive.
+    // Never create the root here or follow a replacement symlink.
+    struct stat info{};
+    std::error_code ec;
+    if (!storage_root_.is_absolute() || lstat(storage_root_.c_str(), &info) != 0 ||
+        !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 07777) != 0700 ||
+        std::filesystem::canonical(storage_root_, ec) != storage_root_ || ec) {
+        error = "storage_unavailable";
+        return std::nullopt;
+    }
     if (job_ && (job_->transfer == SupportTransfer::sending || job_->state == SupportBundleJobState::queued || job_->state == SupportBundleJobState::running)) { error = "job_active"; return std::nullopt; }
     std::string case_id;
     if (request.private_request) {

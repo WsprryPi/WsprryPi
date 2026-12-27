@@ -724,6 +724,8 @@ function initLocalMaintenance() {
         updateDirectActions();
         const hasReadyDownload = supportBundleJobId !== "" &&
             downloadSupportBundleButton.dataset.available === "true";
+        confirmCreateSupportBundleButton.disabled = supportBundleCreateInFlight;
+        cancelCreateSupportBundleButton.disabled = supportBundleCreateInFlight;
         createSupportBundleButton.disabled = directSending || supportBundleCreateInFlight ||
             supportBundleDownloadInFlight || supportBundleDeleteInFlight ||
             supportBundleFinalizeInFlight ||
@@ -1090,10 +1092,26 @@ function initLocalMaintenance() {
         return filename;
     }
 
+    async function creationFailure(response) {
+        // Show only recognized causes. Raw controller and proxy errors can contain private data.
+        const code = (await response.json().catch(() => null))?.error;
+        if (response.status === 503 && code === "storage_unavailable")
+            return "Support bundle storage is unavailable. Check the WsprryPi installation and directory permissions.";
+        if (response.status === 409 && code === "job_active")
+            return "A support bundle is already in progress. Wait for it to finish before trying again.";
+        if (response.status === 400 && code === "invalid_request")
+            return "Check the support request details and try again.";
+        if (response.status === 403)
+            return "Access denied. Open Maintenance directly on this Pi and check network access settings.";
+        if (response.status === 503)
+            return "The support bundle service is unavailable. Check the controller log before retrying.";
+        return genericSupportBundleFailure("create");
+    }
+
     function genericSupportBundleFailure(action) {
         const messages = {
-            create: "Support bundle creation could not start. Check the controller connection and try again.",
-            collect: "Support bundle collection did not complete. Try again when the controller is available.",
+            create: "Support bundle creation could not be confirmed. Check the controller log before retrying.",
+            collect: "Support bundle collection failed. Check the controller log and available disk space.",
             status: "Support bundle status could not be checked. Try again shortly.",
             download: "The support bundle could not be downloaded. Try the download again.",
             delete: "The Pi-side support bundle could not be removed. Your downloaded file is safe; the Pi-side copy will expire automatically within 24 hours.",
@@ -1102,19 +1120,19 @@ function initLocalMaintenance() {
         return messages[action] || "The support bundle operation did not complete. Try again.";
     }
 
-    function scheduleSupportBundlePoll(jobId) {
+    function scheduleSupportBundlePoll(jobId, failures = 0) {
         stopSupportBundlePolling();
         if (supportBundlePageUnloading || jobId !== supportBundleJobId) {
             return;
         }
         supportBundlePollTimer = window.setTimeout(() => {
             supportBundlePollTimer = null;
-            pollSupportBundle(jobId);
+            pollSupportBundle(jobId, failures);
         }, SUPPORT_BUNDLE_POLL_INTERVAL_MS);
         setSupportBundleActions();
     }
 
-    async function pollSupportBundle(jobId) {
+    async function pollSupportBundle(jobId, failures) {
         if (supportBundlePageUnloading || jobId !== supportBundleJobId) {
             return;
         }
@@ -1127,9 +1145,8 @@ function initLocalMaintenance() {
                 throw new Error("status request failed");
             }
             const snapshot = await response.json();
-            if (!snapshot || jobId !== supportBundleJobId) {
-                return;
-            }
+            if (jobId !== supportBundleJobId) return;
+            if (!snapshot) throw new Error("missing status");
             if (snapshot.state === "queued") {
                 setSupportBundleStatus("queued", "Support bundle queued.");
                 scheduleSupportBundlePoll(jobId);
@@ -1152,17 +1169,20 @@ function initLocalMaintenance() {
             }
             setDownloadAvailability(false);
             setSupportBundleStatus("failed", "Support bundle collection did not complete.");
-            showSupportBundleAlert(genericSupportBundleFailure("collect"));
-            supportBundleJobId = "";
-            setSupportBundleActions();
+            showSupportBundleAlert(snapshot.failure_category === "shutting_down"
+                ? "Collection stopped while the controller was shutting down. Try again after it restarts."
+                : genericSupportBundleFailure("collect"));
+            resetSupportBundleWorkflow();
         } catch {
             if (jobId !== supportBundleJobId) return;
-            stopSupportBundlePolling();
-            setDownloadAvailability(false);
+            if (failures < 2) {
+                setSupportBundleStatus("running", "Rechecking support bundle status…");
+                scheduleSupportBundlePoll(jobId, failures + 1);
+                return;
+            }
             setSupportBundleStatus("failed", "Support bundle status unavailable.");
             showSupportBundleAlert(genericSupportBundleFailure("status"));
-            supportBundleJobId = "";
-            setSupportBundleActions();
+            resetSupportBundleWorkflow();
         }
     }
 
@@ -1178,19 +1198,26 @@ function initLocalMaintenance() {
             setSupportBundleActions();
             return;
         }
+        setSupportBundleStatus("creating", "Requesting a readable support bundle…");
+        let receivedResponse = false;
         const issue = supportContext.kind === "existing_github_issue" ? supportBundleIssueNumber.value.trim() : "";
         setSupportBundleActions();
         try {
             const response = await fetchWithEndpointFallback(SUPPORT_BUNDLES_ENDPOINT, {
-                method: "POST",
+                method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     probe_i2c: supportBundleProbeI2c.checked,
                     support_context: supportContext
                 })
             });
+            receivedResponse = true;
             if (!response.ok) {
-                throw new Error("create request failed");
+                const message = await creationFailure(response);
+                setSupportBundleStatus("failed", response.status >= 500 && response.status !== 503
+                    ? "Support bundle creation is unconfirmed." : "Support bundle was not created.");
+                showSupportBundleAlert(message);
+                return;
             }
             const snapshot = await response.json();
             if (!snapshot || typeof snapshot.id !== "string" || snapshot.id === "") {
@@ -1210,8 +1237,9 @@ function initLocalMaintenance() {
             setSupportBundleStatus("queued", "Private support candidate queued.");
             scheduleSupportBundlePoll(supportBundleJobId);
         } catch {
-            setSupportBundleStatus("failed", "Support bundle was not created.");
-            showSupportBundleAlert(genericSupportBundleFailure("create"));
+            setSupportBundleStatus("failed", "Support bundle creation is unconfirmed.");
+            showSupportBundleAlert(receivedResponse ? genericSupportBundleFailure("create")
+                : "No response from the controller. Check the connection and bundle status before retrying.");
         } finally {
             supportBundleCreateInFlight = false;
             setSupportBundleActions();

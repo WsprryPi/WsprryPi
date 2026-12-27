@@ -187,7 +187,9 @@ SupportBundleExecutionResult SupportBundleCollectorExecutor::run(
         return {false, "collector_launch_failed", "Support collection failed."};
     }
     if (pid == 0) {
-        if (setpgid(0, 0) != 0) {
+        // A concurrent parent setpgid can return EPERM on macOS even
+        // when the requested process group has already been established.
+        if (setpgid(0, 0) != 0 && !(errno == EPERM && getpgrp() == getpid())) {
             _exit(127);
         }
 
@@ -209,7 +211,7 @@ SupportBundleExecutionResult SupportBundleCollectorExecutor::run(
         process_group_verified = true;
     } else {
         const int setpgid_error = errno;
-        if ((setpgid_error == EACCES || setpgid_error == ESRCH) &&
+        if ((setpgid_error == EACCES || setpgid_error == ESRCH || setpgid_error == EPERM) &&
             child_is_group_leader(pid)) {
             process_group_verified = true;
         }

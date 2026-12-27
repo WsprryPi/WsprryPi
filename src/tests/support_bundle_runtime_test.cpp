@@ -113,6 +113,13 @@ int main() {
     assert(unavailable_manager);
     assert(!fs::exists(temporary_root / "unprovisioned") && fake_executor->runs == 0);
 
+    std::string error;
+    assert(!unavailable_manager->create({}, error) && error == "storage_unavailable");
+    const auto repaired = temporary_root / "unprovisioned";
+    assert(mkdir(repaired.c_str(), 0700) == 0);
+    assert(unavailable_manager->create({}, error) && error.empty());
+    unavailable_manager->shutdown();
+
     fs::remove_all(temporary_root);
     std::cout << "support_bundle_runtime_test: PASS\n";
 }
