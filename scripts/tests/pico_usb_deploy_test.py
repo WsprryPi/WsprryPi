@@ -67,6 +67,20 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(payload,self.payload);self.assertEqual(manifest['origin']['previous_deployment'],prior)
         self.assertFalse((self.target/'scripts').exists())
         self.assertEqual(json.loads((self.target/'deployment.json').read_text())['schema'],'wsprrypi-pico-usb-deployment/2')
+    def test_replace_owned_policy_from_pinned_installation(self):
+        self.seed()
+        policy = self.target/'policy.json'
+        receipt = self.target/'deployment.json'
+        prior = bundle.decode(receipt.read_bytes())
+        policy.write_bytes(encoded({**POLICY, 'development_manifest':
+            'https://github.com/WsprryPi/WsprryPico/releases/download/v0.1.0-ci.100.1/release-manifest.json'}))
+        prior['adapter_files']['policy.json'] = bundle.sha(policy.read_bytes())
+        receipt.write_bytes(encoded(prior))
+        self.install()
+        self.assertEqual(bundle.decode(policy.read_bytes()), POLICY)
+        self.assertEqual(bundle.decode(receipt.read_bytes())['adapter_files']['policy.json'],
+                         bundle.sha(policy.read_bytes()))
+
     def test_adapter_upgrade_retains_bindings_private_state_and_holds(self):
         self.seed();store=self.store();store.bind('a'*32,store.active()['identity'])
         backup=self.root/'var/lib/wsprrypi/pico-usb/private.bin';backup.write_bytes(b'private firmware')

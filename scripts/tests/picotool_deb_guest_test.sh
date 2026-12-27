@@ -10,8 +10,29 @@ cd "$(mktemp -d)"
 chmod 755 .
 mkdir feed bad
 python3 /src/scripts/build_picotool_deb.py /archives /out
-(umask 077; python3 /src/scripts/build_picotool_deb.py /archives feed)
+cp /src/config/picotool-release.json reviewed.json
+# Model the source receipt from the export alongside the authenticated archive.
+mkdir export
+cp /archives/*.tar.gz export/
+python3 - <<'PYTHON'
+import json
+from precompiled_binary import host_target
+p = json.load(open('reviewed.json'))
+with open('export/build.json', 'w') as f:
+    json.dump(dict(target='-'.join(host_target()), picotool_revision=p['picotool_revision'],
+                   sdk_revision=p['sdk_revision']), f)
+PYTHON
+build=(python3 /src/scripts/build_picotool_deb.py export --inputs reviewed.json)
+(umask 077; "${build[@]}" feed)
 cmp /out/picotool_*.deb feed/*.deb
+for field in target picotool_revision sdk_revision; do
+    cp export/build.json original
+    sed -i "s/\"${field}\": \"/\"${field}\": \"wrong/" export/build.json
+    if "${build[@]}" refused >error 2>&1; then exit 1; fi
+    grep -q 'Unexpected picotool build identity' error
+    mv original export/build.json
+done
+"${build[@]}" update --revision 2
 version=$(dpkg-deb -f feed/*.deb Version)
 # shellcheck source=/dev/null
 . /etc/os-release
@@ -28,7 +49,7 @@ echo "deb [trusted=yes] file:$PWD/feed ./" >/etc/apt/sources.list.d/tool.list
 apt-get -o Dir::Etc::sourcelist=sources.list.d/tool.list -o Dir::Etc::sourceparts=- --no-list-cleanup update
 tool_apt() { apt-get -y --no-install-recommends "$@"; }
 verify() {
-    [[ $(dpkg-query -W -f='${Version}' picotool) == "$version" ]]
+    [[ $(dpkg-query -W -f='${Version}' picotool) == "${1:-$version}" ]]
     [[ $(cat /usr/local/bin/picotool) == sentinel ]]
     python3 - <<'PY'
 from pathlib import Path
@@ -96,6 +117,10 @@ for profile in core full; do
     if grep '^Inst picotool ' plan; then exit 1; fi
     tool_apt reinstall picotool
     verify
+    tool_apt install ./update/*.deb
+    verify "${version%u1}u2"
+    resolve "${station[@]}"
+    if grep '^Inst picotool ' plan; then exit 1; fi
     tool_apt purge picotool
     [[ ! -e /usr/bin/picotool ]]
     if [[ $VERSION_CODENAME == trixie ]]; then

@@ -29,8 +29,8 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 
 ### 3. ▧ Publish and accept stable Pico firmware
 
-- Reconcile the vendored revision with the intended Pico release source. Freeze the candidate and pass both production network and USB integration suites using the exact Pi/Pico pair. [Pico RC.4](https://github.com/WsprryPi/WsprryPico/releases/tag/v1.0.0-rc.4) is a prerelease.
-- Publish the accepted stable Pico firmware. Verify board coverage, supported image selection, channel, checksums, and public downloads. Adopt the immutable published revision in WsprryPi and repeat both integration suites against that selection.
+- Validate the vendored control contract against the intended Pico source. Freeze the candidate and pass both production network and USB integration suites using the exact Pi/Pico pair. [Pico RC.4](https://github.com/WsprryPi/WsprryPico/releases/tag/v1.0.0-rc.4) is a prerelease.
+- Publish the accepted stable Pico firmware. Verify board coverage, supported image selection, channel, checksums, and public downloads. Record the immutable published revision as test evidence and repeat both integration suites against that selection. Compatible firmware releases require no Pi revision update.
 
 ### 4. ⏳ Complete RP1 acceptance for [#412](https://github.com/WsprryPi/WsprryPi/issues/412)
 
@@ -41,7 +41,7 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 ### 5. ⏳ Finalize the stable manual and release notes
 
 - ▧ The documentation maintainer must complete the [Pico documentation cleanup](https://github.com/WsprryPi/WsprryPi-Docs/blob/devel/TODO.md#high-priority). Review `docs/Install/pico.md`, connection and USB-update instructions in `docs/User_Interface/Setup/Transmitter/index.md`, and linked setup pages. Replace prerelease pairings, candidate hashes, and image workarounds with verified stable firmware and Pi installation links. Preserve historical manuals, provenance, recovery procedures, and compatibility safeguards.
-- Reconcile Pi 5 support, the RP1 pin, stable installation behavior, INI defaults, CLI examples, calibration, GPIO resolution and selector lifecycle, transmission and reconnect behavior, Spots, and logging. Review upgrade, backup, recovery, and rollback guidance for pre-4.0 and RC installations.
+- Reconcile Pi 5 support, optional RP1 interface requirements, stable installation behavior, INI defaults, CLI examples, calibration, GPIO resolution and selector lifecycle, transmission and reconnect behavior, Spots, and logging. Review upgrade, backup, recovery, and rollback guidance for pre-4.0 and RC installations.
 - Update the [cumulative release notes](Release-Notes.md) since 3.2.1. Replace the RC.1 opening with the stable installer below. Include support-bundle issue and invitation workflows, RP1 changes, backup reliability, hardware limits, and known issues. Complete editorial review.
 - Build the exact manual revision with stable metadata. Review rendered pages, navigation, and links before publishing either the manual or Pi release. Check unpublished destinations against planned artifacts and verify the live links in step 9.
 
@@ -79,7 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/main/s
 
 Track these separately unless explicitly added to v4.0.0 scope.
 
-- Insights Forwarder packaging, automatic Insights installation, and cross-project pin review remain in the [feature backlog](../TODO.md).
+- Insights Forwarder packaging and automatic Insights installation remain in the [feature backlog](../TODO.md).
 - [Signed desktop distribution and notarization](https://github.com/WsprryPi/WsprryPi/issues/486), [optional dashboard HTTPS](https://github.com/WsprryPi/WsprryPi/issues/476), and [advanced scheduling research](https://github.com/WsprryPi/WsprryPi/issues/333).
 - Documentation enhancements beyond accuracy and safe upgrade guidance, including expanded developer material, accessibility instructions, scheduler diagrams, and additional examples.
 - Monitor the packaged ALSA rule and Linux power-LED device-link warnings separately. Neither affected RC.2.6 GPIO4 readiness.

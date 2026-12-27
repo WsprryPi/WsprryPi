@@ -3,6 +3,8 @@
 set -euo pipefail
 repo=$1
 tag=$2
+# Historical revision 7 download replay only.
+[[ $tag == apt-20261224.1 ]]
 [[ -f /.dockerenv && $repo == /tmp/apt-test && ! -e /sys/class/net/eth0 ]]
 for suite in bookworm trixie; do
  for arch in arm64 armhf; do

@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 import warnings
@@ -59,16 +58,17 @@ def package_fields(path):
     return name, version, arch, raw, fields
 
 
-def package(path):
+def package(path, *, production=False):
     name, version, arch, raw, fields = package_fields(path)
     if name == 'rp1-gpclk-dkms':
         require(arch == 'all', 'unsupported provider')
     elif name == 'wsprrypi-archive-keyring':
-        require(arch == 'all' and '~test' in version, 'test keyring required')
+        require(arch == 'all' and not production and '~test' in version, 'test keyring required')
     elif name in ('picotool', 'wsprrypi-core'):
         require(arch != 'all', 'native package required')
     else:
-        require(arch == 'all' and name in ('wsprrypi', 'wsprrypi-web', 'station-demo', 'insights-demo'),
+        require(arch == 'all' and (name in ('wsprrypi', 'wsprrypi-web') or
+                (not production and name in ('station-demo', 'insights-demo'))),
                 'unknown package')
     if name in ('wsprrypi', 'wsprrypi-core', 'wsprrypi-web'):
         for field in ('Depends', 'Pre-Depends', 'Recommends'):
@@ -92,15 +92,17 @@ def selected(name, version, suite):
         # The suffix identifies the Debian ABI, independently of tool releases.
         return re.search(r'\+wsprrypi' + {'bookworm':'12', 'trixie':'13'}[suite] + r'u[0-9]+$', version) is not None
     if name in ('wsprrypi', 'wsprrypi-core', 'wsprrypi-web'):
-        require(re.search(r'\+(bookworm|trixie)\.', version), 'suite missing')
-        return '+' + suite + '.' in version
+        suites = re.findall(r'\+(bookworm|trixie)\.', version)
+        require(len(suites) == 1, 'missing or ambiguous suite')
+        return suites[0] == suite
     return True
 
 
 def validate(cell):
     versions = {}
     for name, v, deps, stanza in cell:
-        versions.setdefault(name, set()).add(v)
+        require(v not in versions.setdefault(name, set()), 'duplicate package')
+        versions[name].add(v)
     require({'wsprrypi-core', 'wsprrypi-web', 'wsprrypi', 'wsprrypi-archive-keyring',
              'picotool'} <= versions.keys(), 'missing dependencies')
     core = versions['wsprrypi-core']
@@ -111,13 +113,10 @@ def validate(cell):
                     'wsprrypi-web': ['wsprrypi-core']}.get(name, []):
             require(f'{dep} (= {v})' in relations, 'unmatched station dependency')
         if name == 'wsprrypi-core':
-            bounds = [re.fullmatch(r'picotool \((>=|<<) ([^ )]+)\)', r)
-                      for r in relations if r.startswith('picotool ')]
-            require(len(bounds) == 2 and all(bounds) and {b[1] for b in bounds} == {'>=','<<'},
-                    'unbounded dependency')
-            for version in versions['picotool']:
-                for bound in bounds:
-                    subprocess.run(['dpkg','--compare-versions',version,bound[1],bound[2]], check=True)
+            # APT selects a version for the enabled channels and installed state.
+            tools = [r for r in relations if r.partition(' ')[0] == 'picotool']
+            require(tools and all(re.fullmatch(r'picotool(?: \((?:>=|<=|=|<<|>>) [0-9][a-zA-Z0-9.+:~-]*\))?', r)
+                                  for r in tools), 'missing or malformed picotool dependency')
 
 
 def check_authority(rows, primary, signer, now):
@@ -172,17 +171,38 @@ def release_tag(record):
     return tag
 
 
-def build(inputs, root, approval, fingerprint, signer):
-    # Bind snapshot identity to the exact approval that passed review.
-    authorization = approval.read_bytes()
+def bind_packages(root, tag, packages):
+    # Bind the reviewed release and each filename before writing pool bytes.
+    for filename, digest in packages.items():
+        prior = root/'package-digests'/filename
+        legacy = root/'pool'/filename
+        if legacy.is_file():
+            require(sha(legacy.read_bytes()) == digest, 'changed legacy package')
+        if prior.exists():
+            require(prior.read_bytes() == digest.encode('ascii'), 'changed package identity')
+    immutable(root/'release-sets'/(tag+'.json'), json.dumps(packages, sort_keys=True).encode())
+    for filename, digest in packages.items():
+        immutable(root/'package-digests'/filename, digest.encode('ascii'))
+
+
+def approved_packages(authorization, fingerprint):
     review = json.loads(authorization, object_pairs_hook=unique_fields)
     tag = release_tag(review)
     require(set(review) == {'release_tag', 'authorized', 'primary', 'signer', 'packages'}
             and isinstance(review['packages'], dict) and review['packages'], 'invalid review')
     require(re.fullmatch('[A-F0-9]{40}', fingerprint), 'invalid primary')
-    require(review['authorized'] is True and review['signer'] == signer and
+    signer = review['signer']
+    require(review['authorized'] is True and isinstance(signer, str) and
             review['primary'] == fingerprint and re.fullmatch('[A-F0-9]{40}', signer),
             'publication not approved')
+    return tag, signer, review['packages']
+
+
+def build(inputs, root, approval, fingerprint, signer):
+    # Bind snapshot identity to the exact approval that passed review.
+    authorization = approval.read_bytes()
+    tag, approved_signer, packages = approved_packages(authorization, fingerprint)
+    require(signer == approved_signer, 'publication not approved')
     keys = run('gpg','--with-colons','--list-keys',fingerprint).splitlines()
     check_authority(keys, fingerprint, signer, dt.datetime.now(dt.timezone.utc).timestamp())
     root.mkdir(parents=True, exist_ok=True)
@@ -190,7 +210,7 @@ def build(inputs, root, approval, fingerprint, signer):
     inventory = []
     with tempfile.TemporaryDirectory() as work:
         bootstrap = None
-        for filename, digest in sorted(review['packages'].items()):
+        for filename, digest in sorted(packages.items()):
             require(Path(filename).name == filename and filename.endswith('.deb'), 'bad filename')
             data = (inputs / filename).read_bytes()
             require(sha(data) == digest, 'unapproved bytes ' + filename)
@@ -216,17 +236,8 @@ def build(inputs, root, approval, fingerprint, signer):
         for cell in cells.values():
             validate(cell)
         # Keep one immutable package set per tag, even across metadata renewals.
-        packages = review['packages']
-        for filename, digest in packages.items():
-            prior = root/'package-digests'/filename
-            legacy = root/'pool'/filename
-            if legacy.is_file():
-                require(sha(legacy.read_bytes()) == digest, 'changed legacy package')
-            if prior.exists():
-                require(prior.read_bytes() == digest.encode('ascii'), 'changed package identity')
-        immutable(root/'release-sets'/(tag+'.json'), json.dumps(packages, sort_keys=True).encode())
-        for filename, digest in packages.items():
-            immutable(root/'package-digests'/filename, digest.encode('ascii'))
+        bind_packages(root, tag, packages)
+        for filename in packages:
             immutable(root/'pool'/tag/filename, (Path(work)/filename).read_bytes())
     stamp = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     date = lambda days: email.utils.format_datetime(stamp + dt.timedelta(days=days), usegmt=True)

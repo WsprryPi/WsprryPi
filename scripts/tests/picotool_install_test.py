@@ -62,6 +62,22 @@ class PicotoolTest(unittest.TestCase):
             tool.unpack(data, record, root/'valid')
             self.assertEqual((root/'valid/picotool').read_bytes(), b'picotool')
 
+    def test_wrong_member_and_cpu_refuse_before_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy, data = fixture(root)
+            record = tool.policy_record(policy, 'armv6-bookworm')
+            record['files']['picotool']['sha256'] = '0'*64
+            with self.assertRaisesRegex(ValueError, 'file identity'):
+                tool.unpack(data, record, root/'invalid')
+            # An ARM64 ELF cannot satisfy the ARMv6 target.
+            candidate = root/'binary'
+            candidate.write_bytes(b'\x7fELF\x02\x01' + bytes(10) + b'\x03\x00\xb7\x00' + bytes(44))
+            with patch.object(tool, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'armv6 ELF'):
+                    tool.validate_elf(candidate, 'armv6-bookworm')
+                run.assert_not_called()
+
     def test_reject_incompatible_or_usbless_tool(self):
         for report in ('picotool v2.2.0 (Linux)', 'picotool v3.0.0 (Linux)',
                        'picotool v2.3.1 (Linux) without USB support', 'unknown'):

@@ -101,14 +101,11 @@ def inside(target, output):
         (output/'picotool').chmod(0o755)
 
 
-def build(target, output):
+def build(target, output, inputs=tool.DEFAULT_INPUTS):
     output = Path(os.path.abspath(output))
     check_destination(output)
-    policy = json.loads((REPO/'config/picotool-release.json').read_text())
-    revisions = {key: policy.get(key) for key in ('picotool_revision', 'sdk_revision')}
-    for revision in revisions.values():
-        tool.require(isinstance(revision, str) and re.fullmatch('[0-9a-f]{40}', revision),
-                     'Invalid source revision')
+    policy = tool.build_inputs(inputs)
+    revisions = {key: policy[key] for key in ('picotool_revision', 'sdk_revision')}
     source = (REPO/'containers'/target/'Dockerfile').read_text()
     base = re.search(r'^FROM (\S+) AS build$', source, re.M).group(1)
     container = 'picotool-export-' + uuid.uuid4().hex
@@ -165,11 +162,13 @@ def main():
     parser.add_argument('target', choices=TARGETS)
     parser.add_argument('output', type=Path)
     parser.add_argument('--inside', action='store_true')
+    parser.add_argument('--inputs', type=Path, default=tool.DEFAULT_INPUTS,
+                        help='Independently reviewed picotool build inputs')
     args = parser.parse_args()
     if args.inside:
         inside(args.target, args.output)
     else:
-        build(args.target, args.output)
+        build(args.target, args.output, args.inputs)
 
 
 if __name__ == '__main__':

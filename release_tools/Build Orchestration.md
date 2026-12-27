@@ -43,15 +43,15 @@ Build and dependency inspection establish artifact properties, not target instal
 
 ## Picotool release packages
 
-Picotool is built by the maintainer in the same four userspaces as WsprryPi, using each target's existing digest-pinned base image and the signed Raspbian Trixie upgrade for ARMv6. `scripts/build_picotool.py` reads both source commits from `config/picotool-release.json` for checkout and provenance, enables USB support, and exports the executable, its required support data, and upstream notices. This separate tool build does not rebuild or reidentify an existing WsprryPi executable. APT installs picotool independently of WsprryPi.
+Picotool is built by the maintainer in the same four userspaces as WsprryPi, using each target's existing digest-pinned base image and the signed Raspbian Trixie upgrade for ARMv6. `scripts/build_picotool.py` reads both source commits from the reviewed `--inputs` file (default `config/picotool-release.json`) for checkout and provenance, enables USB support, and exports the executable, its required support data, and upstream notices. This separate tool build does not rebuild or reidentify an existing WsprryPi executable. APT installs picotool independently of WsprryPi.
 
 ```sh
-python3 -B scripts/build_picotool.py armv6-bookworm dist/picotool-2.3.1/exports/armv6-bookworm
-python3 -B scripts/build_picotool.py armv6-trixie dist/picotool-2.3.1/exports/armv6-trixie
-python3 -B scripts/build_picotool.py aarch64-bookworm dist/picotool-2.3.1/exports/aarch64-bookworm
-python3 -B scripts/build_picotool.py aarch64-trixie dist/picotool-2.3.1/exports/aarch64-trixie
+python3 -B scripts/build_picotool.py armv6-bookworm dist/picotool/exports/armv6-bookworm
+python3 -B scripts/build_picotool.py armv6-trixie dist/picotool/exports/armv6-trixie
+python3 -B scripts/build_picotool.py aarch64-bookworm dist/picotool/exports/aarch64-bookworm
+python3 -B scripts/build_picotool.py aarch64-trixie dist/picotool/exports/aarch64-trixie
 ```
 
 Each absent or empty export directory receives `picotool-<target>.tar.gz`, an exact file inventory, ELF and dependency evidence, package inventory, pinned source identities, and the build-image identity. After compilation, version/help checks run in that exact image with no network, no elevated capabilities, a read-only filesystem, and an unprivileged user. ARMv6 exports must retain ARMv6/VFPv2 hard-float attributes. These checks do not access a Pico or qualify firmware programming.
 
-For each target, review the exported `package.json` and source identities against the [authenticated build inputs](../config/picotool-release.json). Follow the [Debian package checks](../docs/development/station-package-build.md#build-and-check-picotool). A compatible installed tool can upgrade independently. No WsprryPi release tag is required.
+For each target, review the exported `package.json` and source identities against the authenticated inputs for that build. Use the same reviewed source identities for packaging. Follow the [Debian package checks](../docs/development/station-package-build.md#build-and-check-picotool). A compatible installed tool can upgrade independently. No WsprryPi release tag is required.

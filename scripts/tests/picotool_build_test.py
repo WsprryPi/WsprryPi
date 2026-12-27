@@ -68,7 +68,9 @@ class BuildTest(unittest.TestCase):
                 owned = real_temporary(*args, **kwargs)
                 created.append(Path(owned.name))
                 return owned
-            inputs = {'picotool_revision': '1'*40, 'sdk_revision': '2'*40}
+            inputs = {'schema': 'wsprrypi-picotool-release/1', 'picotool_revision': '1'*40, 'sdk_revision': '2'*40}
+            reviewed = output.parent/'reviewed.json'
+            reviewed.write_text(builder.json.dumps(inputs))
             stages = iter(('buildx', 'create', 'cp', 'run'))
             cleanup_runner = StrictCommands(steps=[Command(('docker', 'rm', '-f', 'picotool-export-fixture'), stage='cleanup')])
             self.addCleanup(cleanup_runner.assert_complete)
@@ -104,13 +106,12 @@ class BuildTest(unittest.TestCase):
                     self.assertEqual(kwargs, {'capture_output': True, 'timeout': 120})
                     raise subprocess.TimeoutExpired(args, 120)
                 return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
-            with patch.object(builder.json, 'loads', return_value=inputs), \
-                    patch.object(builder, 'run', side_effect=docker), \
+            with patch.object(builder, 'run', side_effect=docker), \
                     patch.object(builder.tempfile, 'TemporaryDirectory', side_effect=temporary), \
                     patch.object(builder.uuid, 'uuid4', return_value=type('FixtureId', (), {'hex': 'fixture'})()), \
                     patch.object(builder.subprocess, 'run', side_effect=cleanup):
                 with self.assertRaises(subprocess.TimeoutExpired):
-                    builder.build('aarch64-bookworm', output)
+                    builder.build('aarch64-bookworm', output, reviewed)
                 self.assertEqual(list(stages), [], "required validation stage was reached")
                 cleanup_runner.assert_complete()
             self.assertFalse(output.exists())

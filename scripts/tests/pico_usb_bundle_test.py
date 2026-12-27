@@ -31,29 +31,21 @@ class DistributionTests(unittest.TestCase):
     def select(self):return self.store.refresh(self.net,force=True)['identity']
     def invoke(self,*args):return entry.run(list(args),bundle,self.store,self.cache,self.state)
 
-    def test_development_plan_uses_version_from_packaged_manifest(self):
+    def test_shared_installer_owns_firmware_selection(self):
         policy = json.loads((SCRIPTS.parent/'config/pico-usb-installer.json').read_bytes())
         self.store = bundle.Store(self.store.root, policy, owner=False)
         self.select()
-        version = self.store.development_version
-        self.assertIsNotNone(version)
-        self.assertEqual(policy['development_manifest'],
-                         f'https://github.com/{bundle.REPOSITORY}/releases/download/v{version}/release-manifest.json')
-        cases = [([], ['--version', version]), (['--branch=devel'], ['--version', version]),
-                 (['--version=0.1.0-ci.100.1'], []), (['--stable'], []), (['--branch', 'main'], []),
-                 (['--local-build', '/checkout'], []), (['--local-bundle', '/local'], []),
-                 (['--bundle', '/verified'], [])]
-        for options, expected in cases:
+        for options in ([], ['--branch=devel'], ['--version=0.1.0-ci.100.1'], ['--stable'],
+                        ['--branch', 'main'], ['--local-build', '/checkout'],
+                        ['--local-bundle', '/local'], ['--bundle', '/verified']):
             arguments = ['plan', '--output', str(self.cache/('1'*32)), *options]
             with self.subTest(options=options), patch.object(entry, 'invoke', return_value=(0, {})) as core:
                 self.invoke(*arguments)
-                self.assertEqual(core.call_args.args[2], arguments + expected)
+                self.assertEqual(core.call_args.args[2], arguments)
 
-    def test_development_manifest_rejects_floating_or_foreign_urls(self):
-        for url in ('https://github.com/WsprryPi/WsprryPico/releases/download/ci-devel/release-manifest.json',
-                    'https://example.com/releases/download/v0.1.0-ci.100.1/release-manifest.json', None):
-            with self.subTest(url=url), self.assertRaisesRegex(bundle.Unavailable, 'versioned'):
-                bundle.Store(self.store.root, {**POLICY, 'development_manifest': url}, owner=False)
+    def test_policy_cannot_override_firmware_selection(self):
+        with self.assertRaisesRegex(bundle.Unavailable, 'Unsupported'):
+            bundle.Store(self.store.root, {**POLICY, 'development_manifest': 'obsolete'}, owner=False)
 
     def test_contract_two_uses_its_exact_schema_and_preserves_old_installer(self):
         original=self.select();policy=copy.deepcopy(POLICY)
@@ -103,6 +95,10 @@ class DistributionTests(unittest.TestCase):
         self.assertFalse(result['recovery_required'])
         self.assertIn('cannot check settings compatibility',result['error'])
         self.assertFalse(output.exists())
+        code, result = entry.invoke(self.manifest, self.payload,
+                                    ['upgrade', '--require-control-sha256=' + 'a'*64])
+        self.assertEqual(code, 2)
+        self.assertIn('cannot check settings compatibility', result['error'])
     def test_erase_retains_expired_host_backups_before_and_after_execution(self):
         identity=self.select();bucket=self.store.snapshot(self.state,identity);backups=[]
         for index in range(4):
@@ -358,6 +354,8 @@ class DistributionTests(unittest.TestCase):
         code,result=self.invoke('plan','--output',str(self.cache/plan));self.assertEqual(code,0)
         self.assertEqual(result['marker'],'0.1.1')
         self.store.refresh(Network(*fixture(101,'0.1.2')),force=True)
+        code,new=self.invoke('plan','--output',str(self.cache/('2'*32)))
+        self.assertEqual((code,new['marker']),(0,'0.1.2'))
         code,result=self.invoke('upgrade','--bundle',str(self.cache/plan),'--state-dir',str(self.state))
         self.assertEqual(result['marker'],'0.1.1');path=Path(result['transaction'])
         self.assertEqual(json.loads(path.read_text())['saved'],'untouched')

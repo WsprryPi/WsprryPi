@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Offline WsprryPi limited prerelease preparation. No signing or network operations."""
+"""Offline WsprryPi archive preparation. No signing or network operations."""
 import argparse
 import datetime as dt
 import email.utils
@@ -11,16 +11,18 @@ import re
 import subprocess
 import tempfile
 
-from candidate import VALIDITY_DAYS, component, package_fields, release_tag, require, run, selected, sha, validate
+from candidate import (VALIDITY_DAYS, approved_packages, bind_packages, component, package, package_fields,
+                       release_tag, require, selected, sha, unique_fields, validate)
 from check_expiry import KEYRING, ROLES, assess, inspect_export
 from station_bootstrap import BOOTSTRAP_SHA256, PRODUCTION_PRIMARY
 
 # Historical metadata refreshes must retain the original immutable pool.
-PREVIOUS_TAG = 'apt-20261222.1'
-PREVIOUS = ('rc27-r3.sha256', '3b75fe13c057906248e3f91e1c12764d0e88873e',
-            '94605d4224bc4de30081d76fdc3b33d9920883262499766f4b5856bcba1c2e93')
-CURRENT = ('rc27-r7.sha256', 'b81628d891708693c45840319c8995cccbd53ac4',
-           '3c67d6a855611f4df72da34e7dc60560c9110f074e224ce92d7c7ad0e15eec0a')
+HISTORY = {
+    'apt-20261222.1': ('rc27-r3.sha256', '3b75fe13c057906248e3f91e1c12764d0e88873e',
+                      '94605d4224bc4de30081d76fdc3b33d9920883262499766f4b5856bcba1c2e93'),
+    'apt-20261224.1': ('rc27-r7.sha256', 'b81628d891708693c45840319c8995cccbd53ac4',
+                      '3c67d6a855611f4df72da34e7dc60560c9110f074e224ce92d7c7ad0e15eec0a'),
+}
 BOOT = 'wsprrypi-archive-keyring_1_all.deb'
 SUITES = ('bookworm', 'trixie')
 CPUS = ('arm64', 'armhf')
@@ -28,17 +30,12 @@ COMPONENTS = ('main', 'testing', 'development')
 LIFETIME = VALIDITY_DAYS * 86400
 
 
-def freeze(tag):
-    return PREVIOUS if tag == PREVIOUS_TAG else CURRENT
-
-
-def pins(tag=None):
-    filename, _, digest = freeze(tag)
+def pins(tag):
+    filename, _, digest = HISTORY[tag]
     data = Path(__file__).with_name(filename).read_bytes()
     require(sha(data) == digest, 'unexpected Phase 5 manifest')
     result = {Path(name).name: digest for digest, name in
               (line.split() for line in data.decode().splitlines())}
-    require(len(result) == 13, 'incomplete freeze')
     return {**result, BOOT: BOOTSTRAP_SHA256}
 
 
@@ -70,9 +67,10 @@ def github_names(packages):
     return names
 
 
-def check_assets(directory, *, tag=None, github=False):
+def check_assets(directory, expected, *, github=False):
+    require(all(Path(name).name == name and name.endswith('.deb') for name in expected),
+            'unsafe asset name')
     objects = files(directory)
-    expected = pins(tag)
     # Staging and signed indexes always retain the original Debian names.
     mapping = github_names(expected)
     if github:
@@ -82,19 +80,24 @@ def check_assets(directory, *, tag=None, github=False):
         require(sha(path.read_bytes()) == expected[name], 'wrong asset ' + name)
 
 
-def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
+def indexes(assets, tag, stamp, inventory, *, lifetime=LIFETIME):
     cells = {(s, a): [] for s in SUITES for a in CPUS}
-    for name, digest in sorted(pins(tag).items()):
+    for name, digest in sorted(inventory.items()):
         path = assets/name
-        # These immutable RC archives predate the optional driver contract.
         require(sha(path.read_bytes()) == digest, 'wrong asset ' + name)
-        pkg, version, arch, raw, fields = package_fields(path)
-        deps = fields.get('Depends', '')
+        if tag in HISTORY or name == BOOT:
+            pkg, version, arch, raw, fields = package_fields(path)
+            deps = fields.get('Depends', '')
+        else:
+            pkg, version, arch, raw, deps = package(path, production=True)
+        used = False
         stanza = (f'{raw}\nFilename: pool/{tag}/{name}\nSize: {path.stat().st_size}\n'
                   f'SHA256: {digest}\n\n')
         for (suite, cpu), cell in cells.items():
             if arch in ('all', cpu) and selected(pkg, version, suite):
+                used = True
                 cell.append((pkg, version, deps, stanza))
+        require(used, 'package not indexed')
     objects = {}
     for suite in SUITES:
         prefix = f'dists/{suite}/'
@@ -106,7 +109,6 @@ def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
         for cpu in CPUS:
             cell = cells[suite, cpu]
             validate(cell)
-            require(len(cell) == 6, 'unexpected suite package set')
             for channel in COMPONENTS:
                 plain = ''.join(row for pkg, v, _, row in cell
                                 if component(pkg, v) == channel).encode()
@@ -119,43 +121,71 @@ def indexes(assets, tag, stamp, *, lifetime=LIFETIME):
     return objects
 
 
-def review(tag, stamp, metadata):
-    return json.dumps(dict(source=freeze(tag)[1], release_tag=tag, created=stamp, channel='testing',
-                           primary=PRODUCTION_PRIMARY, assets=pins(tag),
+def review(tag, stamp, metadata, inventory, signer):
+    identity = (dict(source=HISTORY[tag][1], channel='testing') if tag in HISTORY
+                else dict(signer=signer))
+    return json.dumps(dict(**identity, release_tag=tag, created=stamp,
+                           primary=PRODUCTION_PRIMARY, assets=inventory,
                            metadata={k: sha(v) for k, v in metadata.items()}),
                       sort_keys=True, indent=2).encode() + b'\n'
 
 
-def prepare(inputs, tag, stage, stamp):
+def prepare(inputs, tag, stage, stamp, approval=None):
     release_tag({'release_tag': tag})
-    check_assets(inputs, tag=tag)
-    stage.mkdir(mode=0o700)
-    for name, digest in pins(tag).items():
-        data = (inputs/name).read_bytes()
-        require(sha(data) == digest, 'input changed')
-        write(stage/'assets'/name, data)
-    metadata = indexes(stage/'assets', tag, stamp)
-    for name, data in metadata.items():
-        write(stage/'unsigned'/name, data)
-    manifest = review(tag, stamp, metadata)
-    write(stage/'review.json', manifest)
+    signer = None
+    if tag in HISTORY:
+        require(approval is None, 'immutable historical tag')
+        inventory = pins(tag)
+    else:
+        require(approval, 'independent approval required')
+        path, digest = approval
+        data = Path(path).read_bytes()
+        require(sha(data) == digest, 'unreviewed approval')
+        approved_tag, signer, inventory = approved_packages(data, PRODUCTION_PRIMARY)
+        require(tag == approved_tag and ROLES.get(signer) in ('routine', 'emergency'), 'invalid approval')
+        require(inventory.get(BOOT) == BOOTSTRAP_SHA256, 'wrong bootstrap')
+        # These releases predate the staging root's immutable filename records.
+        for prior in HISTORY:
+            for name, digest in pins(prior).items():
+                require(inventory.get(name, digest) == digest, 'changed published asset ' + name)
+    check_assets(inputs, inventory)
+    if stage.exists():
+        raise FileExistsError(stage)
+    with tempfile.TemporaryDirectory(dir=stage.parent) as tmp:
+        work = Path(tmp)
+        for name in inventory:
+            write(work/'assets'/name, (inputs/name).read_bytes())
+        metadata = indexes(work/'assets', tag, stamp, inventory)
+        if tag not in HISTORY:
+            bind_packages(stage.parent, tag, inventory)
+        for name, data in metadata.items():
+            write(work/'unsigned'/name, data)
+        manifest = review(tag, stamp, metadata, inventory, signer)
+        write(work/'review.json', manifest)
+        work.rename(stage)
     return sha(manifest)
 
 
-def verify(stage, digest, now, *, downloads=None):
+def verify(stage, digest, now, *, downloads=None, role=None):
     data = (stage/'review.json').read_bytes()
     require(sha(data) == digest, 'unreviewed manifest')
-    record = json.loads(data)
+    record = json.loads(data, object_pairs_hook=unique_fields)
     stamp = record['created']
     tag = release_tag(record)
     require(type(stamp) is int and stamp <= now < stamp + LIFETIME, 'future or expired snapshot')
-    check_assets(stage/'assets', tag=tag)
-    expected = indexes(stage/'assets', tag, stamp)
-    if review(tag, stamp, expected) != data:
+    inventory = pins(tag) if tag in HISTORY else record['assets']
+    signer = record.get('signer')
+    if tag not in HISTORY:
+        require(inventory.get(BOOT) == BOOTSTRAP_SHA256 and ROLES.get(signer) in ('routine', 'emergency')
+                and (role is None or ROLES[signer] == role), 'invalid bootstrap or signer')
+    check_assets(stage/'assets', inventory)
+    expected = indexes(stage/'assets', tag, stamp, inventory)
+    if review(tag, stamp, expected, inventory, signer) != data:
         # Preserve rollback to a reviewed pre-transition snapshot only until its original deadline.
+        require(tag in HISTORY, 'manifest mismatch')
         previous_lifetime = 7 * 86400
-        expected = indexes(stage/'assets', tag, stamp, lifetime=previous_lifetime)
-        require(review(tag, stamp, expected) == data, 'manifest mismatch')
+        expected = indexes(stage/'assets', tag, stamp, inventory, lifetime=previous_lifetime)
+        require(review(tag, stamp, expected, inventory, signer) == data, 'manifest mismatch')
         require(now < stamp + previous_lifetime, 'expired snapshot')
     unsigned = files(stage/'unsigned')
     require(unsigned.keys() == expected.keys(), 'unexpected metadata set')
@@ -163,7 +193,7 @@ def verify(stage, digest, now, *, downloads=None):
         require(unsigned[key].read_bytes() == content, 'changed metadata ' + key)
     if downloads is not None:
         require(not downloads.samefile(stage/'assets'), 'need separate downloads')
-        check_assets(downloads, tag=tag, github=True)
+        check_assets(downloads, inventory, github=True)
     return expected
 
 
@@ -230,6 +260,7 @@ def main():
     build.add_argument('inputs', type=Path)
     build.add_argument('tag')
     build.add_argument('stage', type=Path)
+    build.add_argument('--approval', nargs=2, metavar=('FILE', 'SHA256'))
     action = modes.add_parser('assemble')
     for command in (modes.add_parser('verify'), action):
         command.add_argument('stage', type=Path)
@@ -246,9 +277,10 @@ def main():
     keyring = KEYRING.read_bytes()
     require(assess(inspect_export(keyring), now) == 0, 'archive key attention required')
     if args.mode == 'prepare':
-        print('Unsigned review SHA256', prepare(args.inputs, args.tag, args.stage, int(now.timestamp())))
+        print('Unsigned review SHA256', prepare(args.inputs, args.tag, args.stage, int(now.timestamp()), args.approval))
         return
-    metadata = verify(args.stage, args.digest, now.timestamp(), downloads=getattr(args, 'downloads', None))
+    metadata = verify(args.stage, args.digest, now.timestamp(), downloads=getattr(args, 'downloads', None),
+                      role=getattr(args, 'role', None))
     if args.mode == 'assemble':
         require(bool(args.previous) == bool(args.previous_digest), 'previous tree and digest must match')
         previous = (args.previous, args.previous_digest) if args.previous else None

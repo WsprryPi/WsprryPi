@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from unittest.mock import patch
-from candidate import selected, package, release_tag, check_authority, build, sha, immutable
+from candidate import validate, selected, package, release_tag, check_authority, build, sha, immutable
 from select_snapshot import select
 
 
@@ -19,6 +19,21 @@ class Authority(unittest.TestCase):
         for version in ('2.3.1-1+wsprrypi13u1', '2.4.0-3+wsprrypi13u12'):
             self.assertTrue(selected('picotool', version, 'trixie'))
             self.assertFalse(selected('picotool', version, 'bookworm'))
+
+    def test_independent_tool_versions(self):
+        cell = [('wsprrypi', '1', 'wsprrypi-core (= 1), wsprrypi-web (= 1)', ''),
+                ('wsprrypi-web', '1', 'wsprrypi-core (= 1)', ''),
+                ('wsprrypi-archive-keyring', '1', '', ''),
+                ('picotool', '2.2', '', ''), ('picotool', '2.4', '', '')]
+        for relation in ('picotool', 'picotool, picotool-helper', 'picotool (>= 2.3)', 'picotool (>= 2.3), picotool (<< 3~)'):
+            validate(cell + [('wsprrypi-core', '1', relation, '')])
+        for relation in ('', 'picotool (>= )', 'picotool-helper'):
+            with self.assertRaisesRegex(ValueError, 'malformed'):
+                validate(cell + [('wsprrypi-core', '1', relation, '')])
+
+    def test_ambiguous_station_suite(self):
+        with self.assertRaisesRegex(ValueError, 'ambiguous suite'):
+            selected('wsprrypi-core', '1+bookworm.1+trixie.1', 'bookworm')
 
     def test_optional_driver(self):
         path = Path('wsprrypi-core_1_arm64.deb')

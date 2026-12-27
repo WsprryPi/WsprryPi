@@ -30,7 +30,7 @@ New Bookworm and Trixie Release files expire 180 days after their UTC Date. This
 
 The monitor reports the most urgent inclusive threshold per suite on every run. At 30 days schedule signing, at 14 days prioritize renewal, and at 7 days treat renewal as urgent. Exit 0 means both suites have more than 30 days left. Exit 1 produces a warning and fails the job for notification. Exit 2 indicates an expired, unavailable, or invalid release and requires investigation. Check both suites even when one fails. Confirm Actions failure notifications and monitor missed schedules independently.
 
-Follow the [distribution procedure](../../scripts/apt/README.md#limited-prerelease-distribution) to prepare, review, sign, and deploy fresh metadata under separate authorization. Preserve unchanged immutable assets and retained indexes. Verify the live deadlines after deployment. Never extend an old signature or disable client expiry checks.
+Follow the [distribution procedure](../../scripts/apt/README.md#offline-distribution-preparation) to prepare, review, sign, and deploy fresh metadata under separate authorization. Preserve unchanged immutable assets and retained indexes. Verify the live deadlines after deployment. Never extend an old signature or disable client expiry checks.
 
 ## Sign an approved Release file
 

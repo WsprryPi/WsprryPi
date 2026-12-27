@@ -1,6 +1,7 @@
 """Validate picotool commands and build inputs without accessing USB."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -46,6 +47,19 @@ def validate(path):
                     for option in options), 'picotool lacks required ' + operation + ' options')
 
     return '.'.join(version.groups())
+
+
+DEFAULT_INPUTS = Path(__file__).resolve().parents[1] / 'config/picotool-release.json'
+
+
+def build_inputs(path):
+    policy = json.loads(path.read_text())
+    for key in ('picotool_revision', 'sdk_revision'):
+        revision = policy.get(key)
+        require(isinstance(revision, str) and re.fullmatch('[0-9a-f]{40}', revision),
+                'Invalid source revision')
+    require(policy.get('schema') == 'wsprrypi-picotool-release/1', 'Unsupported picotool release policy')
+    return policy
 
 
 def policy_record(policy, target):

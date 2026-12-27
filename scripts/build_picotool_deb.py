@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Package the pinned USB tool offline in a matching Raspberry Pi OS guest."""
+"""Package a reviewed USB tool offline in a matching Raspberry Pi OS guest."""
 import argparse
 import json
 import os
@@ -15,13 +15,19 @@ from precompiled_binary import host_target
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(archives, output):
+def build(archives, output, inputs=tool.DEFAULT_INPUTS, revision=1):
     cpu, suite = host_target()
     target = f'{cpu}-{suite}'
     arch = {'armv6': 'armhf', 'aarch64': 'arm64'}[cpu]
     release = {'bookworm': 12, 'trixie': 13}[suite]
-    policy = json.loads((ROOT / 'config/picotool-release.json').read_text())
+    policy = tool.build_inputs(inputs)
     record = tool.policy_record(policy, target)
+    tool.require(revision > 0, 'Expected a positive package revision')
+    receipt = archives / 'build.json'
+    if inputs != tool.DEFAULT_INPUTS or receipt.exists():
+        export = json.loads(receipt.read_text())
+        tool.require(export['target'] == target and all(export[k] == policy[k] for k in
+                     ('picotool_revision', 'sdk_revision')), 'Unexpected picotool build identity')
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -32,7 +38,7 @@ def build(archives, output):
         tool.validate_elf(binary, target)
         upstream = tool.validate(binary)
         tool.require(upstream == policy['version'], 'Unexpected picotool version')
-        version = f'{upstream}-1+wsprrypi{release}u1'
+        version = f'{upstream}-1+wsprrypi{release}u{revision}'
         result = output.resolve() / f'picotool_{version}_{arch}.deb'
         package = work / 'package'
         package.mkdir()
@@ -75,7 +81,10 @@ Description: Raspberry Pi Pico USB tool (WsprryPi build for {suite})
             candidate = Path(stage) / result.name
             subprocess.run(['dpkg-deb', '--root-owner-group', '-Zxz', '--build', package, candidate],
                            check=True, env=dict(os.environ, SOURCE_DATE_EPOCH='1'))
-            candidate.replace(result)
+            if result.exists():
+                tool.require(candidate.read_bytes() == result.read_bytes(), 'Changed package under existing version')
+            else:
+                os.link(candidate, result)
     print(result)
 
 
@@ -83,5 +92,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archives', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--revision', type=int, default=1, help='Suite package update number')
+    parser.add_argument('--inputs', type=Path, default=tool.DEFAULT_INPUTS,
+                        help='Independently reviewed picotool build inputs')
     args = parser.parse_args()
-    build(args.archives, args.output)
+    build(args.archives, args.output, args.inputs, args.revision)

@@ -255,6 +255,10 @@ Use Shutdown=True
                 patch.object(stage, 'LIB', Path(work)/'usr/lib/wsprrypi'):
             stage.stage_helpers()
             path = stage.LIB/'pico-usb/entry.py'
+            policy = path.with_name('policy.json')
+            policy.write_text('{"development_manifest":"retired"}')
+            stage.stage_helpers()
+            self.assertEqual(set(json.loads(policy.read_bytes())), {'schema', 'channel', 'contract'})
             spec = importlib.util.spec_from_file_location('usb_entry', path)
             entry = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(entry)
