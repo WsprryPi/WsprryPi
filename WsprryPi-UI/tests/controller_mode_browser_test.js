@@ -190,7 +190,7 @@ async function main() {
         const refusedRoutes = [
             ["GET", "/config"], ["PUT", "/config"], ["PATCH", "/config"],
             ["POST", "/config/repair"], ["GET", "/config/si5351-addresses"], ["POST", "/control/stop"],
-            ["GET", "/api/network-safety"], ["POST", "/api/network-safety"], ["POST", "/api/rp1-gpclk-route"],
+            ["GET", "/api/network-safety"], ["POST", "/api/network-safety"],
             ["GET", "/api/support-bundles"],
             ["GET", "/api/control/v1/host/local-output"], ["POST", "/api/control/v1/host/local-output/enable"],
             ["GET", "/api/control/v1/member/firmware"], ["POST", "/api/control/v1/member/firmware"]
@@ -200,6 +200,15 @@ async function main() {
             const response = await fetch(base + route.slice(1), {method, body, headers: {Origin: origin, "Content-Type": "application/json", "X-WsprryPico-Request": "1"}});
             assert.equal(response.status, 409, `${method} ${route}: ${await response.clone().text()}`);
             assert.equal((await response.json()).error.code, "controller_only", `${method} ${route}`);
+        }
+        // The production controller has no RP1 route handler.
+        for (const method of ["GET", "POST"]) {
+            const response = await fetch(base + "api/rp1-gpclk-route", {
+                method, body: method === "POST" ? "{}" : undefined,
+                headers: {Origin: origin, "Content-Type": "application/json", "X-WsprryPico-Request": "1"}
+            });
+            assert.equal(response.status, 404, method);
+            assert.equal(await response.text(), "Not found", method);
         }
         const deniedOrigin = await fetch(base + "api/control/v1/targets", {headers: {Origin: "http://untrusted.invalid"}});
         assert.equal(deniedOrigin.status, 403);
