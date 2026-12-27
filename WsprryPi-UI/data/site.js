@@ -1943,6 +1943,7 @@ function populateConfig(callback = null) {
                     "Transmit Pin",
                     4
                 );
+                window.WSPRRYPI_PLATFORM.savedTransmitPin = tx_pin;
                 let use_led = getConfigBoolValue(
                     operation,
                     "Operation",

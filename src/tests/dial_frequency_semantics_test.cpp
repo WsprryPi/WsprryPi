@@ -418,6 +418,16 @@ namespace
         config.gpio_tx_pin = config.tx_pin = 4;
         config.transmit = true;
         config_to_json();
+        set_rp1_route_transaction_inhibited(true);
+        const auto blocked = get_public_config_json().at("Platform");
+        require(!blocked.at("GPIO Clock Transmission Supported").get<bool>() &&
+                blocked.at("GPIO Clock Transmission Error").get<std::string>().find("controller blocked") != std::string::npos,
+                "a present RP1 device must not mask controller inhibition");
+        set_rp1_route_transaction_inhibited(false);
+        const auto ready = get_public_config_json().at("Platform");
+        require(ready.at("GPIO Clock Transmission Supported").get<bool>() &&
+                ready.at("GPIO Clock Transmission Error").get<std::string>().empty(),
+                "clearing the controller hold restores a verified route");
         const auto patch = nlohmann::json{{"Operation", {{"Transmit Backend", "gpio"}}},
                                           {"GPIO", {{"Transmit Pin", 20}}}};
         bool fail = true;

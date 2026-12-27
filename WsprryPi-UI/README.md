@@ -2,6 +2,12 @@
 
 This is the Bootstrap UI for [Wsprry Pi](https://github.com/WsprryPi/WsprryPi/). It is installed with the current application installation.
 
+## RP1 Output Status
+
+On Raspberry Pi 5, **Setup → Transmitter** shows the controller’s reason when the saved RP1 output is unavailable. An installed driver may still need a restart to load both modules. A driver configuration that inhibits output can persist across restarts, even when GPIO4 or GPIO20 is registered. Keep transmission off and review the station’s configuration and controller log before changing a safeguard.
+
+Opening the Transmitter tab refreshes the local saved route’s status. The check does not select a route, change a pin, or enable transmission. A ready indication does not establish RF performance.
+
 ## Station Software Updates
 
 On APT-managed stations, **About** and **Maintenance → Software Updates** show the result of checking the station’s configured channel. Automatic checks run on page load and hourly while the page is open. **Check Now** reads the existing local APT indexes even when automatic checks are off. It bypasses the hourly result cache. Neither check refreshes indexes, installs software, nor contacts GitHub. Refresh the station’s indexes through normal APT maintenance to see newly published packages.

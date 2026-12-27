@@ -209,7 +209,7 @@ function selectedBackendUnavailableMessage() {
     const platform = window.WSPRRYPI_PLATFORM || {};
     const backend = selectedRuntimeTransmitBackend();
 
-    if (backend === "gpio" && platform.gpioClockTransmissionSupported === false) {
+    if ((backend === "gpio" || backend === "rp1-gpclk") && platform.gpioClockTransmissionSupported === false) {
         if (
             typeof platform.gpioClockTransmissionError === "string" &&
             platform.gpioClockTransmissionError.trim()
@@ -227,6 +227,7 @@ function selectedBackendUnavailableMessage() {
 }
 
 function currentTransmitUnavailableMessage() {
+    if (selectedRuntimeTransmitBackend() === "rp1-gpclk") return selectedBackendUnavailableMessage();
     return hasAnySupportedTransmitBackend()
         ? selectedBackendUnavailableMessage()
         : noBackendAvailableMessage();

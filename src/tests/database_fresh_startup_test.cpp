@@ -11,6 +11,7 @@
 #include "application_storage/migration_source.hpp"
 #include "local_output/identity.hpp"
 #include "version.hpp"
+#include "rp1_output_status.hpp"
 #include "web_server_config_http.hpp"
 #include "device_management/pi_recovery_service.hpp"
 #include "config_handler_serialization.hpp"
@@ -25,6 +26,44 @@
 using namespace wsprrypi;
 namespace {
 void check(bool value,const char *message){if(!value)throw std::runtime_error(message);}
+void check_rp1_diagnostics(const std::filesystem::path &root)
+{
+    auto write = [&](const std::string &name, const std::string &value) {
+        std::filesystem::create_directories((root / name).parent_path());
+        std::ofstream(root / name) << value << '\n';
+    };
+    auto reason = [&](int pin = 4, bool available = false, bool blocked = false) {
+        return rp1_output_error(root, "test", pin, available, blocked);
+    };
+    check(reason().find("not detected") != std::string::npos, "Missing RP1 driver");
+    write("var/lib/dpkg/info/rp1-gpclk-dkms.list", "installed");
+    write("lib/modules/test/updates/dkms/rp1_gpclk_dkms.ko.xz", "");
+    check(reason().find("DKMS") != std::string::npos, "Incomplete module build");
+    write("lib/modules/test/updates/dkms/rp1_route_controller.ko.zst", "");
+    check(reason(4,false,true).find("Restart") != std::string::npos, "Installed but unloaded driver");
+    const std::string driver = "sys/module/rp1_gpclk_dkms/", controller = "sys/module/rp1_route_controller/";
+    write(driver + "initstate", "live");
+    check(!reason(4,true).empty(), "Incomplete loaded pair");
+    write(controller + "initstate", "live");
+    const auto id = "v1-" + std::string(64, 'a');
+    write(driver + "parameters/pair_id", id);
+    write(controller + "parameters/pair_id", id);
+    write(controller + "parameters/active_route", "1");
+    write(driver + "parameters/output_inhibit", "Y");
+    check(reason(4,true,true).find("driver configuration") != std::string::npos, "Inhibited despite accessible device");
+    write(driver + "parameters/output_inhibit", "?");
+    check(!reason(4,true).empty(), "Unknown output interlock");
+    write(driver + "parameters/output_inhibit", "N");
+    check(reason(4,true).empty() && !reason().empty(), "Provider access required");
+    check(!reason(4,true,true).empty(), "Controller inhibition takes precedence over accessible device");
+    check(reason(20,true).find("GPIO20") != std::string::npos, "Wrong active pin");
+    write(controller + "parameters/active_route", "2");
+    check(reason(20,true).empty(), "GPIO20 route");
+    write(controller + "parameters/active_route", "0");
+    check(!reason(4,true).empty(), "Neutral route");
+    write(controller + "parameters/pair_id", "v1-" + std::string(64, 'b'));
+    check(reason(4,true).find("incompatible") != std::string::npos, "Mismatched driver pair");
+}
 template<class F>void refuses(F action){bool rejected=false;try{action();}catch(...){rejected=true;}check(rejected,"Expected first-install refusal");}
 }
 int main(int argc,char **argv){
@@ -51,6 +90,7 @@ int main(int argc,char **argv){
         char pattern[]="/tmp/database-fresh-startup-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary,"Private fixture root");
         const auto root=std::filesystem::canonical(temporary).string();
         struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}}remove{root};
+        check_rp1_diagnostics(root + "/rp1");
         const std::string self(32,'a');
         testing::select_pi_device_identity(self);
         testing::set_pi_private_state_path(root+"/never-used-output");

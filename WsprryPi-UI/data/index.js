@@ -572,6 +572,7 @@ function suppressNextPersistedConfigDraftRestore() {
 function bindIndexActions() {
     bindConfigNetworkHandlers();
     bindConfigNavigationGuard();
+    $("#transmitter-hardware-tab").on("shown.bs.tab", () => refreshRp1Status());
 
     // Bind the Mode Switch
     $('input[name="mode_toggle"]').on('change', clickModeToggle);
@@ -2247,7 +2248,37 @@ function selectedBackendUnavailableMessage() {
 }
 
 function rp1RouteUnavailableMessage() {
-    return "RP1 output is unavailable. Check the driver and selected pin, or choose Si5351.";
+    const error = window.WSPRRYPI_PLATFORM?.gpioClockTransmissionError;
+    return typeof error === "string" && error.trim() ? error.trim() : "RP1 output readiness could not be verified.";
+}
+
+// Only refresh the saved route's display. Never replace a draft or advance its write revision.
+let rp1StatusRequest = 0;
+function refreshRp1Status() {
+    if (!rp1GpioRouteSelectable() || !window.SetupTargets?.localWritable || window.ControllerMode?.blocked) return;
+    const platform = window.WSPRRYPI_PLATFORM;
+    const epoch = window.ControllerMode?.verificationEpoch;
+    const selection = window.SetupTargets.selectionEpoch;
+    const request = ++rp1StatusRequest;
+    getJsonWithEndpointFallback(SETTINGS_ENDPOINT).done(settings => {
+        if (request !== rp1StatusRequest || platform !== window.WSPRRYPI_PLATFORM ||
+            !window.SetupTargets?.localWritable || window.SetupTargets.selectionEpoch !== selection ||
+            window.ControllerMode?.blocked || window.ControllerMode?.verificationEpoch !== epoch) return;
+        const status = settings?.Platform;
+        const backend = settings?.Operation?.["Transmit Backend"];
+        if (status?.["Raspberry Pi Generation"] !== 5 || status["RP1 GPIO Operator Visible"] !== true ||
+            typeof status["GPIO Clock Transmission Supported"] !== "boolean" ||
+            typeof status["GPIO Clock Transmission Error"] !== "string" ||
+            (status["GPIO Clock Transmission Supported"] && status["GPIO Clock Transmission Error"].trim()) ||
+            backend !== transmitBackendForPersistence() ||
+            (backend === "rp1-gpclk" && settings.GPIO?.["Transmit Pin"] !== getTxPin())) return;
+        platform.savedTransmitBackend = backend;
+        platform.savedTransmitPin = settings.GPIO?.["Transmit Pin"];
+        platform.gpioClockTransmissionSupported = status["GPIO Clock Transmission Supported"];
+        platform.gpioClockTransmissionError = status["GPIO Clock Transmission Error"];
+        updateBackendPlatformSupportUi();
+        validateTransmitterHardwareFields();
+    });
 }
 
 function si5351UiSupported() {
@@ -4581,7 +4612,10 @@ function flushAutosave() {
             managementBusyRetries = 0;
             lastSaveTimestamp = Date.now();
             lastSavedConfigPayload = payloadJson;
-            rememberPiSi5351Endpoint(JSON.parse(payloadJson));
+            const saved = JSON.parse(payloadJson);
+            rememberPiSi5351Endpoint(saved);
+            if (rp1GpioRouteSelectable() && (saved.Operation?.["Transmit Backend"] !== window.WSPRRYPI_PLATFORM.savedTransmitBackend ||
+                saved.GPIO?.["Transmit Pin"] !== window.WSPRRYPI_PLATFORM.savedTransmitPin)) refreshRp1Status();
             lastFailedConfigPayload = "";
             lastFailedConfigMessage = "";
             pendingPersistedMode = "";

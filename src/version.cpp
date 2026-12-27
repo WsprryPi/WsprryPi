@@ -31,6 +31,10 @@
 
 // Primary header for this source file
 #include "version.hpp"
+#ifdef __linux__
+#include "rp1_output_status.hpp"
+#include <sys/utsname.h>
+#endif
 
 #include "build_metadata.hpp"
 #include "backend_capabilities.hpp"
@@ -573,6 +577,22 @@ bool platform_supports_gpio_clock_transmission(
     }
 
     return false;
+}
+
+std::string rp1_display_error(int pin, bool accessible, bool inhibited)
+{
+#ifdef __linux__
+    if (!g_pi_generation_override && !g_rp1_gpclk_provider_available_override) {
+        struct utsname host{};
+        if (::uname(&host) == 0)
+            return wsprrypi::rp1_output_error("/", host.release, pin, accessible, inhibited);
+        return "RP1 output readiness could not be verified.";
+    }
+#else
+    (void)pin;
+#endif
+    if (inhibited) return "The controller blocked RP1 output. Review the controller log before retrying.";
+    return accessible ? "" : "RP1 output is unavailable. Check the driver and selected pin.";
 }
 
 bool operator_exposes_rp1_gpio() noexcept

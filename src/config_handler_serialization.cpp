@@ -8,6 +8,7 @@
 #include "arg_parser.hpp"
 #include "i2c_bus_inventory.hpp"
 #include "machine_power_control.hpp"
+#include "scheduling.hpp"
 #if defined(__APPLE__) && defined(WSPRRYPI_SI5351_TRANSPORT)
 #include "WSPR-Transmitter/src/mcp2221a_macos.hpp"
 #endif
@@ -181,16 +182,15 @@ nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
         (get_raspberry_pi_generation() != 5 || backend == "gpio" || backend == "rp1-gpclk") &&
         platform_supports_gpio_clock_transmission(&gpio_support_error);
     const bool rp1_gpio_operator_visible = operator_exposes_rp1_gpio();
-    const bool gpio_clock_transmission_supported =
+    bool gpio_clock_transmission_supported =
         runtime_gpio_clock_transmission_supported &&
         (get_raspberry_pi_generation() != 5 || rp1_gpio_operator_visible);
-    if (get_raspberry_pi_generation() == 5 &&
-        rp1_gpio_operator_visible &&
-        !runtime_gpio_clock_transmission_supported)
+    if (rp1_gpio_operator_visible && (backend == "gpio" || backend == "rp1-gpclk"))
     {
-        gpio_support_error =
-            "RP1 output is unavailable. Check the driver and selected pin, "
-            "or choose Si5351.";
+        const int pin = source.at("GPIO").value("Transmit Pin", 0);
+        gpio_support_error = rp1_display_error(pin, runtime_gpio_clock_transmission_supported,
+                                               rp1_route_transaction_inhibited_state());
+        gpio_clock_transmission_supported = runtime_gpio_clock_transmission_supported && gpio_support_error.empty();
     }
     else if (runtime_gpio_clock_transmission_supported &&
              !gpio_clock_transmission_supported)

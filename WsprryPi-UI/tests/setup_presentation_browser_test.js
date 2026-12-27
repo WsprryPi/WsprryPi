@@ -38,7 +38,8 @@ async function main() {
                 SetupTargets.localLoaded();
                 document.querySelectorAll(".tab-pane").forEach(el => el.style.transition = "none");
                 window.WSPRRYPI_PLATFORM = {raspberryPiGeneration:5,rp1GpioOperatorVisible:true,
-                    gpioClockTransmissionSupported:false,si5351Detected:true};
+                    gpioClockTransmissionSupported:false,si5351Detected:true,
+                    gpioClockTransmissionError:"Restart the Raspberry Pi to activate the installed RP1 driver."};
                 setTransmitBackendSelection("gpio");
                 populateRp1GpioDrive(2);
                 setTxPin(4);
@@ -54,14 +55,52 @@ async function main() {
                 await h.waitFor(() => run(`byId("${tab}-pane").checkVisibility() && byId("${tab}-pane").classList.contains("active")`), tab);
                 await capture(width + "-" + tab);
             }
+            assert(await run('byId("backendStatus").textContent === WSPRRYPI_PLATFORM.gpioClockTransmissionError && byId("backendPlatformHint").hidden'));
+            await run(`
+                byId("transmitter-hardware-tab").click();
+                byId("backendStatus").scrollIntoView({block:"center",behavior:"instant"});
+                window.pendingRp1 = [];
+                window.originalRead = getJsonWithEndpointFallback;
+                getJsonWithEndpointFallback = () => {
+                    const deferred = $.Deferred();
+                    pendingRp1.push(deferred);
+                    return deferred;
+                };
+                window.rp1Reply = (pin, error) => ({
+                    Platform:{"Raspberry Pi Generation":5,"RP1 GPIO Operator Visible":true,
+                        "GPIO Clock Transmission Supported":!error,"GPIO Clock Transmission Error":error},
+                    Operation:{"Transmit Backend":"rp1-gpclk"},GPIO:{"Transmit Pin":pin}
+                });
+                refreshRp1Status();
+                refreshRp1Status();
+                pendingRp1.pop().resolve(rp1Reply(4,"RP1 output is disabled by the driver configuration."));
+                pendingRp1.pop().resolve(rp1Reply(4,""));
+                refreshRp1Status();
+                pendingRp1.pop().resolve(rp1Reply(20,""));
+                refreshRp1Status();
+                const inconsistent = rp1Reply(4,"Blocked");
+                inconsistent.Platform["GPIO Clock Transmission Supported"] = true;
+                pendingRp1.pop().resolve(inconsistent);
+                getJsonWithEndpointFallback = originalRead;
+            `);
+            assert(await run('byId("backendStatus").textContent.includes("disabled by the driver") && byId("backendPlatformHint").hidden && byId("transmit_gpio").disabled'));
+            await capture(width + "-inhibited");
             await run("WSPRRYPI_PLATFORM.si5351Detected = false; updateBackendPlatformSupportUi()");
             assert(await run('byId("transmit_backend").disabled && byId("backendPlatformHint").textContent.includes("Si5351")'));
             await run("WSPRRYPI_PLATFORM.gpioClockTransmissionSupported = true; updateBackendPlatformSupportUi(); validateTransmitterHardwareFields()");
-            assert(await run('!byId("transmit_gpio").disabled && ["tx_pin","rp1_gpio_drive_ma"].every(id=>byId(id).classList.contains("is-valid"))'));
+            assert(await run('byId("backendStatus").hidden && !byId("transmit_gpio").disabled && ["tx_pin","rp1_gpio_drive_ma"].every(id=>byId(id).classList.contains("is-valid"))'));
             await run('populateRp1GpioDrive(7); WSPRRYPI_PLATFORM.gpioClockTransmissionSupported = false; validateRp1GpioDrive()');
             assert(await run('byId("rp1_gpio_drive_ma").classList.contains("is-invalid")'));
             await run("WSPRRYPI_PLATFORM = {gpioClockTransmissionSupported:false, si5351Detected:true}; updateBackendPlatformSupportUi()");
             assert(await run('byId("transmit_gpio").disabled && byId("transmit_gpio").checked && !byId("transmit_backend").disabled && transmitBackendForPersistence() === "gpio"'));
+            await navigate("operation");
+            await run(`
+                setSelectedRuntimeTransmitBackend("rp1-gpclk");
+                window.WSPRRYPI_PLATFORM = {gpioClockTransmissionSupported:false,si5351Detected:false,
+                    gpioClockTransmissionError:"RP1 output is disabled by the driver configuration."};
+            `);
+            assert(await run('currentTransmitUnavailableMessage() === WSPRRYPI_PLATFORM.gpioClockTransmissionError'));
+            assert(await run('WSPRRYPI_PLATFORM.gpioClockTransmissionSupported = true;currentTransmitUnavailableMessage() === ""'));
             await navigate("maintenance");
             await run('document.getElementById("backupRestore").scrollIntoView({block:"start",behavior:"instant"}); window.scrollBy({top:-document.querySelector("nav").offsetHeight-12,behavior:"instant"})');
             assert(await run(`(() => {

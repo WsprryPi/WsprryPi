@@ -149,6 +149,7 @@ bool pi_settings_use_rp1_gpio() noexcept;
 void set_hardware_platform_detection_enabled(bool enabled, bool retain_settings_identity = false) noexcept;
 bool platform_supports_gpio_clock_transmission(
     std::string *error_message = nullptr);
+std::string rp1_display_error(int pin, bool accessible, bool inhibited);
 bool operator_exposes_rp1_gpio() noexcept;
 void set_raspberry_pi_generation_override_for_test(int generation) noexcept;
 void clear_raspberry_pi_generation_override_for_test() noexcept;
