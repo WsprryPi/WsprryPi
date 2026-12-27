@@ -759,7 +759,7 @@ assert.deepEqual(commandMessages(first, "wspr_band_catalog"), [{ command: "wspr_
     "every opened socket requests the catalog once");
 assert.deepEqual(commandMessages(first, "get_tx_state"), [{ command: "get_tx_state" }],
     "the real getTxState function must read the open mock socket and request runtime state");
-assert.equal(elements.connStatusText.textContent, "Controller connected",
+assert.equal(elements.connStatusText.textContent, "Connected",
     "the real connection-status function must update the mocked connection text");
 assert.equal(elements.connIcon.classList.contains("state-connected"), true,
     "the real connection-status function must update the mocked connection icon state");

@@ -394,7 +394,7 @@
         const originalHint = saveHint?.textContent;
         const updateHeader = () => {
             const fleet = byId("fleet-tab")?.classList.contains("active");
-            if (title) title.textContent = fleet ? "Fleet" : "Signal setup";
+            if (title) title.textContent = fleet ? "Fleet" : "Signal Setup";
             if (saveHint) saveHint.textContent = fleet
                 ? root.ControllerMode?.active ? "Fleet changes use Save buttons. This controller has no local transmitter settings."
                     : "Connection profiles use Save buttons. Each device runs its own native schedule."

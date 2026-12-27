@@ -42,30 +42,7 @@ async function main() {
         `});
         await client.send('Page.navigate',{url:`http://127.0.0.1:${phpPort}/index.php?page=config`});
         await waitFor(()=>evaluate('document.readyState==="complete" && !!window.LocalBandSelector'),'configuration UI');
-        const noticeHidden = 'document.getElementById("selector-save-notice").hidden';
-        assert.equal(await evaluate(noticeHidden), false);
-        await reloadConfig();
-        assert.equal(await evaluate(noticeHidden), false);
-        async function dismissNotice() {
-            await waitFor(()=>evaluate('ControllerMode.transmitter && !PicoFirmwareSafety.locked && !ConfigurationRecovery.active'), "local transmitter ready");
-            await evaluate('SetupTargets.localLoaded(); document.getElementById("pi-hardware-tab").click()');
-            await waitFor(()=>evaluate(`(() => {
-                const button = document.getElementById("selector-dismiss-notice");
-                return button.getClientRects().length > 0 && !button.matches(":disabled") && !button.closest("[inert]");
-            })()`), "dismissal control available");
-            await evaluate('document.getElementById("selector-dismiss-notice").click()');
-            assert.equal(await evaluate(noticeHidden), true);
-        }
-        await dismissNotice();
-        await reloadConfig();
-        assert.equal(await evaluate(noticeHidden), true);
-        const storageBlock = await client.send("Page.addScriptToEvaluateOnNewDocument", {source:`Object.defineProperty(window, "localStorage", {get() { throw new DOMException("Storage unavailable", "SecurityError"); }});`});
-        await reloadConfig();
-        assert.equal(await evaluate(noticeHidden), false);
-        await dismissNotice();
-        await client.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:storageBlock.identifier});
-        await reloadConfig();
-        await evaluate('localStorage.removeItem("wsprrypi.bandSelector.saveNoticeDismissed")');
+        assert.equal(await evaluate('document.getElementById("selector-save-notice")'), null);
         await reloadConfig();
         await waitFor(()=>evaluate('ControllerMode.transmitter && !PicoFirmwareSafety.locked && !ConfigurationRecovery.active'),"host and maintenance guards");
         await evaluate(`
@@ -112,7 +89,7 @@ async function main() {
         `);
         await waitFor(()=>evaluate('!firstSelectorRead'),"first read pending");
         assert.equal(await evaluate('sel("chip").disabled && sel("save").disabled'),true);
-        assert.equal(await evaluate('sel("dismiss-notice").matches(":disabled")'), false);
+        assert(await evaluate('document.getElementById("native-band-table").hidden && sel("amp").hidden'));
         await evaluate('releaseRead()');
         await waitFor(()=>evaluate('sel("route").value==="i2c"'),"selector loaded");
         await evaluate(`
@@ -137,10 +114,10 @@ async function main() {
         await evaluate('window.refuseRead=true;sel("reload").click()');
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("unavailable")'),"failed read");
         assert.match(await evaluate('sel("inhibited").textContent'),/Last observation/);
-        assert.match(await evaluate('sel("active").querySelector("summary").textContent'),/Last observed/);
+        assert.match(await evaluate('sel("active").querySelector("summary").textContent'),/Last Observed/);
         await evaluate('window.refuseRead=false;sel("reload").click()');
         await waitFor(()=>evaluate('sel("inhibited").textContent.includes("Adapter unavailable")'),"fresh observation");
-        assert.match(await evaluate('sel("active").querySelector("summary").textContent'),/Compare saved/);
+        assert.match(await evaluate('sel("active").querySelector("summary").textContent'),/Compare Saved/);
         await evaluate('changeSelector("band","20m");changeSelector("lead_ms","801");changeSelector("settle_ms","800")');
         assert.match(await evaluate('sel("budget").textContent'),/exceed/);
         assert.equal(await evaluate('sel("confirm-timing").checked'),false);
@@ -160,9 +137,9 @@ async function main() {
                     document.getElementById("local-band-selector").scrollIntoView({block:"start",behavior:"instant"});
                     window.scrollBy(0,-document.querySelector("nav").getBoundingClientRect().height-32);sel("route").focus({preventScroll:true});
                     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-                    await Promise.all(sel("dismiss-notice").getAnimations().map(animation=>animation.finished));})()`);
+                })()`);
                 assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
-                assert.equal(await evaluate('sel("dismiss-notice").checkVisibility() && sel("dismiss-notice").getBoundingClientRect().bottom < innerHeight'), true);
+                assert.equal(await evaluate('sel("route").checkVisibility() && !sel("details").hidden && !sel("assignments").hidden'), true);
                 if(evidence) {
                     const shot=await client.send("Page.captureScreenshot",{format:"png"});
                     fs.writeFileSync(path.join(evidence,device+"-"+theme+".png"),shot.data,"base64");
@@ -172,18 +149,21 @@ async function main() {
                 }
             }
         }
-        await evaluate('sel("dismiss-notice").focus()');
-        assert.equal(await evaluate('document.activeElement === sel("dismiss-notice")'), true);
-        await client.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13,text:"\r"});
-        await client.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
-        assert.equal(await evaluate(noticeHidden), true);
-        assert.equal(await evaluate('document.activeElement === sel("route") && sel("lead_ms").value === "801" && selectorPosts.length === 1'), true);
         await evaluate('selectorView.edit_blocked="Disable transmissions to edit band selection."; LocalBandSelector.refresh()');
-        await waitFor(()=>evaluate('sel("save").disabled && sel("route").disabled && sel("edit-lock").textContent.includes("Disable transmissions")'),"enabled lock");
+        await waitFor(()=>evaluate('sel("save").disabled && sel("route").disabled && sel("edit-lock").textContent.includes("only be edited when transmissions are disabled")'),"enabled lock");
         assert.equal(await evaluate('sel("lead_ms").value'),"801");
         await evaluate('selectorView.edit_blocked=""; LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('!sel("route").disabled'),"idle unlock");
-        await evaluate('changeSelector("route","manual");changeSelector("lead_ms","200");changeSelector("settle_ms","50");window.commitThenDisconnect=true;sel("save").click()');
+        assert(await evaluate('sel("edit-lock").hidden && !sel("edit-lock").textContent'));
+        await evaluate('changeSelector("route","native")');
+        assert(await evaluate('sel("details").hidden && sel("assignments").hidden && !document.getElementById("native-band-table").hidden'));
+        await evaluate('changeSelector("route","manual")');
+        assert(await evaluate('sel("details").hidden && sel("assignments").hidden && document.getElementById("native-band-table").hidden'));
+        assert(await evaluate('!sel("amp").hidden && !sel("amp").closest("[hidden]")'));
+        await evaluate('window.savedPin=sel("ptt-pin").value;changeSelector("ptt-pin","99");sel("save").click()');
+        assert(await evaluate('!sel("ptt-pin").validity.valid && !sel("save").disabled'));
+        await evaluate('changeSelector("ptt-pin",savedPin)');
+        await evaluate('changeSelector("lead_ms","200");changeSelector("settle_ms","50");window.commitThenDisconnect=true;sel("save").click()');
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("Connection lost")'),"lost acknowledgement");
         await evaluate('LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("saved and active")'),"verified readback after lost response");
@@ -205,8 +185,12 @@ async function main() {
                 fs.writeFileSync(path.join(evidence,device+"-output-recovery.png"),shot.data,"base64");
             }
         }
-        assert.equal(await evaluate(noticeHidden), true);
-        console.log("PASS: Pi-only selector draft, dismissal, storage fallback, shared PTT save, stale conflict, confirmation, and responsive states.");
+        assert(await evaluate('document.getElementById("configSaveStatusHint").hidden'));
+        await evaluate(`ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)})`);
+        assert(await evaluate(`document.getElementById("configSaveStatusHint").checkVisibility() &&
+            document.getElementById("configSaveStatusHint").textContent.includes("must be verified") &&
+            document.getElementById("configSaveStatus").checkVisibility()`));
+        console.log("PASS: Pi-only selector draft, conditional controls, shared PTT save, stale conflict, confirmation, and responsive states.");
     } catch (error) { failure = error; } finally {
         await finishFixture({failure: failure, client, browser: chromium, php, profile: profileDir});
     }

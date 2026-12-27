@@ -8,7 +8,7 @@ unset($cardFleetSelector);
 
             <div class="card-body operation-card-body">
                 <section id="operationControllerView" hidden aria-labelledby="operationControllerHeading">
-                    <h2 id="operationControllerHeading" class="h5">Select a device</h2>
+                    <h2 id="operationControllerHeading" class="h5">Select a Device</h2>
                     <p id="operationControllerDetail" class="form-text">This controller has no local transmitter. Choose a managed device above, or add a device in Setup.</p>
                     <div class="d-flex flex-wrap gap-2">
                         <a class="btn btn-primary" href="index.php?page=config&amp;setup_tab=%23fleet-pane">Manage Fleet</a>
@@ -16,7 +16,7 @@ unset($cardFleetSelector);
                     </div>
                 </section>
                 <section id="operationLastObservation" hidden aria-labelledby="operationLastState">
-                    <div class="operation-hero__state-label">Last known state</div>
+                    <div class="operation-hero__state-label">Last Known State</div>
                     <h2 class="h5" id="operationLastState"></h2>
                     <p id="operationLastValues" class="mb-1 text-break"></p>
                     <p id="operationLastTime" class="form-text mb-0"></p>
@@ -32,7 +32,7 @@ unset($cardFleetSelector);
                             aria-atomic="true"
                             aria-relevant="text">
                             <div class="operation-hero__state">
-                                <span class="operation-hero__state-label">Current state</span>
+                                <span class="operation-hero__state-label">Current State</span>
                                 <span id="operationCurrentState" class="operation-hero__state-value">Loading runtime state</span>
                             </div>
                             <p id="operationStateDetail" class="operation-hero__detail">
@@ -42,12 +42,12 @@ unset($cardFleetSelector);
                     </div>
 
                     <div class="operation-hero__controls" aria-label="Runtime controls">
-                        <div class="operation-hero__state-label">Transmit control</div>
+                        <div class="operation-hero__state-label">Transmit Control</div>
 
                         <div class="operation-runtime-toggle">
                             <div class="form-check form-switch">
                                 <input class="form-check-input" type="checkbox" role="switch" id="transmit" aria-describedby="transmitAvailabilityHint operationStateDetail">
-                                <label class="form-check-label" for="transmit">Transmit enabled</label>
+                                <label class="form-check-label" for="transmit">Transmit Enabled</label>
                             </div>
                             <div id="transmitAvailabilityHint" class="form-text mt-2" aria-live="polite" aria-atomic="true" hidden></div>
                         </div>
@@ -76,19 +76,19 @@ unset($cardFleetSelector);
                         </div>
                     </div>
                     <div class="operation-hero__reboot" aria-labelledby="operationRebootBehaviorTitle">
-                        <div class="operation-hero__state-label" id="operationRebootBehaviorTitle">Reboot behavior</div>
+                        <div class="operation-hero__state-label" id="operationRebootBehaviorTitle">Reboot Behavior</div>
                         <div class="operation-reboot-options" role="radiogroup" aria-labelledby="operationRebootBehaviorTitle">
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="operation_reboot_behavior" id="operation_reboot_disable" value="disable">
-                                <label class="form-check-label" for="operation_reboot_disable">Disable transmission on (re)boot</label>
+                                <label class="form-check-label" for="operation_reboot_disable">Disable Transmission on (Re)boot</label>
                             </div>
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="operation_reboot_behavior" id="operation_reboot_follow_last" value="follow_last">
-                                <label class="form-check-label" for="operation_reboot_follow_last">Follow the last transmit setting</label>
+                                <label class="form-check-label" for="operation_reboot_follow_last">Follow the Last Transmit Setting</label>
                             </div>
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="operation_reboot_behavior" id="operation_reboot_restart" value="restart">
-                                <label class="form-check-label" for="operation_reboot_restart">Restart transmissions on (re)boot</label>
+                                <label class="form-check-label" for="operation_reboot_restart">Restart Transmissions on (Re)boot</label>
                             </div>
                         </div>
                     </div>
@@ -97,7 +97,7 @@ unset($cardFleetSelector);
 
                 <section id="operationRuntimeSummary" class="operation-summary-grid" aria-label="Runtime summary">
                     <article class="operation-panel operation-panel--primary">
-                        <div class="operation-panel__label">Current mode</div>
+                        <div class="operation-panel__label">Current Mode</div>
                         <div class="operation-panel__value">
                             <span id="runtime_mode_value" aria-live="polite" aria-atomic="true">Unknown</span>
                         </div>
@@ -121,7 +121,7 @@ unset($cardFleetSelector);
                     </article>
 
                     <article class="operation-panel operation-panel--wide" id="gpio_frequency_correction_panel">
-                        <div class="operation-panel__label">GPIO frequency correction</div>
+                        <div class="operation-panel__label">GPIO Frequency Correction</div>
                         <div aria-live="polite" aria-atomic="true">
                             <div class="operation-panel__value operation-panel__value--wrap" id="gpio_frequency_correction_value">
                                 Runtime correction status is not available yet.
@@ -136,7 +136,7 @@ unset($cardFleetSelector);
                 <section id="operationTargetView" hidden aria-labelledby="operationTargetName">
                     <div class="operation-hero">
                         <div class="operation-hero__status">
-                            <h2 id="operationTargetName" class="h4 text-break">Selected device</h2>
+                            <h2 id="operationTargetName" class="h4 text-break">Selected Device</h2>
                             <p id="operationTargetIdentity" class="form-text text-break"></p>
                             <div id="operationTargetState" class="operation-hero__state-value" role="status" aria-live="polite">Device state unknown</div>
                             <p id="operationTargetDetail" class="operation-hero__detail"></p>

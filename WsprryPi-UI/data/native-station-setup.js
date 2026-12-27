@@ -48,9 +48,13 @@
         hint.textContent = supported ? messages[output] || "" :
             "Saved output (" + savedName + ") is unavailable. " + (gpioBackend() || synthesizer ?
                 "Choose an available output to change it." : "No alternative output has been verified.");
+        node("transmit_backend").checked = backend === "si5351";
+        node("transmit_gpio").checked = backend === "gpio" || backend === "rp1-gpclk";
+        if (supported && backend !== "si5351" && !synthesizer)
+            hint.textContent += " Si5351 is unavailable in this build.";
+        if (backend === "si5351" && !gpioBackend())
+            hint.textContent += " GPIO output is unavailable on this system.";
         hint.hidden = !hint.textContent;
-        node("transmit_backend").checked = backend === "si5351" || !supported && !synthesizer;
-        node("transmit_backend").indeterminate = !supported;
         node("gpio-backend-panel").hidden = backend !== gpioBackend();
         node("si5351-backend-panel").hidden = backend !== "si5351" || !synthesizer;
         node("legacy-gpio-power-group").hidden = backend !== "gpio";
@@ -102,10 +106,8 @@
         if (tabs.includes(item.id)) return item === node(item.id);
         if (!nativeControls.has(item)) return false;
         if (!root.ConfigurationRecovery.initialEditable) return false;
-        if (item.id === "transmit_backend") {
-            const saved = backend;
-            return !!(saved === "si5351" ? gpioBackend() : synthesizer || saved !== gpioBackend() && gpioBackend());
-        }
+        if (item.id === "transmit_backend") return !!synthesizer;
+        if (item.id === "transmit_gpio") return !!gpioBackend() && output !== "rp1-missing" && output !== "rp1-inhibited";
         if (["si5351_i2c_bus","si5351_i2c_address"].includes(item.id)) return false;
         const toggle = {ledDropdownButton:"use_led",shutdownDropdownButton:"use_shutdown",ampDropdownButton:"use_amp",amp_active_high:"use_amp"};
         const parent = item.closest(".dropdown-menu")?.getAttribute("aria-labelledby");
@@ -247,7 +249,7 @@
     }
 
     function editField(item, pin) {
-        const field = pin ? node(pin) : item;
+        const field = pin ? node(pin) : item.id === "transmit_gpio" ? node("transmit_backend") : item;
         const binding = bindings.get(field);
         if (!binding) return;
         const {section,key} = binding;

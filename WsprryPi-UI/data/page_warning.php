@@ -50,15 +50,15 @@ function renderStationRouteNotice(): void
     ?>
     <div id="stationWarnings"<?= $warning === '' ? ' hidden' : '' ?> role="status" aria-live="polite" aria-atomic="true">
         <section class="alert alert-warning page-warning" data-station-warning="reboot"<?= $warning === 'reboot' ? '' : ' hidden' ?>>
-            <h2 class="h6">Administrator reboot required</h2>
+            <h2 class="h6">Administrator Reboot Required</h2>
             <p class="page-warning__message mb-0">Transmission is off because the kernel cannot load the updated RP1 driver. Ask an administrator to reboot the station with module loading enabled. Wsprry Pi will retry automatically after reboot. <a href="index.php?page=maintenance">Open Maintenance</a></p>
         </section>
         <section class="alert alert-warning page-warning" data-station-warning="unverified"<?= $warning === 'unverified' ? '' : ' hidden' ?>>
-            <h2 class="h6">Check RP1 recovery</h2>
+            <h2 class="h6">Check RP1 Recovery</h2>
             <p class="page-warning__message mb-0">Wsprry Pi could not verify driver recovery after reboot. Ask an administrator to check the recovery service log. <a href="index.php?page=maintenance">Open Maintenance</a></p>
         </section>
     <section class="alert alert-warning page-warning" data-station-warning="route"<?= $warning === 'route' ? '' : ' hidden' ?>>
-        <h2 id="stationRouteTitle" class="h6">Check the transmitter output</h2>
+        <h2 id="stationRouteTitle" class="h6">Check the Transmitter Output</h2>
         <p class="page-warning__message mb-0">The driver update finished, but the previous route could not be verified. Transmission is off. <a href="index.php?page=config&amp;setup_tab=%23transmitter-hardware-pane">Review the output in Setup</a> or open <a href="index.php?page=maintenance">Maintenance</a>.</p>
     </section>
     </div>

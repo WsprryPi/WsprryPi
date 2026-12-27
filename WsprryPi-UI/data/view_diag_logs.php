@@ -227,7 +227,7 @@ $pathConfig = [
             <div class="card-header">
                 <div class="row g-2 align-items-center logs-toolbar">
                     <div class="col-12 col-lg-3">
-                        <label class="form-label mb-1" for="unitFilter">Unit filter</label>
+                        <label class="form-label mb-1" for="unitFilter">Unit Filter</label>
                         <input id="unitFilter" class="form-control form-control-sm" type="text"
                             value="wsprrypi.service"
                             placeholder="wsprrypi.service,ssh.service or *">

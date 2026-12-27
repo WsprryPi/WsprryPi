@@ -50,20 +50,20 @@
     function build(item){
         const draft=item.client.draft;if(!draft)return;item.panel.replaceChildren();item.inputs={};item.periods=[];
         const fields=el('fieldset','mt-3');item.fields=fields;item.panel.append(fields);
-        item.inputs.solar=row(fields,'Use solar day/night selection','checkbox',draft.scheduling.solar.enabled,'Off runs ordinary recurrence without solar location or solar clock prerequisites.');
+        item.inputs.solar=row(fields,'Use Solar Day/Night Selection','checkbox',draft.scheduling.solar.enabled,'Off runs ordinary recurrence without solar location or solar clock prerequisites.');
         const solarFields=el('fieldset','mt-3');item.solarFields=solarFields;fields.append(solarFields);
-        item.inputs.locator=row(solarFields,'Target-site locator','text',draft.scheduling.solar.location.locator,'4, 6 or 8 characters. Uses this target’s locator center. Blank holds solar occurrences; it does not use the browser or controller location. Native Pi GPS is unavailable.');
+        item.inputs.locator=row(solarFields,'Target-Site Locator','text',draft.scheduling.solar.location.locator,'4, 6 or 8 characters. Uses this target’s locator center. Blank holds solar occurrences; it does not use the browser or controller location. Native Pi GPS is unavailable.');
         item.inputs.locator.maxLength=8;
         const note=el('p','form-text','Blank frequency overrides inherit this target’s saved Signal Setup values. WSPR keeps full lists, skips and saved band preferences; CW uses base Hz and the saved shift. Elevations use degrees, up to three decimals, −90 through +90; lower inclusive and upper exclusive.');solarFields.append(note);
         for(const name of ['day','night','morning','evening']){
             const original=copy(draft.scheduling.solar[name]),group=el('details','py-3 border-top'),heading=el('summary','h5',name[0].toUpperCase()+name.slice(1));group.append(heading);
-            const gray=Object.hasOwn(original,'enabled'),toggle=row(group,gray?'Use this gray-line period':'Allow occurrences','checkbox',gray?original.enabled:original.allow);
+            const gray=Object.hasOwn(original,'enabled'),toggle=row(group,gray?'Use This Gray-Line Period':'Allow Occurrences','checkbox',gray?original.enabled:original.allow);
             const inside=el('fieldset');group.append(inside);const values={name,original,toggle,fields:inside,heading};
-            if(gray){values.lower=row(inside,'Lower elevation (degrees)','text',String(original.lower_mdeg/1000));values.upper=row(inside,'Upper elevation (degrees)','text',String(original.upper_mdeg/1000));}
-            values.wspr=row(inside,'WSPR frequency list override','text',original.wspr_override?.Frequency||'','Blank inherits. Use the existing Pi frequency-list syntax, including skip entries and selectors.');
-            const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR list profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
+            if(gray){values.lower=row(inside,'Lower Elevation (Degrees)','text',String(original.lower_mdeg/1000));values.upper=row(inside,'Upper Elevation (Degrees)','text',String(original.upper_mdeg/1000));}
+            values.wspr=row(inside,'WSPR Frequency List Override','text',original.wspr_override?.Frequency||'','Blank inherits. Use the existing Pi frequency-list syntax, including skip entries and selectors.');
+            const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR List Profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
             for(const v of ['existing_common','wrc15']){const option=el('option','',v==='wrc15'?'WRC-15':'Existing common');option.value=v;select.append(option);}select.value=original.wspr_override?.['Frequency Profile']||draft.configuration.WSPR['Frequency Profile'];values.profile=select;profileWrap.append(label,select);inside.append(profileWrap);
-            values.cw=row(inside,'CW base override (Hz)','text',original.cw_base_hz||'','Blank inherits. Positive decimal Hz, up to eight places; the saved CW shift is preserved.');
+            values.cw=row(inside,'CW Base Override (Hz)','text',original.cw_base_hz||'','Blank inherits. Positive decimal Hz, up to eight places; the saved CW shift is preserved.');
             item.periods.push(values);solarFields.append(group);
         }
         item.changed=false;item.valid=true;item.panel.oninput=()=>update(item);item.panel.onchange=()=>update(item);
@@ -77,7 +77,7 @@
         };
         const check=(input,message,apply)=>{const probe=copy(baseline);apply(probe);if(!validSolar(item,probe))invalid(input,message);};
         solar.enabled=item.inputs.solar.checked;solar.location.locator=item.inputs.locator.value||null;
-        check(item.inputs.locator,'Target-site locator: use 4, 6 or 8 valid Maidenhead characters, or leave blank.',probe=>probe.location.locator=solar.location.locator);
+        check(item.inputs.locator,'Target-Site Locator: use 4, 6 or 8 valid Maidenhead characters, or leave blank.',probe=>probe.location.locator=solar.location.locator);
         for(const p of item.periods){const value=solar[p.name],label=p.name[0].toUpperCase()+p.name.slice(1);if(Object.hasOwn(value,'enabled')){
             value.enabled=p.toggle.checked;
             const number=input=>{

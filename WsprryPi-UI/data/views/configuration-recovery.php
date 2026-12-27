@@ -4,7 +4,7 @@
                         <a href="index.php?page=logs">View startup messages in Logs</a>
                     </div>
                     <div id="configurationSettingsReview">
-                        <h2 id="configurationRecoveryTitle" class="h4">Review saved settings</h2>
+                        <h2 id="configurationRecoveryTitle" class="h4">Review Saved Settings</h2>
                         <p id="configurationRecoveryExplanation">These settings are an unconfirmed draft. Reviewing or editing them does not save anything.</p>
                         <p class="form-text" id="configurationRecoveryStartupHint">After a valid save, normal startup resumes with the saved enable-on-boot policy. Transmission controls remain unavailable until startup is verified.</p>
                         <div class="d-flex flex-wrap gap-2 mt-4">
@@ -21,7 +21,7 @@
                             <p id="configurationRecoveryFeedbackBottom" class="mt-2 mb-0"></p>
                         </div>
                         <details class="mt-4 pt-3 border-top" id="configurationRecoveryResetSection">
-                            <summary>Restore default settings</summary>
+                            <summary>Restore Default Settings</summary>
                             <p class="mt-2">This replaces the current configuration and your unsaved recovery edits with the installed defaults. It cannot clear unverifiable saved history.</p>
                             <button type="button" class="btn btn-outline-danger" id="configurationRecoveryReset">Confirm restore defaults</button>
                         </details>

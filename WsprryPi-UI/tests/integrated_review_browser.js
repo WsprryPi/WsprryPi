@@ -300,7 +300,7 @@ async function reviewIntegratedUi(client, origin, evidence) {
         if (view === "maintenance") {
             await evaluate("setUpdateCheckDisabled(false);updateWsprryPiVersion();");
             await waitFor("document.getElementById('updateCheckStatus').dataset.state==='failed'", "unavailable version settles panel");
-            assert.match(await evaluate("document.getElementById('updateCheckPanelTitle').textContent"), /Unable to check/);
+            assert.equal(await evaluate("document.getElementById('updateCheckPanelTitle').textContent"), "Unable to Check for Updates");
             // Exercise the malformed-success branch separately from HTTP failure.
             await evaluate(`window.__oldGetJson=getJsonWithEndpointFallback;getJsonWithEndpointFallback=()=>$.Deferred().resolve({}).promise();updateWsprryPiVersion();getJsonWithEndpointFallback=window.__oldGetJson;`);
             assert.equal(await evaluate("document.getElementById('updateCheckStatus').dataset.state"), "failed");
@@ -399,7 +399,7 @@ async function reviewIntegratedUi(client, origin, evidence) {
                 await evaluate(`configAutosaveSuspended=true;applyConfigModeSelection('${mode}');`);await settled();
                 assert.equal(await evaluate("selectedConfigMode()"),mode);
                 const draft = await evaluate("document.getElementById('qrss_frequency').value");
-                if(mode !== 'WSPR') assert.equal(await evaluate("document.querySelector('label[for=\"qrss_frequency\"]').textContent"), ({QRSS:'Carrier frequency:',FSKCW:'Space frequency:',DFCW:'Dot frequency:'})[mode]);
+                if(mode !== 'WSPR') assert.equal(await evaluate("document.querySelector('label[for=\"qrss_frequency\"]').textContent"), ({QRSS:'Carrier Frequency',FSKCW:'Space Frequency',DFCW:'Dot Frequency'})[mode]);
                 await capture(`config-${mode}-dark-mobile`);
                 assert.equal(await evaluate("document.getElementById('qrss_frequency').value"),draft);
                 if(mode === 'QRSS') {

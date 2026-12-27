@@ -45,7 +45,7 @@ context.$ = () => ({
     prop(name, checked) { backend = checked ? "si5351" : "gpio"; return this; },
     trigger(event, extra) { backendChange({}, ...(extra || [])); },
 });
-const handlerStart = source.indexOf('    $("#transmit_backend").on("change"');
+const handlerStart = source.indexOf('    $("#transmit_backend, #transmit_gpio").on("change"');
 vm.runInContext(source.slice(handlerStart, source.indexOf('    $("#tx_pin").on', handlerStart)), context);
 const selectionStart = source.indexOf("function setTransmitBackendSelection(");
 vm.runInContext(source.slice(selectionStart, source.indexOf("\nfunction ", selectionStart + 1)), context);

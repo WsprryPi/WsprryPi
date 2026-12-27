@@ -832,44 +832,17 @@ legend {
 
 .config-pane-intro {
     display: grid;
-    gap: 0.45rem;
+    justify-items: start;
     margin-bottom: 1.15rem;
-    max-width: 66ch;
 }
 
-#radio-pane > .config-pane-intro {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-    max-width: none;
+#fleet-catalog-controls {
+    padding-top: 0;
+    border-top: 0;
 }
 
-#radio-pane > .config-pane-intro > .config-pane-intro__label,
-#radio-pane > .config-pane-intro > p {
-    grid-column: 1;
-}
-
-#radio-pane > .config-pane-intro > p {
-    max-width: 66ch;
-}
-
-#radio-pane > .config-pane-intro > .config-mode-toggle {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-}
-
-.config-pane-intro__label {
-    color: var(--bs-secondary-color);
-    font-family: var(--font-display);
-    font-size: var(--text-kicker);
-    font-weight: var(--weight-bold);
-    letter-spacing: var(--tracking-kicker);
-    text-transform: uppercase;
-}
-
-.config-pane-intro p {
-    max-width: none;
-    color: var(--bs-secondary-color);
-    line-height: var(--leading-copy);
+#direct-pps-status:empty {
+    display: none;
 }
 
 .config-section-stack {
@@ -926,14 +899,15 @@ legend {
     margin-bottom: 0;
 }
 
-.transmitter-backend-switch .config-wspr-switch {
-    gap: 0.6rem;
+.transmitter-backend-choice .form-check {
+    margin: 0;
 }
 
 .transmitter-backend-choice {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.5rem 1.5rem;
     min-height: 2.375rem;
 }
 
@@ -1108,6 +1082,11 @@ legend {
 
 .config-tabs-content {
     padding-top: 1.25rem;
+}
+
+/* Fleet follows the local form, which may still display save feedback. */
+#wsprform:not([hidden]) ~ #setup-fleet-content {
+    padding-top: 0;
 }
 
 @media (min-width: 1200px) {
@@ -1322,14 +1301,7 @@ legend {
         width: 100%;
     }
 
-    #radio-pane > .config-pane-intro {
-        grid-template-columns: minmax(0, 1fr);
-        align-items: start;
-    }
-
     #radio-pane > .config-pane-intro > .config-mode-toggle {
-        grid-column: 1;
-        grid-row: auto;
         justify-self: stretch;
     }
 }
@@ -1388,12 +1360,10 @@ legend {
     .setup-tabs-row > #configTabs {flex-basis:100%;}
 }
 
-.config-header-actions > .form-text {order:-2;flex-basis:100%;text-align:end;}
 @media (max-width: 767.98px) {
     .setup-tabs-row > #configTabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;width:100%;}
     .setup-tabs-row > #configTabs .nav-item {min-width:0;}
     .setup-tabs-row > #configTabs .nav-link {width:100%;padding-inline:.5rem;}
-    .config-header-actions > .form-text {text-align:start;}
 }
 
 /* Keep retirement consent readable within the existing Fleet editor. */

@@ -12,7 +12,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                         <div class="config-header-copy">
                             <p class="config-header-label mb-0">Setup</p>
                             <div class="config-header-title-row" role="group" aria-labelledby="configPageTitle">
-                                <h1 id="configPageTitle" class="config-header-title mb-0">Signal setup</h1>
+                                <h1 id="configPageTitle" class="config-header-title mb-0">Signal Setup</h1>
                                 <span
                                     id="configSaveStatus"
                                     class="config-save-status"
@@ -22,14 +22,11 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     aria-live="polite"
                                     aria-atomic="true"></span>
                             </div>
-                            <div id="configSaveStatusHint" class="form-text mt-2" hidden>
-                                Changes save automatically. If a field is invalid, Setup keeps the edit locally and shows what still needs attention.
-                            </div>
+                            <div id="configSaveStatusHint" class="form-text mt-2" hidden></div>
                         </div>
                     </div>
 
                     <div class="config-header-actions" aria-label="Controller time and power">
-                        <p class="form-text mb-0" data-transmitter-only>Controller time and power</p>
                         <?php require_once __DIR__ . '/../clock_and_reboot.php'; ?>
                     </div>
                 </div>
@@ -129,10 +126,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             aria-labelledby="radio-tab"
                             tabindex="0">
                             <div class="config-pane-intro">
-                                <span class="config-pane-intro__label">Signal Setup</span>
-                                <p class="mb-0">
-                                    Set what the transmitter identifies as on air, then choose the planning and timing details for the selected signal family.
-                                </p>
                                 <div class="btn-group config-mode-toggle" role="group" aria-label="Signal mode">
                                     <input type="radio" class="btn-check" name="mode_toggle" id="wspr_mode" value="WSPR" autocomplete="off" checked>
                                     <label class="btn config-mode-toggle__segment" for="wspr_mode">WSPR</label>
@@ -150,7 +143,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     <div class="row gx-2 gy-3 align-items-start">
                                         <div class="col-md-6 config-stacked-field">
                                             <label for="callsign" class="form-label">
-                                                Call Sign:
+                                                Call Sign
                                             </label>
                                             <input
                                                 type="text"
@@ -171,7 +164,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
                                         <div class="col-md-6 config-stacked-field">
                                             <label for="gridsquare" class="form-label">
-                                                Grid locator:
+                                                Grid Locator
                                             </label>
                                             <input
                                                 type="text"
@@ -201,7 +194,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     <div class="config-wspr-top-row">
                                         <div class="config-wspr-top-row__item config-wspr-top-row__field config-wspr-top-row__field--wide">
                                             <label for="frequencies" class="form-label">
-                                                Frequencies:
+                                                Frequencies
                                             </label>
                                             <input
                                                 type="text"
@@ -222,7 +215,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
                                         <div class="config-wspr-top-row__item config-wspr-top-row__field config-wspr-top-row__field--toggle">
                                             <label class="form-label" for="useoffset">
-                                                Random offset
+                                                Random Offset
                                             </label>
                                             <div class="form-check form-switch config-wspr-switch">
                                                 <input
@@ -241,7 +234,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
                                         <div class="config-wspr-top-row__item config-wspr-top-row__field config-wspr-top-row__field--dbm">
                                             <label for="dbm" class="form-label">
-                                                Reported power:
+                                                Reported Power
                                             </label>
                                             <select
                                                 id="dbm"
@@ -279,7 +272,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     <div class="config-wspr-secondary-row">
                                         <div class="config-wspr-top-row__item config-wspr-top-row__field config-wspr-top-row__planner">
                                             <label for="frequency_profile" class="form-label">
-                                                Frequency profile
+                                                Frequency Profile
                                             </label>
                                             <select
                                                 id="frequency_profile"
@@ -296,7 +289,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
                                         <div class="config-wspr-top-row__item config-wspr-top-row__field config-wspr-top-row__planner">
                                             <label for="planner_preference" class="form-label">
-                                                Planning mode
+                                                Planning Mode
                                             </label>
                                             <select
                                                 id="planner_preference"
@@ -394,7 +387,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         <div id="cw_conventional_gap_section" class="cw-gap-section" aria-labelledby="cw-conventional-gap-title">
                                             <div class="cw-repair-header" hidden>
                                                 <div>
-                                                    <h4 id="cw-conventional-gap-title" class="cw-repair-header__title">Review QRSS/FSKCW spacing</h4>
+                                                    <h4 id="cw-conventional-gap-title" class="cw-repair-header__title">Review QRSS/FSKCW Spacing</h4>
                                                     <p class="form-text mb-0">Correct the preserved conventional spacing values before saving can continue.</p>
                                                 </div>
                                                 <button type="button" class="btn btn-outline-secondary btn-sm cw-repair-close" data-group="conventional">Close</button>
@@ -403,7 +396,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         <div id="cw_dfcw_gap_section" class="cw-gap-section" aria-labelledby="cw-dfcw-gap-title">
                                             <div class="cw-repair-header" hidden>
                                                 <div>
-                                                    <h4 id="cw-dfcw-gap-title" class="cw-repair-header__title">Review DFCW spacing</h4>
+                                                    <h4 id="cw-dfcw-gap-title" class="cw-repair-header__title">Review DFCW Spacing</h4>
                                                     <p class="form-text mb-0">Correct the preserved DFCW spacing values before saving can continue.</p>
                                                 </div>
                                                 <button type="button" class="btn btn-outline-secondary btn-sm cw-repair-close" data-group="dfcw">Close</button>
@@ -426,7 +419,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
                                         <div class="col-12 col-lg-4">
                                             <fieldset class="d-flex align-items-center gap-3 flex-wrap border-0 p-0 m-0">
-                                                <legend class="form-label mb-0 flex-shrink-0">Mode:</legend>
+                                                <legend class="form-label mb-0 flex-shrink-0">Mode</legend>
                                                 <div id="mode_select" class="d-flex flex-wrap gap-3" aria-describedby="qrss-mode-hint">
                                                     <div class="form-check">
                                                         <input
@@ -463,7 +456,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="dot_length" class="form-label">Dot Seconds:</label>
+                                            <label for="dot_length" class="form-label">Dot Seconds</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -482,7 +475,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="fsk_offset" class="form-label">Positive shift (Hz):</label>
+                                            <label for="fsk_offset" class="form-label">Positive Shift (Hz)</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -504,7 +497,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     <div class="row gx-2 gy-3 align-items-start mt-1">
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="qrss_frequency" class="form-label">Carrier / space / dot frequency:</label>
+                                            <label for="qrss_frequency" class="form-label">Carrier / Space / Dot Frequency</label>
                                             <input
                                                 type="text"
                                                 class="form-control"
@@ -521,7 +514,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="tx_start_minute" class="form-label">Start minute:</label>
+                                            <label for="tx_start_minute" class="form-label">Start Minute</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -541,7 +534,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="tx_start_second" class="form-label">Start second:</label>
+                                            <label for="tx_start_second" class="form-label">Start Second</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -561,7 +554,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="tx_repeat_every" class="form-label">Repeat interval:</label>
+                                            <label for="tx_repeat_every" class="form-label">Repeat Interval</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -582,7 +575,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
                                     <div class="row gx-2 gy-3 align-items-start mt-1">
                                         <div class="col-12 col-lg-4 config-stacked-field cw-shared-gap-control">
-                                            <label for="cw_intra_element_gap" class="form-label">Intra-Element Gap:</label>
+                                            <label for="cw_intra_element_gap" class="form-label">Intra-Element Gap</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -601,7 +594,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field cw-shared-gap-control">
-                                            <label for="cw_inter_character_gap" class="form-label">Inter-Character Gap:</label>
+                                            <label for="cw_inter_character_gap" class="form-label">Inter-Character Gap</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -620,7 +613,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field cw-shared-gap-control">
-                                            <label for="cw_inter_word_gap" class="form-label">Inter-Word Gap:</label>
+                                            <label for="cw_inter_word_gap" class="form-label">Inter-Word Gap</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -647,7 +640,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="dfcw_intra_element_gap" class="form-label">DFCW Intra-Element Gap:</label>
+                                            <label for="dfcw_intra_element_gap" class="form-label">DFCW Intra-Element Gap</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -666,7 +659,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="dfcw_inter_character_gap" class="form-label">DFCW Inter-Character Gap:</label>
+                                            <label for="dfcw_inter_character_gap" class="form-label">DFCW Inter-Character Gap</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -685,7 +678,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="dfcw_inter_word_gap" class="form-label">DFCW Inter-Word Gap:</label>
+                                            <label for="dfcw_inter_word_gap" class="form-label">DFCW Inter-Word Gap</label>
                                             <input
                                                 type="number"
                                                 class="form-control"
@@ -744,12 +737,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             role="tabpanel"
                             aria-labelledby="transmitter-hardware-tab"
                             tabindex="0">
-                            <div class="config-pane-intro">
-                                <span class="config-pane-intro__label">Transmitter</span>
-                                <p class="mb-0">
-                                    Choose the RF output path, then fill in only the hardware settings for that backend.
-                                </p>
-                            </div>
                             <fieldset class="config-panel transmitter-output-panel">
                                 <legend>RF Output</legend>
                                 <p class="config-panel__summary">
@@ -758,24 +745,16 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
                                 <div class="row gx-3 gy-3 align-items-start">
                                     <div class="col-12 transmitter-backend-switch config-stacked-field">
-                                        <label for="transmit_backend" class="form-label">RF Output Path</label>
-                                        <div class="transmitter-backend-choice">
-                                            <span aria-hidden="true">GPIO</span>
-                                            <div class="form-check form-switch config-wspr-switch">
-                                                <input
-                                                    id="transmit_backend"
-                                                    class="form-check-input"
-                                                    type="checkbox"
-                                                    role="switch"
-                                                    value="si5351"
-                                                    aria-describedby="backend-selector-hint backendPlatformHint"
-                                                    data-bs-toggle="tooltip"
-                                                    title="Switch on to use the Si5351 output path; switch off to use GPIO.">
-                                                <label id="transmit-backend-label" class="form-check-label" for="transmit_backend">Si5351</label>
+                                        <span id="backend-label" class="form-label">RF Output Path</span>
+                                        <div class="transmitter-backend-choice" role="radiogroup" aria-labelledby="backend-label">
+                                            <div class="form-check">
+                                                <input type="radio" class="form-check-input" name="rf_output" id="transmit_gpio" value="gpio" aria-describedby="backendPlatformHint backendStatus" checked>
+                                                <label class="form-check-label" for="transmit_gpio">GPIO</label>
                                             </div>
-                                        </div>
-                                        <div id="backend-selector-hint" class="form-text mt-2">
-                                            Off uses GPIO. On uses the attached Si5351 synthesizer.
+                                            <div class="form-check">
+                                                <input type="radio" class="form-check-input" name="rf_output" id="transmit_backend" value="si5351" aria-describedby="backendPlatformHint backendStatus">
+                                                <label class="form-check-label" for="transmit_backend">Si5351</label>
+                                            </div>
                                         </div>
                                         <div id="backendPlatformHint" class="form-text mt-2" aria-live="polite" aria-atomic="true" hidden></div>
                                     </div>
@@ -783,11 +762,11 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <div id="backendStatus" class="alert mt-3 mb-0" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
                                 <div class="transmitter-backend-fields" id="gpio-backend-panel" role="group" aria-labelledby="gpio-output-heading">
 
-                                <h3 id="gpio-output-heading" class="transmitter-backend-fields__title">GPIO output</h3>
+                                <h3 id="gpio-output-heading" class="transmitter-backend-fields__title">GPIO Output</h3>
 
                                 <div class="row gx-3 gy-3 align-items-start">
                                     <div class="col-12 col-lg-8 config-stacked-field transmitter-pin-field">
-                                        <label for="tx_pin" class="form-label">Transmit Pin:</label>
+                                        <label for="tx_pin" class="form-label">Transmit Pin</label>
                                         <div class="w-100">
                                             <select
                                                 id="tx_pin"
@@ -806,7 +785,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     </div>
 
                                     <div class="col-12 col-lg-4" id="legacy-gpio-power-group">
-                                        <label for="gpio-power-range" class="form-label">Legacy GPIO power level</label>
+                                        <label for="gpio-power-range" class="form-label">Legacy GPIO Power Level</label>
                                         <div class="config-range-control">
                                             <input
                                                 type="range"
@@ -824,7 +803,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     </div>
 
                                     <div class="col-12 col-lg-4 config-stacked-field" id="rp1-gpio-drive-group" hidden>
-                                        <label for="rp1_gpio_drive_ma" class="form-label">RP1 GPIO drive strength</label>
+                                        <label for="rp1_gpio_drive_ma" class="form-label">RP1 GPIO Drive Strength</label>
                                         <select
                                             id="rp1_gpio_drive_ma"
                                             class="form-select"
@@ -843,7 +822,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 </div>
 
                                 <section class="backend-calibration-section" aria-labelledby="gpio-calibration-heading">
-                                    <h3 id="gpio-calibration-heading" class="transmitter-backend-fields__title">Frequency calibration</h3>
+                                    <h3 id="gpio-calibration-heading" class="transmitter-backend-fields__title">Frequency Calibration</h3>
                                     <div class="row gx-3 gy-3 align-items-start">
                                         <div class="col-12 col-lg-4 config-stacked-field">
                                             <label for="gpio_manual_ppm" class="form-label">Fallback PPM</label>
@@ -863,7 +842,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
 
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label class="form-label" for="use_system_clock_frequency_estimate">System clock estimate</label>
+                                            <label class="form-label" for="use_system_clock_frequency_estimate">System Clock Estimate</label>
                                             <div class="form-check form-switch config-wspr-switch">
                                                 <input class="form-check-input" type="checkbox" role="switch" id="use_system_clock_frequency_estimate" aria-describedby="system-clock-estimate-hint" />
                                             </div>
@@ -873,29 +852,26 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         </div>
                                     </div>
                                 </section>
-                                <div class="form-check form-switch mt-3">
-                                    <input class="form-check-input" type="checkbox" role="switch" id="use_direct_pps_calibration" aria-describedby="direct-pps-hint direct-pps-error" />
-                                    <label class="form-check-label" for="use_direct_pps_calibration">Direct PPS calibration (Pi 5 / RP1)</label>
-                                </div>
-                                <div id="direct-pps-error" class="form-text text-danger mt-2" aria-live="polite" hidden></div>
-                                <div id="direct-pps-status" class="form-text mt-2" role="status" aria-live="polite"></div>
-                                <div id="direct-pps-hint" class="form-text mt-2">
-                                    Measure the RF clock against an existing GPS PPS input on GPIO17 (pps0).
-                                    Enable only with a verified reference whose edge error is at most 1 microsecond.
-                                    Chrony must select that local PPS reference without combined sources.
-                                    Overrides the system clock estimate for RP1; other backends retain their own calibration.
-                                    Allow at least 30 seconds to settle. Loss or expiry selects Fallback PPM.
-                                    The Operations frequency correction panel shows acquisition status and the selected source.
+                                <div>
+                                    <div class="form-check form-switch">
+                                        <input class="form-check-input" type="checkbox" role="switch" id="use_direct_pps_calibration" aria-describedby="direct-pps-hint direct-pps-error" />
+                                        <label class="form-check-label" for="use_direct_pps_calibration">Direct PPS Calibration (Pi 5 / RP1)</label>
+                                    </div>
+                                    <div id="direct-pps-error" class="form-text text-danger mt-2" aria-live="polite" hidden></div>
+                                    <div id="direct-pps-status" class="form-text mt-2" role="status" aria-live="polite"></div>
+                                    <div id="direct-pps-hint" class="form-text mt-2">
+                                        Calibrate the RP1 RF clock using a verified GPS PPS signal on GPIO17. Review the <a href="https://pidocs.wsprrypi.net/devel/Advanced_Operations/timing_calibration.html#direct-pps-calibration-on-pi-5">setup requirements</a> before enabling.
+                                    </div>
                                 </div>
                                 </div>
 
                                 <div class="transmitter-backend-fields" id="si5351-backend-panel" role="group" aria-labelledby="si5351-output-heading" hidden>
 
-                                <h3 id="si5351-output-heading" class="transmitter-backend-fields__title">Si5351 device and output</h3>
+                                <h3 id="si5351-output-heading" class="transmitter-backend-fields__title">Si5351 Device and Output</h3>
 
                                 <div class="row gx-3 gy-3 align-items-start">
                                     <div class="col-12 col-lg-3">
-                                        <label for="si5351_i2c_bus" class="form-label">I2C adapter</label>
+                                        <label for="si5351_i2c_bus" class="form-label">I2C Adapter</label>
                                         <select
                                             id="si5351_i2c_bus"
                                             class="form-select"
@@ -982,10 +958,10 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 </div>
 
                                 <section class="backend-calibration-section" aria-labelledby="si5351-calibration-heading">
-                                    <h3 id="si5351-calibration-heading" class="transmitter-backend-fields__title">Frequency calibration</h3>
+                                    <h3 id="si5351-calibration-heading" class="transmitter-backend-fields__title">Frequency Calibration</h3>
                                     <div class="row gx-3 gy-3 align-items-start">
                                         <div class="col-12 col-lg-4 config-stacked-field">
-                                            <label for="ppm" class="form-label">Reference calibration (PPM)</label>
+                                            <label for="ppm" class="form-label">Reference Calibration (PPM)</label>
                                             <input type="number" class="form-control" id="ppm" min="-200" max="200" step="0.000001" inputmode="decimal" aria-describedby="ppm-hint" required />
                                             <div id="ppm-hint" class="form-text mt-2">
                                                 Applied to the Si5351 reference during synthesis planning, from -200.000000 through 200.000000 PPM.
@@ -1003,12 +979,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             role="tabpanel"
                             aria-labelledby="pi-hardware-tab"
                             tabindex="0">
-                            <div class="config-pane-intro">
-                                <span class="config-pane-intro__label">Pi I/O</span>
-                                <p class="mb-0">
-                                    Configure optional Raspberry Pi indicators and control pins that support the transmitter without changing on-air planning.
-                                </p>
-                            </div>
                             <fieldset class="config-panel">
                                 <legend>Pi Controls</legend>
                                 <p class="config-panel__summary">
@@ -1018,7 +988,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <div class="row gx-2 gy-2 align-items-center mb-2">
                                     <div class="col-12 col-xxl-3 d-flex align-items-center">
                                         <div class="d-flex align-items-center gap-2">
-                                            <label class="form-label mb-0" for="use_led">Transmit LED:</label>
+                                            <label class="form-label mb-0" for="use_led">Transmit LED</label>
                                             <div class="form-check form-switch mb-0">
                                                 <input class="form-check-input" type="checkbox" role="switch" id="use_led" aria-describedby="use-led-hint">
                                             </div>
@@ -1029,7 +999,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     </div>
 
                                     <div class="col-12 col-xxl-3 config-stacked-field">
-                                        <label for="ledDropdownButton" class="form-label">LED Pin:</label>
+                                        <label for="ledDropdownButton" class="form-label">LED Pin</label>
                                         <div class="dropdown">
                                             <?php
                                             $dropdownId = "ledDropdownButton";
@@ -1054,7 +1024,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
                                     <div class="col-12 col-xxl-3 d-flex align-items-center">
                                         <div class="d-flex align-items-center gap-2">
-                                            <label class="form-label mb-0" for="use_shutdown">Enable Shutdown:</label>
+                                            <label class="form-label mb-0" for="use_shutdown">Enable Shutdown</label>
                                             <div class="form-check form-switch mb-0">
                                                 <input class="form-check-input" type="checkbox" role="switch" id="use_shutdown" aria-describedby="use-shutdown-hint" title="Enable to shutdown system when a button is pushed">
                                             </div>
@@ -1065,7 +1035,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     </div>
 
                                     <div class="col-12 col-xxl-3 config-stacked-field">
-                                        <label for="shutdownDropdownButton" class="form-label">Shutdown Pin:</label>
+                                        <label for="shutdownDropdownButton" class="form-label">Shutdown Pin</label>
                                         <div class="dropdown">
                                             <?php
                                             $dropdownId = "shutdownDropdownButton";
@@ -1092,7 +1062,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <div class="row gx-2 gy-2 align-items-center">
                                     <div class="col-12 col-xxl-4 d-flex align-items-center">
                                         <div class="d-flex align-items-center gap-2">
-                                            <label class="form-label mb-0" for="use_amp">Activate Amp:</label>
+                                            <label class="form-label mb-0" for="use_amp">Activate Amp</label>
                                             <span class="visually-hidden">Amp Control</span>
                                             <div class="form-check form-switch mb-0">
                                                 <input class="form-check-input" type="checkbox" role="switch" id="use_amp" aria-describedby="amp-control-hint">
@@ -1139,93 +1109,96 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 </div>
                             </fieldset>
 
-                            <?php include __DIR__ . "/local-band-selector.php"; ?>
-                            <fieldset class="config-panel" id="native-band-table">
-                                <legend>Band GPIO</legend>
-                                <p class="config-panel__summary">
-                                    Assign optional GPIO outputs by band, including whether each output is enabled and whether it drives active-high.
-                                </p>
-                                <div id="band-gpio-hint" class="form-text mt-2 mb-3">
-                                    Enable a band before choosing its GPIO pin and polarity. Disabled rows keep those controls unavailable. The header checkboxes toggle the full Enabled or Active High column.
-                                </div>
-                                <div class="table-responsive">
-                                    <table class="table table-sm align-middle mb-0" id="bandGpioTable" aria-describedby="band-gpio-hint">
-                                        <thead>
-                                            <tr>
-                                                <th scope="col">Band</th>
-                                                <th scope="col">
-                                                    <div class="d-inline-flex align-items-center gap-2">
-                                                        <div class="form-check mb-0">
-                                                            <input
-                                                                class="form-check-input"
-                                                                type="checkbox"
-                                                                id="band-gpio-enabled-all"
-                                                                aria-label="Toggle all Band GPIO enabled checkboxes"
-                                                                aria-describedby="band-gpio-hint">
+                            <fieldset class="config-panel">
+                                <legend>Band Selection</legend>
+                                <?php include __DIR__ . "/local-band-selector.php"; ?>
+                                <section hidden id="native-band-table" aria-labelledby="native-band-title">
+                                    <h3 id="native-band-title" class="transmitter-backend-fields__title">Band GPIO</h3>
+                                    <p class="config-panel__summary">
+                                        Assign optional GPIO outputs by band, including whether each output is enabled and whether it drives active-high.
+                                    </p>
+                                    <div id="band-gpio-hint" class="form-text mt-2 mb-3">
+                                        Enable a band before choosing its GPIO pin and polarity. Disabled rows keep those controls unavailable. The header checkboxes toggle the full Enabled or Active High column.
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table table-sm align-middle mb-0" id="bandGpioTable" aria-describedby="band-gpio-hint">
+                                            <thead>
+                                                <tr>
+                                                    <th scope="col">Band</th>
+                                                    <th scope="col">
+                                                        <div class="d-inline-flex align-items-center gap-2">
+                                                            <div class="form-check mb-0">
+                                                                <input
+                                                                    class="form-check-input"
+                                                                    type="checkbox"
+                                                                    id="band-gpio-enabled-all"
+                                                                    aria-label="Toggle all Band GPIO enabled checkboxes"
+                                                                    aria-describedby="band-gpio-hint">
+                                                            </div>
+                                                            <span>Enabled</span>
                                                         </div>
-                                                        <span>Enabled</span>
-                                                    </div>
-                                                </th>
-                                                <th scope="col">GPIO</th>
-                                                <th scope="col">
-                                                    <div class="d-inline-flex align-items-center gap-2">
-                                                        <div class="form-check mb-0">
-                                                            <input
-                                                                class="form-check-input"
-                                                                type="checkbox"
-                                                                id="band-gpio-active-high-all"
-                                                                aria-label="Toggle all Band GPIO active high checkboxes"
-                                                                aria-describedby="band-gpio-hint">
+                                                    </th>
+                                                    <th scope="col">GPIO</th>
+                                                    <th scope="col">
+                                                        <div class="d-inline-flex align-items-center gap-2">
+                                                            <div class="form-check mb-0">
+                                                                <input
+                                                                    class="form-check-input"
+                                                                    type="checkbox"
+                                                                    id="band-gpio-active-high-all"
+                                                                    aria-label="Toggle all Band GPIO active high checkboxes"
+                                                                    aria-describedby="band-gpio-hint">
+                                                            </div>
+                                                            <span>Active High</span>
                                                         </div>
-                                                        <span>Active High</span>
-                                                    </div>
-                                                </th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            <?php foreach ($bandGpioBands as $band): ?>
-                                                <tr data-band="<?= htmlspecialchars($band) ?>">
-                                                    <th scope="row"><?= htmlspecialchars($band) ?></th>
-                                                    <td data-label="Enabled">
-                                                        <div class="form-check mb-0">
-                                                            <input
-                                                                class="form-check-input band-gpio-enabled"
-                                                                type="checkbox"
-                                                                id="band-gpio-enabled-<?= htmlspecialchars($band) ?>"
-                                                                aria-label="Enable Band GPIO for <?= htmlspecialchars($band) ?>"
-                                                                data-band="<?= htmlspecialchars($band) ?>">
-                                                        </div>
-                                                    </td>
-                                                    <td data-label="GPIO">
-                                                        <?php
-                                                        $gpioRenderMode = 'select';
-                                                        $selectId = 'band-gpio-gpio-' . $band;
-                                                        $selectName = $selectId;
-                                                        $selectClass = 'form-select form-select-sm band-gpio-input';
-                                                        $selectDataBand = $band;
-                                                        $selectAttributes = 'disabled aria-label="Band GPIO pin for ' . htmlspecialchars($band, ENT_QUOTES) . '" aria-describedby="band-gpio-hint band-gpio-gpio-' . htmlspecialchars($band, ENT_QUOTES) . '-error"';
-                                                        $defaultGpio = '';
-                                                        $selectPlaceholder = 'Select GPIO';
-                                                        include __DIR__ . '/../gpio_dropdown.php';
-                                                        ?>
-                                                        <div id="band-gpio-gpio-<?= htmlspecialchars($band) ?>-error" class="form-text text-danger mt-2" aria-live="polite" hidden></div>
-                                                    </td>
-                                                    <td data-label="Active High">
-                                                        <div class="form-check mb-0">
-                                                            <input
-                                                                class="form-check-input band-gpio-active-high"
-                                                                type="checkbox"
-                                                                id="band-gpio-active-high-<?= htmlspecialchars($band) ?>"
-                                                                aria-label="Set Band GPIO active high for <?= htmlspecialchars($band) ?>"
-                                                                data-band="<?= htmlspecialchars($band) ?>"
-                                                                disabled>
-                                                        </div>
-                                                    </td>
+                                                    </th>
                                                 </tr>
-                                            <?php endforeach; ?>
-                                        </tbody>
-                                    </table>
-                                </div>
+                                            </thead>
+                                            <tbody>
+                                                <?php foreach ($bandGpioBands as $band): ?>
+                                                    <tr data-band="<?= htmlspecialchars($band) ?>">
+                                                        <th scope="row"><?= htmlspecialchars($band) ?></th>
+                                                        <td data-label="Enabled">
+                                                            <div class="form-check mb-0">
+                                                                <input
+                                                                    class="form-check-input band-gpio-enabled"
+                                                                    type="checkbox"
+                                                                    id="band-gpio-enabled-<?= htmlspecialchars($band) ?>"
+                                                                    aria-label="Enable Band GPIO for <?= htmlspecialchars($band) ?>"
+                                                                    data-band="<?= htmlspecialchars($band) ?>">
+                                                            </div>
+                                                        </td>
+                                                        <td data-label="GPIO">
+                                                            <?php
+                                                            $gpioRenderMode = 'select';
+                                                            $selectId = 'band-gpio-gpio-' . $band;
+                                                            $selectName = $selectId;
+                                                            $selectClass = 'form-select form-select-sm band-gpio-input';
+                                                            $selectDataBand = $band;
+                                                            $selectAttributes = 'disabled aria-label="Band GPIO pin for ' . htmlspecialchars($band, ENT_QUOTES) . '" aria-describedby="band-gpio-hint band-gpio-gpio-' . htmlspecialchars($band, ENT_QUOTES) . '-error"';
+                                                            $defaultGpio = '';
+                                                            $selectPlaceholder = 'Select GPIO';
+                                                            include __DIR__ . '/../gpio_dropdown.php';
+                                                            ?>
+                                                            <div id="band-gpio-gpio-<?= htmlspecialchars($band) ?>-error" class="form-text text-danger mt-2" aria-live="polite" hidden></div>
+                                                        </td>
+                                                        <td data-label="Active High">
+                                                            <div class="form-check mb-0">
+                                                                <input
+                                                                    class="form-check-input band-gpio-active-high"
+                                                                    type="checkbox"
+                                                                    id="band-gpio-active-high-<?= htmlspecialchars($band) ?>"
+                                                                    aria-label="Set Band GPIO active high for <?= htmlspecialchars($band) ?>"
+                                                                    data-band="<?= htmlspecialchars($band) ?>"
+                                                                    disabled>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </section>
                             </fieldset>
                         </div>
                     </div>
@@ -1242,10 +1215,6 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             role="tabpanel"
                             aria-labelledby="fleet-tab"
                             tabindex="0">
-                            <div class="config-pane-intro">
-                                <span class="config-pane-intro__label">Fleet</span>
-                                <p class="mb-0">Manage saved devices and review earlier schedule assignments.</p>
-                            </div>
                             <?php require __DIR__ . '/fleet-catalog.php'; ?>
                         </div>
                         <div class="tab-pane fade" id="insights-pane" role="tabpanel" aria-labelledby="insights-tab" tabindex="0">
@@ -1263,7 +1232,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                     <div class="modal-dialog modal-dialog-centered">
                         <div class="modal-content">
                             <div class="modal-header">
-                                <h3 class="modal-title h5" id="modeChangeGuardModalLabel">Change mode</h3>
+                                <h3 class="modal-title h5" id="modeChangeGuardModalLabel">Change Mode</h3>
                                 <button
                                     type="button"
                                     class="btn-close"

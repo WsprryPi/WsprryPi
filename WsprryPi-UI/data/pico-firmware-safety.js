@@ -23,6 +23,16 @@
             // Pico hold intact without retaining/restoring its controls.
             held.delete(control);return true;
         }
+        // Only the two preference actions are safe during an update check.
+        // The shared confirmation button can dispatch hardware actions.
+        if ((control.id === "confirmCancelBtn" || control.id === "disableUpdateChecks") &&
+            control.closest("#confirmModal")?.dataset?.updateCheckActive === "true") {
+            if (held.has(control)) {
+                control.disabled = held.get(control);
+                held.delete(control);
+            }
+            return true;
+        }
         // The shared dialog can also confirm machine actions. Only this use
         // navigates to a new UI build or dismisses the refresh prompt.
         if ((control.id === "confirmActionBtn" || control.id === "confirmCancelBtn") &&

@@ -759,7 +759,7 @@ async function browserTest() {
     field("gpio_frequency_residual_ppm").value = "-0.125";
     field("gpio_manual_ppm").value = "1.75";
     field("ppm").value = "2.409358";
-    field("transmit_backend").checked = false;
+    field("transmit_gpio").checked = true;
     clickTransmitBackend();
     equal(field("rp1-gpio-drive-group").hidden, false,
         "Pi 5 GPIO must show the RP1 drive selector");
@@ -882,7 +882,7 @@ async function browserTest() {
     equal(buildConfigPayload().GPIO["RP1 Drive mA"], 8,
         "repairing the retained RP1 value must preserve the selected value");
 
-    field("transmit_backend").checked = false;
+    field("transmit_gpio").checked = true;
     clickTransmitBackend();
     equal(field("gpio-backend-panel").hidden, false,
         "switching back to GPIO must restore its calibration panel");
@@ -988,7 +988,7 @@ async function browserTest() {
     window.WSPRRYPI_PLATFORM.rp1GpioOperatorVisible = true;
     equal(transmitBackendForUi("rp1-gpclk"), "gpio",
         "canonical RP1 backend must load into the operator-facing GPIO selector");
-    field("transmit_backend").checked = false;
+    field("transmit_gpio").checked = true;
     updateBackendPlatformSupportUi();
     equal(selectedTransmitBackend(), "gpio",
         "route-neutral Pi 5 RP1 must preserve GPIO for route administration");
@@ -998,9 +998,8 @@ async function browserTest() {
         "route-neutral Pi 5 RP1 must keep the backend switch available");
     equal(field("rp1-gpio-drive-group").hidden, false,
         "route-neutral Pi 5 RP1 must show its route-bound drive selector");
-    equal(field("backend-selector-hint").textContent,
-        "Off uses GPIO through the RP1 GPCLK provider. On uses the attached Si5351 synthesizer.",
-        "route-neutral Pi 5 RP1 must use stable backend guidance");
+    ok(field("transmit_gpio").disabled && field("transmit_gpio").checked,
+        "Unavailable saved GPIO stays selected and disabled");
     ok(field("backendStatus").textContent.includes("RP1"), "show unavailable RP1 status");
     equal(field("legacy-gpio-power-group").hidden, true,
         "Pi 5 must not substitute the legacy GPIO power control");
@@ -1016,6 +1015,8 @@ async function browserTest() {
     field("tx_pin").querySelector('option[value="20"]').disabled = false;
     field("tx_pin").value = "20";
     validateTransmitterHardwareFields();
+    ok(!field("tx_pin").classList.contains("is-valid") && !field("rp1_gpio_drive_ma").classList.contains("is-valid"),
+        "Unavailable RP1 must not imply the pin or drive is ready");
     ok(validateRp1GpioDrive(),
         "route-neutral RP1 drive must remain valid for explicit route setup");
     equal(field("tx_pin").validationMessage, "",
@@ -1026,9 +1027,8 @@ async function browserTest() {
     equal(buildConfigPayload().GPIO["Transmit Pin"], 20, "save GPIO20 with other settings");
     field("tx_pin").value = "4";
     equal(buildConfigPayload().GPIO["Transmit Pin"], 4, "save GPIO4 with other settings");
-    equal(field("backend-selector-hint").textContent,
-        "Off uses GPIO through the RP1 GPCLK provider. On uses the attached Si5351 synthesizer.",
-        "RP1 selector guidance must remain stable after status changes");
+    ok(field("transmit_gpio").disabled && field("transmit_gpio").checked,
+        "Unavailable saved GPIO stays selected and disabled");
     field("transmit_backend").checked = true;
     field("transmit_backend").dispatchEvent(new Event("change", { bubbles: true }));
     equal(buildConfigPayload().Operation["Transmit Backend"], "si5351",
@@ -1071,7 +1071,7 @@ async function browserTest() {
     ok(field("si5351-address-hint").textContent.includes("saved address 0x61"),
         "unavailable saved address is explained");
     populateSi5351Addresses(1, "0x60", [], "", 1);
-    field("transmit_backend").checked = false;
+    field("transmit_gpio").checked = true;
     clickTransmitBackend();
     equal(buildConfigPayload().Si5351["I2C Address"], "0x60",
         "RP1 updates preserve the saved Si5351 address when the device is absent");
@@ -1106,7 +1106,7 @@ async function browserTest() {
     ok(field("si5351_i2c_bus").disabled, "empty remains disabled after toggle");
     ok(field("si5351-bus-hint").textContent.includes("No I2C adapters"), "empty explanation");
     equal(buildConfigPayload().Si5351["I2C Bus"], 10, "disabled selector retains value");
-    field("transmit_backend").checked = false;
+    field("transmit_gpio").checked = true;
     clickTransmitBackend();
     ok(field("si5351_i2c_bus").getAttribute("aria-invalid") !== "true", "other backend permits stale bus");
     window.WSPRRYPI_PLATFORM.i2cBusDiscoveryError = "Permission denied";

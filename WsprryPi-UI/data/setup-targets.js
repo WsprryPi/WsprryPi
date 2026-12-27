@@ -91,6 +91,8 @@
         }
         // The separate band selector has its own save endpoint after initialization.
         if (node('local-band-selector')) node('local-band-selector').hidden = !!initial;
+        // First-run settings own the native assignments before the selector can load.
+        if (node('native-band-table')) node('native-band-table').hidden = !initial && !root.LocalBandSelector?.nativeTableVisible;
         if (node('fleet-tab-item')) node('fleet-tab-item').hidden = !!initial;
         if (initial && node('insights-tab')) node('insights-tab').closest('li').hidden = true;
         const fleet = node('fleet-tab')?.classList.contains('active'), scheduling=node('scheduling-tab')?.classList.contains('active');
@@ -173,12 +175,12 @@
         if (title && (!recovery || initial)) title.textContent = insights ? 'Insights' : fleet ? 'Fleet' : (node(activeTab())?.textContent.trim() || 'Setup');
         for (const id of ['configSaveStatus','configSaveStatusHint','configSaveStatusDetail']) {
             const item = node(id);if (!item || recovery) continue;
-            if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || sharedTab || (id === 'configSaveStatusHint' && !localReady);
+            if (id !== 'configSaveStatusDetail') item.hidden = !own || scheduling || sharedTab || (id === 'configSaveStatusHint' && (!localReady || (!conflict && !localDraft)));
             if (id === 'configSaveStatusHint' && own) item.textContent = conflict
                 ? 'Autosave is paused. Your edits are still in this tab.'
                 : localDraft
                 ? 'Autosave is paused. Review the retained local draft before saving it.'
-                : 'Changes save automatically. Invalid entries stay in this browser until corrected.';
+                : '';
         }
     }
     function retainLocal() {

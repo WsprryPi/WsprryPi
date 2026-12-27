@@ -1,11 +1,11 @@
 <div class="mb-3" id="insights-setup" data-verified-host inert>
     <p class="form-text mt-2">Each selected Pi forwards its own observations and receipts from its assigned Picos.</p>
     <form id="insights-form">
-        <label for="insights-address" class="form-label">Collector HTTPS address</label>
+        <label for="insights-address" class="form-label">Collector HTTPS Address</label>
         <input id="insights-address" type="url" class="form-control" placeholder="https://insights.example.org:8443" maxlength="320" autocomplete="off" aria-describedby="insights-address-help insights-address-error">
         <p id="insights-address-error" class="text-danger small mb-1" role="alert" hidden></p>
         <p class="form-text" id="insights-address-help">Enter the address of the Wsprry Insights host. Applying a change affects only the stations you select.</p>
-        <fieldset class="my-3"><legend class="fs-6 fw-semibold">Participating stations</legend>
+        <fieldset class="my-3"><legend class="fs-6 fw-semibold">Participating Stations</legend>
             <div id="insights-stations"></div>
             <p id="insights-empty" class="form-text">No eligible Pi stations are available.</p>
         </fieldset>

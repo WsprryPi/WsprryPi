@@ -222,19 +222,18 @@
             if (panel.dataset.setupOrganized) return;
             panel.dataset.setupOrganized = 'true';
             const find = id => panel.querySelector('#' + host.CSS.escape(id));
-            const pane = (name,label,tab) => {
+            const pane = (name,tab) => {
                 const section = host.document.createElement('section');
                 section.id = 'setup-pico-' + name;section.className = 'tab-pane fade';
                 section.setAttribute('role','tabpanel');section.setAttribute('aria-labelledby',tab);section.tabIndex = 0;
-                const title = host.document.createElement('h3');title.className = 'cw-control-section__title';title.textContent = label;
-                section.append(title);return section;
+                return section;
             };
-            const signal = pane('signal','Signal Setup','radio-tab'), transmitter = pane('transmitter','Transmitter','transmitter-hardware-tab'), io = pane('io','Device I/O','pi-hardware-tab');
-            const scheduling=pane('scheduling','Scheduling','scheduling-tab');
+            const signal = pane('signal','radio-tab'), transmitter = pane('transmitter','transmitter-hardware-tab'), io = pane('io','pi-hardware-tab');
+            const scheduling = pane('scheduling','scheduling-tab');
             const common = host.document.createElement('div');common.className = 'setup-pico-observations';
             const member = find('pico-member-heading').closest('section');
             const heading = find('pico-member-heading'),intro = heading.nextElementSibling;
-            heading.textContent = 'Saved and active resources';heading.classList.add('d-inline','mb-0');
+            heading.textContent = 'Saved and Active Resources';heading.classList.add('d-inline','mb-0');
             const observations = host.document.createElement('details'), summary = host.document.createElement('summary');
             observations.className = 'mt-2';summary.append(heading);observations.append(summary,intro,member.querySelector('dl'));
             common.append(find('pico-member-load'),find('pico-member-feedback'),observations);
@@ -248,7 +247,7 @@
             transmitter.prepend(hint,jump);
             io.append(hardware,find('pico-usb-settings'),find('member-udp-logging-controls').closest('details'),find('pico-management-carrier').closest('.row'));
             const network = host.document.createElement('section');network.className = 'mt-4';
-            const networkTitle = host.document.createElement('h4');networkTitle.className = 'cw-control-section__title';networkTitle.textContent = 'Wi-Fi radio';
+            const networkTitle = host.document.createElement('h4');networkTitle.className = 'cw-control-section__title';networkTitle.textContent = 'Wi-Fi Radio';
             const feedback = find('pico-network-feedback'),explanation = feedback.nextElementSibling;
             network.append(networkTitle,find('pico-network-load'),find('pico-network-disable'),feedback,explanation);io.append(network);
             scheduling.append(find('pico-gray-line-controls').parentElement,find('pico-combined-settings'));
@@ -292,6 +291,19 @@
                     return {value,revision:reply.headers.get('ETag') || ''};
                 }
             });
+            // Shared Pico editors supply their own markup. Format only static
+            // captions here, leaving protocol names, field values and units intact.
+            const captions = panel.querySelectorAll(
+                ':is(#pico-gray-line-controls,#pico-si5351-controls,#pico-gps-controls,#filter-selector-controls,#member-udp-logging-controls) :is(label,legend,summary,.field-caption)'
+            );
+            for (const caption of captions) {
+                for (const text of caption.childNodes) {
+                    if (text.nodeType !== 3 || /[.!?]\s*$/.test(text.data)) continue;
+                    text.data = text.data.replace(/:\s*$/, '').replace(/\b[a-z]+\b/g, word =>
+                        /^(a|an|and|or|the|of|to|for|in|on|from|with|ms|ns|ppb|ppm|baud|s)$/.test(word)
+                            ? word : word[0].toUpperCase() + word.slice(1));
+                }
+            }
             environment.WsprryMemberUdp = entry.udp;
             return entry;
         }

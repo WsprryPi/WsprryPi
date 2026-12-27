@@ -54,11 +54,11 @@ require __DIR__ . '/../card_header.php';
                 <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h3 class="modal-title h5" id="logs-options-title">Log options</h3>
+                            <h3 class="modal-title h5" id="logs-options-title">Log Options</h3>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body logs-options-controls">
-                            <label for="logs-severity">Show severity</label>
+                            <label for="logs-severity">Show Severity</label>
                             <select id="logs-severity" class="form-select">
                                 <option value="7">All levels</option><option value="6">Info and higher</option>
                                 <option value="4">Warnings and errors</option><option value="3">Errors only</option>
@@ -80,7 +80,7 @@ require __DIR__ . '/../card_header.php';
                 <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h3 class="modal-title h5" id="host-logging-title">Logging on this Pi</h3>
+                            <h3 class="modal-title h5" id="host-logging-title">Logging on This Pi</h3>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">

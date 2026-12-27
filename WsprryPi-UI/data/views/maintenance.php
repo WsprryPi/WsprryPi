@@ -15,7 +15,8 @@ require __DIR__ . '/../card_header.php';
                 </div>
                 <?php require __DIR__ . '/backup-restore.php'; ?>
                 <section id="controllerAccess" data-verified-host inert class="maintenance-pane mb-4" aria-labelledby="controllerAccessTitle">
-                    <h2 id="controllerAccessTitle" class="maintenance-pane__title h5 mb-0">Controller access</h2>
+                    <h2 id="controllerAccessTitle" class="maintenance-pane__title h5 mb-0">Controller Access</h2>
+                    <h3 class="h6">Manage This Pi</h3>
                     <p id="pairingState" class="maintenance-pane__body mb-0">Checking controller access…</p>
                     <div class="d-flex flex-wrap gap-2">
                         <button id="pairingWindow" type="button" class="btn btn-outline-primary" disabled>Pair this Pi</button>
@@ -36,14 +37,14 @@ require __DIR__ . '/../card_header.php';
                     </div>
                     <p id="pairingLocalFeedback" class="mb-0" role="status" aria-live="polite" aria-atomic="true"></p>
                     <form id="pairingConnectForm" class="pt-3 border-top" autocomplete="off" aria-labelledby="pairingConnectTitle">
-                        <h3 id="pairingConnectTitle" class="h6">Manage another Pi</h3>
+                        <h3 id="pairingConnectTitle" class="h6">Manage Another Pi</h3>
                         <p class="maintenance-pane__body">Open a pairing window on that Pi’s Maintenance page, then select it here.</p>
-                        <label for="pairingDevice" class="form-label">Pi to manage</label>
+                        <label for="pairingDevice" class="form-label">Pi to Manage</label>
                         <div class="d-flex flex-wrap gap-2 mb-3">
                             <select id="pairingDevice" class="form-select pairing-device" required disabled><option value="">Checking nearby Pis…</option></select>
                             <button id="pairingDiscoveryRefresh" type="button" class="btn btn-outline-secondary">Refresh devices</button>
                         </div>
-                        <label for="pairingInput" class="form-label">Temporary pairing code</label>
+                        <label for="pairingInput" class="form-label">Temporary Pairing Code</label>
                         <input id="pairingInput" class="form-control pairing-input" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="pairingCodeHint" required>
                         <p id="pairingCodeHint" class="form-text">Enter the eight characters shown on the other Pi.</p>
                         <button id="pairingConnect" type="submit" class="btn btn-primary" disabled>Connect to Pi</button>
@@ -69,7 +70,7 @@ require __DIR__ . '/../card_header.php';
                 <section class="maintenance-recovery" data-transmitter-only aria-label="Recovery actions">
                     <div class="maintenance-recovery__grid">
                         <section class="maintenance-pane maintenance-pane--primary">
-                            <h2 class="maintenance-pane__title h5 mb-0">Repair configuration</h2>
+                            <h2 class="maintenance-pane__title h5 mb-0">Repair Configuration</h2>
                             <p class="maintenance-pane__body mb-0">
                                 Check the current configuration for missing or invalid values and repair what can be repaired while preserving usable settings.
                             </p>
@@ -98,7 +99,7 @@ require __DIR__ . '/../card_header.php';
                         </section>
 
                         <section class="maintenance-pane maintenance-pane--danger">
-                            <h2 class="maintenance-pane__title h5 mb-0">Reset to stock defaults</h2>
+                            <h2 class="maintenance-pane__title h5 mb-0">Reset to Stock Defaults</h2>
                             <p class="maintenance-pane__body mb-0">
                                 Replace the current configuration with the stock baseline when the existing settings are no longer trustworthy.
                             </p>
@@ -135,7 +136,7 @@ require __DIR__ . '/../card_header.php';
                     aria-labelledby="networkSafetyTitle">
                     <div class="maintenance-network-safety__heading">
                         <div>
-                            <h2 id="networkSafetyTitle" class="maintenance-section-title h5 mb-0">Privileged network safety</h2>
+                            <h2 id="networkSafetyTitle" class="maintenance-section-title h5 mb-0">Privileged Network Safety</h2>
                             <p class="maintenance-pane__body mb-0">
                                 Limit configuration changes, device controls, support bundles, and the WebSocket endpoint to this Pi's directly connected LAN.
                             </p>
@@ -167,7 +168,7 @@ require __DIR__ . '/../card_header.php';
                     </dl>
 
                     <fieldset class="maintenance-network-safety__choices">
-                        <legend class="form-label fw-semibold mb-2">Choose the requested state</legend>
+                        <legend class="form-label fw-semibold mb-2">Choose the Requested State</legend>
                         <div class="form-check">
                             <input class="form-check-input" type="radio" name="networkSafetyMode" id="networkSafetyEnforced" value="enforced">
                             <label class="form-check-label" for="networkSafetyEnforced">
@@ -183,7 +184,7 @@ require __DIR__ . '/../card_header.php';
                     </fieldset>
 
                     <section id="networkSafetyDisableConfirmation" class="maintenance-network-safety__confirmation d-none" aria-labelledby="networkSafetyDisableTitle">
-                        <h3 id="networkSafetyDisableTitle" class="h6 mb-0">Confirm the insecure override</h3>
+                        <h3 id="networkSafetyDisableTitle" class="h6 mb-0">Confirm the Insecure Override</h3>
                         <p class="mb-0">
                             This removes only the peer/subnet restriction. Host, Origin, CORS, malformed-request, and forwarded-header protections remain active.
                         </p>
@@ -216,7 +217,7 @@ require __DIR__ . '/../card_header.php';
                 <section class="maintenance-utility" aria-label="Maintenance utilities">
                     <div class="maintenance-utility__grid">
                         <section class="maintenance-pane maintenance-pane--utility" data-transmitter-only aria-labelledby="maintenanceUtilityTitle">
-                            <h2 id="maintenanceUtilityTitle" class="maintenance-section-title h5 mb-0">Transmit test tone</h2>
+                            <h2 id="maintenanceUtilityTitle" class="maintenance-section-title h5 mb-0">Transmit Test Tone</h2>
                             <p class="maintenance-pane__body mb-0">
                                 Test tone opens the manual tone dialog so you can start or stop a quick output-path check and then return to normal scheduling.
                             </p>
@@ -236,7 +237,7 @@ require __DIR__ . '/../card_header.php';
                             id="updateCheckPanel"
                             class="maintenance-pane maintenance-pane--update"
                             aria-labelledby="updateCheckPanelTitle">
-                            <h2 id="updateCheckPanelTitle" class="maintenance-section-title h5 mb-0">Checking update status</h2>
+                            <h2 id="updateCheckPanelTitle" class="maintenance-section-title h5 mb-0">Checking Update Status</h2>
                             <div
                                 id="updateCheckStatus"
                                 class="maintenance-update-status visually-hidden"
@@ -246,7 +247,7 @@ require __DIR__ . '/../card_header.php';
                                 Waiting for version data.
                             </div>
                             <details id="updateCheckTechnical" class="maintenance-update-technical d-none">
-                                <summary id="updateCheckTechnicalSummary">Technical details ▼</summary>
+                                <summary id="updateCheckTechnicalSummary">Technical Details ▼</summary>
                                 <dl id="updateCheckTechnicalList" class="maintenance-update-technical-list"></dl>
                             </details>
                             <div id="updateCheckAction" class="maintenance-update-action d-none"></div>
@@ -290,9 +291,9 @@ require __DIR__ . '/../card_header.php';
                                 aria-atomic="true">
                             </div>
                             <section id="supportBundleSetup" class="maintenance-support-setup d-none" aria-labelledby="supportBundleSetupTitle">
-                                <h3 id="supportBundleSetupTitle" class="h6 mb-0">Describe the support request</h3>
+                                <h3 id="supportBundleSetupTitle" class="h6 mb-0">Describe the Support Request</h3>
                                 <fieldset class="maintenance-support-context" aria-describedby="supportMethodHelp">
-                                    <legend class="form-label mb-2">How will you submit this bundle?</legend>
+                                    <legend class="form-label mb-2">How Will You Submit This Bundle?</legend>
                                     <p id="supportMethodHelp" class="form-text mt-0 mb-2">The service decides whether your issue qualifies. For a follow-up, choose a PIN even if you have an issue. Enter the maintainer’s six-digit PIN only at final send. Changing methods requires a new bundle.</p>
                                     <div class="form-check">
                                         <input class="form-check-input" type="radio" name="supportBundleContextKind" id="supportBundleExistingIssue" value="existing_github_issue" checked>
@@ -308,7 +309,7 @@ require __DIR__ . '/../card_header.php';
                                     </div>
                                 </fieldset>
                                 <div id="supportBundleExistingIssueFields">
-                                    <label class="form-label" for="supportBundleIssueNumber">Existing issue number</label>
+                                    <label class="form-label" for="supportBundleIssueNumber">Existing Issue Number</label>
                                     <div class="input-group">
                                         <span class="input-group-text">#</span>
                                         <input id="supportBundleIssueNumber" class="form-control" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" aria-describedby="supportBundleIssueNumberHelp supportBundleIssueNumberError">
@@ -317,18 +318,18 @@ require __DIR__ . '/../card_header.php';
                                     <div id="supportBundleIssueNumberError" class="invalid-feedback d-block" role="alert"></div>
                                 </div>
                                 <div id="supportBundleDescriptionFields" class="d-none">
-                                    <label class="form-label" for="supportBundleProblemDescription">Problem description</label>
+                                    <label class="form-label" for="supportBundleProblemDescription">Problem Description</label>
                                     <textarea id="supportBundleProblemDescription" class="form-control" rows="3" maxlength="4096" aria-describedby="supportBundleProblemDescriptionHelp supportBundleProblemDescriptionError"></textarea>
                                     <div id="supportBundleProblemDescriptionHelp" class="form-text">Describe what happened, what you expected, and when it occurred.</div>
                                     <div id="supportBundleProblemDescriptionError" class="invalid-feedback d-block" role="alert"></div>
-                                    <label class="form-label mt-3" for="supportBundleContact">Contact information</label>
+                                    <label class="form-label mt-3" for="supportBundleContact">Contact Information</label>
                                     <input id="supportBundleContact" class="form-control" maxlength="512" autocomplete="email" aria-describedby="supportBundleContactHelp supportBundleContactError">
                                     <div id="supportBundleContactHelp" class="form-text">Provide a method the maintainer can use to follow up. Identity is not verified.</div>
                                     <div id="supportBundleContactError" class="invalid-feedback d-block" role="alert"></div>
                                 </div>
                                 <div class="form-check">
                                     <input id="supportBundleProbeI2c" class="form-check-input" type="checkbox" aria-describedby="supportBundleProbeI2cHelp">
-                                    <label class="form-check-label" for="supportBundleProbeI2c">Actively probe I²C bus 1</label>
+                                    <label class="form-check-label" for="supportBundleProbeI2c">Actively Probe I²C Bus 1</label>
                                     <div id="supportBundleProbeI2cHelp" class="form-text">Optional: runs <code>i2cdetect -y 1</code> against attached I²C devices.</div>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
@@ -338,7 +339,7 @@ require __DIR__ . '/../card_header.php';
                             </section>
                             <section id="supportBundleReview" class="maintenance-support-review d-none" aria-labelledby="supportBundleReviewTitle">
                                 <div>
-                                    <h3 id="supportBundleReviewTitle" class="h6 mb-1">Review candidate</h3>
+                                    <h3 id="supportBundleReviewTitle" class="h6 mb-1">Review Candidate</h3>
                                     <p class="mb-0">Case ID: <strong id="supportBundleCaseId" class="font-monospace"></strong></p>
                                 </div>
                                 <ol class="maintenance-support-steps mb-0">
@@ -356,7 +357,7 @@ require __DIR__ . '/../card_header.php';
                                 class="maintenance-support-intake d-none"
                                 aria-labelledby="supportIntakeTitle">
                                 <div>
-                                    <h3 id="supportIntakeTitle" class="h6 mb-1">Private upload availability</h3>
+                                    <h3 id="supportIntakeTitle" class="h6 mb-1">Private Upload Availability</h3>
                                     <p id="supportIntakeMessage" class="mb-0" role="status" aria-live="polite" aria-atomic="true">
                                         Check whether this version can use the current private support channel.
                                     </p>
@@ -377,7 +378,7 @@ require __DIR__ . '/../card_header.php';
                             </section>
                             <section id="supportEncryptionPanel" class="maintenance-support-intake d-none" aria-labelledby="supportEncryptionTitle">
                                 <div>
-                                    <h3 id="supportEncryptionTitle" class="h6 mb-1">Encrypt reviewed candidate</h3>
+                                    <h3 id="supportEncryptionTitle" class="h6 mb-1">Encrypt Reviewed Candidate</h3>
                                     <p id="supportEncryptionMessage" class="mb-0" role="status" aria-live="polite" aria-atomic="true">
                                         Encryption runs locally on this Pi. The readable archive remains available and no file is uploaded.
                                     </p>
@@ -394,7 +395,7 @@ require __DIR__ . '/../card_header.php';
                             </section>
                             <section id="supportDirectPanel" class="maintenance-support-intake d-none" aria-labelledby="supportDirectTitle">
                                 <div>
-                                    <h3 id="supportDirectTitle" class="h6 mb-1">Send both files for review</h3>
+                                    <h3 id="supportDirectTitle" class="h6 mb-1">Send Both Files for Review</h3>
                                     <p class="mb-0">The Pi sends both files over HTTPS. The support service checks your issue number or private invitation PIN. Dropbox receives the encrypted bundle and a readable receipt with the case ID, issue link if provided, filenames, sizes, and hashes. Filenames may include your hostname.</p>
                                 </div>
                                 <p id="supportDirectStatus" class="mb-0" role="status"></p>
@@ -403,7 +404,7 @@ require __DIR__ . '/../card_header.php';
                                     <label class="form-check-label" for="supportDirectConsent">I reviewed the bundle and agree to send both files to Dropbox.</label>
                                 </div>
                                 <div id="supportInvitation" class="d-none">
-                                    <label for="supportInvitationPin" class="form-label">Six-digit invitation PIN</label>
+                                    <label for="supportInvitationPin" class="form-label">Six-Digit Invitation PIN</label>
                                     <input id="supportInvitationPin" class="form-control" type="password" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" aria-describedby="supportPinHelp" disabled>
                                     <p id="supportPinHelp" class="form-text mb-0">Use the private PIN from the maintainer. HTTP exposes it on the local network. Use SSH on an untrusted network.</p>
                                 </div>
@@ -413,11 +414,11 @@ require __DIR__ . '/../card_header.php';
                             </section>
                             <section id="supportGithubContinuationPanel" class="maintenance-support-intake d-none" aria-labelledby="supportGithubContinuationTitle">
                                 <div>
-                                    <h3 id="supportGithubContinuationTitle" class="h6 mb-1">Continue your support request</h3>
+                                    <h3 id="supportGithubContinuationTitle" class="h6 mb-1">Continue Your Support Request</h3>
                                     <p id="supportGithubContinuationMessage" class="mb-0" role="status" aria-live="polite" aria-atomic="true"></p>
                                 </div>
                                 <div id="supportGithubExistingIssueActions" class="d-none">
-                                    <label class="form-label" for="supportGithubComment">Public issue comment</label>
+                                    <label class="form-label" for="supportGithubComment">Public Issue Comment</label>
                                     <textarea id="supportGithubComment" class="form-control" rows="5" readonly aria-describedby="supportGithubCommentHelp"></textarea>
                                     <div id="supportGithubCommentHelp" class="form-text">Review this text, copy it, open the issue, and post it yourself. GitHub sign-in is required.</div>
                                     <div class="maintenance-action maintenance-action--start maintenance-action--wrap mt-3">
@@ -476,7 +477,7 @@ require __DIR__ . '/../card_header.php';
                                 Configured frequency: unavailable.
                             </p>
                             <fieldset class="mt-3 mb-0">
-                                <legend class="form-label mb-2">Frequency source</legend>
+                                <legend class="form-label mb-2">Frequency Source</legend>
                                 <div class="d-flex flex-wrap gap-3">
                                     <div class="form-check">
                                         <input
@@ -486,7 +487,7 @@ require __DIR__ . '/../card_header.php';
                                             id="testToneSourceBand"
                                             value="wspr_band">
                                         <label class="form-check-label" for="testToneSourceBand">
-                                            WSPR band
+                                            WSPR Band
                                         </label>
                                     </div>
                                     <div class="form-check">
@@ -497,13 +498,13 @@ require __DIR__ . '/../card_header.php';
                                             id="testToneSourceCustom"
                                             value="custom_rf">
                                         <label class="form-check-label" for="testToneSourceCustom">
-                                            Custom RF frequency
+                                            Custom RF Frequency
                                         </label>
                                     </div>
                                 </div>
                             </fieldset>
                             <div class="mt-3">
-                                <label for="testToneBand" class="form-label">WSPR band</label>
+                                <label for="testToneBand" class="form-label">WSPR Band</label>
                                 <select id="testToneBand" class="form-select" aria-describedby="testToneSelectionPreview" disabled>
                                     <option value="">Select a WSPR band</option>
                                 </select>

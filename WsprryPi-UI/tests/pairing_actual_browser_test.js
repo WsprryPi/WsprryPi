@@ -125,7 +125,7 @@ const {waitForExit}=require('./browser_fixture_process.js');
   await run("document.getElementById('scheduling-tab').click()");
   await waitFor(()=>run("SchedulingEditor.state&&!SchedulingEditor.state.paused&&!!document.querySelector('#schedule-fields fieldset')"),'actual Scheduling read');
   const policyWrites=requests.filter(item=>item.method==='PUT'&&item.path.endsWith('/settings')).length;
-  await run("document.querySelector('#schedule-fields input[type=checkbox]').click();(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-site locator');const input=document.getElementById(label.htmlFor);input.value='EM18IG';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+  await run("document.querySelector('#schedule-fields input[type=checkbox]').click();(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-Site Locator');const input=document.getElementById(label.htmlFor);input.value='EM18IG';input.dispatchEvent(new Event('input',{bubbles:true}));})()");
   assert.equal(await run("document.getElementById('schedule-enable')"),null);
   dropSave=true;await run("document.getElementById('schedule-save').click()");
   await waitFor(()=>run("SchedulingEditor.state.pending&&!document.getElementById('schedule-check').disabled"),'actual lost policy save');
@@ -140,7 +140,7 @@ const {waitForExit}=require('./browser_fixture_process.js');
   // Receipt recovery preserves an unconfirmed raw draft until explicit reread.
   await run("document.getElementById('schedule-read').click()");
   await waitFor(()=>run("!document.getElementById('schedule-read').disabled"),'actual saved policy read');
-  assert.equal(await run("(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-site locator');return document.getElementById(label.htmlFor).value;})()"),'EM18IG');
+  assert.equal(await run("(()=>{const label=[...document.querySelectorAll('#schedule-fields label')].find(n=>n.textContent==='Target-Site Locator');return document.getElementById(label.htmlFor).value;})()"),'EM18IG');
   assert(!requests.some(item=>item.method==='POST'&&/\/(enable|disable|migration)$/.test(item.path)));
   console.log('PASS actual paired scheduling save, receipt recovery without replay, and saved policy readback');
   await navigate(ports.target_port,true);assert((await run("document.getElementById('pairingState').textContent")).includes(id('b')));

@@ -564,7 +564,8 @@ legend {
 }
 
 .navbar-signal-status__value {
-    min-width: 0;
+    width: 6.25em;
+    text-align: center;
     font-size: var(--text-caption);
     font-weight: var(--weight-medium);
     line-height: 1.2;

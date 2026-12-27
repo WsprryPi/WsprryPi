@@ -70,6 +70,6 @@ function browser(storage = new Map(), storageBlocked = false) {
         assert([...timers.values()].some(timer=>timer.ms===5000));
     }
     assert.doesNotMatch(markup,/id="fleet-use"|Plain LAN/);
-    assert.match(markup,/Device management/);
+    assert.match(markup,/Device Management/);
     console.log('Management-only catalog, explicit identity validation and read-only navigation passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

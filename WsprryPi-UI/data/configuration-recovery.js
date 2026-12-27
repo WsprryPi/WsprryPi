@@ -336,7 +336,7 @@
         if (!installing) {
             if (node('initialSettings')) node('initialSettings').hidden = true;
             const heading = node('configurationRecoveryNotice')?.querySelector('h2');
-            if (heading) heading.textContent = 'Transmitter startup is blocked';
+            if (heading) heading.textContent = 'Transmitter Startup Is Blocked';
             const link = node('configurationRecoveryNotice')?.querySelector('a');
             if (link) link.textContent = 'Review saved settings in Setup.';
         }
@@ -344,7 +344,7 @@
         const panel = node('configurationRecoveryPanel');if (panel) panel.hidden = false;
         const outputHeld = recoveryState === 'output_recovery' && !value.writable && value.validation === 'unvalidated' && !client.operation && !client.dirty;
         if (outputHeld && notice) {
-            notice.querySelector('h2').textContent = 'Transmitter output is blocked';
+            notice.querySelector('h2').textContent = 'Transmitter Output Is Blocked';
             notice.querySelector('a').textContent = 'Review output status in Setup.';
         }
         if (node('configurationOutputHold')) {
@@ -354,7 +354,7 @@
         if(panel && notice?.querySelector('a')) notice.querySelector('a').setAttribute('href','#configurationRecoveryPanel');
         if (installing) {
             const link = notice?.querySelector('a');
-            const title = notice?.querySelector('h2');if(title) title.textContent = 'Initial setup required';
+            const title = notice?.querySelector('h2');if(title) title.textContent = 'Initial Setup Required';
             if (link) {link.textContent = 'Review initial settings';link.href = (root.WSPRRYPI_PATHS?.basePath || '') + '/index.php?page=config';}
             if (panel) panel.hidden = true;
             if (node('initialSettings') && root.SetupTargets?.localSelected) {
@@ -375,9 +375,15 @@
                 root.SetupTargets.render();
             }
         }
-        if (!installing && node('configPageTitle')) node('configPageTitle').textContent = outputHeld ? 'Transmitter output is blocked' : 'Recover saved settings';
-        if (!installing && node('configSaveStatusHint')) node('configSaveStatusHint').textContent = 'Reviewing settings does not save them. Recovery changes require Save.';
-        if (!installing && node('configSaveStatus')) node('configSaveStatus').textContent = 'Unconfirmed draft';
+        if (!installing && node('configPageTitle')) node('configPageTitle').textContent = outputHeld ? 'Transmitter Output Is Blocked' : 'Recover Saved Settings';
+        if (!installing && node('configSaveStatusHint')) {
+            node('configSaveStatusHint').hidden = outputHeld;
+            node('configSaveStatusHint').textContent = 'Reviewing settings does not save them. Recovery changes require Save.';
+        }
+        if (!installing && node('configSaveStatus')) {
+            node('configSaveStatus').hidden = outputHeld;
+            node('configSaveStatus').textContent = 'Unconfirmed draft';
+        }
         lockOrdinaryControls();
         if (outputHeld && panel) {
             if (notice) notice.hidden = true;

@@ -1912,6 +1912,8 @@ function populateConfig(callback = null) {
                 if (!["gpio", "rp1-gpclk", "si5351"].includes(transmitBackend)) {
                     throw new Error("The saved settings select an unsupported transmitter backend.");
                 }
+                // On Pi 5 the server skips the GPIO readiness check while Si5351 is selected.
+                window.WSPRRYPI_PLATFORM.savedTransmitBackend = transmitBackend;
                 let enableOnBoot = String(
                     getConfigValue(
                         operation,
@@ -2389,16 +2391,16 @@ function setConnectionState(state, timestamp = "") {
     let text;
     switch (state) {
         case "disconnected":
-            text = "Controller disconnected.";
+            text = "Disconnected.";
             break;
         case "connecting":
-            text = "Connecting to controller…";
+            text = "Connecting…";
             break;
         case "connected":
-            text = isRuntimeControlView() && !window.ControllerMode?.active ? "Live link connected." : "Controller connected.";
+            text = "Connected.";
             break;
         case "transmitting":
-            text = "Transmission in progress.";
+            text = "Transmitting.";
             break;
         default:
             text = "";
@@ -4490,7 +4492,7 @@ function forceUpdateCheckNow() {
     if (elements) {
         elements.status.textContent = "Checking...";
         elements.status.dataset.state = "checking";
-        renderUpdateCheckPanelTitle(elements, null, "Checking update status");
+        renderUpdateCheckPanelTitle(elements, null, "Checking Update Status");
         renderUpdateCheckTechnicalDetails(elements, [
             {
                 label: "Summary",
@@ -6056,23 +6058,23 @@ function updateCheckPanelStatus(result = null) {
 
 function updateCheckPanelTitleText(result = null) {
     if (!result) {
-        return "You are on the current version";
+        return "You Are on the Current Version";
     }
     if (result.updateAvailable === true) {
         return result.versionComparisonUsed === "commit"
-            ? "A newer branch build is available"
-            : "An update is available";
+            ? "A Newer Branch Build Is Available"
+            : "An Update Is Available";
     }
     if (result.versionComparisonStatus === "local_modified" || result.localBuildState === "dirty_build") {
-        return "Local build has modifications";
+        return "Local Build Has Modifications";
     }
     if (result.versionComparisonStatus === "local_ahead") {
-        return "Local build is newer than the latest published version";
+        return "Local Build Is Newer Than the Latest Published Version";
     }
     if (result.versionComparisonStatus === "diverged") {
-        return "Local and selected branch histories have diverged";
+        return "Local and Selected Branch Histories Have Diverged";
     }
-    return "You are on the current version";
+    return "You Are on the Current Version";
 }
 
 function updateCheckPanelHasReleaseLink(result = null) {
@@ -6095,7 +6097,7 @@ function renderUpdateCheckPanelTitle(elements, result = null, overrideText = "")
         return;
     }
 
-    elements.title.appendChild(document.createTextNode("An update is available: "));
+    elements.title.appendChild(document.createTextNode("An Update Is Available: "));
     const link = document.createElement("a");
     link.href = result.releaseUrl;
     link.target = "_blank";
@@ -6259,8 +6261,8 @@ function updateTechnicalDetailsToggleLabel(elements) {
         return;
     }
     elements.technicalSummary.textContent = elements.technical.open
-        ? "Technical details ▲"
-        : "Technical details ▼";
+        ? "Technical Details ▲"
+        : "Technical Details ▼";
 }
 
 function renderUpdateCheckTechnicalDetails(elements, details) {
@@ -6364,7 +6366,7 @@ function renderUpdateCheckPanelFailure(error, versionInfo = null) {
     const failure = normalizeUpdateCheckFailure(error);
     elements.status.textContent = "Check failed";
     elements.status.dataset.state = "failed";
-    renderUpdateCheckPanelTitle(elements, null, "Unable to check for updates");
+    renderUpdateCheckPanelTitle(elements, null, "Unable to Check for Updates");
     renderUpdateCheckTechnicalDetails(elements, buildTechnicalDetails(versionInfo, null, failure));
     setUpdateCheckPanelAction(null);
     syncUpdateCheckToggle();
@@ -6378,7 +6380,7 @@ function renderUpdateCheckPanelDisabled() {
 
     elements.status.textContent = "Update checks disabled";
     elements.status.dataset.state = "disabled";
-    renderUpdateCheckPanelTitle(elements, null, "Update checks are disabled");
+    renderUpdateCheckPanelTitle(elements, null, "Update Checks Are Disabled");
     renderUpdateCheckTechnicalDetails(elements, [
         {
             label: "Current",
@@ -6680,6 +6682,7 @@ function showWsprryPiUpdateModal(versionInfo, result) {
     }
     const disableLink = document.createElement("button");
     disableLink.type = "button";
+    disableLink.id = "disableUpdateChecks";
     disableLink.className = "btn btn-link btn-sm update-modal__disable-action mt-2";
     disableLink.textContent = "Never check again (re-enable in About)";
     disableLink.addEventListener("click", () => {

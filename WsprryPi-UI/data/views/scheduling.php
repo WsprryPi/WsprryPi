@@ -1,12 +1,10 @@
 <?php // SPDX-License-Identifier: MIT ?>
 <section id="setup-scheduling" class="mt-3" hidden role="tabpanel" tabindex="0" aria-labelledby="scheduling-tab" data-manual-save>
-    <h3 class="cw-control-section__title">Scheduling</h3>
     <p id="schedule-identity" class="form-text text-break"></p>
     <p id="schedule-feedback" role="status" aria-live="polite" class="form-text">Select a verified Pi to read its scheduling settings.</p>
-    <p class="form-text">The Pi saves the schedule. Turn on Transmit to use it.</p>
     <dl id="schedule-summary" class="scheduling-summary text-break"></dl>
     <p id="schedule-hold" class="form-text"></p>
-    <details class="mb-3"><summary>Target observations and forecasts</summary><dl id="schedule-observation" class="text-break mt-3"></dl></details>
+    <details class="mb-3"><summary>Target Observations and Forecasts</summary><dl id="schedule-observation" class="text-break mt-3"></dl></details>
     <div id="schedule-fields"></div>
     <div class="d-flex flex-wrap gap-2 mt-3">
         <button type="button" id="schedule-read" class="btn btn-outline-secondary">Read saved scheduling</button>

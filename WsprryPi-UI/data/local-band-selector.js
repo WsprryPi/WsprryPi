@@ -23,25 +23,7 @@
     const matches = (data,req) => same(data.band_selector,req.band_selector) && same(data.ptt,req.ptt);
     const active = data => !data.status.activation_held && !data.status.restart_required &&
         !data.status.output.fault && same(data.band_selector,data.status.active) && same(data.ptt,data.status.active_ptt);
-    const notice = field("save-notice");
-    const dismissalKey = "wsprrypi.bandSelector.saveNoticeDismissed";
-    if (notice) {
-        try {
-            notice.hidden = window.localStorage.getItem(dismissalKey) === "true";
-        } catch {
-            notice.hidden = false;
-        }
-        field("dismiss-notice").addEventListener("click", () => {
-            notice.hidden = true;
-            try {
-                window.localStorage.setItem(dismissalKey, "true");
-            } catch { /* The dismissal still applies to this page. */ }
-            const route = field("route");
-            const next = route.matches(":disabled") ? root.querySelector("legend") : route;
-            next.focus({preventScroll:true});
-        });
-    }
-    const inputs = root.querySelectorAll("input,select,button:not(#selector-reload, #selector-dismiss-notice)");
+    const inputs = root.querySelectorAll("input,select,button:not(#selector-reload)");
     const lockInputs = locked => { for (const input of inputs) input.disabled = locked; };
     lockInputs(true);
     const value = key => field(key).value;
@@ -55,7 +37,10 @@
         field("amp").hidden = !bound;
         for (const label of root.querySelectorAll("[data-relay-channel]")) label.hidden = value("board") !== "relay";
         document.getElementById("native-band-table").hidden = value("route") !== "native";
-        if (value("route") === "i2c") field("details").open = true;
+        const expander = value("route") === "i2c";
+        field("details").hidden = !expander;
+        field("assignments").hidden = !expander;
+        if (expander) field("details").open = true;
         syncControls();
     }
     function syncControls() {
@@ -63,7 +48,10 @@
         // This picker only inspects assignments in the current draft.
         field("band").disabled = !saved || !eligible() || pending;
         const lockNotice = field("edit-lock");
-        if (lockNotice.textContent !== blocked) lockNotice.textContent = blocked;
+        const message = blocked === "Disable transmissions to edit band selection."
+            ? "These settings can only be edited when transmissions are disabled."
+            : blocked;
+        if (lockNotice.textContent !== message) lockNotice.textContent = message;
         lockNotice.hidden = !blocked;
     }
     function displayBand() {
@@ -105,7 +93,7 @@
     function renderStatus(data) {
         blocked = typeof data.edit_blocked === "string" ? data.edit_blocked : "Local output status is unknown.";
         const out = data.status.output, active = data.status.active_route;
-        const labels = {i2c:"I²C expander", native:"Native Band GPIO", manual:"Manual selection"};
+        const labels = {i2c:"I²C Expander", native:"Native Band GPIO", manual:"Manual Selection"};
         const alert = field("inhibited");
         alert.hidden = !(data.status.restart_required || data.status.startup_output_recovery || out.fault);
         alert.textContent = alert.hidden ? "" : "Local transmission inhibited. " +
@@ -126,7 +114,7 @@
                 differences.append(dt,dd);
             }
         }
-        field("active").querySelector("summary").textContent = "Compare saved and active settings";
+        field("active").querySelector("summary").textContent = "Compare Saved and Active Settings";
         field("active").hidden = !differences.children.length;
         field("status").textContent = "Saved route: " + labels[data.band_selector.route] + ". Active route: " + (labels[active] || "unknown") + "." +
             (active === "i2c" ? " Intended pattern: " + (out.intended_pattern ?? "unknown") +
@@ -143,7 +131,7 @@
         const alert = field("inhibited");
         alert.hidden = false;
         alert.textContent = "Last observation. Current output and restart status are unknown. Reload saved settings to check.";
-        field("active").querySelector("summary").textContent = "Last observed saved and active settings";
+        field("active").querySelector("summary").textContent = "Last Observed Saved and Active Settings";
         field("status").textContent = "Last observation is stale. Reload to check the current output state.";
     }
     async function read() {
@@ -196,8 +184,14 @@
     }
     async function save() {
         if (!saved || !eligible() || pending || blocked) return;
-        const invalid = [...root.querySelectorAll("input[type=number]")].find(el=>!el.validity.valid);
-        if (invalid) { invalid.closest("details").open = true; invalid.reportValidity(); return; }
+        const invalid = [...root.querySelectorAll("input[type=number]")].find(el=>!el.closest("#selector-amp[hidden]") && !el.validity.valid);
+        if (invalid) {
+            const group = invalid.closest("details");
+            if (!group) invalid.reportValidity();
+            else if (group.hidden) feedback("Select I²C Expander to correct invalid entries, or reload saved settings.");
+            else { group.open = true; invalid.reportValidity(); }
+            return;
+        }
         const data = request();
         if (data.band_selector.route === "i2c" && field("lead_ms").getAttribute("aria-invalid") === "true") {
             field("details").open = true;
@@ -297,6 +291,7 @@
                 void load(false);
         },
         get savedPtt() { return saved && boundPtt() ? saved.ptt : null; },
+        get nativeTableVisible() { return !!saved && value("route") === "native"; },
         get nativeTableActive() { return !saved || saved.band_selector.route === "native"; }
     };
     window.setInterval(() => { if (!document.hidden && eligible() && root.getClientRects().length) void load(false); }, 2000);

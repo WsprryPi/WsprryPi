@@ -15,7 +15,12 @@
         observer = null;
         previous?.abort();
     }
+    let previousRequest;
     function render(state) {
+        if (typeof state.local_requested === "boolean" && previousRequest !== state.local_requested) {
+            previousRequest = state.local_requested;
+            root.LocalBandSelector?.refresh();
+        }
         const panel = byId("local-output-control");
         if (!panel) return;
         const message = state.output_unknown ? "Local output is inhibited: output-off is unconfirmed. Reconcile before transmitting."

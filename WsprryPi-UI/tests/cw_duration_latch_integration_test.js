@@ -829,7 +829,8 @@ async function main() {
                             detailTextHeight: detailRange.getBoundingClientRect().height,
                             detailLineHeight: Number.parseFloat(getComputedStyle(detailNode).lineHeight),
                             headerActionsTop: document.querySelector(".config-header-actions").getBoundingClientRect().top,
-                            hintBottom: hintNode.getBoundingClientRect().bottom,
+                            hintHidden: hintNode.hidden,
+                            headerBottom: document.querySelector(".config-header-title-row").getBoundingClientRect().bottom,
                             detailInTabContent: detailNode.parentElement.id === "configTabsContent",
                             hasReviewAction: !!detailNode.querySelector("button"),
                             detailHidden: detailNode.hidden,
@@ -863,7 +864,8 @@ async function main() {
             assert.equal(metrics.find(({ state }) => state === "warning").hasReviewAction, false,
                 `${viewport.name} identity must not have a redundant review action`);
             if (viewport.name === "desktop") {
-                assert.ok(metrics[0].headerActionsTop < metrics[0].hintBottom,
+                assert.ok(metrics[0].hintHidden, "Routine autosave hint stays hidden");
+                assert.ok(metrics[0].headerActionsTop < metrics[0].headerBottom,
                     `desktop controls should share the header row: ${JSON.stringify(metrics[0])}`);
                 const pausedMetric = metrics.find(({ state }) => state === "error");
                 assert.ok(

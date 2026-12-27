@@ -9,7 +9,7 @@
                 <span class="navbar-kicker">Wsprry Pi Console</span>
                 <span class="navbar-title"><?= htmlspecialchars($currentPageMetadata['navLabel']) ?></span>
             </span>
-            <span class="navbar-signal-status" aria-label="Controller link status">
+            <span class="navbar-signal-status" aria-label="Connection status">
                 <i
                     id="connIcon"
                     data-bs-toggle="tooltip"

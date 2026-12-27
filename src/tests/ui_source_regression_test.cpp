@@ -166,8 +166,8 @@ int main()
         config_view_source.find("name=\"cw_speed\"") != std::string::npos &&
             config_view_source.find("['QRSS1', 'QRSS3', 'QRSS6', 'Advanced']") != std::string::npos &&
             config_view_source.find("name=\"cw_spacing\"") != std::string::npos &&
-            config_view_source.find("Review QRSS/FSKCW spacing") != std::string::npos &&
-            config_view_source.find("Review DFCW spacing") != std::string::npos &&
+            config_view_source.find("Review QRSS/FSKCW Spacing") != std::string::npos &&
+            config_view_source.find("Review DFCW Spacing") != std::string::npos &&
             config_view_source.find("id=\"cw_frequency_controls\"") != std::string::npos &&
             config_view_source.find("id=\"cw_schedule_controls\"") != std::string::npos &&
             ui_source.find("detailActionControls") != std::string::npos &&
@@ -415,24 +415,24 @@ int main()
             site_source.find("function updateCheckPanelHasReleaseLink(result = null)") != std::string::npos &&
             site_source.find("function renderUpdateCheckPanelTitle(elements, result = null, overrideText = \"\")") != std::string::npos &&
             site_source.find("title: document.getElementById(\"updateCheckPanelTitle\"),") != std::string::npos &&
-            site_source.find("return \"You are on the current version\";") != std::string::npos &&
-            site_source.find(": \"An update is available\";") != std::string::npos &&
-            site_source.find("? \"A newer branch build is available\"") != std::string::npos &&
-            site_source.find("return \"Local build has modifications\";") != std::string::npos &&
-            site_source.find("return \"Local build is newer than the latest published version\";") != std::string::npos &&
-            site_source.find("elements.title.appendChild(document.createTextNode(\"An update is available: \"));") != std::string::npos &&
+            site_source.find("return \"You Are on the Current Version\";") != std::string::npos &&
+            site_source.find(": \"An Update Is Available\";") != std::string::npos &&
+            site_source.find("? \"A Newer Branch Build Is Available\"") != std::string::npos &&
+            site_source.find("return \"Local Build Has Modifications\";") != std::string::npos &&
+            site_source.find("return \"Local Build Is Newer Than the Latest Published Version\";") != std::string::npos &&
+            site_source.find("elements.title.appendChild(document.createTextNode(\"An Update Is Available: \"));") != std::string::npos &&
             site_source.find("link.href = result.releaseUrl;") != std::string::npos &&
             site_source.find("link.textContent = result.remoteVersionSelected;") != std::string::npos &&
             site_source.find("result.versionComparisonUsed === \"semver\"") != std::string::npos &&
             site_source.find("renderUpdateCheckPanelTitle(elements, result);") != std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Unable to check for updates\");") != std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Update checks are disabled\");") != std::string::npos &&
-            site_source.find("return \"You are on the current version.\";") == std::string::npos &&
-            site_source.find("return \"An update is available.\";") == std::string::npos &&
-            site_source.find("return \"Local build has modifications.\";") == std::string::npos &&
-            site_source.find("return \"Local build is newer than the latest published version.\";") == std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Unable to check for updates.\");") == std::string::npos &&
-            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Update checks are disabled.\");") == std::string::npos &&
+            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Unable to Check for Updates\");") != std::string::npos &&
+            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Update Checks Are Disabled\");") != std::string::npos &&
+            site_source.find("return \"You Are on the Current Version.\";") == std::string::npos &&
+            site_source.find("return \"An Update Is Available.\";") == std::string::npos &&
+            site_source.find("return \"Local Build Has Modifications.\";") == std::string::npos &&
+            site_source.find("return \"Local Build Is Newer Than the Latest Published Version.\";") == std::string::npos &&
+            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Unable to Check for Updates.\");") == std::string::npos &&
+            site_source.find("renderUpdateCheckPanelTitle(elements, null, \"Update Checks Are Disabled.\");") == std::string::npos &&
             site_source.find("function buildTechnicalDetails(versionInfo = null, result = null, failure = null)") != std::string::npos &&
             site_source.find("function renderUpdateCheckTechnicalDetails(elements, details)") != std::string::npos &&
             site_source.find("function appendUpdateCheckCodeText(parent, value)") != std::string::npos &&
@@ -458,8 +458,8 @@ int main()
             site_source.find("appendUpdateCheckCodeText(description, part.value);") != std::string::npos &&
             site_source.find("appendUpdateCheckLinkText(description, detail.value);") != std::string::npos &&
             site_source.find("label: \"Summary\"") != std::string::npos &&
-            site_source.find("Technical details ▼") != std::string::npos &&
-            site_source.find("Technical details ▲") != std::string::npos &&
+            site_source.find("Technical Details ▼") != std::string::npos &&
+            site_source.find("Technical Details ▲") != std::string::npos &&
             site_source.find("A newer version is available.") != std::string::npos &&
             site_source.find("A newer branch build is available.") != std::string::npos &&
             site_source.find("This build and the selected branch have diverged.") != std::string::npos &&
@@ -516,7 +516,7 @@ int main()
         "Configuration view must expose the guarded mode-change confirmation modal");
     require(
         config_view_source.find("Amp Control") != std::string::npos &&
-            config_view_source.find("Activate Amp:") != std::string::npos &&
+            config_view_source.find(">Activate Amp<") != std::string::npos &&
             config_view_source.find("Amp Pin") != std::string::npos &&
             config_view_source.find("Active High") != std::string::npos &&
             config_view_source.find("Control an external amplifier by activating it prior to transmitting and deactivating it after the transmission is complete.") != std::string::npos,
@@ -637,10 +637,10 @@ int main()
             operation_view_source.find("operation-hero__controls") != std::string::npos,
         "Operation view must host the Stop transmission control in the runtime controls section");
     require(
-        operation_view_source.find("<label class=\"form-check-label\" for=\"transmit\">Transmit enabled</label>") != std::string::npos &&
+        operation_view_source.find("<label class=\"form-check-label\" for=\"transmit\">Transmit Enabled</label>") != std::string::npos &&
             operation_view_source.find("id=\"runtime_plan_label\"") != std::string::npos &&
             operation_view_source.find("operation-hero__controls") != std::string::npos,
-        "Operation view must host the primary Transmit enabled control and runtime plan label in the runtime controls context");
+        "Operation view must host the primary Transmit Enabled control and runtime plan label in the runtime controls context");
     const std::size_t runtime_mode_position =
         operation_view_source.find("id=\"runtime_mode_value\"");
     const std::size_t runtime_frequency_position =
@@ -684,7 +684,7 @@ int main()
     require(
         operation_view_source.find("id=\"gpio_frequency_correction_panel\"") != std::string::npos &&
             operation_view_source.find("id=\"gpio_frequency_correction_value\"") != std::string::npos &&
-            operation_view_source.find("GPIO frequency correction") != std::string::npos &&
+            operation_view_source.find("GPIO Frequency Correction") != std::string::npos &&
             operation_css_source.find("#gpio_frequency_correction_panel {\n    grid-column: 1 / -1;") != std::string::npos &&
             site_source.find("function renderGpioFrequencyCorrection(status)") != std::string::npos &&
             site_source.find("gpioCorrectionCandidate") != std::string::npos &&
@@ -707,7 +707,7 @@ int main()
         "operator UI and status payloads must exclude internal chipset compensation and composed totals");
     require(
         config_view_source.find("config-runtime-item config-runtime-item--switch") == std::string::npos,
-        "Runtime state body must no longer dedicate a body tile to the Transmit enabled control");
+        "Runtime state body must no longer dedicate a body tile to the Transmit Enabled control");
     require(
         config_view_source.find("id=\"configSaveStatus\"") != std::string::npos &&
             config_view_source.find("Next safe action") == std::string::npos &&
@@ -720,7 +720,7 @@ int main()
             config_view_source.find("config-wspr-top-row__item config-wspr-top-row__field config-wspr-top-row__field--dbm") != std::string::npos &&
             config_view_source.find("class=\"config-wspr-secondary-row\"") != std::string::npos &&
             config_view_source.find("config-wspr-top-row__item config-wspr-top-row__field config-wspr-top-row__planner") != std::string::npos &&
-            config_view_source.find("for=\"useoffset\">\n                                                Random offset\n") != std::string::npos &&
+            config_view_source.find("for=\"useoffset\">\n                                                Random Offset\n") != std::string::npos &&
             config_view_source.find("id=\"ppm\"") != std::string::npos &&
             config_view_source.find("min=\"-200\"") != std::string::npos &&
             config_view_source.find("max=\"200\"") != std::string::npos &&
@@ -764,7 +764,7 @@ int main()
             maintenance_source.find("id=\"updateCheckPanel\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckPanelTitle\"") != std::string::npos &&
             maintenance_source.find("Review web UI update status.") == std::string::npos &&
-            maintenance_source.find("Checking update status</h2>") != std::string::npos &&
+            maintenance_source.find("Checking Update Status</h2>") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckStatus\"") != std::string::npos &&
             maintenance_source.find("class=\"maintenance-update-status visually-hidden\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckCurrent\"") == std::string::npos &&
@@ -777,7 +777,7 @@ int main()
             maintenance_source.find("id=\"updateCheckTechnical\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnicalSummary\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnicalList\"") != std::string::npos &&
-            maintenance_source.find("Technical details ▼") != std::string::npos &&
+            maintenance_source.find("Technical Details ▼") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnical\" class=\"maintenance-update-technical d-none\"") != std::string::npos &&
             maintenance_source.find("id=\"updateCheckTechnical\" open") == std::string::npos &&
             maintenance_source.find("id=\"updateCheckAction\"") != std::string::npos &&

@@ -371,7 +371,7 @@ async function main() {
         await refresh(403);
         for (const socket of sockets.clients) socket.send(JSON.stringify({tx_state:"transmitting"}));
         await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-        assert.equal(await run("document.getElementById('connStatusText')?.textContent"), "Live link connected");
+        assert.equal(await run("document.getElementById('connStatusText')?.textContent"), "Connected");
         await refresh(503);
         assert(await run(history + ".hidden"), "Refusal discards the local read-only observation");
         maintenance = false;
@@ -621,6 +621,8 @@ async function main() {
                     !document.getElementById('wsprform').inert && document.getElementById('callsign').getClientRects().length > 0]`).then(states => [link, ...states]),
                     [installOrigin + "/index.php?page=config", true, true], "Warning destination, hidden self-navigation, usable native form");
                 assert(await run("!document.getElementById('initialSave')"), "Initial setup has no save button");
+                assert(await run("document.getElementById('local-band-selector').hidden && !document.getElementById('native-band-table').hidden"),
+                    "Initial setup keeps native assignments available without loading the separate selector");
                 submittedRecovery = undefined;
                 await capture("native-initial-" + output);
                 const callField = "document.getElementById('callsign')";
@@ -675,7 +677,10 @@ async function main() {
                     await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
                     assert.equal(submittedRecovery, undefined, "Missing build evidence inhibits a newly selected output");
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'yes')`);
-                    await run("document.getElementById('transmit_backend').click()");
+                    assert(await run("document.getElementById('transmit_gpio').disabled"), "Missing RP1 stays visible but unavailable");
+                    await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-neutral', 'yes')`);
+                    await run("document.getElementById('transmit_gpio').click()");
+                    assert(await run("document.getElementById('transmit_gpio').checked"), "Neutral RP1 permits configuration");
                     await run("document.getElementById('radio-tab').click()");
                     await run(`(() => {
                         const row = document.querySelector('#band-preferences-body [data-band="20m"]');
@@ -834,7 +839,7 @@ async function main() {
         config.writable = true;
         await run("populateConfig()");
         await until("window.ConfigurationRecovery?.initialEditable","Verified draft becomes writable");
-        assert(await run("document.getElementById('transmit_backend').disabled && document.getElementById('transmit_backend').indeterminate"));
+        assert(await run("document.getElementById('transmit_backend').disabled && document.getElementById('transmit_gpio').disabled"));
         assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/No alternative/);
         si5351Support = "yes";recoveryOutput = "gpio";
         for (const page of ["operation","logs"]) {

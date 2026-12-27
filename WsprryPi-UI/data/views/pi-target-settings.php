@@ -1,6 +1,6 @@
 <?php // SPDX-License-Identifier: MIT ?>
 <section id="setup-pi-workspace" class="mt-3" data-manual-save hidden role="tabpanel" tabindex="0" aria-labelledby="radio-tab">
-    <h4 id="pi-target-heading" class="cw-control-section__title" tabindex="-1">Pi settings</h4>
+    <h4 id="pi-target-heading" class="cw-control-section__title" tabindex="-1">Pi Settings</h4>
     <p id="pi-target-identity" class="form-text text-break"></p>
     <p id="pi-target-feedback" class="form-text" role="status" aria-live="polite">Choose a paired Pi in Device to read its saved settings.</p>
     <p class="form-text">Changes stay in this browser until you save. Saving affects only the selected Pi and keeps its saved scheduling settings.</p>
@@ -23,7 +23,7 @@
     </div>
     <div id="pi-target-fields"></div>
     <details class="mt-4">
-        <summary>Stop this Pi’s output</summary>
+        <summary>Stop This Pi’s Output</summary>
         <p class="form-text">Read its current output first, then confirm Stop. Stop turns Transmit off and preserves the saved schedule.</p>
         <button id="pi-target-read-output" type="button" class="btn btn-outline-secondary">Read current output</button>
         <p id="pi-target-output" class="form-text" role="status" aria-live="polite"></p>

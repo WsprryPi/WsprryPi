@@ -2,10 +2,10 @@
 
 <div id="device-fleet">
     <section id="fleet-catalog-controls" class="transmitter-backend-fields" aria-labelledby="fleet-catalog-title">
-        <h3 id="fleet-catalog-title" class="transmitter-backend-fields__title">Device management</h3>
+        <h3 id="fleet-catalog-title" class="transmitter-backend-fields__title">Device Management</h3>
         <section class="fleet-catalog mb-4" data-manual-save aria-labelledby="fleet-catalog-heading">
-            <h4 id="fleet-catalog-heading" class="cw-control-section__title">Known and nearby devices</h4>
-            <label class="form-label" for="fleet-device">Saved output or nearby device</label>
+            <h4 id="fleet-catalog-heading" class="cw-control-section__title">Known and Nearby Devices</h4>
+            <label class="form-label" for="fleet-device">Saved Output or Nearby Device</label>
             <select class="form-select" id="fleet-device" aria-describedby="fleet-device-detail" disabled>
                 <option value="">Loading devices…</option>
             </select>
@@ -21,14 +21,14 @@
             </div>
             <p id="fleet-feedback" class="form-text mt-2" role="status" aria-live="polite"></p>
             <div id="fleet-editor" class="fleet-editor mt-3" hidden>
-                <h5 id="fleet-editor-heading" class="cw-control-section__title">Add device</h5>
+                <h5 id="fleet-editor-heading" class="cw-control-section__title">Add Device</h5>
                 <div class="row gx-3 gy-3">
                     <div class="col-12 col-lg-6 config-stacked-field">
-                        <label class="form-label" for="fleet-name">Display name</label>
+                        <label class="form-label" for="fleet-name">Display Name</label>
                         <input class="form-control" id="fleet-name" maxlength="80" autocomplete="off">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field">
-                        <label class="form-label" for="fleet-method">Connection method</label>
+                        <label class="form-label" for="fleet-method">Connection Method</label>
                         <select class="form-select" id="fleet-method"><option value="manual">Manual</option><option value="dns_sd">Nearby DNS-SD</option></select>
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field">
@@ -36,48 +36,48 @@
                         <select class="form-select" id="fleet-binding"><option value="usb">USB</option><option value="network_plain">Consumer Wi-Fi (encrypted)</option><option value="network">Engineering HTTPS</option></select>
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field">
-                        <label class="form-label" for="fleet-identity">Expected device ID</label>
+                        <label class="form-label" for="fleet-identity">Expected Device ID</label>
                         <input class="form-control font-monospace" id="fleet-identity" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="fleet-identity-hint">
                         <div class="form-text" id="fleet-identity-hint">Full 32-character immutable ID from the Pico. A display name or advertisement alone is not identity.</div>
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-network>
-                        <label class="form-label" for="fleet-host">Hostname or IP address</label>
+                        <label class="form-label" for="fleet-host">Hostname or IP Address</label>
                         <input class="form-control" id="fleet-host" maxlength="254" autocomplete="off">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-network>
-                        <label class="form-label" for="fleet-port">SRV or manual TCP port</label>
+                        <label class="form-label" for="fleet-port">SRV or Manual TCP Port</label>
                         <input class="form-control" id="fleet-port" type="number" min="1" max="65535">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-usb>
-                        <label class="form-label" for="fleet-path">Dedicated USB path</label>
+                        <label class="form-label" for="fleet-path">Dedicated USB Path</label>
                         <input class="form-control" id="fleet-path" maxlength="512" autocomplete="off">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-usb>
-                        <label class="form-label" for="fleet-serial">USB serial</label>
+                        <label class="form-label" for="fleet-serial">USB Serial</label>
                         <input class="form-control" id="fleet-serial" maxlength="128" autocomplete="off">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-usb>
-                        <label class="form-label" for="fleet-vendor">USB vendor ID (decimal)</label>
+                        <label class="form-label" for="fleet-vendor">USB Vendor ID (Decimal)</label>
                         <input class="form-control" id="fleet-vendor" type="number" min="1" max="65535">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-usb>
-                        <label class="form-label" for="fleet-product">USB product ID (decimal)</label>
+                        <label class="form-label" for="fleet-product">USB Product ID (Decimal)</label>
                         <input class="form-control" id="fleet-product" type="number" min="1" max="65535">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-tls>
-                        <label class="form-label" for="fleet-tls-identity">Expected certificate identity</label>
+                        <label class="form-label" for="fleet-tls-identity">Expected Certificate Identity</label>
                         <input class="form-control" id="fleet-tls-identity" maxlength="254" autocomplete="off">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-tls>
-                        <label class="form-label" for="fleet-ca">Trusted CA file on host</label>
+                        <label class="form-label" for="fleet-ca">Trusted CA File on Host</label>
                         <input class="form-control" id="fleet-ca" maxlength="512" autocomplete="off">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-tls>
-                        <label class="form-label" for="fleet-cert">Client certificate file on host</label>
+                        <label class="form-label" for="fleet-cert">Client Certificate File on Host</label>
                         <input class="form-control" id="fleet-cert" maxlength="512" autocomplete="off">
                     </div>
                     <div class="col-12 col-lg-6 config-stacked-field" data-fleet-tls>
-                        <label class="form-label" for="fleet-key">Client key file on host</label>
+                        <label class="form-label" for="fleet-key">Client Key File on Host</label>
                         <input class="form-control" id="fleet-key" maxlength="512" autocomplete="off">
                     </div>
 

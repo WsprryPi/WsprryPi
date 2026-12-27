@@ -349,7 +349,7 @@ function bindConfigNavigationGuard() {
     // Invalid input can stop before the delegated autosave handler runs.
     document.getElementById("wsprform")?.addEventListener("input", event => {
         if (event.isTrusted && event.target.matches("input, select, textarea") &&
-            !event.target.closest("[data-manual-save], #tx_pin, #transmit, #transmit_backend") &&
+            !event.target.closest("[data-manual-save], #tx_pin, #transmit, #transmit_backend, #transmit_gpio") &&
             window.SetupTargets?.localSelected !== false) localFormEdited = true;
     }, true);
 
@@ -607,7 +607,7 @@ function bindIndexActions() {
         }
         syncBackendPanelVisibility();
     });
-    $("#transmit_backend").on("change", function (event, refreshInventory = true) {
+    $("#transmit_backend, #transmit_gpio").on("change", function (event, refreshInventory = true) {
         clickTransmitBackend();
         if (selectedTransmitBackend() === "si5351" && refreshInventory) {
             refreshSi5351Addresses(selectedI2cBusValue());
@@ -793,7 +793,7 @@ function bindIndexActions() {
         "change input",
         'input:not(#transmit, [name="mode_toggle"], [name="qrss_type"]), select:not(#tx_pin), textarea',
         function (event) {
-            if (this.id === "transmit_backend" && event.type === "input") return;
+            if (this.name === "rf_output" && event.type === "input") return;
             if (!this.closest("[data-manual-save]")) scheduleAutosave(event);
         }
     );
@@ -2033,6 +2033,7 @@ function selectedTransmitBackend() {
 
 function setTransmitBackendSelection(backend, triggerChange = false, refreshInventory = true) {
     const $backend = $("#transmit_backend");
+    $("#transmit_gpio").prop("checked", transmitBackendForUi(backend) === "gpio");
     $backend.prop("checked", transmitBackendForUi(backend) === "si5351");
     if (triggerChange) {
         $backend.trigger("change", [refreshInventory]);
@@ -2253,32 +2254,6 @@ function si5351UiSupported() {
     return $("#si5351-backend-panel").length > 0;
 }
 
-function resolveSupportedTransmitBackend(preferredBackend = null) {
-    const platform = window.WSPRRYPI_PLATFORM || {};
-    const preferred = preferredBackend === "si5351" ? "si5351" : "gpio";
-    const gpioSupported = platform.gpioClockTransmissionSupported !== false;
-    const gpioSelectable = gpioSupported || rp1GpioRouteSelectable();
-    const si5351Supported = si5351UiSupported();
-
-    if (preferred === "si5351") {
-        if (si5351Supported) {
-            return "si5351";
-        }
-        if (gpioSelectable) {
-            return "gpio";
-        }
-        return "si5351";
-    }
-
-    if (gpioSelectable) {
-        return "gpio";
-    }
-    if (si5351Supported) {
-        return "si5351";
-    }
-    return "gpio";
-}
-
 function hasAnySupportedTransmitBackend() {
     if (window.DeviceCatalogUi?.selected()) return true;
     const platform = window.WSPRRYPI_PLATFORM || {};
@@ -2326,26 +2301,23 @@ function isSi5351MissingReason(reason) {
     );
 }
 
-function backendInlineHintMessage() {
+function syncOutputChoices() {
     const platform = window.WSPRRYPI_PLATFORM || {};
-    const backend = selectedTransmitBackend();
-
-    if (backend === "si5351" && platform.si5351Detected === false) {
-        return platform.si5351DetectionError || "No Si5351 detected on the configured I2C bus.";
+    // An inactive RP1 path is unprobed, so allow selecting it for configuration.
+    // This does not change transmission readiness or the server's output interlocks.
+    const unprobedRp1 = rp1GpioRouteSelectable() && platform.savedTransmitBackend === "si5351";
+    const gpioUnavailable = platform.gpioClockTransmissionSupported === false && !unprobedRp1;
+    const synthUnavailable = !si5351UiSupported() || platform.si5351Detected === false;
+    $("#transmit_gpio").prop("disabled", gpioUnavailable);
+    $("#transmit_backend").prop("disabled", synthUnavailable);
+    // The selected output already has a warning in backendStatus.
+    let reason = "";
+    if (selectedTransmitBackend() === "gpio" && synthUnavailable) {
+        reason = si5351UnavailableMessage();
+    } else if (selectedTransmitBackend() === "si5351" && gpioUnavailable) {
+        reason = rp1GpioRouteSelectable() ? rp1RouteUnavailableMessage() : gpioPlatformRestrictionMessage();
     }
-
-    if (backend === "gpio" && platform.gpioClockTransmissionSupported === false) {
-        if (rp1GpioRouteSelectable()) {
-            return rp1RouteUnavailableMessage();
-        }
-        return gpioPlatformRestrictionMessage();
-    }
-
-    return "";
-}
-
-function rp1RouteSelectorHint() {
-    return "Off uses GPIO through the RP1 GPCLK provider. On uses the attached Si5351 synthesizer.";
+    $("#backendPlatformHint").prop("hidden", !reason).text(reason);
 }
 
 function formatBackendBannerMessage(reason) {
@@ -2388,61 +2360,20 @@ function formatReloadFailureMessage(reason) {
     return reason;
 }
 
-function formatBackendRecoveryMessage(fromBackend, toBackend) {
-    const fromLabel = fromBackend === "si5351" ? "Si5351" : "GPIO";
-    const toLabel = toBackend === "si5351" ? "Si5351" : "GPIO";
-    return `${fromLabel} is unavailable on this system. Switched to ${toLabel}.`;
-}
-
 function updateBackendPlatformSupportUi() {
-    const platform = window.WSPRRYPI_PLATFORM || {};
-    const gpioSupported = platform.gpioClockTransmissionSupported !== false;
-    const si5351Supported = si5351UiSupported();
+    // A capability refresh must never change the output selected for autosave.
     const anyBackendSupported = hasAnySupportedTransmitBackend();
-    const currentBackend = selectedTransmitBackend();
-    const resolvedBackend = resolveSupportedTransmitBackend(currentBackend);
-    const $hint = $("#backendPlatformHint");
-    const $selectorHint = $("#backend-selector-hint");
-    const $backend = $("#transmit_backend");
-    const rp1RouteSelectable = rp1GpioRouteSelectable();
-    const hiddenRp1Selection = currentBackend === "gpio" &&
+    const hiddenRp1Selection = selectedTransmitBackend() === "gpio" &&
         isRp1GpioPlatform() && !rp1GpioOperatorVisible();
-
-    if (currentBackend !== resolvedBackend && !hiddenRp1Selection) {
-        setTransmitBackendSelection(resolvedBackend);
-    }
-
-    const recoveryMessage =
-        currentBackend !== resolvedBackend && !hiddenRp1Selection
-            ? formatBackendRecoveryMessage(currentBackend, resolvedBackend)
-            : "";
     const backendWarning = hiddenRp1Selection
         ? gpioPlatformRestrictionMessage()
         : (anyBackendSupported
             ? selectedBackendUnavailableMessage()
             : noBackendAvailableMessage());
-    const inlineHint = hiddenRp1Selection
-        ? gpioPlatformRestrictionMessage()
-        : (anyBackendSupported
-            ? backendInlineHintMessage()
-            : noBackendAvailableMessage());
-
-    $backend.prop("disabled", !anyBackendSupported);
-    $selectorHint.text(
-        rp1RouteSelectable && !gpioSupported
-            ? rp1RouteSelectorHint()
-            : isRp1GpioPlatform() && !rp1GpioOperatorVisible()
-            ? "GPIO is unavailable on this system. On uses the attached Si5351 synthesizer."
-            : "Off uses Raspberry Pi GPIO directly. On uses the attached Si5351 synthesizer."
-    );
-    $hint
-        .prop("hidden", !inlineHint)
-        .text(inlineHint);
+    syncOutputChoices();
 
     if (backendWarning) {
         showBackendStatus(formatBackendBannerMessage(backendWarning), "warning", "platform");
-    } else if (recoveryMessage) {
-        showBackendStatus(recoveryMessage, "info", "platform");
     } else {
         clearBackendStatus("platform");
     }
@@ -2524,6 +2455,7 @@ function canSelectSi5351Address() {
 }
 
 function syncBackendControlAvailability() {
+    syncOutputChoices();
     const gpioActive = selectedTransmitBackend() === "gpio" &&
         !(isRp1GpioPlatform() && !rp1GpioOperatorVisible());
     $("#tx_pin").prop("disabled", !gpioActive);
@@ -3485,7 +3417,9 @@ function setFieldValidationState(field, valid) {
     }
 
     field.classList.toggle("is-invalid", !valid);
-    field.classList.toggle("is-valid", !!valid);
+    const unavailableRp1 = (field.id === "tx_pin" || field.id === "rp1_gpio_drive_ma") &&
+        isRp1GpioPlatform() && window.WSPRRYPI_PLATFORM.gpioClockTransmissionSupported !== true;
+    field.classList.toggle("is-valid", !!valid && !unavailableRp1);
     field.setAttribute("aria-invalid", valid ? "false" : "true");
 }
 
@@ -3527,7 +3461,7 @@ function syncSelectedCwModeControls() {
     const selectedMode = $('input[name="qrss_type"]:checked').val();
     const shiftField = document.getElementById("fsk_offset");
     const frequencyLabel = document.querySelector('label[for="qrss_frequency"]');
-    if (frequencyLabel) frequencyLabel.textContent = ({QRSS: "Carrier frequency:", FSKCW: "Space frequency:", DFCW: "Dot frequency:"})[selectedMode] || "Carrier / space / dot frequency:";
+    if (frequencyLabel) frequencyLabel.textContent = ({QRSS: "Carrier Frequency", FSKCW: "Space Frequency", DFCW: "Dot Frequency"})[selectedMode] || "Carrier / Space / Dot Frequency";
     const dfcwSelected = selectedMode === "DFCW";
     const activeGroup = dfcwSelected ? "dfcw" : "conventional";
     cwSpacingSelectionOverride[activeGroup] = null;
@@ -3758,11 +3692,13 @@ function validateSi5351I2cAddress() {
         si5351AddressInventoryState.bus === selectedI2cBusValue() &&
         !si5351AddressInventoryState.error &&
         si5351AddressInventoryState.addresses.includes(address);
-    if (!si5351AddressInventoryState.loading &&
+    // Hydrating the inactive panel with an empty cache is not a failed probe.
+    if (selectedTransmitBackend() === "si5351" && !si5351AddressInventoryState.loading &&
         si5351AddressInventoryState.bus === selectedI2cBusValue() &&
         window.WSPRRYPI_PLATFORM) {
         window.WSPRRYPI_PLATFORM.si5351Detected = valid;
         window.WSPRRYPI_PLATFORM.si5351DetectionError = si5351AddressInventoryState.error;
+        $("#transmit_backend").prop("disabled", !valid);
     }
     const validSetting = valid || retain;
     fld.setCustomValidity(validSetting ? "" : "Select a detected Si5351 address on the selected adapter.");
@@ -3806,7 +3742,7 @@ function populateNativeSi5351Adapters(savedBus, savedIdentity) {
     field.title = savedIdentity || "Select an MCP2221A adapter";
     field.disabled = selectedTransmitBackend() !== "si5351" || adapters.length === 0;
     const label = document.querySelector('label[for="si5351_i2c_bus"]');
-    if (label) label.textContent = "USB I2C adapter";
+    if (label) label.textContent = "USB I2C Adapter";
     const hint = document.getElementById("si5351-bus-hint");
     hint.textContent = present
         ? `Selected MCP2221A. ${savedIdentity.includes(":path:") ? "This identity belongs to this Mac and USB port. " : ""}Only the selected address is checked. Reload after reconnecting. Identity: ${savedIdentity}`
@@ -3869,8 +3805,8 @@ function populateI2cBuses(savedBus, savedIdentity = selectedAdapterIdentity()) {
             identities.add(identity);
             const matches = buses.filter(item => item.Identity === identity);
             const label = matches.length === 1
-                ? `${bus.Name || "USB I2C adapter"} — /dev/i2c-${bus.Number} (stable identity)`
-                : `${bus.Name || "USB I2C adapter"} — ambiguous identity (${matches.length} matches)`;
+                ? `${bus.Name || "USB I2C Adapter"} — /dev/i2c-${bus.Number} (stable identity)`
+                : `${bus.Name || "USB I2C Adapter"} — ambiguous identity (${matches.length} matches)`;
             const option = new Option(label, identity);
             option.disabled = matches.length !== 1;
             field.add(option);
@@ -5133,6 +5069,7 @@ function setHardwareControlsDisabled(disabled) {
         "#band-preferences-body input",
         "#band-preferences-body button",
         "#transmit_backend",
+        "#transmit_gpio",
         "#tx_pin",
         "#gpio-power-range",
         "#rp1_gpio_drive_ma",
