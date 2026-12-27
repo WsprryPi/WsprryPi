@@ -321,6 +321,19 @@ def main(fixture, recovery_helper=None):
                 assert process.poll() is None and saved_configuration()==original_saved
                 # Exercise both HTTP processes and the authoritative native owner
                 # before ending the fixture. Use a manual draft with no output.
+                def form_etag():
+                    connection = http.client.HTTPConnection("127.0.0.1", ports[0], timeout=6)
+                    try:
+                        connection.request("GET", "/config")
+                        response = connection.getresponse()
+                        response.read()
+                        tag = response.getheader("ETag")
+                        assert response.status == 200 and tag, response.getheaders()
+                        return tag
+                    finally:
+                        connection.close()
+
+                before_selector = form_etag()
                 selector_path = "/config/band-selector"
                 status, body = browser_http("GET", selector_path)
                 assert status == 200, (status, body)
@@ -336,6 +349,7 @@ def main(fixture, recovery_helper=None):
                 revision = json.loads(body)["revision"]
                 status, body = browser_http("GET", selector_path)
                 confirmed = json.loads(body)
+                assert form_etag() != before_selector, "Selector saves must advance the ordinary form ETag"
                 assert status == 200 and confirmed["revision"] == revision and confirmed["band_selector"] == profile
                 assert not confirmed["status"]["restart_required"] and confirmed["status"]["active_route"] == "manual"
                 assert confirmed["status"]["active"] == profile and confirmed["edit_blocked"] == ""

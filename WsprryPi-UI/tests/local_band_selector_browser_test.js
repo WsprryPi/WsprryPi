@@ -51,6 +51,10 @@ async function main() {
             const el = id => document.getElementById("selector-"+id);
             window.sel = el;
             window.selectorPosts = [];
+            window.discard = true;
+            window.confirm = () => window.discard;
+            window.formVersion = "tag7";
+            DeviceCatalogUi.setHostRevision(formVersion);
             window.firstSelectorRead = true;
             window.readGate = new Promise(resolve=>window.releaseRead=resolve);
             SetupTargets.localLoaded();
@@ -65,15 +69,19 @@ async function main() {
                 status:{active:{...p,address:32},active_route:"i2c",restart_required:false,output:{fault:"Adapter unavailable.",commanded_state_known:false,intended_pattern:5,last_written_byte:250}}};
             const originalFetch=window.fetch.bind(window);
             window.fetch=async (url,options={})=>{
+                if(String(url).endsWith("/config")) return new Response("{}", {headers:{ETag:formVersion}});
                 if(!String(url).endsWith("/config/band-selector"))return originalFetch(url,options);
                 if(options.method==="POST"){
                     const request=JSON.parse(options.body);
                     selectorPosts.push(request);
-                    if(window.commitThenDisconnect){
+                    if(window.commitThenDisconnect || window.succeed){
                         view.band_selector=request.band_selector;view.ptt=request.ptt;
                         view.revision=String(Number(view.revision)+1);
                         view.status={active:request.band_selector,active_route:request.band_selector.route,active_ptt:request.ptt,output:{}};
-                        throw Error("Connection lost after commit");
+                        view.status.activation_held=!!window.holdActivation;
+                        window.formVersion="tag"+view.revision;
+                        if(window.commitThenDisconnect) throw Error("Connection lost after commit");
+                        return new Response(JSON.stringify({revision:view.revision}));
                     }
                     return new Response("{}",{status:412});
                 }
@@ -158,7 +166,9 @@ async function main() {
         await evaluate('selectorView.edit_blocked=""; LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('!sel("route").disabled'),"idle unlock");
         assert(await evaluate('sel("edit-lock").hidden && !sel("edit-lock").textContent'));
-        await evaluate('changeSelector("route","native")');
+        await evaluate('window.discard=false;changeSelector("route","native")');
+        assert(await evaluate('sel("route").value==="i2c" && sel("lead_ms").value==="801"'));
+        await evaluate('window.discard=true;changeSelector("route","native")');
         assert(await evaluate('sel("details").hidden && sel("assignments").hidden && !document.getElementById("native-band-table").hidden'));
         for (const reason of ["Stop Test Tone to edit band selection.", "Finish recovery before editing band selection.",
             "RP1 output is disabled by the driver configuration.", "Restart the Raspberry Pi to activate the installed RP1 driver."]) {
@@ -174,27 +184,63 @@ async function main() {
             fs.writeFileSync(path.join(evidence,device+"-lock.png"),shot.data,"base64");
         }
         await evaluate('selectorView.edit_blocked=""');
-        await waitFor(()=>evaluate('!sel("route").disabled && !document.getElementById("native-band-table").disabled'),"native poll unlock");
-        assert.equal(await evaluate('sel("lead_ms").value'),"801");
-        await evaluate('changeSelector("route","manual")');
-        assert(await evaluate('sel("details").hidden && sel("assignments").hidden && document.getElementById("native-band-table").hidden'));
-        assert(await evaluate('!sel("amp").hidden && !sel("amp").closest("[hidden]")'));
-        await evaluate('window.savedPin=sel("ptt-pin").value;changeSelector("ptt-pin","99");sel("save").click()');
-        assert(await evaluate('!sel("ptt-pin").validity.valid && !sel("save").disabled'));
-        await evaluate('changeSelector("ptt-pin",savedPin)');
-        await evaluate('changeSelector("lead_ms","200");changeSelector("settle_ms","50");window.commitThenDisconnect=true;sel("save").click()');
-        await waitFor(()=>evaluate('sel("feedback").textContent.includes("Connection lost")'),"lost acknowledgement");
+        await waitFor(()=>evaluate('!sel("route").disabled && !sel("retry").hidden'),"native poll unlock");
+        assert(await evaluate('selectorPosts.length===1 && sel("save").hidden && sel("amp").hidden'));
+        await evaluate('window.commitThenDisconnect=true;changeSelector("route","manual");changeSelector("route","native");changeSelector("route","manual")');
+        assert(await evaluate('sel("details").hidden && sel("save").hidden && document.getElementById("native-band-table").hidden'));
+        await waitFor(()=>evaluate('selectorPosts.length===2'),"manual autosave");
         await evaluate('LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("saved and active")'),"verified readback after lost response");
-        await evaluate('selectorView.revision="9";selectorView.edit_blocked="Stop Test Tone to edit band selection.";LocalBandSelector.refresh()');
+        assert(await evaluate('selectorPosts[1].band_selector.route==="manual" && selectorPosts[1].band_selector.lead_ms===200 && DeviceCatalogUi.hostRevision==="tag8"'));
+        await evaluate('changeSelector("route","i2c");changeSelector("ptt-pin","99");sel("save").click()');
+        assert(await evaluate('!sel("ptt-pin").validity.valid && !sel("save").hidden && sel("save").textContent==="Apply Settings"'));
+        await evaluate('changeSelector("ptt-pin","17");sel("save").click()');
+        assert(await evaluate('sel("feedback").textContent.includes("Confirm") && selectorPosts.length===2'));
+        await evaluate('changeSelector("route","manual")');
+        // A local PATCH advances both revisions. The queued selector must use
+        // the new revision, and a successful POST must return the new form tag.
+        await evaluate(`
+            window.commitThenDisconnect=false; window.succeed=true;
+            configAutosaveInFlight=true; changeSelector("route","native");
+        `);
+        await evaluate('new Promise(resolve=>setTimeout(resolve,950))');
+        assert.equal(await evaluate("selectorPosts.length"),2);
+        await evaluate(`
+            selectorView.revision="9";window.formVersion="tag9";
+            DeviceCatalogUi.setHostRevision(formVersion); LocalBandSelector.formSaved(formVersion);
+            configAutosaveInFlight=false;
+        `);
+        await waitFor(()=>evaluate('DeviceCatalogUi.hostRevision==="tag10" && !sel("route").disabled'),"coordinated native autosave");
+        assert(await evaluate('selectorPosts.length===3 && selectorPosts[2].expected_revision==="9" && selectorPosts[2].band_selector.route==="native" && sel("save").hidden && sel("reload").hidden'));
+        if (evidence) for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
+            await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:device==="mobile"});
+            await evaluate('sel("feedback").scrollIntoView({block:"center",behavior:"instant"})');
+            assert(await evaluate('sel("feedback").checkVisibility() && document.documentElement.scrollWidth<=innerWidth'));
+            const shot=await client.send("Page.captureScreenshot",{format:"png"});
+            fs.writeFileSync(path.join(evidence,device+"-native.png"),shot.data,"base64");
+        }
+        await evaluate('changeSelector("route","manual");selectorView.edit_blocked="Stop Test Tone to edit band selection."');
+        await waitFor(()=>evaluate('sel("route").disabled && sel("edit-lock").textContent.includes("Test Tone")'),"blocked before submission");
+        await evaluate('selectorView.edit_blocked=""; LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('!sel("retry").hidden'),"explicit retry after hold");
+        assert.equal(await evaluate('selectorPosts.length'),3);
+        await evaluate('changeSelector("route","i2c")');
+        await evaluate('new Promise(resolve=>setTimeout(resolve,1000))');
+        assert(await evaluate('!sel("save").hidden && !sel("confirm-idle").checked && !sel("confirm-timing").checked && selectorPosts.length===3'));
+        await evaluate('window.holdActivation=true;sel("confirm-idle").click();sel("confirm-timing").click();sel("save").click()');
+        await waitFor(()=>evaluate('sel("feedback").textContent.includes("saved but not active")'),"activation hold");
+        await evaluate('selectorView.status.activation_held=false; LocalBandSelector.refresh()');
+        await waitFor(()=>evaluate('DeviceCatalogUi.hostRevision==="tag11" && sel("feedback").textContent.includes("saved and active")'),"explicit I²C application");
+        assert(await evaluate('selectorPosts.length===4 && selectorPosts[3].band_selector.route==="i2c" && !!selectorPosts[3].band_selector.confirmation'));
+        await evaluate('selectorView.revision="12";selectorView.edit_blocked="Stop Test Tone to edit band selection.";LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('sel("edit-lock").textContent.includes("Stop Test Tone")'),"safety lock precedes revision notice");
         await evaluate('selectorView.edit_blocked=""; LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('sel("save").disabled && sel("edit-lock").textContent.includes("changed elsewhere")'),"external revision conflict");
         await evaluate('selectorView.band_selector.route="native";sel("reload").click()');
         await waitFor(()=>evaluate('sel("route").value==="native" && !sel("route").disabled'),"native baseline");
-        await evaluate('selectorView.revision="10";LocalBandSelector.refresh()');
+        await evaluate('selectorView.revision="13";LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('sel("route").disabled && !document.getElementById("native-band-table").disabled'),"native autosave revision");
-        await evaluate('selectorView.revision="11";selectorView.band_selector.route="manual";LocalBandSelector.refresh()');
+        await evaluate('selectorView.revision="14";selectorView.band_selector.route="manual";LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('document.getElementById("native-band-table").disabled && sel("edit-lock").textContent.includes("method changed")'),"external method change");
         await evaluate('selectorView.status.startup_output_recovery=true;selectorView.status.active_route="i2c";selectorView.status.output.fault="Adapter unavailable.";sel("reload").click()');
         await waitFor(()=>evaluate('!sel("save").disabled'),"explicit conflict reload");
@@ -202,7 +248,7 @@ async function main() {
             writable:false,validation:"unvalidated"};
         await evaluate(`window.refuseRead=false; ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)}, undefined, undefined, "output_recovery")`);
         await waitFor(()=>evaluate('sel("route").closest("#configurationRecoveryPanel") && !sel("save").disabled'),"offline selector editor");
-        assert.equal(await evaluate('document.getElementById("wsprform").inert && !sel("reload").disabled && selectorPosts.length===2'),true);
+        assert.equal(await evaluate('document.getElementById("wsprform").inert && !sel("reload").disabled && selectorPosts.length===4'),true);
         for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
             await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:device==="mobile"});
             await evaluate('document.getElementById("local-band-selector").scrollIntoView({block:"start",behavior:"instant"})');

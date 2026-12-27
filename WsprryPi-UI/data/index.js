@@ -18,7 +18,7 @@ let managementBusyRetries = 0;
 let localFormEdited = false;
 
 function localConfigRefreshWouldLoseEdit() {
-    return configRevisionConflict || configAutosaveInFlight || configAutosavePendingAfterFlight ||
+    return window.LocalBandSelector?.saving || configRevisionConflict || configAutosaveInFlight || configAutosavePendingAfterFlight ||
         (localFormEdited && (configAutosaveDirty || !!lastFailedConfigPayload ||
             !!document.querySelector("#wsprform :invalid") || currentConfigPayloadSnapshot() !== lastSavedConfigPayload));
 }
@@ -4533,6 +4533,10 @@ function retryLocalConfigSave() {
 }
 
 function flushAutosave() {
+    if (window.LocalBandSelector?.saving) {
+        window.LocalBandSelector.deferFormSave();
+        return;
+    }
     if (managementBusyRetries > MAX_MANAGEMENT_RETRIES || configRevisionConflict) return;
     if (window.ConfigurationRecovery?.active) return;
     if (window.SetupTargets && !window.SetupTargets.localWritable) return;
@@ -4608,6 +4612,7 @@ function flushAutosave() {
     })
         .done(function (data, textStatus, xhr) {
             window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            window.LocalBandSelector?.formSaved(xhr?.getResponseHeader?.("ETag"));
             configAutosaveNetworkPaused = false;
             managementBusyRetries = 0;
             lastSaveTimestamp = Date.now();

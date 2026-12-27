@@ -62,7 +62,10 @@
         <div id="selector-bits" class="d-flex flex-wrap gap-3 mt-3"><?php for ($i=7;$i>=0;--$i): ?><label class="form-check"><input class="form-check-input" type="checkbox" data-bit="<?= $i ?>"> P<?= $i ?><span data-relay-channel> / channel <?= $i+1 ?></span></label><?php endfor ?></div>
     </details>
     <p id="selector-status" class="form-text mt-3 text-break" role="status"></p>
-    <button type="button" class="btn btn-primary" id="selector-save" disabled>Save band selection</button>
-    <button type="button" class="btn btn-outline-secondary" id="selector-reload">Reload saved settings</button>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary" id="selector-save" hidden disabled>Apply Settings</button>
+        <button type="button" class="btn btn-outline-secondary" id="selector-retry" hidden>Retry</button>
+        <button type="button" class="btn btn-outline-secondary" id="selector-reload" hidden>Reload Saved Settings</button>
+    </div>
     <p id="selector-feedback" class="form-text mb-0" role="status"></p>
 </fieldset>
