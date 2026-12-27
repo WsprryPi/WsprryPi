@@ -42,14 +42,8 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 
 - ▧ The documentation maintainer must complete the [Pico documentation cleanup](https://github.com/WsprryPi/WsprryPi-Docs/blob/devel/TODO.md#high-priority). Review `docs/Install/pico.md`, connection and USB-update instructions in `docs/User_Interface/Setup/Transmitter/index.md`, and linked setup pages. Replace prerelease pairings, candidate hashes, and image workarounds with verified stable firmware and Pi installation links. Preserve historical manuals, provenance, recovery procedures, and compatibility safeguards.
 - Reconcile Pi 5 support, optional RP1 interface requirements, stable installation behavior, INI defaults, CLI examples, calibration, GPIO resolution and selector lifecycle, transmission and reconnect behavior, Spots, and logging. Review upgrade, backup, recovery, and rollback guidance for pre-4.0 and RC installations.
-- Update the [cumulative release notes](Release-Notes.md) since 3.2.1. Replace the RC.1 opening with the stable installer below. Include support-bundle issue and invitation workflows, RP1 changes, backup reliability, hardware limits, and known issues. Complete editorial review.
+- Update the [cumulative release notes](Release-Notes.md) since 3.2.1. Verify the stable opening against the signed stable channel and the installer on main. Include support-bundle issue and invitation workflows, RP1 changes, backup reliability, hardware limits, and known issues. Complete editorial review.
 - Build the exact manual revision with stable metadata. Review rendered pages, navigation, and links before publishing either the manual or Pi release. Check unpublished destinations against planned artifacts and verify the live links in step 9.
-
-Proposed stable command for verification after `main` is integrated:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/main/scripts/install.sh | sudo env REPO_BRANCH=main bash
-```
 
 ### 6. ▧ Reconcile main, freeze the candidate, and run regression checks
 

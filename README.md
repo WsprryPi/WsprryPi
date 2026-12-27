@@ -16,25 +16,9 @@ A Pi can also serve as a network transmitter while running its own schedule. The
 
 ## Installation and use
 
-The following instructions apply to the published RC.2.7 installer. The [unpublished development installer](docs/development/station-packaging.md#installation-and-conversion) rejects historical release pins.
+For Raspberry Pi OS Bookworm and Trixie, follow [Install or update](https://pidocs.wsprrypi.net/devel/Install/index.html) for [RC.2.8](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.8). Review conversion and service interruptions before running the installer. For existing APT nodes, see [updates and recovery](https://pidocs.wsprrypi.net/devel/Install/station_updates.html).
 
-**Raspberry Pi OS only.** WsprryPi v4.0.0-rc.2.7 is a release candidate. Running the command enrolls new stations in WsprryPi’s `testing` channel and converts eligible script installations to APT in place without another prompt. Settings and scheduling intent are retained. Services may restart and enabled schedules can resume after validation. Disable transmission first if the station must stay silent.
-
-**Before conversion**, finish pending recovery and save an encrypted backup off the Pi. [Check the migration prerequisites](https://pidocs.wsprrypi.net/devel/Install/index.html#before-conversion). RC.2.2 needs the pinned RC.2.3 bridge first. RP1 1.x requires separate removal by its original owner.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --binary-source release --release-tag v4.0.0-rc.2.7
-```
-
-The installer follows `devel`. It detects Bookworm or Trixie and 32-bit or 64-bit userspace, verifies the archive keyring, and refreshes signed indexes. Check the [signing fingerprints](https://pidocs.wsprrypi.net/devel/Install/package_signing.html) independently. The primary fingerprint is `4AF5999703D84086E3881119F1FC18BB1890DC46`. APT limits trust to the WsprryPi source with `Signed-By`.
-
-On an existing APT station, rerunning the installer preserves the channel, profile, and holds. Use APT to update.
-
-```bash
-sudo apt update && sudo apt upgrade
-```
-
-See the [station guide](https://pidocs.wsprrypi.net/devel/Install/index.html) for headless installation, exact package versions, recovery, and removal. Check Setup and Maintenance for readiness before enabling transmission.
+**Stop if WsprryPi manages RP1 or ownership is uncertain.** Keep both packages, hooks, and receipts intact. Read the [driver warning](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v3.0.0) before any upgrade.
 
 Local settings and coordinated application state use backend-owned SQLite. HTTP and browser WebSockets run in a separate WsprryPi process behind the existing web hosting. Use the Maintenance page or the local maintenance command to create an encrypted backup, download it, or review it for restoration. Use the local settings command to validate changes to advanced settings. See the [storage and process contract](docs/development/sqlite-storage-contract.md), [local commands](src/application_control/README.md), and [recovery guide](src/application_recovery/README.md) for ownership, migration, recovery holds, and current qualification limits.
 

@@ -2,13 +2,7 @@
 
 ## Install or update
 
-Run this idempotent installer on the Raspberry Pi through SSH or a local console to install RC.1. Run the same command again to reinstall the same executable version:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --binary-source release --release-tag v4.0.0-rc.1
-```
-
-This pins the executable to `v4.0.0-rc.1`; it does not select a newer prerelease. The installer and supporting files come from current `devel`. Follow the installer prompts and any requested reboot.
+Follow [Install or update](https://pidocs.wsprrypi.net/devel/Install/index.html) for the current Raspberry Pi OS release. If WsprryPi manages RP1 or ownership is uncertain, stop before upgrading either package.
 
 **Draft.** Operator highlights since [v3.2.1](https://github.com/WsprryPi/WsprryPi/releases/tag/v3.2.1). Supporting sources and validation are recorded in the [release evidence](Release-Evidence.md).
 
@@ -16,7 +10,7 @@ This pins the executable to `v4.0.0-rc.1`; it does not select a newer prerelease
 
 **Use a Raspberry Pi 5 or Compute Module 5 as a GPIO transmitter.** WsprryPi 4.0 supports RF output from the Pi's RP1 hardware through **RP1-GPCLK-DKMS**, the dedicated clock-output driver developed for this capability.
 
-Choose **GPIO4 or GPIO20** in Setup, with route status and recovery controls. Run the Pi's own transmission schedule or use it as a remote GPIO transmitter in Fleet. The installer supplies the driver, matching kernel headers, and build tools on supported Pi 5-family systems. Installation and pin selection leave transmission disabled; enabling transmission is a separate action.
+Choose **GPIO4 or GPIO20** in Setup, with route status and recovery controls. Run the Pi's own transmission schedule or use it as a remote GPIO transmitter in Fleet. Install the optional driver separately with matching kernel headers. After a driver update, schedule a maintenance reboot and verify both modules and route readiness. Installation and pin selection leave transmission disabled; enabling transmission is a separate action.
 
 ## Configure and maintain Picos
 
@@ -35,7 +29,7 @@ Picos connect over USB or a supported network connection. Remote Pis use GPIO or
 
 Install a compiled executable for Raspberry Pi OS Bookworm or Trixie on supported 32-bit and 64-bit systems, including Pi 1 and Pi Zero. Automatic selection matches the OS release and userspace architecture, avoiding application compilation, build dependencies, and temporary build swap. Pi 5 driver preparation has separate build requirements.
 
-For Pico firmware maintenance, the installer retains a compatible picotool or downloads a verified, USB-capable prebuilt package. Picotool is never compiled on the Pi. Source installations check available memory and disk-backed swap and manage temporary build swap under the documented installer policy.
+APT installs a compatible picotool as a separate package. Installing the node does not program a Pico.
 
 ## Logs from your station and Picos
 
@@ -72,8 +66,8 @@ Corrections to behavior shipped in 3.2.1:
 
 ## Before upgrading
 
-1. **Back up your station.** Keep configuration, executable, local web changes, and Pico recovery files. Stop scheduled transmissions and finish interrupted firmware work. Restoring an executable alone does not restore settings, drivers, or firmware.
-2. **Select a matched installation.** Follow the [installation guide](https://wsprry-pi.readthedocs.io/en/devel/Install/index.html) for OS, architecture, supporting files, and binary selection. An explicit binary tag selects the executable only. Verify manually selected downloads against their published checksums; architecture and version checks are separate from integrity verification.
+1. **Prepare the node.** Turn off transmission if silence is required. Finish interrupted firmware work and retain recovery files. Services may restart and saved schedules can resume during APT upgrades.
+2. **Review the installation.** Follow [Updates and recovery](https://pidocs.wsprrypi.net/devel/Install/station_updates.html) for the current profile and channel. Script conversion has no automatic backup and leaves transmission and automatic startup disabled.
 3. **Review frequencies and calibration.** WSPR uses USB dial frequencies. Check GPIO correction values and separate Si5351 settings. For CLI host-clock estimation, use `--use-system-clock-frequency-estimate`. Direct PPS requires the documented reference, input, and clock-health conditions.
 4. **Check Pi and Pico compatibility.** Use compatible application and firmware versions, review saved settings, and complete indicated hardware restarts before enabling schedules. Existing saved selections are preserved.
 

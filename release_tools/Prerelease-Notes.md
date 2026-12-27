@@ -1,41 +1,34 @@
 ## Install or update
 
-**Raspberry Pi OS only.** WsprryPi v4.0.0-rc.2.7 is a release candidate. Running the command enrolls new stations in WsprryPi’s `testing` channel and converts eligible script installations to APT in place without another prompt. Settings and scheduling intent are retained. Services may restart and enabled schedules can resume after validation. Disable transmission first if the station must stay silent.
+APT selects the candidate for the subscribed channel. The testing release is `v4.0.0-rc.2.8` with these package versions.
 
-**Before conversion**, finish pending recovery and save an encrypted backup off the Pi. Check the installed provider with `dpkg-query -W rp1-gpclk-dkms`. For RP1 1.x, follow the [provider-only removal instructions](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.0) for the original owner. An absent package needs no removal.
+- Bookworm — `4.0.0~rc.2.8-1+bookworm.1`
+- Trixie — `4.0.0~rc.2.8-1+trixie.1`
 
-Script-managed RC.2.3 through RC.2.6 stations can convert after validation. On a script-managed RC.2.2 station only, install the [pinned RC.2.3 bridge](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.3) first and verify your settings. Never run the bridge on an APT station. For older releases or unclear ownership, stop and request migration help.
+**Stop if RP1 is managed by an earlier installation or ownership is uncertain.** This includes RC.2.7 nodes with both the managed driver and APT admission hooks. Do not upgrade either package, remove hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. Ask the maintainer to establish a supported retirement procedure first.
 
-For a new headless station, append `--no-web` to this command.
+Use Raspberry Pi OS Bookworm or Trixie on armhf or arm64. If silence is required, turn off **Transmit enabled** on the intended node before maintenance. Allow active work to finish and save changes. Services may restart and saved schedules may resume during ordinary APT upgrades.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --binary-source release --release-tag v4.0.0-rc.2.7
-```
+On a new node, the command enrolls APT in testing and installs the full node with the web interface. It converts eligible v1–v4 script installations in place without another prompt. RC.2.2 can convert directly. Conversion stops services and retains valid settings and scheduling intent. It uses established SQLite settings first. Invalid established state stops conversion. Without that state it uses `/usr/local/etc/wsprrypi.ini`, then `/usr/local/etc/wspr.ini`, then defaults. After a successful import, conversion removes the imported INI and obsolete files without an automatic backup. Conversion sets `Transmit = False` and `Enable on Boot = Never`.
 
-The installer follows `devel`. It detects Bookworm or Trixie and 32-bit or 64-bit userspace, verifies the archive keyring, and refreshes signed indexes. Check the [signing fingerprints](https://pidocs.wsprrypi.net/devel/Install/package_signing.html) independently. The primary fingerprint is `4AF5999703D84086E3881119F1FC18BB1890DC46`. APT limits trust to the WsprryPi source with `Signed-By`.
+On an eligible RC.2.7 node with admission hooks, finish recovery and review holds first. Run the command below directly in a shell before using APT to update the node. It retires old hooks during the upgrade. It does not retire managed RP1. Existing subscriptions and profiles are preserved. Conflicting selections are refused.
 
-On an existing APT station, rerunning the installer preserves the channel, profile, and holds. Use APT to update.
-
-```bash
-sudo apt update && sudo apt upgrade
-```
-
-For RC.2.7, use the [installation guide](https://pidocs.wsprrypi.net/devel/Install/index.html), [conversion prerequisites](https://pidocs.wsprrypi.net/devel/Install/index.html#before-conversion), and [station updates and recovery](https://pidocs.wsprrypi.net/devel/Install/station_updates.html) on the `devel` documentation branch. The handbook home page defaults to the stable release. If conversion stops, preserve the station and recovery records. Do not run the old installer on a package-managed station. Check Setup and Maintenance for readiness before enabling transmission.
-
-## Raspberry Pi OS packages
-
-This RC moves station updates to APT across all four supported userspaces. The full package includes the web interface. Core-only stations retain command-line management. Revision 7 uses RP1 2.0.6 and project picotool 2.3.1. Stable subscriptions exclude this RC.
-
-After enrollment and initial prerequisite preparation, use `sudo apt install wsprrypi` for a full station or `sudo apt install wsprrypi-core` for core only. For an exact full installation on Bookworm use the following command.
+**New nodes and testing subscribers** can use this command. For an existing subscription on another channel, omit `--channel testing`. Stable does not offer this release candidate.
 
 ```bash
-sudo apt install wsprrypi=4.0.0~rc.2.7-1+bookworm.7
+curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo env REPO_BRANCH=devel bash -s -- --channel testing
 ```
 
-On Trixie use the matching version.
+The default for fresh enrollment is testing. `REPO_BRANCH` selects the matching installer companion. APT selects the package version. For a fresh node, append `--core-only` to omit the web interface or `--repository-only` to configure the source and keyring without changing node packages, hooks, or script ownership. RP1 is optional and installed separately.
 
-```bash
-sudo apt install wsprrypi=4.0.0~rc.2.7-1+trixie.7
-```
+Existing subscriptions without node components keep their installed node and driver versions. Run the installer once on eligible nodes, including those without old hooks, to enable updates on the same channel. Do not add components by hand.
 
-For headless installations replace `wsprrypi=` with `wsprrypi-core=`. Keep installed components at matching versions. Stop if APT proposes a downgrade or unexpected removal. Controller-only hosts and Pico firmware retain their separate installation procedures.
+Once the node is enrolled and the old hooks are gone, use `sudo apt update && sudo apt upgrade`. Check proposed changes and respect holds. Saved policy persists. A normal node update does not initiate a reboot. A standalone RP1 upgrade leaves the running modules in place. Schedule a maintenance reboot to load the new modules. Verify both modules and route readiness afterward.
+
+On the controller, select the intended node under **Device** when available. Keep transmission off while checking identity, settings, schedule, backend, readiness, and the active route under **Setup → Transmitter** and **Operation**. Once ready to transmit, deliberately switch on **Transmit enabled** in **Operation**. Choose **Reboot behavior** separately. Leave **Disable transmission on (re)boot** selected to prevent automatic startup.
+
+If interrupted, keep output off, retain recovery files, and inspect APT and service errors. Resolve ownership, signature, or hold conflicts before retrying. Never bypass a failed check.
+
+## Package verification and recovery
+
+See the [installation guide](https://pidocs.wsprrypi.net/devel/Install/index.html), [updates and recovery](https://pidocs.wsprrypi.net/devel/Install/station_updates.html), and [archive signing fingerprints](https://pidocs.wsprrypi.net/devel/Install/package_signing.html). The [signed archive’s package set](https://github.com/WsprryPi/apt/releases/tag/apt-20261227.1) includes the core, web interface, and full installation package. Use APT to verify and install packages. For Pi 5 GPIO output, review the [RP1 installation and ownership warning](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v3.0.0) first.
