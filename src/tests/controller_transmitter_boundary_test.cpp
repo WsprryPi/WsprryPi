@@ -36,8 +36,9 @@ int main() {
     assert(!transmitter_callbacks());
     wsprrypi::Rp1PpsCalibration pps;
     refused([&] { pps.snapshot(true); });
-    refused([] { wsprrypi::productionRp1GpclkRouteService().query(); });
-    refused([] { wsprrypi::productionRp1GpclkRouteService().reconcileStartup(); });
-    refused([] { wsprrypi::productionRp1GpclkRouteService().reconcileIdleStartup("GPIO4", true); });
+    auto &route = wsprrypi::productionRp1GpclkRouteService();
+    refused([&] { route.start(4); });
+    refused([&] { route.observe(4, true); });
+    refused([&] { route.change(4, 20, [] { assert(false && "controller must not persist a route"); }); });
     std::cout << "PASS controller boundary refuses local configuration, start, callbacks, scheduling, and output status without a transmitter instance\n";
 }

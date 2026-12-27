@@ -22,9 +22,8 @@ SystemClockFrequencyEstimate Rp1PpsCalibration::snapshot(bool enabled, std::chro
 bool rp1_pps_reference_ready(const PPMProviderSnapshot &, std::chrono::steady_clock::time_point) { return false; }
 Rp1PpsResult evaluate_rp1_pps_measurement(const Rp1PpsMeasurement &) { unavailable(); }
 
-void Rp1GpclkRouteService::start(int) { unavailable(); }
+bool Rp1GpclkRouteService::start(int) { unavailable(); }
 void Rp1GpclkRouteService::change(int,int,const std::function<void()> &) { unavailable(); }
-nlohmann::json Rp1GpclkRouteService::query() { unavailable(); }
 nlohmann::json Rp1GpclkRouteService::observe(int,bool) { unavailable(); }
 Rp1GpclkRouteService &productionRp1GpclkRouteService() {
     static Rp1GpclkRouteService absent({});
