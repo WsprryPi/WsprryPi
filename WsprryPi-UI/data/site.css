@@ -564,13 +564,13 @@ legend {
 }
 
 .navbar-signal-status__value {
-    width: 6.25em;
-    text-align: center;
+    /* Reserve one line for Disconnected even while the web font loads. */
+    width: 7.5em;
+    text-align: left;
     font-size: var(--text-caption);
     font-weight: var(--weight-medium);
     line-height: 1.2;
-    overflow-wrap: anywhere;
-    white-space: normal;
+    white-space: nowrap;
 }
 
 #mainNavbar .container {
@@ -606,10 +606,6 @@ legend {
 
     .navbar-signal-status {
         justify-self: end;
-        white-space: nowrap;
-    }
-
-    .navbar-signal-status__value {
         white-space: nowrap;
     }
 

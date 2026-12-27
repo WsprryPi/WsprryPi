@@ -124,14 +124,40 @@ async function main() {
             assert.deepEqual(await run('Array.from(document.querySelectorAll("#controllerAccess h3"),el=>el.textContent)'), ["Manage This Pi","Manage Another Pi"]);
             await run('document.getElementById("controllerAccess").scrollIntoView({block:"center",behavior:"instant"})');
             await capture(width + "-pairing");
-            const sizes = await run(`["disconnected","connecting","connected","transmitting"].map(state=>{
-                setConnectionState(state);
-                const pill = document.querySelector(".navbar-signal-status");
-                const text = document.getElementById("connStatusText");
-                return [text.textContent, pill.offsetWidth, pill.offsetHeight, text.scrollWidth <= text.clientWidth];
-            })`);
-            assert.deepEqual(sizes.map(row=>row[0]), ["Disconnected","Connecting…","Connected","Transmitting"]);
-            for (const [,w,height,fits] of sizes) assert(w===sizes[0][1] && height===sizes[0][2] && fits, JSON.stringify(sizes));
+            await run("document.fonts.ready.then(() => true)");
+            let baseline;
+            for (const font of ["", "Arial, sans-serif", "monospace"]) {
+                const sizes = await run(`(() => {
+                    const pill = document.querySelector(".navbar-signal-status");
+                    const text = document.getElementById("connStatusText");
+                    text.style.fontFamily = ${JSON.stringify(font)};
+                    const rows = ["disconnected","connecting","connected","transmitting"].map(state => {
+                        setConnectionState(state);
+                        const range = document.createRange();
+                        range.selectNodeContents(text);
+                        const label = range.getBoundingClientRect();
+                        const box = pill.getBoundingClientRect();
+                        const nav = document.getElementById("mainNavbar").getBoundingClientRect();
+                        const toggle = document.querySelector(".navbar-toggler");
+                        const menu = (toggle.offsetWidth ? toggle : document.getElementById("mainNav")).getBoundingClientRect();
+                        return {
+                            label: text.textContent,
+                            geometry: [box.x, box.y, box.width, box.height, label.x, nav.height, menu.x, menu.y],
+                            fits: range.getClientRects().length === 1 && label.right <= box.right &&
+                                text.scrollWidth <= text.clientWidth && box.right <= innerWidth
+                        };
+                    });
+                    text.style.removeProperty("font-family");
+                    return rows;
+                })()`);
+                assert.deepEqual(sizes.map(row => row.label), ["Disconnected","Connecting…","Connected","Transmitting"]);
+                for (const row of sizes) {
+                    const context = JSON.stringify({width, font, row});
+                    assert(row.fits, context);
+                    baseline ??= row.geometry;
+                    assert.deepEqual(row.geometry, baseline, context);
+                }
+            }
             assert(await run('["aboutUpdates","updateCheckPanel","versionUpdateLink"].every(id=>!document.getElementById(id).checkVisibility())'));
             assert(await run('!performance.getEntriesByType("resource").some(r=>/apt-status|api.github.com/.test(r.name))'));
             await run(`
