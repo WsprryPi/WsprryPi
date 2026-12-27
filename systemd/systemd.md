@@ -22,6 +22,8 @@ The installer supplies each unit's exact `ExecStart`. Normal startup opens only 
 
 The backend has `Restart=on-failure`, a 30-second restart delay, and a 10-second stop timeout. It is ordered after the independent maintenance service and time synchronization. These service settings do not prove physical output cleanup or establish transmission permission.
 
+When the optional RP1 package schedules `rp1-gpclk-boot.service` at boot, systemd waits for that job to finish before starting `wsprrypi.service`. The RP1 package owns module loading. Starting WsprryPi alone does not request the driver service. If the driver is missing or fails, the controller can still start and report the problem. RP1 transmission remains subject to the normal output checks.
+
 ## Browser and maintenance lifetime
 
 The browser has a weak `Wants`/`After` dependency on the backend, without stop propagation. It keeps its own secret-free listener cache under `/var/lib/wsprrypi-web`. Its sandbox excludes transmitter devices and `/var/lib/wsprrypi`. Restarting it does not stop or rearm the backend schedule. When the backend is unavailable, ordinary browser operations report unavailability.

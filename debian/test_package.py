@@ -105,6 +105,18 @@ class AptStatus(unittest.TestCase):
 
 
 class Contract(unittest.TestCase):
+    def test_optional_rp1_boot_order(self):
+        # Both station profiles use the core unit. Web changes only ExecStart.
+        with tempfile.TemporaryDirectory() as work:
+            stage.unit(Path(work), "generic", "wsprrypi", "-J --no-web", "test")
+            unit = Path(work)/stage.UNITS/"wsprrypi.service"
+            for path in (Path("systemd/generic.service"), unit):
+                with self.subTest(path=path):
+                    section = path.read_text().split("[Unit]")[1].split("[Service]")[0]
+                    relations = [line.partition("=")[0] for line in section.splitlines()
+                                 if "rp1-gpclk-boot.service" in line.partition("=")[2].split()]
+                    self.assertEqual(relations, ["After"])
+
     def test_legacy_ini(self):
         data = provision.legacy_ini("""[Control]
 Transmit=True

@@ -7,6 +7,7 @@ Documentation=https://github.com/orgs/WsprryPi/discussions
 Wants=time-sync.target
 Wants=wsprrypi-maintenance.service
 After=wsprrypi-maintenance.service
+After=rp1-gpclk-boot.service
 After=time-sync.target
 After=systemd-journald.service
 
