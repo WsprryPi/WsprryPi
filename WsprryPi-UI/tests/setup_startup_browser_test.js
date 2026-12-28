@@ -932,9 +932,19 @@ async function main() {
         await client.send("Page.navigate",{url:origin + "/index.php?page=config"});
         await until("window.ConfigurationRecovery?.initialEditable","Local station draft available");
         assert(await run("NativeStationSetup.invalid"), "A placeholder identity blocks WSPR initialization");
-        await run("document.getElementById('qrss_mode').click()");
+        await run(`document.querySelector('label[for="qrss_mode"]').click()`);
+        assert(await run(`document.getElementById("qrss_mode").checked &&
+            document.getElementById("qrss_config").checkVisibility() &&
+            !document.getElementById("op_info").checkVisibility() &&
+            document.getElementById("wspr_config").checkVisibility() === document.getElementById("wspr_mode").checked &&
+            ["wspr_mode", "qrss_mode"].every(id => document.getElementById(id).labels[0].checkVisibility())`));
         assert.equal(await run("NativeStationSetup.error"), "", "Unedited WSPR placeholders do not block a valid CW station");
-        await run("document.getElementById('wspr_mode').click()");
+        await run(`document.querySelector('label[for="wspr_mode"]').click()`);
+        assert(await run(`document.getElementById("wspr_mode").checked &&
+            document.getElementById("op_info").checkVisibility() &&
+            !document.getElementById("qrss_config").checkVisibility() &&
+            document.getElementById("wspr_config").checkVisibility() === document.getElementById("wspr_mode").checked &&
+            ["wspr_mode", "qrss_mode"].every(id => document.getElementById(id).labels[0].checkVisibility())`));
         assert(await run("NativeStationSetup.invalid"), "Returning to WSPR restores identity validation");
         const writesBeforeInvalid = writes();
         await run("const grid = document.getElementById('gridsquare'); grid.value='X';grid.dispatchEvent(new Event('input',{bubbles:true}))");

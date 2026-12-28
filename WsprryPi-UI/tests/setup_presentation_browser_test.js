@@ -53,6 +53,14 @@ async function main() {
             for (const tab of ["radio","transmitter-hardware","pi-hardware","fleet"]) {
                 await run(`byId("${tab}-tab").click(); window.scrollTo({top:0,behavior:"instant"})`);
                 await h.waitFor(() => run(`byId("${tab}-pane").checkVisibility() && byId("${tab}-pane").classList.contains("active")`), tab);
+                if (tab === "radio") {
+                    await run('byId("wspr_mode").closest("fieldset").scrollIntoView({block:"center",behavior:"instant"})');
+                    await capture(width + "-mode");
+                    assert(await run(`byId("op_info").querySelector("legend").textContent === "Station Identity" &&
+                        byId("op_info").nextElementSibling.contains(byId("wspr_mode")) &&
+                        byId("qrss_mode").closest("fieldset").querySelector("legend").textContent === "Signal Mode"`));
+                    await run('window.scrollTo({top:0,behavior:"instant"})');
+                }
                 await capture(width + "-" + tab);
             }
             assert(await run('byId("backendStatus").textContent === WSPRRYPI_PLATFORM.gpioClockTransmissionError && byId("backendPlatformHint").hidden'));

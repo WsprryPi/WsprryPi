@@ -124,18 +124,9 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             role="tabpanel"
                             aria-labelledby="radio-tab"
                             tabindex="0">
-                            <div class="config-pane-intro">
-                                <div class="btn-group config-mode-toggle" role="group" aria-label="Signal mode">
-                                    <input type="radio" class="btn-check" name="mode_toggle" id="wspr_mode" value="WSPR" autocomplete="off" checked>
-                                    <label class="btn config-mode-toggle__segment" for="wspr_mode">WSPR</label>
-
-                                    <input type="radio" class="btn-check" name="mode_toggle" id="qrss_mode" value="QRSS" autocomplete="off">
-                                    <label class="btn config-mode-toggle__segment" for="qrss_mode">CW Modes</label>
-                                </div>
-                            </div>
-                            <div id="wspr_config" class="config-section-stack">
+                            <div class="config-section-stack mb-4">
                                 <fieldset class="config-panel" id="op_info">
-                                    <legend>WSPR Station Identity</legend>
+                                    <legend>Station Identity</legend>
                                     <p class="config-panel__summary">
                                         Enter the callsign and locator that WSPR reports on air.
                                     </p>
@@ -189,6 +180,19 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     </div>
                                 </fieldset>
 
+                                <fieldset class="config-panel">
+                                    <legend>Signal Mode</legend>
+                                    <div class="btn-group config-mode-toggle" role="group" aria-label="Signal mode">
+                                        <input type="radio" class="btn-check" name="mode_toggle" id="wspr_mode" value="WSPR" autocomplete="off" checked>
+                                        <label class="btn btn-outline-primary" for="wspr_mode">WSPR</label>
+
+                                        <input type="radio" class="btn-check" name="mode_toggle" id="qrss_mode" value="QRSS" autocomplete="off">
+                                        <label class="btn btn-outline-primary" for="qrss_mode">CW Modes</label>
+                                    </div>
+                                </fieldset>
+                            </div>
+
+                            <div id="wspr_config" class="config-section-stack">
                                 <fieldset class="config-panel" id="tx_info">
                                     <legend>WSPR Transmission Plan</legend>
                                     <p class="config-panel__summary">

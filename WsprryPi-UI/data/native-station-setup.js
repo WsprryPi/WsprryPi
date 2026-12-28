@@ -33,6 +33,7 @@
         node("wspr_mode").checked = wspr;
         node("qrss_mode").checked = !wspr && ["QRSS","DFCW","FSKCW"].includes(mode);
         form.querySelectorAll('[name="qrss_type"]').forEach(field => {field.checked = field.value === mode;});
+        node("op_info").hidden = !wspr;
         node("wspr_config").hidden = !wspr;
         node("qrss_config").hidden = !node("qrss_mode").checked;
         if (node("qrss_mode").checked) syncSelectedCwModeControls();

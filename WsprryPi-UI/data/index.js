@@ -2440,7 +2440,7 @@ function syncCalibrationControls() {
 function syncConfigModeSections() {
     const selected = $('input[name="mode_toggle"]:checked').val();
     if (selected === "QRSS") {
-        $('#wspr_config').prop("hidden", true);
+        $('#op_info, #wspr_config').prop("hidden", true);
         $('#qrss_config').prop("hidden", false);
         if (!$('input[name="qrss_type"]:checked').length) {
             $('input[name="qrss_type"][value="QRSS"]').prop("checked", true);
@@ -2448,7 +2448,7 @@ function syncConfigModeSections() {
         syncSelectedCwModeControls();
     } else {
         $('#qrss_config').prop("hidden", true);
-        $('#wspr_config').prop("hidden", false);
+        $('#op_info, #wspr_config').prop("hidden", false);
     }
 
     syncCalibrationControls();
@@ -3357,7 +3357,7 @@ function validatePage(options = {}) {
     updateCwMessageLengthEstimate();
 
     if (mode === "WSPR") {
-        activeSelectors.push("#wspr_config");
+        activeSelectors.push(":is(#op_info, #wspr_config)");
         if (!validateFrequencies()) {
             invalidCount++;
         }
@@ -3398,6 +3398,7 @@ function validatePage(options = {}) {
         ].forEach(([fieldId, message]) => {
             if (!validatePositiveCwField(fieldId, message)) invalidCount++;
         });
+        clearValidationState("#op_info");
         clearValidationState("#wspr_config");
     }
 
