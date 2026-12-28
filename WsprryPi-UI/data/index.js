@@ -2440,7 +2440,7 @@ function syncCalibrationControls() {
 function syncConfigModeSections() {
     const selected = $('input[name="mode_toggle"]:checked').val();
     if (selected === "QRSS") {
-        $('#op_info, #wspr_config').prop("hidden", true);
+        $('#wspr_config').prop("hidden", true);
         $('#qrss_config').prop("hidden", false);
         if (!$('input[name="qrss_type"]:checked').length) {
             $('input[name="qrss_type"][value="QRSS"]').prop("checked", true);
@@ -2448,7 +2448,7 @@ function syncConfigModeSections() {
         syncSelectedCwModeControls();
     } else {
         $('#qrss_config').prop("hidden", true);
-        $('#op_info, #wspr_config').prop("hidden", false);
+        $('#wspr_config').prop("hidden", false);
     }
 
     syncCalibrationControls();
@@ -3366,7 +3366,12 @@ function validatePage(options = {}) {
         }
         clearValidationState("#qrss_config");
     } else {
-        activeSelectors.push("#qrss_config");
+        if (stationIdentityIsInvalid()) {
+            activeSelectors.push(":is(#op_info, #qrss_config)");
+        } else {
+            clearValidationState("#op_info");
+            activeSelectors.push("#qrss_config");
+        }
         if (!validateCwBaseFrequency()) {
             invalidCount++;
         }
@@ -3398,7 +3403,6 @@ function validatePage(options = {}) {
         ].forEach(([fieldId, message]) => {
             if (!validatePositiveCwField(fieldId, message)) invalidCount++;
         });
-        clearValidationState("#op_info");
         clearValidationState("#wspr_config");
     }
 
@@ -4351,12 +4355,13 @@ function setConfigSaveStatus(state, message = "", detail = "", options = {}) {
 }
 
 function stationIdentityIsInvalid() {
-    if (selectedConfigMode() !== "WSPR") {
-        return false;
-    }
-
     const callsign = trimIdentityValue($("#callsign").val());
     const gridSquare = trimIdentityValue($("#gridsquare").val());
+    // A saved WSPR placeholder is allowed in CW until the operator edits the identity.
+    if (selectedConfigMode() !== "WSPR" && (!persistedStationIdentity ||
+        (callsign === persistedStationIdentity.callsign && gridSquare === persistedStationIdentity.gridsquare))) {
+        return false;
+    }
     return !isLightweightCallsign(callsign) ||
         isPlaceholderCallsign(callsign) ||
         !isLightweightGridSquare(gridSquare) ||
@@ -4389,6 +4394,10 @@ function syncConfigAutosaveBaseline() {
     localFormEdited = false;
     managementBusyRetries = 0;
     configRevisionConflict = false;
+    persistedStationIdentity = {
+        callsign: trimIdentityValue($("#callsign").val()),
+        gridsquare: trimIdentityValue($("#gridsquare").val()),
+    };
     if (
         typeof validatePage !== "function" ||
         !validatePage({ allowInvalidStationIdentity: true })
@@ -4406,10 +4415,6 @@ function syncConfigAutosaveBaseline() {
         return;
     }
 
-    persistedStationIdentity = {
-        callsign: trimIdentityValue($("#callsign").val()),
-        gridsquare: trimIdentityValue($("#gridsquare").val()),
-    };
     const payloadJson = JSON.stringify(buildConfigPayload());
     lastSavedConfigPayload = payloadJson;
     lastFailedConfigPayload = "";
@@ -4624,6 +4629,11 @@ function flushAutosave() {
             lastSaveTimestamp = Date.now();
             lastSavedConfigPayload = payloadJson;
             const saved = JSON.parse(payloadJson);
+            // A newer edit may already be visible while this request completes.
+            persistedStationIdentity = {
+                callsign: saved.WSPR["Call Sign"],
+                gridsquare: saved.WSPR["Grid Square"],
+            };
             rememberPiSi5351Endpoint(saved);
             if (rp1GpioRouteSelectable() && (saved.Operation?.["Transmit Backend"] !== window.WSPRRYPI_PLATFORM.savedTransmitBackend ||
                 saved.GPIO?.["Transmit Pin"] !== window.WSPRRYPI_PLATFORM.savedTransmitPin)) refreshRp1Status();
@@ -4643,10 +4653,6 @@ function flushAutosave() {
                     setInvalidIdentitySaveStatus("Other changes saved");
                 } else {
                     localFormEdited = false;
-                    persistedStationIdentity = {
-                        callsign: trimIdentityValue($("#callsign").val()),
-                        gridsquare: trimIdentityValue($("#gridsquare").val()),
-                    };
                     setConfigSaveStatus("saved", "Saved", "");
                 }
             } else {

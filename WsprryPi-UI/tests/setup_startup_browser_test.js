@@ -935,9 +935,12 @@ async function main() {
         await run(`document.querySelector('label[for="qrss_mode"]').click()`);
         assert(await run(`document.getElementById("qrss_mode").checked &&
             document.getElementById("qrss_config").checkVisibility() &&
-            !document.getElementById("op_info").checkVisibility() &&
+            ["callsign", "gridsquare"].every(id => document.getElementById(id).checkVisibility()) &&
+            document.getElementById("callsign").value === "N0CALL" &&
+            !document.getElementById("callsign").classList.contains("is-invalid") &&
             document.getElementById("wspr_config").checkVisibility() === document.getElementById("wspr_mode").checked &&
             ["wspr_mode", "qrss_mode"].every(id => document.getElementById(id).labels[0].checkVisibility())`));
+        await capture("identity-cw");
         assert.equal(await run("NativeStationSetup.error"), "", "Unedited WSPR placeholders do not block a valid CW station");
         await run(`document.querySelector('label[for="wspr_mode"]').click()`);
         assert(await run(`document.getElementById("wspr_mode").checked &&

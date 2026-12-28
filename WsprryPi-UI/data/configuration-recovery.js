@@ -24,7 +24,7 @@
     }
     function initialEditable() { return initialOwner() && !blocked && !ready && !busy && !client.operation && initialDocument?.writable; }
     let finishing = false, savedFocus, clearProgress, rendering = false, anchorTop;
-    // Outside WSPR mode the identity fieldset is hidden. Keep feedback available above the tabs.
+    // Keep feedback above the tabs when Signal Setup is out of view.
     function placeProgress() {
         const progress = node('initialProgress');
         if (!installing || !progress) return;

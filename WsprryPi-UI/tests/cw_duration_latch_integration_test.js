@@ -583,6 +583,46 @@ async function browserTest() {
     ok(field("configSaveStatusDetail").hidden, "corrected identity must not open a box");
     validatePage = focusedValidatePage;
 
+    // CW shows the same identity fields. Never send a partial identity draft.
+    reset();
+    syncConfigModeSections();
+    syncConfigAutosaveBaseline();
+    ok(field("op_info").checkVisibility(), "CW must keep Station Identity visible");
+    setValue("gridsquare", "EM1"); clock.tick(1000);
+    equal(patches.length, 0, "incomplete CW identity must stay local");
+    setValue("qrss_message", "T"); clock.tick(1000);
+    equal(patches.length, 1, "valid CW message must save independently");
+    equal(JSON.parse(patches[0].options.data).WSPR["Grid Square"], "EM18", "retain saved locator");
+    equal(field("gridsquare").value, "EM1", "preserve incomplete CW draft");
+    setValue("gridsquare", "EM19"); clock.tick(1000);
+    equal(patches.length, 2, "corrected CW identity must save once");
+    equal(JSON.parse(patches[1].options.data).WSPR["Grid Square"], "EM19", "save corrected locator");
+
+    // A newer incomplete draft must not roll back an acknowledged CW identity edit.
+    patchMode = "pending";
+    setValue("gridsquare", "EM20"); clock.tick(1000);
+    setValue("gridsquare", "EM2");
+    setValue("qrss_message", "EE"); clock.tick(1000);
+    patchMode = "success";
+    pendingPatch.resolve(); clock.tick(1000);
+    equal(patches.length, 4, "queued CW message saves once");
+    equal(JSON.parse(patches[3].options.data).WSPR["Grid Square"], "EM20", "keep latest acknowledged locator");
+    equal(field("gridsquare").value, "EM2", "newer draft survives earlier acknowledgement");
+    field("gridsquare").value = "EM20";
+
+    for (const mode of ["QRSS", "FSKCW", "DFCW"]) {
+        reset(mode);
+        syncConfigModeSections();
+        syncConfigAutosaveBaseline();
+        field("gridsquare").value = "EM2";
+        productionValidatePage({allowInvalidStationIdentity: true});
+        ok(field("gridsquare").checkVisibility(), mode + " keeps the locator visible");
+        ok(field("gridsquare").classList.contains("is-invalid"), mode + " marks an incomplete edit");
+        field("gridsquare").value = "EM20";
+        productionValidatePage({allowInvalidStationIdentity: true});
+        ok(!field("gridsquare").classList.contains("is-invalid"), mode + " clears corrected errors");
+    }
+
     // 15: a transient controller failure pauses autosave without an 800 ms
     // request/status loop. Further edits stay local until an existing
     // connectivity signal resumes exactly one save of the newest payload.
