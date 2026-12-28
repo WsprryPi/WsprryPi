@@ -194,8 +194,8 @@
             if (request !== driverRequest) return;
             if (!current()) { field.hidden = true; field.textContent = ''; return; }
             const ok = ['neutral','gpio4','gpio20'].includes(state);
-            const requirement = node('rp1DriverHelp')?.querySelector('.rp1-requirement');
-            if (requirement) requirement.hidden = ok;
+            const help = node('rp1DriverHelp');
+            if (help) help.hidden = ok || !help.dataset.guidance;
             const optional = node('transmit_backend').checked;
             field.className = 'form-text mt-2' + (ok ? ' text-success-emphasis fw-semibold' :
                 optional || state === 'busy' ? '' : ['restart','inhibited','unknown'].includes(state) ? ' text-warning-emphasis' : ' text-danger-emphasis');
@@ -223,12 +223,15 @@
         container.replaceChildren();
         if (optional) container.append('Si5351 does not need RP1 GPCLK. The driver is optional and will not conflict with Si5351 when installed and idle.');
         if (gpio) {
-            const link = element('a', '', 'Raspberry Pi 5 GPIO Output (RP1 GPCLK)');
+            const link = element('a', 'd-inline-block text-center fw-semibold text-decoration-none', '(?)');
+            link.title = 'RP1 GPCLK installation and troubleshooting (opens in a new tab)';
+            link.setAttribute('aria-label', link.title);
+            link.style.minWidth = '24px';
+            link.style.lineHeight = '24px';
             link.href = 'https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html';
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
-            const requirement = element('span', 'rp1-requirement', 'Onboard GPIO requires the separate RP1 GPCLK driver. ');
-            container.append(optional ? ' ' : '', requirement, link, '.');
+            container.append(optional ? ' ' : '', 'Onboard GPIO requires the separate RP1 GPCLK driver. ', link);
         }
     }
 

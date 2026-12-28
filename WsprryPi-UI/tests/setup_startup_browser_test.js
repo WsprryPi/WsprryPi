@@ -187,7 +187,7 @@ async function main() {
             if (directory) fs.mkdirSync(directory, {recursive:true});
             for (const [name,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
                 await client.send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:name === "mobile"});
-                if (state.startsWith("driver-")) await run("document.getElementById('rp1DriverHelp').scrollIntoView({block:'center',behavior:'instant'})");
+                if (state.startsWith("driver-")) await run("(document.getElementById('rp1DriverHelp').hidden ? document.getElementById('rp1DriverStatus') : document.getElementById('rp1DriverHelp')).scrollIntoView({block:'center',behavior:'instant'})");
                 else if (state.startsWith("identity-")) await run("document.getElementById('gridsquare').scrollIntoView({block:'center',behavior:'instant'})");
                 else await run("window.scrollTo({top:0,behavior:'instant'})");
                 await client.settleRendering();
@@ -660,15 +660,18 @@ async function main() {
                     await run("ConfigurationRecovery.checkDriver()");
                     await until(status + ".textContent.includes('Unable to verify')", "Reject success from another boot");
                     driverBoot = undefined;
-                    for (const [state,message] of [["busy","deferred"],["incomplete","unavailable"],["restart","Restart"],["inhibited","inhibited"],["invalid","Unable to verify"],
+                    for (const [state,message] of [["gpio4","GPIO4 is active"],["gpio20","GPIO20 is active"],["busy","deferred"],["incomplete","unavailable"],["restart","Restart"],["inhibited","inhibited"],["invalid","Unable to verify"],
                         ["unresponsive","not responding"],["neutral","No GPIO output pin is active"]]) {
                         driverStatus = state;
                         await run("ConfigurationRecovery.checkDriver()");
                         await until(status + ".textContent.includes('" + message + "')", "Initial RP1 check " + state);
-                        assert.equal(await run(status + ".className.includes('success')"), state === "neutral");
+                        const operational = ["neutral","gpio4","gpio20"].includes(state);
+                        assert.equal(await run(status + ".className.includes('success')"), operational);
+                        assert.equal(await run("document.getElementById('rp1DriverHelp').hidden"), operational);
+                        if (state === "restart") await capture("driver-restart");
                     }
                     assert.equal(submittedRecovery, undefined, "Driver checks never save a draft");
-                    assert(!await run("document.getElementById('rp1DriverHelp').innerText.includes('requires')"));
+                    assert(!await run("document.getElementById('rp1DriverHelp').getClientRects().length"));
                     await capture("driver-neutral");
                     const pin = "document.getElementById('tx_pin')";
                     await until(pin + ".getClientRects().length", "Visible RP1 pin selector");
@@ -694,6 +697,8 @@ async function main() {
                     const help = "document.getElementById('rp1DriverHelp')";
                     assert(await run(help + ".getClientRects().length && document.getElementById('transmit_gpio').disabled"));
                     assert.equal(await run(help + ".querySelector('a').href"), "https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html");
+                    assert.equal(await run(help + ".querySelector('a').textContent"), "(?)");
+                    assert.match(await run(help + ".querySelector('a').getAttribute('aria-label')"), /RP1 GPCLK installation and troubleshooting/);
                     assert.match(await run(help + ".textContent"), /GPIO requires the separate RP1 GPCLK driver/);
                     assert(await run(help + ".querySelector('a').focus(), document.activeElement === " + help + ".querySelector('a')"));
                     await capture("driver-gpio");
@@ -716,6 +721,8 @@ async function main() {
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'yes')`);
                     assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/provider is unavailable/);
                     await run("document.getElementById('transmit_backend').click()");
+                    assert.equal(await run(help + ".querySelector('a').textContent"), "(?)");
+                    assert.match(await run(help + ".querySelector('a').getAttribute('aria-label')"), /RP1 GPCLK installation and troubleshooting/);
                     assert.match(await run(help + ".textContent"), /optional and will not conflict/);
                     assert.equal(await run(help + ".querySelectorAll('a').length"),1);
                     assert(await run("document.getElementById('backendPlatformHint').hidden"));
