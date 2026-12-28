@@ -673,6 +673,16 @@ async function main() {
                     const pin = "document.getElementById('tx_pin')";
                     await until(pin + ".getClientRects().length", "Visible RP1 pin selector");
                     assert(await run(pin + ".matches(':enabled')"), "Initial Setup permits RP1 pin selection");
+                    assert.deepEqual(await run("Array.from(" + pin + ".options,o=>o.text)"), ["Select a pin…","GPIO4","GPIO20"]);
+                    assert(await run(pin + ".value === '' && " + pin + ".options[0].disabled"));
+                    await run(callField + ".value='K1ABC'; " + callField + ".dispatchEvent(new Event('input',{bubbles:true}))");
+                    await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
+                    assert.equal(submittedRecovery, undefined, "Valid station identity cannot implicitly choose GPIO4");
+                    assert.match(await run("document.getElementById('initialValidation').textContent"), /Transmitter.*Transmit Pin/);
+                    await run("document.getElementById('transmit_backend').click()");
+                    assert(!await run("NativeStationSetup.invalid"), "Si5351 does not need a pin");
+                    await run("document.getElementById('transmit_gpio').click()");
+                    assert(await run("NativeStationSetup.invalid && " + pin + ".value === ''"));
                     await capture("initial-rp1-pin");
                     await run(`${pin}.value = '20'; ${pin}.dispatchEvent(new Event('change',{bubbles:true}))`);
                     expected.GPIO["Transmit Pin"] = 20;
@@ -720,6 +730,7 @@ async function main() {
                     await run("document.getElementById('transmit_gpio').click()");
                     assert(await run("document.getElementById('transmit_gpio').checked"), "Neutral RP1 permits configuration");
                     assert.doesNotMatch(await run(help + ".textContent"), /optional/);
+                    await run("const tx=document.getElementById('tx_pin');tx.value='4';tx.dispatchEvent(new Event('change',{bubbles:true}))");
                     await run("document.getElementById('radio-tab').click()");
                     await run(`(() => {
                         const row = document.querySelector('#band-preferences-body [data-band="20m"]');
@@ -781,6 +792,7 @@ async function main() {
                     await run("document.getElementById('initialRetry').click();document.getElementById('initialRetry').click()");
                     await h.waitFor(() => count("PUT","/api/control/v1/host/configuration-recovery") === puts + 1,"One protected retry");
                     await until("window.SetupTargets?.localWritable && !configAutosaveSuspended","Matching receipt permits normal Setup");
+                    assert(!await run("document.querySelector('#tx_pin option[value=\"\"]') !== null"), "First-run prompt removed");
                     configStatus = 409;
                 }
                 if (output === "gpio") {

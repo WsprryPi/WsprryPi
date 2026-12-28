@@ -36,6 +36,35 @@ async function main() {
         if (mode === 'busy') return refusal('capacity',409);
         return response(receipt(command));
     };
+    const initial = structuredClone(original);
+    initial.draft = sample('P209 complete recovery save').configuration;
+    initial.validation = 'initialization';
+    initial.defaulted_fields = [];
+    initial.draft.Operation['Transmit Backend'] = 'rp1-gpclk';
+    for (const pin of [4,20]) {
+        const setup = create({fetch,crypto});
+        setup.accept(initial);
+        for (const invalid of [0, -1, 5, '', null])
+            assert.throws(() => setup.set('GPIO','Transmit Pin',invalid),{code:'candidate_invalid'});
+        assert(setup.needsInitialPin && !setup.dirty);
+        await assert.rejects(setup.save(),{code:'candidate_invalid'});
+        setup.set('GPIO','Transmit Pin',pin);
+        setup.accept(initial);
+        assert(!setup.needsInitialPin && setup.dirty);
+        await setup.save();
+        assert.equal(sent.configuration.GPIO['Transmit Pin'],pin);
+    }
+    const external = create({fetch,crypto});
+    external.accept(initial);
+    external.set('Operation','Transmit Backend','si5351');
+    assert(!external.needsInitialPin);
+    external.set('Operation','Transmit Backend','rp1-gpclk');
+    assert(external.needsInitialPin && !external.dirty);
+    external.set('Operation','Transmit Backend','si5351');
+    await external.save();
+    assert.equal(sent.configuration.Operation['Transmit Backend'],'si5351');
+    assert.equal(sent.configuration.GPIO['Transmit Pin'],initial.draft.GPIO['Transmit Pin']);
+    calls.length = 0;
     const client = create({fetch,crypto});await client.read();
     assert.equal(client.dirty,false);assert.deepEqual(client.draft,original.draft);
     assert.throws(() => client.set('Unknown Section','TLS Client Key','/private/key'),{code:'read_only_field'});

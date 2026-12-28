@@ -77,12 +77,18 @@
             if (!/^[0-9a-f]{64}$/.test(next || '')) throw new RecoveryError('browser_session_unavailable');
             token = next; return token;
         }
+        // A first-run RP1 draft contains a valid seed pin even before the
+        // operator chooses one. Keep that choice local to this draft.
+        let initialPin;
+        const needsPin = () => current?.validation === 'initialization' &&
+            draft.Operation['Transmit Backend'] === 'rp1-gpclk' &&
+            (initialPin === undefined || initialPin !== draft.GPIO['Transmit Pin']);
         function accept(value) {
             if (!control.validControllerDocument(value, 'configuration-recovery')) throw new RecoveryError('invalid_response');
             if (edited && current && (!same(value.binding,current.binding) || value.revision !== current.revision))
                 throw new RecoveryError('revision_conflict');
             current = clone(value);
-            if (!edited) draft = clone(value.draft);
+            if (!edited) { draft = clone(value.draft); initialPin = undefined; }
             return clone(current);
         }
         function command(action) {
@@ -92,6 +98,7 @@
                 expected_revision:current.revision,operation_id:id()};
             if (action) value.action = action;
             else {
+                if (needsPin()) throw new RecoveryError('candidate_invalid');
                 value.configuration = clone(draft);
             }
             if (!control.validControllerDocument(value,value.schema)) throw new RecoveryError('candidate_invalid');
@@ -143,6 +150,7 @@
             get draft() { return draft && clone(draft); },
             get current() { return current && clone(current); },
             get dirty() { return edited; },
+            get needsInitialPin() { return needsPin(); },
             get laterEdits() { return !!pending && revision !== pending.draftRevision; },
             get operation() { return pending && clone({request:pending.request,state:pending.state,receipt:pending.receipt || null}); },
             accept,
@@ -220,7 +228,15 @@
                 const changed = clone(current); changed.draft = clone(draft); changed.draft[section][key] = value;
                 if (!control.validControllerDocument(changed,'configuration-recovery') ||
                     value && typeof value === 'object' && own(value,'state')) throw new RecoveryError('candidate_invalid');
-                draft = clone(changed.draft); edited = !same(draft,current.draft); ++revision;
+                const initialRp1 = current.validation === 'initialization' &&
+                    changed.draft.Operation['Transmit Backend'] === 'rp1-gpclk';
+                if (initialRp1 && section === 'GPIO' && key === 'Transmit Pin') {
+                    if (value !== 4 && value !== 20) throw new RecoveryError('candidate_invalid');
+                    initialPin = value;
+                }
+                draft = clone(changed.draft);
+                edited = !same(draft,current.draft) || (initialRp1 && initialPin !== undefined);
+                ++revision;
             },
             async save(stillAuthorized, confirmBoard = false) {
                 if (pending || sending) throw new RecoveryError('operation_pending');

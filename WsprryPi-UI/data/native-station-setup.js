@@ -37,8 +37,25 @@
         node("qrss_config").hidden = !node("qrss_mode").checked;
         if (node("qrss_mode").checked) syncSelectedCwModeControls();
     }
+    const pinField = node("tx_pin");
+    const pinHint = node("tx-pin-hint");
+    const ordinaryHint = pinHint.textContent;
+    const placeholder = new Option("Select a pin…", "");
+    placeholder.disabled = true;
+    function releasePin() {
+        if (!placeholder.parentElement) return;
+        placeholder.remove();
+        pinField.removeAttribute("aria-required");
+        pinHint.textContent = ordinaryHint;
+    }
     function backendDisplay() {
         backend = client.draft.Operation["Transmit Backend"];
+        if (current.validation === "initialization" && backend === "rp1-gpclk") {
+            if (!placeholder.parentElement) pinField.prepend(placeholder);
+            if (client.needsInitialPin) pinField.value = "";
+            pinField.setAttribute("aria-required", "true");
+            pinHint.textContent = "Choose GPIO4 or GPIO20 to match your wiring. Transmission stays off.";
+        } else releasePin();
         const supported = backend === gpioBackend() || backend === "si5351" && synthesizer;
         root.ConfigurationRecovery.driverHelp(node("rp1DriverHelp"), output, backend === "si5351");
         const hint = node("backendPlatformHint");
@@ -96,6 +113,9 @@
         if (unresolved.length) validation = "Resolve unavailable settings before saving: " + unresolved.join(", ") + ".";
         else if (backend !== current.draft.Operation["Transmit Backend"] && backend !== gpioBackend() && !(backend === "si5351" && synthesizer))
             validation = "The selected output is unavailable. Choose an available output before saving.";
+        else if (client.needsInitialPin)
+            validation = "On the Transmitter tab, choose GPIO4 or GPIO20 under Transmit Pin" +
+                (synthesizer ? ", or select Si5351." : ".");
         else if (draft.Operation.Transmit !== false || draft.Operation["Enable on Boot"] !== "Never")
             validation = "Initial setup requires transmission and automatic startup to be off.";
         else if (draft.Operation["Use LED"] && draft.Operation["LED Pin"] < 0 || draft.Operation["Use Shutdown"] && draft.Operation["Shutdown Button"] < 0)
@@ -330,6 +350,6 @@
         root.ConfigurationRecovery.scheduleInitialAutosave();
     }
     for (const name of ["input","change","click","submit"]) form.addEventListener(name,edit,true);
-    root.NativeStationSetup = {hydrate,allowed,refreshPresets,get invalid(){return invalid.size > 0 || !!validation;},
+    root.NativeStationSetup = {hydrate,releasePin,allowed,refreshPresets,get invalid(){return invalid.size > 0 || !!validation;},
         get error(){return invalid.values().next().value || validation;},get invalidEdit(){return editedInvalid;}};
 })(window);

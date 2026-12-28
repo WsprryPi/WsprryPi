@@ -50,6 +50,7 @@
         observer?.disconnect();
         rendering = true;
         anchorTop = node('gridsquare').getBoundingClientRect().top;
+        root.NativeStationSetup.releasePin();
         active = installing = false;
         pauseInitialAutosave();
         resumeInitialAutosave = false;

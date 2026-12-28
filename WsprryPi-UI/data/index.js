@@ -2853,7 +2853,7 @@ function refreshTransmitGpioOptions() {
         const optionValue = String($option.val() || "");
         const keepCurrentSelection =
             Number.isInteger(currentPin) && String(currentPin) === optionValue;
-        const shouldDisable = reservedPins.has(optionValue) && !keepCurrentSelection;
+        const shouldDisable = !optionValue || (reservedPins.has(optionValue) && !keepCurrentSelection);
 
         $option.prop("disabled", shouldDisable);
     });
