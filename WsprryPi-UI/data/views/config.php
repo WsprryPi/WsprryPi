@@ -133,7 +133,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     <div class="row gx-2 gy-3 align-items-start">
                                         <div class="col-md-6 config-stacked-field">
                                             <label for="callsign" class="form-label">
-                                                Call Sign
+                                                Callsign
                                             </label>
                                             <input
                                                 type="text"
