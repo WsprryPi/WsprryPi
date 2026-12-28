@@ -6,7 +6,7 @@ The [station installer](../../scripts/install.sh) uses a [signed APT repository]
 
 **Stop before any package operation on managed or uncertain RP1 installations.** Preserve the old driver, client, receipts, and enrollment helper. Upgrading the driver alone can remove the node. Replacing the client first can strand the driver. The old owner must complete retirement before conversion. A passive package alone does not establish managed ownership. Do not remove records to make the checks pass.
 
-Use the station bootstrap as root. The default full profile includes the web service. Select `--full`, `--core-only` (alias `--no-web`), or `--repository-only` for enrollment alone. Station package setup performs any necessary script conversion. Read the conversion consequences below before running it. RP1 remains independently managed in every profile, including with explicit `--no-rp1`.
+Use the station bootstrap as root. The default full profile includes the web service. Select `--full`, `--core-only` (alias `--no-web`), or `--repository-only` for enrollment alone. Station package setup performs any necessary script conversion. Read the conversion consequences below before running it. Use `--no-rp1` to omit automatic driver setup on a new station.
 
 Choose one fresh subscription with `--channel stable`, `--channel testing` (default), or `--channel development`. Stable uses `main node`, testing uses `main testing node node-testing`, and development uses `main testing development node node-testing node-development`. Reruns preserve existing subscriptions including Insights. Conflicting channel or installed profile requests stop for administrator review. For a streamed installer, `REPO_BRANCH` selects the matching bootstrap source (`devel` by default or `main`). The shell verifies its SHA-256 before execution. Changing the source branch does not change package subscriptions.
 
@@ -30,7 +30,9 @@ Conversion disables transmission and sets Enable on Boot to Never. The applicati
 
 Debhelper generates systemd lifecycle actions for each service. Installation, replacement, and exact reinstall may restart services. Inspect unit state and logs after package configuration. A successful dpkg exit alone cannot establish service readiness. Logging stays opt-in. The web package activates its Apache configuration and refreshes the daemon when the web profile changes.
 
-RP1 is optional. Install and upgrade the driver independently. Its package owns kernel prerequisites, overlays, and reboot policy. A station package operation never selects a route or initiates a reboot.
+On a fresh supported Pi 5 or CM5 station the bootstrap requests exact headers for every installed stock 2712 and v8 kernel, the corresponding header metapackages for updates, and build tools before installing the standalone RP1 package. The driver checks build prerequisites before unpack. A separate APT transaction installs the driver, then the bootstrap checks package eligibility and module installation before installing the station. These transactions are independent. Earlier successful package changes remain if a later operation fails. Review APT errors before retrying. An installed driver is left alone on retry. The bootstrap never selects a pin, loads modules, or reboots the Pi.
+
+APT handles subsequent independent package updates and DKMS handles module rebuilds. Station packages only suggest RP1. Migration, repository enrollment, existing stations, and explicit `--no-rp1` skip driver setup. Existing managed-driver checks still apply. Bookworm armhf, unknown boards, disabled DKMS, offline images, and unsupported running kernels skip automatic driver installation. Trixie armhf requires a supported 64-bit kernel and available matching headers. The bootstrap does not enable a foreign architecture or change kernel repositories.
 
 ## Shared APT repository and Insights ownership
 

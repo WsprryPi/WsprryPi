@@ -21,11 +21,18 @@ class Bootstrap(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        self.args = Namespace(full=False, core_only=False, channel=None, repository_only=False)
+        self.args = Namespace(no_rp1=False, full=False, core_only=False, channel=None, repository_only=False)
         self.status = 'wsprrypi-core installed'
         self.holds = 'rp1-gpclk-dkms'
         self.commands = []
-        for context in (patch.multiple(b, DEVICE_TREE=root, ROOT=root, INFO=root, CONFIG=root/'enrollment.json',
+        self.kernel = '6.12.1+rpt-rpi-2712'
+        (root/'lib/modules'/self.kernel).mkdir(parents=True)
+        self.platform = ('trixie', 'arm64')
+        self.provider = 'eligible'
+        self.version = '3.0.0-1'
+        for context in (patch.object(b, 'platform_info', side_effect=lambda: self.platform),
+                        patch.object(b.os, 'uname', return_value=Namespace(release=self.kernel)),
+                        patch.multiple(b, SYSTEM=root, DEVICE_TREE=root, ROOT=root, INFO=root, CONFIG=root/'enrollment.json',
                                        SOURCE=root/'source', TOOL=root/'tool', RETIRED=(),
                                        APT=root/'apt', DPKG=root/'dpkg'),
                         patch.object(b, 'trusted', Path.read_bytes), patch.object(b, 'enroll', return_value=None),
@@ -39,6 +46,10 @@ class Bootstrap(unittest.TestCase):
         if command == 'apt-get':
             self.assertIn('--simulate', args)
             return getattr(self, 'plan', '')
+        if command == '/usr/bin/python3':
+            return self.provider
+        if command == 'apt-cache' and args[-1] == b.DRIVER:
+            return 'Candidate: '+self.version
         if command == 'apt-cache':
             return 'Candidate: 4.0.0~rc.2.8-1'
         self.assertEqual(command, 'dpkg-query')
@@ -192,7 +203,7 @@ class Bootstrap(unittest.TestCase):
                         self.assertEqual(err.getvalue().count('Details follow installation.'), 1)
                         self.assertNotIn('Radio output', err.getvalue())
                         raise subprocess.CalledProcessError(100, cmd)
-                with patch.object(b.subprocess, 'check_call', side_effect=check), self.assertRaises(subprocess.CalledProcessError):
+                with patch.object(b.subprocess, 'check_call', side_effect=check), self.assertRaisesRegex(ValueError, 'RP1 setup failed'):
                     b.bootstrap(self.args)
                 self.assertEqual(out.getvalue(), '')
                 self.assertIn('An external Si5351 does not need this driver.', err.getvalue())
@@ -209,15 +220,140 @@ class Bootstrap(unittest.TestCase):
         self.assertLess(text.index('Details follow installation.'), text.index('Radio output'))
         self.assertEqual(text.count('https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html'), 1)
         prose = ' '.join(text.split())
-        for phrase in ('Directly from a GPIO pin', 'check or install the driver before transmitting',
-                       "Si5351 connects to the Pi's GPIO header", 'optional RP1 driver',
-                       'installed and idle without affecting the Si5351', 'Not sure?', 'install the driver later'):
-            self.assertIn(phrase, prose)
+        self.assertIn('driver is optional and can stay installed and idle', prose)
+        self.assertNotIn('install the driver later', prose)
         guide = text[text.index('==='):].splitlines()
         # Leave room for the prompt, including a wrapped URL on a narrow terminal.
         self.assertLessEqual(sum((len(line) // 48) + 1 for line in guide), 23)
         for line in text.splitlines():
             self.assertLessEqual(len(line), 79 if line.startswith('https://') else 47)
+
+    def test_rp1_install_order_and_headers(self):
+        self.pi5()
+        self.status = ''
+        for name in ('6.12.2+rpt-rpi-2712', '6.12.2+rpt-rpi-v8', '6.12.2+rpt-rpi-v7', 'custom'):
+            (b.SYSTEM/'lib/modules'/name).mkdir()
+        # An unrelated WSPR receiver is not a legacy WsprryPi station.
+        (b.SYSTEM/'var/log/wsprdaemon').mkdir(parents=True)
+        for core in (False, True):
+            self.commands.clear()
+            self.args.core_only = core
+            with patch.object(sys, 'stderr', io.StringIO()) as err:
+                b.bootstrap(self.args)
+            update, prerequisites, driver, station = self.commands
+            self.assertEqual(update[-1], 'update')
+            self.assertEqual([x for x in prerequisites if x.startswith('linux-headers-')], [
+                'linux-headers-'+self.kernel, 'linux-headers-6.12.2+rpt-rpi-2712',
+                'linux-headers-6.12.2+rpt-rpi-v8', 'linux-headers-rpi-2712', 'linux-headers-rpi-v8'])
+            for tool in ('make','gcc-aarch64-linux-gnu','device-tree-compiler','dkms'):
+                self.assertIn(tool, prerequisites)
+            for cmd in (prerequisites, driver):
+                self.assertIn('--no-remove', cmd)
+            self.assertEqual(driver[-1], 'rp1-gpclk-dkms=3.0.0-1')
+            self.assertTrue(station[-1].startswith(('wsprrypi-core' if core else 'wsprrypi')+'='))
+            self.assertIn('RP1 installed. Restart', err.getvalue())
+
+    def test_skip_existing_and_unsupported(self):
+        self.pi5()
+        for status, platform, marker in (
+            ('rp1-gpclk-dkms installed', ('trixie','arm64'), None),
+            ('wsprrypi-core config-files', ('trixie','arm64'), None),
+            ('', ('bookworm','armhf'), None),
+            ('', ('trixie','arm64'), 'usr/local/etc/wspr.ini'),
+            ('', ('trixie','arm64'), 'usr/local/bin/wsprrypi'),
+            ('', ('trixie','arm64'), 'var/lib/wsprrypi'),
+            ('', ('trixie','arm64'), 'etc/rp1-gpclk-dkms/disable-dkms')):
+            self.commands.clear()
+            self.status, self.platform = status, platform
+            if marker:
+                path = b.SYSTEM/marker
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            with patch.object(sys, 'stderr', io.StringIO()) as err:
+                b.bootstrap(self.args)
+            self.assertEqual(len(self.commands), 2)
+            self.assertNotIn('RP1 installed.', err.getvalue())
+            if marker:
+                path.unlink()
+
+    def test_platform_and_retry_boundaries(self):
+        self.pi5()
+        self.status = ''
+        self.platform = ('trixie','armhf')
+        original = self.output
+        def multiarch(cmd, *args):
+            if cmd == 'dpkg' and args == ('--print-foreign-architectures',):
+                return 'arm64'
+            return original(cmd, *args)
+        with patch.object(b, 'output', side_effect=multiarch), patch.object(sys, 'stderr', io.StringIO()):
+            b.bootstrap(self.args)
+        self.assertIn('linux-headers-rpi-2712:arm64', self.commands[1])
+        self.commands.clear()
+        self.platform = ('bookworm','arm64')
+        with patch.dict(b.os.environ, SYSTEMD_OFFLINE='1'), patch.object(sys, 'stderr', io.StringIO()):
+            b.bootstrap(self.args)
+        self.assertEqual(len(self.commands), 2)
+        self.commands.clear()
+        with patch.object(b.os, 'uname', return_value=Namespace(release='custom')), patch.object(sys, 'stderr', io.StringIO()):
+            b.bootstrap(self.args)
+        self.assertEqual(len(self.commands), 2)
+        self.commands.clear()
+        def changed(cmd):
+            self.commands.append(cmd)
+            if 'dkms' in cmd:
+                self.status = 'rp1-gpclk-dkms installed'
+        with patch.object(b.subprocess, 'check_call', side_effect=changed), patch.object(sys, 'stderr', io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'driver changed'):
+                b.bootstrap(self.args)
+            self.assertEqual(len(self.commands), 2)
+            self.commands.clear()
+            b.bootstrap(self.args)
+            self.assertEqual(len(self.commands), 2)
+            self.assertIn('wsprrypi=4.0.0~rc.2.8-1', self.commands[-1])
+
+    def test_rp1_plan_cannot_change_station_or_remove_packages(self):
+        self.pi5()
+        self.status = ''
+        for self.plan in ('Inst wsprrypi-web','Conf wsprrypi-core:arm64','Inst rp1-gpclk-dkms','Remv unrelated'):
+            self.commands.clear()
+            with self.assertRaises(ValueError), patch.object(sys, 'stderr', io.StringIO()):
+                b.bootstrap(self.args)
+            self.assertEqual(len(self.commands), 1)
+
+    def test_no_rp1_rejects_indirect_install(self):
+        self.status = ''
+        self.args.no_rp1 = True
+        self.plan = 'Inst rp1-gpclk-dkms:arm64 (3.0.0-1)'
+        with self.assertRaisesRegex(ValueError, 'independent RP1'):
+            b.bootstrap(self.args)
+        self.assertEqual(len(self.commands), 1)
+
+    def test_missing_running_kernel_and_failed_verification(self):
+        self.pi5()
+        self.status = ''
+        with patch.object(sys, 'stderr', io.StringIO()) as err:
+            with patch.object(b.os, 'uname', return_value=Namespace(release='6.12.99+rpt-rpi-2712')):
+                with self.assertRaisesRegex(ValueError, 'kernel files are missing'):
+                    b.bootstrap(self.args)
+            self.assertEqual(len(self.commands), 1)
+            def reject_modules(command, *args):
+                if command == '/usr/bin/python3' and args[-1] == 'installed':
+                    raise subprocess.CalledProcessError(1, args)
+                return self.output(command, *args)
+            with patch.object(b, 'output', side_effect=reject_modules), self.assertRaisesRegex(ValueError, 'RP1 setup failed'):
+                b.bootstrap(self.args)
+            self.assertNotIn('Radio output', err.getvalue())
+            self.assertEqual(self.commands[-1][-1], 'rp1-gpclk-dkms=3.0.0-1')
+
+    def test_driver_failure_stops_before_station(self):
+        self.pi5()
+        self.status = ''
+        for self.version, self.provider in [('(none)','eligible'), ('2.0.6-1','eligible'), ('3.0.0-1','inactive')]:
+            self.commands.clear()
+            with patch.object(sys, 'stderr', io.StringIO()) as err, self.assertRaisesRegex(ValueError, 'RP1 setup failed'):
+                b.bootstrap(self.args)
+            self.assertNotIn('Radio output', err.getvalue())
+            self.assertFalse(any(cmd[-1].startswith('wsprrypi=') for cmd in self.commands))
 
     def test_unwritable_advisory_stream(self):
         self.pi5()
@@ -240,16 +376,16 @@ class Bootstrap(unittest.TestCase):
 
     def test_no_advice_for_ambiguous_or_ineligible_hosts(self):
         with patch.object(sys, 'stderr', io.StringIO()) as err:
-            b.advise_rp1()  # No device tree
+            self.assertIsNone(b.rp1_board())  # No device tree
             for ids in (b'', b'raspberrypi,4-model-b\0brcm,bcm2711\0', b'raspberrypi,500\0brcm,bcm2712\0',
                         b'raspberrypi,5-model-b\0brcm,bcm2712', b'raspberrypi,5-model-b\0brcm,bcm2712\0brcm,bcm2711\0'):
                 self.pi5(ids=ids)
-                b.advise_rp1()
+                self.assertIsNone(b.rp1_board())
             self.pi5(model=b'Raspberry Pi 500')
-            b.advise_rp1()
+            self.assertIsNone(b.rp1_board())
             self.pi5()
             with patch.object(Path, 'read_bytes', side_effect=PermissionError):
-                b.advise_rp1()
+                self.assertIsNone(b.rp1_board())
             with patch.object(sys, 'stdout', io.StringIO()):
                 b.bootstrap(self.args)  # Already managed
                 self.args.repository_only = True

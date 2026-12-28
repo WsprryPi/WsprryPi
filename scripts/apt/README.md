@@ -6,7 +6,9 @@ The node bootstrap enrolls fresh nodes in testing. Preserve existing subscriptio
 
 The installer authenticates `station_bootstrap.py` by SHA-256. The bootstrap authenticates the initial keyring package. APT verifies indexes and packages using the scoped source.
 
-Use `--core-only` or `--no-web` for core only and `--repository-only` for enrollment alone. Install the optional RP1 package independently.
+Use `--core-only` or `--no-web` for core only and `--repository-only` for enrollment alone. On supported new Pi 5 and CM5 stations, the bootstrap installs the standalone RP1 package and headers through APT unless `--no-rp1` is specified. Existing stations retain their driver setup.
+
+Run `bash /src/scripts/apt/rp1_bootstrap_test.sh` only in a fresh, disconnected Debian container with dpkg-dev and scripts mounted read-only at `/src/scripts`. It tests the real APT transaction sequence using inert local packages. It does not exercise the actual driver or a kernel build.
 
 ## Production bootstrap inputs
 

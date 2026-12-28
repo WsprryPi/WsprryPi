@@ -31,6 +31,9 @@ RETIRED = (*DROPINS, Path('/etc/systemd/system/wsprrypi-apt-recovery.service'),
            TOOL.with_name('apt_first_install.py'))
 INFO = Path('/var/lib/dpkg/info')
 DEVICE_TREE = Path('/proc/device-tree')
+SYSTEM = Path('/')
+DRIVER = 'rp1-gpclk-dkms'
+RP1_KERNEL = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+\+rpt-rpi-(2712|v8)')
 PACKAGES = ('wsprrypi-core', 'wsprrypi-web', 'wsprrypi')
 
 
@@ -68,10 +71,15 @@ def node_source(components, channel):
     return components if current else ' '.join([*words, *wanted])
 
 
-def enroll(channel):
+def platform_info():
     suite = output('sh', '-c', '. /etc/os-release; echo "$VERSION_CODENAME"')
     arch = output('dpkg', '--print-architecture')
     require(suite in ('bookworm', 'trixie') and arch in ('arm64', 'armhf'), 'Unsupported station')
+    return suite, arch
+
+
+def enroll(channel):
+    suite, arch = platform_info()
     prefix = f'Types: deb\nURIs: {PRODUCTION_REPO}\nSuites: {suite}\nComponents: '
     suffix = f'\nArchitectures: {arch}\nSigned-By: {ARCHIVE_KEY}\n'
     existing = os.path.lexists(SOURCE)
@@ -174,8 +182,8 @@ def bootstrap(args):
         if names and not transition:
             print('Already managed by APT. Use APT for updates.')
             return
-        board = install_node(args, names, paths, transition, [])
-        show_output_guide(board)
+        result = install_node(args, names, paths, transition, [])
+        show_output_guide(result)
         return
 
     # Let only this transaction see the new components. The live source stays
@@ -188,10 +196,10 @@ def bootstrap(args):
         staged = Path(folder)/SOURCE.name
         staged.write_text(desired)
         staged.chmod(0o644)
-        board = install_node(args, names, paths, transition, ['-o', 'Dir::Etc::sourceparts=' + folder])
+        result = install_node(args, names, paths, transition, ['-o', 'Dir::Etc::sourceparts=' + folder])
         require(trusted(SOURCE).decode() == original, 'APT source changed during transition')
         staged.replace(SOURCE)
-    show_output_guide(board)
+    show_output_guide(result)
 
 
 def check_time_swap(removals, installs):
@@ -219,17 +227,27 @@ def check_transaction(stream):
     check_time_swap(removals, installs)
 
 
-@contextmanager
-def station_install(options, request):
+def station_plan(options, request):
     apt = ['apt-get', *options, '-y', '--no-install-recommends']
-    args = ['install', request]
-    plan = output(*apt, '--simulate', *args).splitlines()
+    plan = output(*apt, '--simulate', 'install', request).splitlines()
+    require(not any(line.split()[1].split(':')[0] == DRIVER for line in plan
+                    if line.startswith(('Inst ', 'Conf ', 'Remv ', 'Purg '))),
+            'Station installation cannot change the independent RP1 package')
     removals = [line.split()[1] for line in plan if line.startswith(('Remv ', 'Purg '))]
     if not removals:
-        yield [*apt, '--no-remove', *args]
-        return
+        return apt, False
     check_time_swap(removals, [line.split()[1] for line in plan if line.startswith('Inst ')])
     require(not any(line.startswith('Purg ') for line in plan), 'Unexpected APT purge')
+    return apt, True
+
+
+@contextmanager
+def station_install(options, request):
+    apt, swap = station_plan(options, request)
+    args = ['install', request]
+    if not swap:
+        yield [*apt, '--no-remove', *args]
+        return
     # APT keys protocol options by the first word of the hook command.
     # Give this hook its own name so existing Python hooks keep their protocol.
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='wsprrypi-apt-') as folder:
@@ -248,7 +266,7 @@ def print_advisory(message):
         pass
 
 
-def advise_rp1():
+def rp1_board():
     # Match the standalone driver's supported board and SoC pairs.
     try:
         raw = (DEVICE_TREE / 'compatible').read_bytes()
@@ -270,38 +288,124 @@ def advise_rp1():
         return
     name = re.sub(rb' [Rr]ev [0-9]+(?:\.[0-9]+)*\Z', b'', model[:-1])
     if name in models.get(boards[0], ()):
-        board = 'Raspberry Pi 5' if boards[0] == b'raspberrypi,5-model-b' else 'Compute Module 5'
-        print_advisory(
-            f'{board} detected.\n'
-            'Direct GPIO output requires RP1 GPCLK.\n'
-            'An external Si5351 does not need this driver.\nDetails follow installation.')
-        return board
+        return 'Raspberry Pi 5' if boards[0] == b'raspberrypi,5-model-b' else 'Compute Module 5'
 
 
-def show_output_guide(board):
+def existing_station():
+    # A script installation can predate both dpkg and the enrollment record.
+    # Match the legacy entry points consumed by debian/provision.py.
+    paths = ('usr/local/etc/wsprrypi.ini', 'usr/local/etc/wspr.ini', 'usr/local/etc/wsprrypi-listeners.json',
+             'usr/local/etc/wsprrypi-apache-network-policy.conf', 'usr/local/lib/wsprrypi',
+             'etc/wsprrypi', 'var/lib/wsprrypi', 'usr/bin/wsprrypi',
+             'etc/apache2/sites-enabled/wsprrypi.conf', 'etc/apache2/sites-available/wsprrypi.conf')
+    programs = ('wspr', 'wspr_debug', 'wsprrypi', 'wsprrypi_debug', 'wspr-watch.py', 'wspr_watch.py')
+    services = ('wspr', 'wsprrypi', 'wsprrypi-web', 'wsprrypi-maintenance', 'wsprrypi-rp1-reconcile',
+                'wspr-watch', 'wspr_watch')
+    markers = [SYSTEM/path for path in paths]
+    markers.extend(SYSTEM/'usr/local/bin'/name for name in programs)
+    markers.extend(SYSTEM/folder/(name+'.service') for folder in ('etc/systemd/system', 'usr/lib/systemd/system')
+                   for name in services)
+    markers.append(SYSTEM/'etc/systemd/system/wsprrypi.service.d/92-rp1-reconcile.conf')
+    markers.extend(SYSTEM/folder/name for folder in ('var/www/html', 'var/log', 'etc/logrotate.d')
+                   for name in ('wspr', 'wsprrypi', 'WsprryPi'))
+    return any(os.path.lexists(path) for path in markers)
+
+
+def rp1_packages():
+    # Track future kernel updates as well as every currently installed ABI.
+    kernels = sorted(path.name for path in (SYSTEM/'lib/modules').iterdir()
+                     if RP1_KERNEL.fullmatch(path.name) and path.is_dir() and not path.is_symlink())
+    require(os.uname().release in kernels, 'Running Raspberry Pi kernel files are missing. Restart after updates and retry.')
+    families = sorted({name.rsplit('-', 1)[1] for name in kernels})
+    headers = ['linux-headers-'+name for name in kernels]
+    headers.extend('linux-headers-rpi-'+family for family in families)
+    # Do not enable a foreign architecture or change the station's APT sources.
+    if platform_info()[1] == 'armhf' and 'arm64' in output('dpkg', '--print-foreign-architectures').splitlines():
+        headers = [name+':arm64' for name in headers]
+    return headers + ['dkms', 'make', 'gcc-aarch64-linux-gnu', 'device-tree-compiler']
+
+
+def prior_package_state():
+    for line in output('dpkg-query', '-W', '-f=${Package} ${Status}\\n').splitlines():
+        package, selection, error, status = line.split()
+        if package in (*PACKAGES, DRIVER):
+            require(error == 'ok' and status in ('installed', 'config-files', 'not-installed'),
+                    'Finish package recovery before installing WsprryPi.')
+            if status != 'not-installed' or selection == 'hold':
+                return True
+    return any(os.path.lexists(SYSTEM/path) for path in
+               ('usr/libexec/rp1-gpclk-dkms', 'var/lib/rp1-gpclk-dkms', 'var/lib/dkms/rp1-gpclk-dkms'))
+
+
+def install_rp1(options):
+    apt = ['apt-get', *options, '-y', '--no-install-recommends', '--no-remove']
+    policy = output('apt-cache', *options, 'policy', DRIVER)
+    candidate = re.search(r'^\s*Candidate: (3\.[^\s]+)$', policy, re.M)
+    require(candidate, 'No compatible RP1 driver available. Check the WsprryPi APT repository.')
+    driver = DRIVER+'='+candidate[1]
+    prerequisites = rp1_packages()
+    # The driver's preinst checks build tools before ordinary Depends are
+    # guaranteed configured. Complete that transaction first.
+    for packages in (prerequisites, [driver]):
+        plan = output(*apt, '--simulate', 'install', *packages)
+        for line in plan.splitlines():
+            require(not line.startswith(('Remv ', 'Purg ')), 'Unexpected removal in the RP1 plan')
+            if line.startswith(('Inst ', 'Conf ')):
+                name = line.split()[1].split(':')[0]
+                require(name not in PACKAGES and (name != DRIVER or packages == [driver]),
+                        'Unexpected station or RP1 change in the APT plan')
+        require(not retirement() and not os.path.lexists(CONFIG) and not prior_package_state()
+                and not existing_station(), 'Station or driver changed during RP1 setup')
+        subprocess.check_call([*apt, 'install', *packages])
+    guard = '/usr/libexec/rp1-gpclk-dkms/package_preflight.py'
+    require(output('/usr/bin/python3', '-I', guard, 'policy') == 'eligible',
+            'The RP1 package is installed but inactive.')
+    output('/usr/bin/python3', '-I', guard, 'installed')
+
+
+def output_plan(board, args, names, transition):
     if not board:
         return
+    reason = None
+    if args.no_rp1:
+        reason = 'Skipped RP1 installation (--no-rp1).'
+    elif names or transition or existing_station():
+        reason = 'Existing station. RP1 left unchanged.'
+    elif (os.environ.get('SYSTEMD_OFFLINE') == '1' or
+          os.path.lexists(SYSTEM/'etc/rp1-gpclk-dkms/disable-dkms') or
+          os.path.lexists(SYSTEM/'etc/dkms/no-autoinstall')):
+        reason = 'Automatic driver setup is disabled.'
+    elif platform_info() == ('bookworm', 'armhf') or not RP1_KERNEL.fullmatch(os.uname().release):
+        reason = 'RP1 needs a supported 64-bit Pi kernel and OS.'
+    elif prior_package_state():
+        reason = 'Existing package state. RP1 left unchanged.'
+    return board, reason
+
+
+def announce_output(result):
+    board, reason = result
+    print_advisory(f'{board} detected.\n' + (reason or 'Installing the RP1 driver for GPIO output.') +
+                   '\nAn external Si5351 does not need this driver.\nDetails follow installation.')
+
+
+def show_output_guide(result):
+    if not result:
+        return
+    board, reason = result
+    action = reason or ('RP1 installed. Restart before using GPIO.\n'
+                        'After restarting, open Setup > Transmitter and\n'
+                        'choose the GPIO pin that matches your wiring.')
     print_advisory(f"""
 ==============================================
 {board} detected - Radio output
-Where does your radio signal come from?
+{action}
 
-Directly from a GPIO pin on the Pi?
-  You need the separate RP1 GPCLK driver.
-  WsprryPi does not install it. Follow the
-  guide below to check or install the driver
-  before transmitting.
+GPIO output requires RP1 GPCLK.
+For an external Si5351, the driver is optional
+and can stay installed and idle without
+affecting the Si5351.
 
-An external Si5351 clock generator?
-  You do not need RP1 GPCLK, even if the
-  Si5351 connects to the Pi's GPIO header.
-  The optional RP1 driver can stay installed
-  and idle without affecting the Si5351.
-
-Not sure? Finish setup now. You can install
-the driver later if you choose GPIO output.
-
-RP1 GPCLK installation and requirements:
+RP1 setup and verification:
 https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html""")
 
 
@@ -320,6 +424,17 @@ def install_node(args, names, paths, transition, options):
             break
     else:
         raise ValueError('No station candidate')
+    result = output_plan(rp1_board(), args, names, transition)
+    if result and result[1] is None:
+        # Validate the station plan before independent package work, then
+        # recompute it against the resulting package set.
+        station_plan(options, f'{target}={version}')
+        announce_output(result)
+        try:
+            install_rp1(options)
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            raise ValueError(f'RP1 setup failed: {error}\nReview the error above before retrying. '
+                             'For Si5351 only, you can rerun the installer with --no-rp1.') from error
     with station_install(options, f'{target}={version}') as install:
         if paths or options:
             subprocess.check_call([*install, '--download-only'])
@@ -328,7 +443,8 @@ def install_node(args, names, paths, transition, options):
                 return
             require(station(True) == names, 'Station packages changed during download')
             require(retirement() == paths, 'Station hooks changed during download')
-        board = advise_rp1()
+        if result and result[1] is not None:
+            announce_output(result)
         for path in paths:
             if path != TOOL:
                 path.unlink()
@@ -343,7 +459,7 @@ def install_node(args, names, paths, transition, options):
                      'managed-proxy.json', 'rp1-application-takeover.json'):
             (ROOT/name).unlink(missing_ok=True)
         CONFIG.unlink()
-    return board
+    return result
 
 
 def main():
@@ -353,7 +469,7 @@ def main():
     profile.add_argument('--full', action='store_true')
     profile.add_argument('--core-only', '--no-web', action='store_true')
     parser.add_argument('--channel', choices=CHANNELS, action='append')
-    parser.add_argument('--no-rp1', action='store_true', help='RP1 is independently installed')
+    parser.add_argument('--no-rp1', action='store_true', help='Skip automatic RP1 installation on a new Pi 5 or CM5 station')
     args = parser.parse_args()
     if args.channel:
         require(len(args.channel) == 1, 'Select one station channel')

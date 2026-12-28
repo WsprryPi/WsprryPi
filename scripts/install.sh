@@ -48,7 +48,8 @@ Usage: install.sh [--full | --core-only | --repository-only] [--no-rp1]
                   [--channel stable|testing|development]
 Full includes the web service. --no-web is an alias for --core-only.
 Fresh installations default to testing. Existing channels are preserved.
-RP1 is always separate. --no-rp1 explicitly leaves the driver alone.
+Fresh supported Pi 5 and CM5 stations install RP1 and matching headers.
+Use --no-rp1 to skip driver setup. Conversions leave RP1 unchanged.
 Conversion stops services, disables transmission and automatic startup,
 and removes imported INI and obsolete files without a backup.
 Use APT for subsequent updates. Services may restart.
@@ -94,7 +95,7 @@ HELP
     else
         cp -- "$directory/station_bootstrap.py" "$staged/bootstrap.py"
     fi
-    digest=6ffe59c235efd9152fc3de8f51902f70d257c02221c941a939be7cb825ab6ced
+    digest=0b68a4ef0f78f2d5feb278d4ce6502f0eef2a137b6e1930f81e2751caa78632e
     if ! printf '%s  %s\n' "$digest" "$staged/bootstrap.py" | sha256sum --check --status; then
         printf '%s\n' 'Station bootstrap checksum mismatch. Obtain a matching installer.' >&2
         return 1
