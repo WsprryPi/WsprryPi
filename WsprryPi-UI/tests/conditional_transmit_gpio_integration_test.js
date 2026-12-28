@@ -551,6 +551,10 @@ async function browserTest() {
         setShutdownPin(19);
         setUseAmp(false);
         setAmpPin(-1);
+        // The PHP fixture has no selector readback. Model an editable native
+        // table so the browser exposes the select's custom validation message.
+        field("native-band-table").hidden = false;
+        field("native-band-table").disabled = false;
         populateBandGpioForm({});
         refreshGpioConflictOptions();
         validateGpioConflictFields();
