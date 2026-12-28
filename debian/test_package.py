@@ -124,6 +124,61 @@ class AptStatus(unittest.TestCase):
 
 
 class Contract(unittest.TestCase):
+    def test_i2c_live_and_offline(self):
+        with patch.dict(provision.os.environ, SYSTEMD_OFFLINE='0'), \
+                patch.object(Path, 'is_dir', return_value=True) as directory, \
+                patch.object(provision.subprocess, 'run') as detect, \
+                patch.object(provision, 'run') as load, patch.object(provision.sys, 'stderr') as errors:
+            detect.return_value.returncode = 1
+            provision.load_i2c_dev()
+            self.assertEqual([c.args[0] for c in detect.call_args_list], [
+                ['/usr/bin/systemd-detect-virt', '--quiet', '--chroot'],
+                ['/usr/bin/systemd-detect-virt', '--quiet', '--container']])
+            load.assert_called_once_with('/lib/systemd/systemd-modules-load', 'wsprrypi-core.conf')
+            errors.write.assert_not_called()
+            load.reset_mock()
+            directory.return_value = False
+            provision.load_i2c_dev()
+            directory.return_value = True
+            with patch.dict(provision.os.environ, SYSTEMD_OFFLINE='1'):
+                provision.load_i2c_dev()
+            detect.side_effect = [Mock(returncode=0), Mock(returncode=1), Mock(returncode=0)]
+            provision.load_i2c_dev()
+            provision.load_i2c_dev()
+            load.assert_not_called()
+            detect.side_effect = None
+            for failure in (None, FileNotFoundError(), provision.subprocess.TimeoutExpired('loader', 90)):
+                directory.side_effect = [True, False]
+                load.side_effect = failure
+                errors.reset_mock()
+                provision.load_i2c_dev()
+                self.assertIn('i2c-dev unavailable', str(errors.write.call_args_list))
+
+    def test_i2c_configure_install_upgrade_and_reinstall(self):
+        user = Mock(pw_uid=100, pw_shell='/usr/sbin/nologin', pw_dir='/nonexistent')
+        with tempfile.TemporaryDirectory() as work, \
+                patch.multiple(provision, ROOT=Path(work), LISTENERS=Path(work)/'listeners.json'), \
+                patch.object(provision, 'directory'), patch.object(provision, 'check_picotool'), \
+                patch.object(provision.pwd, 'getpwnam', return_value=user), \
+                patch.object(provision, 'install_state'), patch.object(provision, 'check'), \
+                patch.object(provision.history, 'safe'), patch.object(provision, 'store') as store, \
+                patch.object(provision.state, 'admit'), patch.object(provision, 'check_live_listeners'), \
+                patch.object(provision.subprocess, 'run'), patch.object(provision, 'load_i2c_dev') as load, \
+                patch.object(provision.state, 'read_listeners', return_value={'role':'pi'}) as listeners:
+            provision.configure(first=True)
+            store.assert_called_once_with(Path(work)/'hardware-setup.json', b'{"phase":"pending"}\n', 0o600)
+            (Path(work)/'application-state').mkdir()
+            store.reset_mock()
+            provision.configure()
+            (Path(work)/'hardware-setup.json').write_text('{"phase":"complete"}')
+            provision.configure()
+            provision.configure()
+            listeners.return_value = {'role':'controller'}
+            with self.assertRaisesRegex(ValueError, 'controller state'):
+                provision.configure()
+            self.assertEqual(load.call_count, 4)
+            store.assert_not_called()
+
     def test_optional_rp1_boot_order(self):
         # Both station profiles use the core unit. Web changes only ExecStart.
         with tempfile.TemporaryDirectory() as work:

@@ -28,6 +28,10 @@ Conversion disables transmission and sets Enable on Boot to Never. The applicati
 
 ## Service and driver recovery
 
+`wsprrypi-core` supplies `/usr/lib/modules-load.d/wsprrypi-core.conf` for boot-time loading of `i2c-dev`. Live station installation, upgrade, and reinstallation apply that file immediately after station validation, including on systems where hardware setup is already complete. Offline images rely on the target's next boot. Local overrides in `/etc/modules-load.d/` take precedence. A failed load produces a warning so GPIO stations can still finish configuration.
+
+Check `/sys/class/i2c-dev` and the intended `/dev/i2c-N` node before selecting Si5351. Loading the userspace interface does not enable a disabled controller or check for a connected synthesizer. A new firmware setting for the onboard controller can still require a reboot. Upgrades leave existing firmware and audio choices intact.
+
 Debhelper generates systemd lifecycle actions for each service. Installation, replacement, and exact reinstall may restart services. Inspect unit state and logs after package configuration. A successful dpkg exit alone cannot establish service readiness. Logging stays opt-in. The web package activates its Apache configuration and refreshes the daemon when the web profile changes.
 
 On a fresh supported Pi 5 or CM5 station the bootstrap requests exact headers for every installed stock 2712 and v8 kernel, the corresponding header metapackages for updates, and build tools before installing the standalone RP1 package. The driver checks build prerequisites before unpack. A separate APT transaction installs the driver, then the bootstrap checks package eligibility and module installation before installing the station. These transactions are independent. Earlier successful package changes remain if a later operation fails. Review APT errors before retrying. An installed driver is left alone on retry. The bootstrap never selects a pin, loads modules, or reboots the Pi.

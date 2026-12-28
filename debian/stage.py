@@ -144,6 +144,7 @@ def stage(profile):
         [binary, "--export-udp-logging-worker"], timeout=30), 0o755)
     recovery_runtime_install.install(binary, Path("src/application_recovery").absolute(), LIB.absolute())
     stage_helpers()
+    put(CORE / "usr/lib/modules-load.d/wsprrypi-core.conf", "i2c-dev\n")
     unit(CORE, "generic", "wsprrypi", "-J --state-directory /var/lib/wsprrypi/application-state --no-web", version)
     unit(CORE, "maintenance", "wsprrypi-maintenance", "--maintenance-worker --role pi", version)
     unit(WEB, "browser", "wsprrypi-web", "--web-service", version)

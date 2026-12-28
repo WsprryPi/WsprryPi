@@ -31,6 +31,15 @@ printf '00000000aabbccdd\0' >/run/pi/serial-number
 printf "raspberrypi,4-model-b\0brcm,bcm2711\0" >/run/pi/compatible
 mount --bind /run/pi /sys/firmware/devicetree/base
 cat /proc/device-tree/model;echo
+i2c_policy=/usr/lib/modules-load.d/wsprrypi-core.conf
+check_i2c_policy(){
+ test "$(cat "$i2c_policy")" = i2c-dev
+ test "$(dpkg-query -S "$i2c_policy")" = "wsprrypi-core: $i2c_policy"
+ # Minimal guest kernels may omit i2c-dev. Check the live interface when supplied.
+ if [[ -d /sys/module/i2c_dev ]] || modinfo i2c-dev >/dev/null 2>&1; then
+  test -d /sys/class/i2c-dev
+ fi
+}
 check_independent(){
  dpkg-query -W -f='${Package} ${db:Status-Status}\n' >/run/package-states
  if [[ $scenario == upgrade ]];then
@@ -63,6 +72,7 @@ if [[ $scenario == deny || $scenario == live ]];then
  printf 'raspberrypi,5-model-b\0brcm,bcm2712\0' >/run/pi/compatible
 fi
 if [[ $scenario == offline ]] && grep -q 'round=2' /proc/cmdline;then
+ check_i2c_policy
  test "$(cat /root/boot1)" != "$(cat /proc/sys/kernel/random/boot_id)"
  cat /proc/sys/kernel/random/boot_id > /root/boot2
  rec=/var/lib/wsprrypi/hardware-setup.json
@@ -89,6 +99,7 @@ if [[ $scenario == offline ]] && grep -q 'round=2' /proc/cmdline;then
  exit 0
 fi
 if [[ $scenario == offline ]] && grep -q 'round=3' /proc/cmdline;then
+ check_i2c_policy
  test "$(cat /root/boot2)" != "$(cat /proc/sys/kernel/random/boot_id)"
  systemctl start wsprrypi
  systemctl is-active wsprrypi
@@ -282,6 +293,7 @@ elif [[ $scenario == retry ]];then
 elif [[ $scenario == offline ]];then
  feed new
  unshare -m bash -ec 'mount -t tmpfs tmpfs /run/systemd; export SYSTEMD_OFFLINE=1;apt-get -y --no-install-recommends install wsprrypi-core'
+ test "$(cat "$i2c_policy")" = i2c-dev
  grep pending "$record"
  test "$(systemctl is-active wsprrypi)" != active
  test "$(cat /etc/modprobe.d/alsa-blacklist.conf)" = '# custom'
@@ -296,6 +308,7 @@ else
  install_station "$target"
 fi
 check_independent
+check_i2c_policy
 test ! -e "$aptroot/transaction.json"
 # Bookworm's build-only lib link must never become a package-owned path.
 for package in wsprrypi-core wsprrypi-web;do
@@ -367,6 +380,7 @@ else
    systemctl is-active wsprrypi-log
   fi
   install_station --reinstall wsprrypi-core wsprrypi-web wsprrypi
+  check_i2c_policy
   check_idle
   curl -fsS --retry 10 --retry-delay 1 --max-time 5 --retry-connrefused http://127.0.0.1/wsprrypi/version >/dev/null
   apt-get -y remove wsprrypi wsprrypi-web
@@ -383,6 +397,7 @@ else
  fi
 fi
 apt-get -y purge wsprrypi-core wsprrypi-web wsprrypi
+test ! -e "$i2c_policy"
 test -s "$source_file"
 test ! -e /usr/bin/wsprrypi
 test "$(systemctl is-active wsprrypi-log)" != active

@@ -197,6 +197,30 @@ def install_state(root, database):
         run('systemctl', 'try-reload-or-restart', 'apache2.service')
 
 
+def load_i2c_dev():
+    # Offline images get the vendor modules-load.d file at unpack time. Never
+    # load a module into the build host, even with /run mounted in a chroot.
+    if (not Path('/run/systemd/system').is_dir() or
+            os.environ.get('SYSTEMD_OFFLINE', '').lower() in ('1', 'yes', 'true', 'on')):
+        return
+    try:
+        for flag in ('--chroot', '--container'):
+            result = subprocess.run(['/usr/bin/systemd-detect-virt', '--quiet', flag],
+                                    stdin=subprocess.DEVNULL, timeout=10)
+            if result.returncode == 0:
+                return
+            if result.returncode != 1:
+                result.check_returncode()
+        # Resolve by basename so administrator overrides also apply at install.
+        run('/lib/systemd/systemd-modules-load', 'wsprrypi-core.conf')
+        if Path('/sys/class/i2c-dev').is_dir():
+            return
+        reason = 'the kernel did not expose /sys/class/i2c-dev'
+    except (OSError, subprocess.SubprocessError) as exc:
+        reason = str(exc)
+    print(f'Warning: i2c-dev unavailable ({reason}). Check kernel module support and local module policy before using Si5351.', file=sys.stderr)
+
+
 def configure(first=False):
     if os.path.lexists('/var/lib/wsprrypi-controller-install'):
         raise ValueError('Controller installation is not a station')
@@ -228,6 +252,7 @@ def configure(first=False):
     check(convert=first)
     if state.read_listeners(LISTENERS)['role'] != 'pi':
         raise ValueError('controller state is not a station')
+    load_i2c_dev()
 
 
 def proxy(settings):
