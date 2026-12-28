@@ -15,6 +15,8 @@ const context = {
     document: { getElementById: id => id === "si5351_i2c_address" ? field : hint },
     selectedTransmitBackend: () => backend,
     selectedI2cBusValue: () => bus,
+    nativeSi5351Transport: () => false, availableI2cBuses: () => [{Number:1},{Number:2}],
+    updateBackendPlatformSupportUi() {},
     selectedAdapterIdentity: () => "",
     formatSi5351Address: String,
     normalizedSi5351Addresses: list => Array.isArray(list) ? list : [],
@@ -82,7 +84,10 @@ assert.equal(populations.length, 0, "older failure cannot replace newer bus stat
 requests[2].done({ "I2C Bus": 2, Addresses: [], "Discovery Error": "Si5351 address discovery timed out" });
 assert.equal(populations.length, 1);
 assert.match(populations[0][3], /timed out/);
-assert.equal(context.window.WSPRRYPI_PLATFORM.si5351Detected, false);
+context.refreshSi5351Addresses(2);
+requests.at(-1).done({"I2C Bus":1, Addresses:["0x61"], "Discovery Error":""});
+assert.match(populations.at(-1)[3], /mismatched/);
+assert.deepEqual(Array.from(populations.at(-1)[2]), []);
 assert.equal(populations[0][1], "0x61", "timeout preserves the saved address");
 console.log("Si5351 single-load scan, inactive-backend, late-reply and timeout UI tests passed");
 const warnings=[];

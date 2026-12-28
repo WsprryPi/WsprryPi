@@ -551,8 +551,11 @@ async function main() {
             driverStatus = backend === "rp1-gpclk" ? "gpio4" : "missing";
             await run("document.getElementById('transmitter-hardware-tab').click()");
             const driver = "document.getElementById('rp1DriverStatus')";
-            await until(driver + ".textContent.includes('" + (backend === "rp1-gpclk" ? "GPIO4 is active" : "not detected") + "')", "Local driver status");
-            if (backend === "si5351") assert(!await run(driver + ".className.includes('danger')"));
+            if (backend === "si5351") {
+                await until(driver + ".hidden && !" + driver + ".textContent", "Si5351 hides RP1 driver status");
+            } else {
+                await until(driver + ".textContent.includes('GPIO4 is active')", "Local driver status");
+            }
             await run("document.getElementById('radio-tab').click()");
             if (backend === "rp1-gpclk") {
                 await until("['4','20'].includes(document.getElementById('tx_pin').value)", "Saved RP1 pin");

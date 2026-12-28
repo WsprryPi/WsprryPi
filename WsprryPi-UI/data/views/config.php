@@ -769,6 +769,9 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                     </div>
                                 </div>
                                 <div id="backendStatus" class="alert mt-3 mb-0" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
+                                <div class="col-12 mt-2" id="si5351-recheck-group" hidden>
+                                    <button type="button" id="si5351-recheck" class="btn btn-outline-primary" aria-describedby="backendPlatformHint backendStatus">Check again</button>
+                                </div>
                                 <div class="transmitter-backend-fields" id="gpio-backend-panel" role="group" aria-labelledby="gpio-output-heading">
 
                                 <h3 id="gpio-output-heading" class="transmitter-backend-fields__title">GPIO Output</h3>

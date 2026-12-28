@@ -2242,6 +2242,7 @@ function populateConfig(callback = null) {
                         restorePersistedConfigDraft();
                     }
                     window.SetupTargets?.localLoaded?.();
+                    if (typeof syncOutputChoices === "function") syncOutputChoices();
                     window.ConfigurationRecovery?.checkDriver?.();
                     if (typeof suspendConfigAutosave === "function") {
                         suspendConfigAutosave(false);

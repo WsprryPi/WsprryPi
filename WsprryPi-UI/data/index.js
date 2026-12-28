@@ -608,8 +608,9 @@ function bindIndexActions() {
         }
         syncBackendPanelVisibility();
     });
+    $("#si5351-recheck").on("click", recheckSi5351);
     $("#transmit_backend, #transmit_gpio").on("change", function (event, refreshInventory = true) {
-        clickTransmitBackend();
+        if (window.WSPRRYPI_PLATFORM) window.WSPRRYPI_PLATFORM.checkingAdapters = false;
         if (selectedTransmitBackend() === "si5351" && refreshInventory) {
             refreshSi5351Addresses(selectedI2cBusValue());
         } else if (selectedTransmitBackend() !== "si5351") {
@@ -617,6 +618,7 @@ function bindIndexActions() {
             ++si5351AddressDiscoverySequence;
             si5351AddressInventoryState.loading = false;
         }
+        clickTransmitBackend();
     });
     $("#tx_pin").on("change", clickTransmitPin);
 
@@ -757,7 +759,9 @@ function bindIndexActions() {
         if (selectedTransmitBackend() === "si5351" && selectedAdapterIdentity()) {
             refreshSi5351Addresses(selectedI2cBusValue(), this.value);
         }
+        updateSi5351Detection();
         validateSi5351I2cAddress();
+        updateBackendPlatformSupportUi();
         validatePage();
     });
     $("#si5351_i2c_bus, #si5351_reference_frequency").on(
@@ -2240,8 +2244,8 @@ function selectedBackendUnavailableMessage() {
         return gpioPlatformRestrictionMessage();
     }
 
-    if (backend === "si5351" && platform.si5351Detected === false) {
-        return si5351UnavailableMessage();
+    if (backend === "si5351") {
+        return si5351OutputState().message;
     }
 
     return "";
@@ -2334,19 +2338,96 @@ function isSi5351MissingReason(reason) {
     );
 }
 
+function si5351OutputState() {
+    const platform = window.WSPRRYPI_PLATFORM || {};
+    const active = selectedTransmitBackend() === "si5351";
+    const native = nativeSi5351Transport();
+    if (platform.si5351Transport === "unavailable")
+        return {disabled: true, unsupported: true, message: "Si5351 is unavailable in this build."};
+    const adapters = availableI2cBuses();
+    const usable = adapters.filter(item => {
+        if (!native && !item.Identity?.startsWith("usb:04d8:00dd:")) return true;
+        return (!native || item.Available) && adapters.filter(other => other.Identity === item.Identity).length === 1;
+    });
+    const busy = platform.checkingAdapters || (active && si5351AddressInventoryState.loading && si5351AddressInventoryState.bus >= 0);
+    if (busy) return {busy, disabled: !active, message: platform.checkingAdapters ?
+        "Checking Si5351 adapters…" : "Checking for a compatible Si5351…"};
+    const error = native ? platform.si5351AdapterDiscoveryError : platform.i2cBusDiscoveryError;
+    if (error || (!usable.length && (native || "i2cBuses" in platform || platform.si5351Detected !== true))) {
+        return {disabled: true, message: error ? "Si5351 adapter discovery failed. " + error :
+            native ? "No available MCP2221A adapter for Si5351." : "No accessible I2C adapters for Si5351. Check I2C settings and device permissions."};
+    }
+    const bus = selectedI2cBusValue();
+    if (usable.length && (!Number.isInteger(bus) || (!native && !usable.some(item => item.Number === bus)))) {
+        if (!active) return {message: ""};
+        return {message: Number.isInteger(bus) ? `I2C bus ${bus} is unavailable. Select an I2C bus present on this system.` :
+            "Select an available, uniquely identified Si5351 adapter."};
+    }
+    if (platform.si5351Detected === false) {
+        const alternate = usable.length > 1 || !!selectedAdapterIdentity() ||
+            si5351AddressInventoryState.addresses.length > 0 || usable.some(item => item.Number !== bus || item.Identity);
+        if (!active && alternate) return {message: ""};
+        return {disabled: !active, message: si5351UnavailableMessage()};
+    }
+    return {message: ""};
+}
+
+function recheckSi5351() {
+    if (!window.SetupTargets?.localWritable || window.ControllerMode?.blocked) return;
+    const platform = window.WSPRRYPI_PLATFORM;
+    if (!platform || platform.si5351Transport === "unavailable" || si5351OutputState().busy) return;
+    const selection = window.SetupTargets.selectionEpoch;
+    const epoch = window.ControllerMode?.verificationEpoch;
+    const request = ++si5351AddressDiscoverySequence;
+    const native = nativeSi5351Transport();
+    platform.checkingAdapters = true;
+    updateBackendPlatformSupportUi();
+    function finish(settings) {
+        if (request !== si5351AddressDiscoverySequence || platform !== window.WSPRRYPI_PLATFORM) return;
+        platform.checkingAdapters = false;
+        if (!window.SetupTargets.localWritable || window.SetupTargets.selectionEpoch !== selection ||
+            window.ControllerMode?.blocked || window.ControllerMode?.verificationEpoch !== epoch) return;
+        const inventory = settings?.Platform;
+        const list = inventory?.[native ? "Si5351 Adapters" : "I2C Buses"];
+        const error = inventory?.[native ? "Si5351 Adapter Discovery Error" : "I2C Bus Discovery Error"];
+        const valid = Array.isArray(list) && typeof error === "string" &&
+            inventory["Si5351 Transport"] === platform.si5351Transport;
+        platform[native ? "si5351Adapters" : "i2cBuses"] = valid ? list : [];
+        platform[native ? "si5351AdapterDiscoveryError" : "i2cBusDiscoveryError"] =
+            valid ? error : "The controller could not refresh the adapter list.";
+        const field = document.getElementById("si5351_i2c_bus");
+        const identity = selectedAdapterIdentity();
+        const bus = identity || native ? field.numericBus : Number(field.value);
+        platform.si5351Detected = null;
+        platform.si5351DetectionError = "";
+        populateI2cBuses(bus, identity);
+        if (selectedTransmitBackend() === "si5351") {
+            refreshSi5351Addresses(selectedI2cBusValue(), null, false);
+        }
+        updateBackendPlatformSupportUi();
+        validatePage();
+    }
+    ajaxWithEndpointFallback(SETTINGS_ENDPOINT, {type:"GET", dataType:"json", cache:false, timeout:CONFIG_REQUEST_TIMEOUT_MS})
+        .done(finish).fail(() => finish(null));
+}
+
 function syncOutputChoices() {
     const platform = window.WSPRRYPI_PLATFORM || {};
     // An inactive RP1 path is unprobed, so allow selecting it for configuration.
     // This does not change transmission readiness or the server's output interlocks.
     const unprobedRp1 = rp1GpioRouteSelectable() && platform.savedTransmitBackend === "si5351";
     const gpioUnavailable = platform.gpioClockTransmissionSupported === false && !unprobedRp1;
-    const synthUnavailable = !si5351UiSupported() || platform.si5351Detected === false;
+    const synth = si5351OutputState();
+    const synthUnavailable = !si5351UiSupported() || !!synth.disabled;
+    const local = window.SetupTargets?.localWritable && !window.ControllerMode?.blocked;
+    $("#si5351-recheck-group").prop("hidden", !local || !si5351UiSupported() || synth.unsupported || !synth.message);
+    $("#si5351-recheck").prop("disabled", !local || !!synth.busy);
     $("#transmit_gpio").prop("disabled", gpioUnavailable);
     $("#transmit_backend").prop("disabled", synthUnavailable);
     // The selected output already has a warning in backendStatus.
     let reason = "";
-    if (selectedTransmitBackend() === "gpio" && synthUnavailable) {
-        reason = si5351UnavailableMessage();
+    if (synth.busy || selectedTransmitBackend() === "gpio") {
+        reason = synth.message;
     } else if (selectedTransmitBackend() === "si5351" && gpioUnavailable) {
         reason = rp1GpioRouteSelectable() ? "Onboard GPIO is unavailable." : gpioPlatformRestrictionMessage();
     }
@@ -2408,7 +2489,10 @@ function updateBackendPlatformSupportUi() {
             : noBackendAvailableMessage());
     syncOutputChoices();
 
-    if (backendWarning) {
+    if (selectedTransmitBackend() === "si5351" && !window.DeviceCatalogUi?.selected()) {
+        if (backendWarning && !si5351OutputState().busy) showBackendStatus(backendWarning, "warning", "platform");
+        else clearBackendStatus("platform");
+    } else if (backendWarning) {
         showBackendStatus(formatBackendBannerMessage(backendWarning), "warning", "platform");
     } else {
         clearBackendStatus("platform");
@@ -3621,7 +3705,7 @@ function populateSi5351Addresses(bus, savedAddress, addresses, error = "", inven
 
     const hint = document.getElementById("si5351-address-hint");
     hint.textContent = si5351AddressInventoryState.error
-        ? `${si5351AddressInventoryState.error} Reload or select the adapter again to retry.`
+        ? `${si5351AddressInventoryState.error} Select Check again to retry.`
         : normalizedAddresses.length === 0
             ? stableSelection
                 ? `No compatible response at ${normalizedSaved} on ${location}. Select the fitted address; valid address changes save automatically.`
@@ -3629,10 +3713,33 @@ function populateSi5351Addresses(bus, savedAddress, addresses, error = "", inven
             : !present
                 ? `The saved address ${normalizedSaved || "is unavailable"}. Select a detected address on ${location}.`
                 : `Detected ${normalizedAddresses.length} compatible address${normalizedAddresses.length === 1 ? "" : "es"} on ${location}.`;
+    updateSi5351Detection();
     validateSi5351I2cAddress();
+    if (selectedTransmitBackend() === "si5351") {
+        updateBackendPlatformSupportUi();
+        if (configAutosaveDirty && !configAutosaveSuspended && !configRevisionConflict && !configAutosaveInFlight) {
+            if (!window.WSPRRYPI_PLATFORM?.si5351Detected && !retainingPiSi5351Endpoint())
+                setConfigValidationStatus("invalid", "Invalid - not saved");
+            else if (["invalid", "pending"].includes(document.getElementById("configSaveStatus")?.dataset.state) &&
+                !configAutosaveTimer && validatePage())
+                setConfigValidationStatus("warning", "Changes not saved");
+        }
+    }
 }
 
-function refreshSi5351Addresses(bus, savedAddressOverride = null) {
+function refreshSi5351Addresses(bus, savedAddressOverride = null, autosave = true) {
+    const platform = window.WSPRRYPI_PLATFORM;
+    const selection = window.SetupTargets?.selectionEpoch;
+    const epoch = window.ControllerMode?.verificationEpoch;
+    if (platform) platform.checkingAdapters = false;
+    if (selectedTransmitBackend() === "si5351" && (!Number.isInteger(bus) ||
+        (!nativeSi5351Transport() && !availableI2cBuses().some(item => item.Number === bus)))) {
+        ++si5351AddressDiscoverySequence;
+        si5351AddressInventoryState.loading = false;
+        if (platform) platform.si5351Detected = false;
+        updateBackendPlatformSupportUi();
+        return;
+    }
     const field = document.getElementById("si5351_i2c_address");
     if (!field || selectedTransmitBackend() !== "si5351" ||
         !Number.isInteger(bus) || bus < 0) return;
@@ -3655,35 +3762,35 @@ function refreshSi5351Addresses(bus, savedAddressOverride = null) {
         identity ? `Checking the selected address on ${window.WSPRRYPI_PLATFORM?.si5351Transport === "mcp2221a-hid" ? "the selected MCP2221A" : `/dev/i2c-${bus}`}.` : `Checking I2C bus ${bus} for compatible addresses from 0x60 through 0x6F.`;
     validateTransmitterHardwareFields();
 
+    updateBackendPlatformSupportUi();
+    const current = () => requestSequence === si5351AddressDiscoverySequence &&
+        platform === window.WSPRRYPI_PLATFORM && selection === window.SetupTargets?.selectionEpoch &&
+        epoch === window.ControllerMode?.verificationEpoch && selectedTransmitBackend() === "si5351" &&
+        selectedI2cBusValue() === bus && selectedAdapterIdentity() === identity;
     ajaxWithEndpointFallback(SI5351_ADDRESSES_ENDPOINT, {
         data: { bus, identity, address: selectedAddress },
         dataType: "json",
         cache: false,
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
     }).done((inventory) => {
-        if (requestSequence !== si5351AddressDiscoverySequence ||
-            selectedTransmitBackend() !== "si5351" || selectedI2cBusValue() !== bus || selectedAdapterIdentity() !== identity) return;
-        if (window.WSPRRYPI_PLATFORM?.si5351Transport === "mcp2221a-hid" &&
-            (!inventory || Array.isArray(inventory) || Object.keys(inventory).sort().join(",") !== "Adapter Identity,Addresses,Discovery Error,I2C Bus,Transport" ||
-             inventory.Transport !== "mcp2221a-hid" || inventory["Adapter Identity"] !== identity ||
-             inventory["I2C Bus"] !== bus || typeof inventory["Discovery Error"] !== "string" ||
-             !Array.isArray(inventory.Addresses) || inventory.Addresses.length > 1 ||
-             inventory.Addresses.some(value => value !== formatSi5351Address(selectedAddress)))) {
+        if (!current()) return;
+        const native = platform?.si5351Transport === "mcp2221a-hid";
+        if (!inventory || inventory["I2C Bus"] !== bus || typeof inventory["Discovery Error"] !== "string" ||
+            ("Adapter Identity" in inventory && inventory["Adapter Identity"] !== identity) ||
+            ("Transport" in inventory && inventory.Transport !== platform?.si5351Transport) ||
+            !Array.isArray(inventory.Addresses) || (native && (Object.keys(inventory).sort().join(",") !== "Adapter Identity,Addresses,Discovery Error,I2C Bus,Transport" ||
+             inventory.Addresses.length > 1 ||
+             inventory.Addresses.some(value => value !== formatSi5351Address(selectedAddress))))) {
             populateSi5351Addresses(bus, savedAddress, [], "The adapter check returned an invalid or mismatched reply.", bus);
             validatePage();
             return;
         }
-        const platform = window.WSPRRYPI_PLATFORM || {};
-        platform.si5351Detected = !inventory?.["Discovery Error"] &&
-            normalizedSi5351Addresses(inventory?.Addresses).includes(formatSi5351Address(savedAddress));
-        platform.si5351DetectionError = String(inventory?.["Discovery Error"] || "");
-        populateSi5351Addresses(bus, savedAddress, inventory?.Addresses,
-            inventory?.["Discovery Error"], inventory?.["I2C Bus"]);
+
+        populateSi5351Addresses(bus, savedAddress, inventory.Addresses, inventory["Discovery Error"], bus);
         validatePage();
-        scheduleAutosave();
+        if (autosave && platform?.si5351Detected) scheduleAutosave();
     }).fail(() => {
-        if (requestSequence !== si5351AddressDiscoverySequence ||
-            selectedTransmitBackend() !== "si5351" || selectedI2cBusValue() !== bus || selectedAdapterIdentity() !== identity) return;
+        if (!current()) return;
         populateSi5351Addresses(bus, savedAddress, [],
             "The controller could not provide Si5351 address discovery.", bus);
         validatePage();
@@ -3715,29 +3822,42 @@ function retainingPiSi5351Endpoint() {
         /^0x6[0-9A-F]$/.test(address) && address === formatSi5351Address(saved["I2C Address"]);
 }
 
+function si5351AddressConfirmed(address) {
+    const state = si5351AddressInventoryState;
+    return !state.loading && state.bus === selectedI2cBusValue() &&
+        !state.error && state.addresses.includes(address);
+}
+
+// Only inventory and explicit address changes may update detection. Validating
+// an unrelated edit must never reinterpret an inactive cache as a failed scan.
+function updateSi5351Detection() {
+    const platform = window.WSPRRYPI_PLATFORM;
+    const state = si5351AddressInventoryState;
+    if (!platform || selectedTransmitBackend() !== "si5351" || state.loading ||
+        state.bus !== selectedI2cBusValue()) return;
+    const address = formatSi5351Address(document.getElementById("si5351_i2c_address").value);
+    platform.si5351Detected = si5351AddressConfirmed(address);
+    platform.si5351DetectionError = state.error;
+    if (!platform.si5351Detected && !state.error) {
+        const location = nativeSi5351Transport() ? "the selected MCP2221A" : `I2C bus ${state.bus}`;
+        platform.si5351DetectionError = state.addresses.length
+            ? `Select a detected Si5351 address on ${location}.`
+            : `No compatible Si5351 detected on ${location}. Check power and wiring.`;
+    }
+}
+
 function validateSi5351I2cAddress() {
     const fld = document.getElementById("si5351_i2c_address");
     if (!fld) return true;
 
     const address = formatSi5351Address(fld.value);
     const retain = retainingPiSi5351Endpoint();
-    if (si5351AddressInventoryState.loading && !retain) {
+    if ((si5351AddressInventoryState.loading || window.WSPRRYPI_PLATFORM?.checkingAdapters) && !retain) {
         fld.setCustomValidity("Wait for the selected address check to finish.");
         clearFieldValidationState(fld);
         return false;
     }
-    const valid = !si5351AddressInventoryState.loading &&
-        si5351AddressInventoryState.bus === selectedI2cBusValue() &&
-        !si5351AddressInventoryState.error &&
-        si5351AddressInventoryState.addresses.includes(address);
-    // Hydrating the inactive panel with an empty cache is not a failed probe.
-    if (selectedTransmitBackend() === "si5351" && !si5351AddressInventoryState.loading &&
-        si5351AddressInventoryState.bus === selectedI2cBusValue() &&
-        window.WSPRRYPI_PLATFORM) {
-        window.WSPRRYPI_PLATFORM.si5351Detected = valid;
-        window.WSPRRYPI_PLATFORM.si5351DetectionError = si5351AddressInventoryState.error;
-        $("#transmit_backend").prop("disabled", !valid);
-    }
+    const valid = si5351AddressConfirmed(address);
     const validSetting = valid || retain;
     fld.setCustomValidity(validSetting ? "" : "Select a detected Si5351 address on the selected adapter.");
     setFieldValidationState(fld, validSetting);
@@ -3784,7 +3904,7 @@ function populateNativeSi5351Adapters(savedBus, savedIdentity) {
     const hint = document.getElementById("si5351-bus-hint");
     hint.textContent = present
         ? `Selected MCP2221A. ${savedIdentity.includes(":path:") ? "This identity belongs to this Mac and USB port. " : ""}Only the selected address is checked. Reload after reconnecting. Identity: ${savedIdentity}`
-        : "Select one available MCP2221A identity. Check the USB connection and access, then reload. No adapter is selected automatically.";
+        : "Select one available MCP2221A identity. Check the USB connection and access, then select Check again. No adapter is selected automatically.";
     if (selectedTransmitBackend() === "si5351") {
         field.setCustomValidity(present ? "" : "Select one available, uniquely identified MCP2221A adapter.");
         setFieldValidationState(field, present);
@@ -3801,7 +3921,7 @@ function availableI2cBuses() {
     if (nativeSi5351Transport()) return nativeSi5351Adapters();
     if (typeof platform.si5351Transport === "string" && platform.si5351Transport !== "linux-i2c") return [];
     if (platform.i2cBusDiscoveryError || !Array.isArray(platform.i2cBuses)) return [];
-    return platform.i2cBuses.filter(bus => bus && Number.isInteger(bus.Number) && bus.Number >= 0 && bus.Number <= 2147483647)
+    return platform.i2cBuses.filter(bus => bus && (bus.Identity === undefined || typeof bus.Identity === "string") && Number.isInteger(bus.Number) && bus.Number >= 0 && bus.Number <= 2147483647)
         .sort((a, b) => a.Number - b.Number);
 }
 
@@ -3873,11 +3993,11 @@ function populateI2cBuses(savedBus, savedIdentity = selectedAdapterIdentity()) {
         }
     }
     hint.textContent = platform.i2cBusDiscoveryError
-        ? "Unable to read I2C adapters. Reload to try again."
+        ? "Unable to read I2C adapters. Select Check again to retry."
         : !Array.isArray(platform.i2cBuses)
         ? "I2C adapter information is unavailable. Reconnect or reload to try again."
         : buses.length === 0
-        ? "No I2C adapters available. Check driver binding and i2c-dev, then reload."
+        ? "No I2C adapters available. Check driver binding and i2c-dev, then select Check again."
         : !present
         ? "The saved adapter is unavailable or ambiguous. Reconnect it or select a unique stable identity."
         : savedIdentity
@@ -4569,6 +4689,10 @@ function flushAutosave() {
     }
 
     if (!validatePage({ allowInvalidStationIdentity: true })) {
+        if (selectedTransmitBackend() === "si5351" && si5351OutputState().busy) {
+            setConfigValidationStatus("pending", "Checking Si5351…");
+            return;
+        }
         setConfigValidationStatus("invalid", "Invalid - not saved");
         return;
     }

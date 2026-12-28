@@ -101,6 +101,51 @@ async function main() {
             assert(await run('byId("rp1_gpio_drive_ma").classList.contains("is-invalid")'));
             await run("WSPRRYPI_PLATFORM = {gpioClockTransmissionSupported:false, si5351Detected:true}; updateBackendPlatformSupportUi()");
             assert(await run('byId("transmit_gpio").disabled && byId("transmit_gpio").checked && !byId("transmit_backend").disabled && transmitBackendForPersistence() === "gpio"'));
+            await run(`
+                window.reads = [];
+                window.saves = 0;
+                scheduleAutosave = () => ++saves;
+                ajaxWithEndpointFallback = (endpoint, options) => {
+                    const pending = $.Deferred();
+                    reads.push({endpoint, options, pending});
+                    return pending;
+                };
+                window.adapters = (...numbers) => ({Platform:{"I2C Buses":numbers.map(Number => ({Number})),
+                    "I2C Bus Discovery Error":"", "Si5351 Transport":"linux-i2c"}});
+                window.synth = byId("transmit_backend");
+                window.retry = byId("si5351-recheck");
+                window.hint = byId("backendPlatformHint");
+                window.warning = byId("backendStatus");
+                WSPRRYPI_PLATFORM = {gpioClockTransmissionSupported:true,si5351Transport:"linux-i2c",i2cBuses:[]};
+                populateI2cBuses(1);
+                populateSi5351Addresses(1,"0x61",[]);
+                byId("callsign").value = "W1AW";
+                updateBackendPlatformSupportUi();
+                synth.click();
+                synth.closest("fieldset").scrollIntoView({block:"start",behavior:"instant"});
+                window.scrollBy(0,-95);
+            `);
+            assert(await run('synth.disabled && !synth.checked && !retry.parentElement.hidden && hint.textContent.includes("No accessible") && !reads.length'));
+            await capture(width + "-no-adapter");
+            await run('retry.click(); retry.click()');
+            assert(await run('reads.length === 1 && reads[0].endpoint === SETTINGS_ENDPOINT && reads[0].options.type === "GET" && retry.disabled'));
+            await run('reads.pop().pending.resolve(adapters(1)); byId("rp1DriverStatus").hidden=false; byId("rp1DriverStatus").textContent="GPIO4 is active"; synth.click(); validatePage()');
+            assert(await run('byId("rp1DriverStatus").hidden && !byId("rp1DriverStatus").textContent'));
+            assert(await run('synth.checked && !synth.disabled && retry.disabled && hint.textContent.includes("Checking") && currentTransmitUnavailableMessage().includes("Checking")'));
+            await run('setConfigSaveStatus("pending","Changes pending"); configAutosaveDirty=true; suspendConfigAutosave(false); configAutosaveNetworkPaused=false; flushAutosave()');
+            assert(await run('byId("configSaveStatus").textContent.includes("Checking Si5351") && reads.length === 1'));
+            await run('reads.pop().pending.resolve({"I2C Bus":1,Addresses:[],"Discovery Error":""}); validatePage()');
+            assert(await run('synth.checked && !synth.disabled && !warning.hidden && WSPRRYPI_PLATFORM.si5351Detected === false && warning.textContent.includes("No compatible Si5351") && !retry.disabled'));
+            assert(await run('byId("configSaveStatus").dataset.state === "invalid"'));
+            await capture(width + "-no-device");
+            await run('saves=0; retry.click(); reads.pop().pending.reject(); true');
+            assert(await run('warning.textContent.includes("could not refresh") && !retry.disabled && synth.checked'));
+            await run('retry.click(); reads.pop().pending.resolve(adapters(2))');
+            assert(await run('!reads.length && warning.textContent.includes("bus 1 is unavailable") && byId("si5351_i2c_bus").value==="1"'));
+            await run('retry.click(); reads.pop().pending.resolve(adapters(1)); reads.pop().pending.resolve({"I2C Bus":1,Addresses:["0x61"],"Discovery Error":""})');
+            assert(await run('!saves && warning.hidden && retry.parentElement.hidden && byId("callsign").value==="W1AW" && byId("si5351_i2c_address").value==="0x61"'));
+            await run('refreshSi5351Addresses(1); byId("transmit_gpio").click(); reads.pop().pending.reject(); true');
+            assert(await run('!synth.checked && warning.hidden && !synth.disabled'));
             await navigate("operation");
             await run(`
                 setSelectedRuntimeTransmitBackend("rp1-gpclk");

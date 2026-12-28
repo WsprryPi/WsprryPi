@@ -168,7 +168,7 @@
         const current = () => request === driverRequest && root.ControllerMode?.transmitter &&
             root.ControllerMode.verificationEpoch === epoch && root.SetupTargets?.localSelected &&
             root.SetupTargets.selectionEpoch === selection && !root.document.hidden &&
-            node('transmitter-hardware-tab')?.classList.contains('active') &&
+            node('transmitter-hardware-tab')?.classList.contains('active') && !node('transmit_backend')?.checked &&
             (initial ? initialOwner() && !blocked && binding.device_id === initialDocument.binding.device_id &&
                 binding.boot_id === initialDocument.binding.boot_id && ['rp1-neutral','rp1-unconfirmed'].includes(onboard) :
                 !active && platform === root.WSPRRYPI_PLATFORM && platform?.raspberryPiGeneration === 5 &&
@@ -196,9 +196,8 @@
             const ok = ['neutral','gpio4','gpio20'].includes(state);
             const help = node('rp1DriverHelp');
             if (help) help.hidden = ok || !help.dataset.guidance;
-            const optional = node('transmit_backend').checked;
             field.className = 'form-text mt-2' + (ok ? ' text-success-emphasis fw-semibold' :
-                optional || state === 'busy' ? '' : ['restart','inhibited','unknown'].includes(state) ? ' text-warning-emphasis' : ' text-danger-emphasis');
+                state === 'busy' ? '' : ['restart','inhibited','unknown'].includes(state) ? ' text-warning-emphasis' : ' text-danger-emphasis');
             field.textContent = (ok ? 'RP1 driver installed and operational. ' : '') + driverMessages.get(state);
             driverTimer = setTimeout(checkDriver, 60000);
         }
