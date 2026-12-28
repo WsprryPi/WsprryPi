@@ -33,13 +33,6 @@
         node("wspr_mode").checked = wspr;
         node("qrss_mode").checked = !wspr && ["QRSS","DFCW","FSKCW"].includes(mode);
         form.querySelectorAll('[name="qrss_type"]').forEach(field => {field.checked = field.value === mode;});
-        if (!wspr) {
-            for (const field of [node("callsign"), node("gridsquare")]) {
-                if (invalid.has(field)) continue;
-                field.setCustomValidity("");
-                clearFieldValidationState(field);
-            }
-        }
         node("wspr_config").hidden = !wspr;
         node("qrss_config").hidden = !node("qrss_mode").checked;
         if (node("qrss_mode").checked) syncSelectedCwModeControls();
@@ -89,14 +82,9 @@
         node("si5351-bus-hint").textContent = "The saved adapter is retained. Discovery is available after setup.";
         node("si5351-address-hint").textContent = "The saved address is retained. Discovery is available after setup.";
     }
-    function signalValidation(mode) {
+    function signalValidation(mode, identityValid) {
         if (mode === "WSPR") {
-            if (["callsign","gridsquare"].some(id => {
-                const field = node(id);
-                setIdentityValidity(field);
-                if (field.validity.customError) setFieldValidationState(field,false);
-                return field.validity.customError;
-            })) return "Enter the station call sign and grid locator.";
+            if (!identityValid) return "Enter the station call sign and grid locator.";
             if (!validateFrequencies()) return node("frequencies").validationMessage || "Enter valid WSPR frequencies.";
             clearFieldValidationState(node("frequencies"));
             return "";
@@ -111,6 +99,13 @@
     }
     function checkCandidate() {
         const draft = client.draft;
+        let identityValid = true;
+        for (const field of [node("callsign"), node("gridsquare")]) {
+            setIdentityValidity(field);
+            const valid = !invalid.has(field) && field.validity.valid;
+            setFieldValidationState(field, valid);
+            if (!valid) identityValid = false;
+        }
         const unresolved = [];
         for (const [section,fields] of Object.entries(draft)) {
             for (const [key,value] of Object.entries(fields)) {
@@ -129,7 +124,7 @@
             validation = "Choose a pin for each enabled Device I/O control.";
         else if (!validateBandGpioFields() || !validateGpioConflictFields() || !validateAmpControlFields())
             validation = "Review pin assignments on Device I/O before saving.";
-        else validation = signalValidation(draft.Operation.Mode);
+        else validation = signalValidation(draft.Operation.Mode, identityValid);
     }
     function allowed(item) {
         if (tabs.includes(item.id)) return item === node(item.id);

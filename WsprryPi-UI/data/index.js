@@ -3366,12 +3366,7 @@ function validatePage(options = {}) {
         }
         clearValidationState("#qrss_config");
     } else {
-        if (stationIdentityIsInvalid()) {
-            activeSelectors.push(":is(#op_info, #qrss_config)");
-        } else {
-            clearValidationState("#op_info");
-            activeSelectors.push("#qrss_config");
-        }
+        activeSelectors.push(":is(#op_info, #qrss_config)");
         if (!validateCwBaseFrequency()) {
             invalidCount++;
         }
@@ -3422,7 +3417,9 @@ function validatePage(options = {}) {
         invalidCount++;
     }
 
-    // ONLY visible/relevant .form-control elements for the selected mode.
+    // Always show identity feedback. Unchanged WSPR placeholders do not block CW.
+    const allowInvalidIdentity = options.allowInvalidStationIdentity ||
+        (mode !== "WSPR" && !stationIdentityIsInvalid());
     document
         .querySelectorAll(
             activeSelectors.join(", ") + " .form-control:not(.form-check-input)"
@@ -3436,7 +3433,7 @@ function validatePage(options = {}) {
                 setFieldValidationState(ctrl, true);
             } else {
                 setFieldValidationState(ctrl, false);
-                if (!(options.allowInvalidStationIdentity && isStationIdentity)) {
+                if (!isStationIdentity || !allowInvalidIdentity) {
                     invalidCount++;
                 }
             }

@@ -636,6 +636,9 @@ async function main() {
                 assert(await run("document.getElementById('local-band-selector').hidden && !document.getElementById('native-band-table').hidden && !document.getElementById('native-band-table').disabled"),
                     "Initial setup keeps native assignments available without loading the separate selector");
                 submittedRecovery = undefined;
+                assert(await run(`["callsign", "gridsquare"].every(id =>
+                    document.getElementById(id).classList.contains("is-valid"))`),
+                    "Identity feedback remains available while other setup choices are pending");
                 await capture("native-initial-" + output);
                 const callField = "document.getElementById('callsign')";
                 await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
@@ -754,6 +757,10 @@ async function main() {
                     })()`);
                     expected.WSPR["Band Preferences"]["20m"] = 14095600;
                     await run("document.getElementById('qrss_mode').click();document.getElementById('mode_dfcw').click();document.getElementById('cw_speed_qrss6').click()");
+                    assert(await run(`["callsign", "gridsquare"].every(id =>
+                        document.getElementById(id).classList.contains("is-valid"))`),
+                        "Switching to DFCW retains both valid indicators");
+                    await capture("identity-dfcw");
                     expected.Operation.Mode = "DFCW";expected.CW["Dot Seconds"] = 6;
                     await run(`(() => {
                         const message = document.getElementById('qrss_message'), repeat = document.getElementById('tx_repeat_every');
@@ -937,7 +944,10 @@ async function main() {
             document.getElementById("qrss_config").checkVisibility() &&
             ["callsign", "gridsquare"].every(id => document.getElementById(id).checkVisibility()) &&
             document.getElementById("callsign").value === "N0CALL" &&
-            !document.getElementById("callsign").classList.contains("is-invalid") &&
+            document.getElementById("callsign").classList.contains("is-invalid") &&
+            document.getElementById("callsign").getAttribute("aria-invalid") === "true" &&
+            document.getElementById("gridsquare").classList.contains("is-valid") &&
+            document.getElementById("gridsquare").getAttribute("aria-invalid") === "false" &&
             document.getElementById("wspr_config").checkVisibility() === document.getElementById("wspr_mode").checked &&
             ["wspr_mode", "qrss_mode"].every(id => document.getElementById(id).labels[0].checkVisibility())`));
         await capture("identity-cw");

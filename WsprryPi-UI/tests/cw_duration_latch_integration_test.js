@@ -614,13 +614,23 @@ async function browserTest() {
         reset(mode);
         syncConfigModeSections();
         syncConfigAutosaveBaseline();
+        productionValidatePage({allowInvalidStationIdentity: true});
+        for (const id of ["callsign", "gridsquare"]) {
+            ok(field(id).classList.contains("is-valid"), mode + " keeps valid " + id + " feedback");
+            equal(field(id).getAttribute("aria-invalid"), "false", mode + " valid " + id);
+        }
+        field("callsign").value = "BAD CALL";
+        productionValidatePage({allowInvalidStationIdentity: true});
+        ok(field("callsign").classList.contains("is-invalid"), mode + " marks invalid callsign");
+        equal(field("callsign").getAttribute("aria-invalid"), "true", mode + " invalid callsign");
+        field("callsign").value = "AA0NT";
         field("gridsquare").value = "EM2";
         productionValidatePage({allowInvalidStationIdentity: true});
         ok(field("gridsquare").checkVisibility(), mode + " keeps the locator visible");
         ok(field("gridsquare").classList.contains("is-invalid"), mode + " marks an incomplete edit");
         field("gridsquare").value = "EM20";
         productionValidatePage({allowInvalidStationIdentity: true});
-        ok(!field("gridsquare").classList.contains("is-invalid"), mode + " clears corrected errors");
+        ok(field("gridsquare").classList.contains("is-valid"), mode + " restores valid locator feedback");
     }
 
     // 15: a transient controller failure pauses autosave without an 800 ms
