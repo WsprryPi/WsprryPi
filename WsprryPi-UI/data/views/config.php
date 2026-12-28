@@ -128,7 +128,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <fieldset class="config-panel" id="op_info">
                                     <legend>Station Identity</legend>
                                     <p class="config-panel__summary">
-                                        Enter the callsign and locator that WSPR reports on air.
+                                        Enter your station’s callsign and grid locator.
                                     </p>
                                     <div class="row gx-2 gy-3 align-items-start">
                                         <div class="col-md-6 config-stacked-field">
