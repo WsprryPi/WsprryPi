@@ -583,7 +583,7 @@ async function main() {
         const backendField = `document.querySelector('[data-recovery-section="Operation"][data-recovery-key="Transmit Backend"]')`;
         const writes = () => requests.filter(r => !["GET","HEAD"].includes(r.method)).length;
         for (const [validation, output, backend, label, hint] of [
-            ["initialization","rp1-missing","rp1-gpclk","Raspberry Pi 5 GPIO (RP1)","provider is unavailable"],
+            ["initialization","rp1-missing","rp1-gpclk","Raspberry Pi 5 GPIO (RP1)","driver required for onboard GPIO is unavailable"],
             ["invalid","rp1-inhibited","si5351","Si5351","inhibiting onboard output"],
             ["initialization","gpio","gpio","Raspberry Pi GPIO",""],
             ["initialization","rp1-unconfirmed","rp1-gpclk","Raspberry Pi 5 GPIO (RP1)",""],
@@ -695,11 +695,17 @@ async function main() {
                     await until("document.getElementById('transmitter-hardware-pane').classList.contains('active')","Native transmitter tab");
                     assert.equal(await run("document.getElementById('configPageTitle').textContent"),"Transmitter");
                     const help = "document.getElementById('rp1DriverHelp')";
+                    async function checkHelpIcon() {
+                        const sizes = await run(`Array.from(${help}.querySelectorAll('a, a svg'), el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height])`);
+                        assert.deepEqual(sizes, [[44,44],[16,16]]);
+                        assert(await run(`getComputedStyle(${help}.querySelector('svg')).stroke === getComputedStyle(${help}).color`));
+                    }
                     assert(await run(help + ".getClientRects().length && document.getElementById('transmit_gpio').disabled"));
                     assert.equal(await run(help + ".querySelector('a').href"), "https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html");
-                    assert.equal(await run(help + ".querySelector('a').textContent"), "(?)");
+                    await checkHelpIcon();
                     assert.match(await run(help + ".querySelector('a').getAttribute('aria-label')"), /RP1 GPCLK installation and troubleshooting/);
-                    assert.match(await run(help + ".textContent"), /GPIO requires the separate RP1 GPCLK driver/);
+                    assert.match(await run(help + ".textContent"), /RP1 GPCLK driver required for onboard GPIO is unavailable/);
+                    assert(await run("document.getElementById('backendPlatformHint').hidden"));
                     assert(await run(help + ".querySelector('a').focus(), document.activeElement === " + help + ".querySelector('a')"));
                     await capture("driver-gpio");
                     await run("document.getElementById('pi-hardware-tab').click()");
@@ -719,9 +725,10 @@ async function main() {
                         return tab.disabled && tab.closest('li').hidden && !tab.getClientRects().length;
                     })`), "Unavailable tabs stay hidden past Insights fallback");
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'yes')`);
-                    assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/provider is unavailable/);
+                    assert.match(await run(help + ".textContent"), /driver required for onboard GPIO is unavailable/);
+                    assert(await run("document.getElementById('backendPlatformHint').hidden"));
                     await run("document.getElementById('transmit_backend').click()");
-                    assert.equal(await run(help + ".querySelector('a').textContent"), "(?)");
+                    await checkHelpIcon();
                     assert.match(await run(help + ".querySelector('a').getAttribute('aria-label')"), /RP1 GPCLK installation and troubleshooting/);
                     assert.match(await run(help + ".textContent"), /optional and will not conflict/);
                     assert.equal(await run(help + ".querySelectorAll('a').length"),1);

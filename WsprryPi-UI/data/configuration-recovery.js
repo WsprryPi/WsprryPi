@@ -216,28 +216,34 @@
         const supported = ['rp1-neutral','rp1-unconfirmed','rp1-missing','rp1-inhibited','rp1-gpclk'].includes(state);
         const optional = si5351 && (supported || state === 'rp1-unsupported');
         const gpio = supported && (!si5351 || gpioDisabled || state === 'rp1-missing');
-        const key = (optional ? 'si' : '') + (gpio ? 'gpio' : '');
+        const missing = state === 'rp1-missing' && !si5351;
+        const key = missing ? 'missing' : (optional ? 'si' : '') + (gpio ? 'gpio' : '');
         if (container.dataset.guidance === key) return;
         container.dataset.guidance = key;
         container.hidden = !key;
         container.replaceChildren();
         if (optional) container.append('Si5351 does not need RP1 GPCLK. The driver is optional and will not conflict with Si5351 when installed and idle.');
         if (gpio) {
-            const link = element('a', 'd-inline-block text-center fw-semibold text-decoration-none', '(?)');
+            const link = element('a', 'd-inline-flex align-items-center justify-content-center align-middle');
+            // Shared WsprryPico documentation icon, with a larger touch target.
+            link.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4"/><circle cx="12" cy="16.5" r=".9" fill="currentColor" stroke="none"/></svg>';
             link.title = 'RP1 GPCLK installation and troubleshooting (opens in a new tab)';
             link.setAttribute('aria-label', link.title);
-            link.style.minWidth = '24px';
-            link.style.lineHeight = '24px';
+            link.style.color = 'inherit';
+            link.style.width = '44px';
+            link.style.height = '44px';
             link.href = 'https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html';
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
-            container.append(optional ? ' ' : '', 'Onboard GPIO requires the separate RP1 GPCLK driver. ', link);
+            const guidance = missing ? 'The RP1 GPCLK driver required for onboard GPIO is unavailable.' :
+                'Onboard GPIO requires the separate RP1 GPCLK driver.';
+            container.append(optional ? ' ' : '', guidance + '\u2060', link);
         }
     }
 
     const onboardHints = {
         'rp1-neutral':'RP1 is installed. No onboard output route is active.',
-        'rp1-missing':'The RP1 provider is unavailable. You can save settings with transmission off.',
+        'rp1-missing':'You can save settings with transmission off.',
         'rp1-inhibited':'Wsprry Pi is inhibiting onboard output. You can save settings with transmission off.',
         'rp1-unconfirmed':'RP1 route readiness is unconfirmed during setup.',
         'rp1-unsupported':'This Pi 5 build has no RP1 output support.',
