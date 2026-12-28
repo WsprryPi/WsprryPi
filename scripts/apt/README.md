@@ -16,6 +16,8 @@ Build separately from disposable fixtures with `python3 -B scripts/apt/build_key
 
 Run `bash scripts/apt/keyring_test.sh` only inside a fresh offline Debian arm64 or armhf Docker container with Python, dpkg, and GnuPG. Include scripts/install.sh and scripts/station_bootstrap.py alongside scripts/apt. The test changes container enrollment and installs real fixture keyrings. Station package requests use command doubles.
 
+Run `bash /src/scripts/apt/chrony_test.sh fresh` and `bash /src/scripts/apt/chrony_test.sh upgrade` in separate disposable offline Bookworm and Trixie containers with Python, APT, dpkg-dev, and the repository’s scripts directory mounted read-only at `/src/scripts`. The test installs dummy packages and verifies both the simulated and actual removal checks, including coexistence with an independent APT hook.
+
 ## Offline distribution preparation
 
 Use one offline Debian environment and a private working directory outside Git. Populate `/inputs` with the independently reviewed packages for both suites and architectures, including the authenticated bootstrap keyring. An optional driver or compatible picotool update reuses unchanged Pi packages byte for byte. Keep the application trio at the same version within each suite. Verify the actual APT candidates for each enabled channel with the intended installed packages in disposable guests. Simulate core and full installation and upgrades, then exercise the upgrades before accepting the set. Refuse unsatisfied dependencies, unintended removals, downgrades, and required driver installation.

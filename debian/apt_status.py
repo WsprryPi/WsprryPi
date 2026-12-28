@@ -104,7 +104,15 @@ def assess(cache, policy, suite, channel):
     target.mark_install(auto_fix=True, auto_inst=True, from_user=False)
     if cache.broken_count or not all(p.marked_upgrade and p.candidate.version == candidate for p in packages):
         return result
-    for p in cache.get_changes():
+    changes = cache.get_changes()
+    chrony = cache['chrony'] if 'chrony' in cache else None
+    timesyncd = cache['systemd-timesyncd'] if 'systemd-timesyncd' in cache else None
+    for p in changes:
+        if (p == timesyncd and p.marked_delete and p.is_installed
+                and p._pkg.selected_state == policy.SELSTATE_INSTALL
+                and p._pkg.current_state == policy.CURSTATE_INSTALLED
+                and chrony in changes and chrony.marked_install and not chrony.is_installed):
+            continue
         if (p.marked_delete or p.marked_downgrade or p._pkg.selected_state == policy.SELSTATE_HOLD
                 or not p.candidate or not p.candidate.downloadable
                 or not any(o.trusted for o in p.candidate.origins)):

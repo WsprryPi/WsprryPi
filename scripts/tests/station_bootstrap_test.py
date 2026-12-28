@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Test the hook retirement boundary without running any package command."""
 import hashlib
+import io
 import json
 import subprocess
 import sys
@@ -35,6 +36,9 @@ class Bootstrap(unittest.TestCase):
             self.addCleanup(context.stop)
 
     def output(self, command, *args):
+        if command == 'apt-get':
+            self.assertIn('--simulate', args)
+            return getattr(self, 'plan', '')
         if command == 'apt-cache':
             return 'Candidate: 4.0.0~rc.2.8-1'
         self.assertEqual(command, 'dpkg-query')
@@ -103,6 +107,52 @@ class Bootstrap(unittest.TestCase):
             b.bootstrap(self.args)
             self.assertEqual(self.commands[-1][-2:], ['install', target+'=4.0.0~rc.2.8-1'])
             self.assertIn('--no-remove', self.commands[-1])
+
+    def test_time_daemon_plan(self):
+        self.status = ''
+        swap = 'Remv systemd-timesyncd [252]\nInst chrony (4.3 Debian)'
+        for plan in ('Remv systemd-timesyncd', swap.replace('systemd-timesyncd', 'ntpsec'),
+                     swap + '\nRemv unrelated', swap.replace('Remv', 'Purg'),
+                     swap.replace('chrony', 'chrony-extra')):
+            self.plan = plan
+            with self.assertRaises(ValueError):
+                b.bootstrap(self.args)
+            self.assertFalse(any('install' in cmd for cmd in self.commands))
+        self.plan = swap
+        for headless in (True, False):
+            self.args.core_only = headless
+            b.bootstrap(self.args)
+            command = self.commands[-1]
+            self.assertNotIn('--no-remove', command)
+            self.assertTrue(any('DPkg::Pre-Install-Pkgs::=' in arg for arg in command))
+            self.assertIn('--no-purge', command)
+            hook = next(arg for arg in command if arg.startswith('DPkg::Pre-Install-Pkgs::='))
+            guard = hook.split('=', 1)[1].split()[0]
+            self.assertIn(f'DPkg::Tools::Options::{guard}::Version=2', command)
+            self.assertNotEqual(guard, '/usr/bin/python3')
+            self.assertFalse(b.os.path.lexists(guard))
+
+    def test_locked_transaction_rechecks_removals(self):
+        header = 'VERSION 2\nAPT::Architecture=arm64\n\n'
+        remove = 'systemd-timesyncd 252 > - **REMOVE**\n'
+        install = 'chrony - < 4.3 /tmp/chrony.deb\n'
+        valid = header + remove + install
+        b.check_transaction(io.StringIO(valid + 'chrony 4.3 = 4.3 **CONFIGURE**\n'))
+        for changed in (header + remove, header + install, valid + 'other 1 > - **REMOVE**\n',
+                        valid.replace('timesyncd', 'other'), valid.replace('VERSION 2', 'VERSION 1'),
+                        valid.replace(' - <', ' 4.2 <'), valid + install,
+                        valid.replace('252 > -', '- > -'), valid.replace(' - <', ' - >'),
+                        valid + 'malformed\n'):
+            with self.assertRaises(ValueError):
+                b.check_transaction(io.StringIO(changed))
+
+    def test_legacy_refusal_preserves_hooks(self):
+        self.legacy()
+        self.plan = 'Remv systemd-timesyncd [252]\nRemv unrelated [1]\nInst chrony (4.3 Debian)'
+        with self.assertRaisesRegex(ValueError, 'Only replacement'):
+            b.bootstrap(self.args)
+        self.assertTrue(all(p.exists() for p in (b.APT, b.DPKG, b.TOOL, b.CONFIG)))
+        self.assertFalse(any('install' in cmd for cmd in self.commands))
 
     def test_managed_profile_conflict_never_changes_packages(self):
         self.args.full = True

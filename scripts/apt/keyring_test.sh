@@ -89,7 +89,8 @@ for option in --full --core-only --no-web; do
     REPO_BRANCH=devel bash -s -- "$option" --no-rp1 --channel testing <install.sh
     diff - /tmp/transactions <<EXPECTED
 -o APT::Update::Error-Mode=any update
--y --no-remove --no-install-recommends install $target=4.0.0~rc.2.8-5
+-y --no-install-recommends --simulate install $target=4.0.0~rc.2.8-5
+-y --no-install-recommends --no-remove install $target=4.0.0~rc.2.8-5
 EXPECTED
     cmp "$source_file" /tmp/original
 done

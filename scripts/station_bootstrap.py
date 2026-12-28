@@ -3,9 +3,11 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 ARCHIVE = 'wsprrypi-archive-keyring_1_all.deb'
@@ -188,6 +190,52 @@ def bootstrap(args):
         staged.replace(SOURCE)
 
 
+def check_time_swap(removals, installs):
+    require(removals == ['systemd-timesyncd'] and installs.count('chrony') == 1,
+            'Only replacement of systemd-timesyncd with chrony is allowed. Review the APT plan.')
+
+
+def check_transaction(stream):
+    # APT Pre-Install-Pkgs protocol v2 describes the locked transaction.
+    require(stream.readline() == 'VERSION 2\n', 'Unexpected APT hook protocol')
+    for line in stream:
+        if line == '\n':
+            break
+    removals, installs = [], []
+    for line in stream:
+        name, old, direction, new, action = line.split()
+        if action == '**REMOVE**':
+            require(old != '-' and new == '-', 'Unexpected APT removal state')
+            removals.append(name)
+        elif action.startswith('/') and old == '-':
+            require(direction == '<' and new != '-', 'Unexpected APT install state')
+            installs.append(name)
+        else:
+            require(action == '**CONFIGURE**' or action.startswith('/'), 'Unknown APT action')
+    check_time_swap(removals, installs)
+
+
+@contextmanager
+def station_install(options, request):
+    apt = ['apt-get', *options, '-y', '--no-install-recommends']
+    args = ['install', request]
+    plan = output(*apt, '--simulate', *args).splitlines()
+    removals = [line.split()[1] for line in plan if line.startswith(('Remv ', 'Purg '))]
+    if not removals:
+        yield [*apt, '--no-remove', *args]
+        return
+    check_time_swap(removals, [line.split()[1] for line in plan if line.startswith('Inst ')])
+    require(not any(line.startswith('Purg ') for line in plan), 'Unexpected APT purge')
+    # APT keys protocol options by the first word of the hook command.
+    # Give this hook its own name so existing Python hooks keep their protocol.
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='wsprrypi-apt-') as folder:
+        guard = Path(folder)/'check-swap'
+        guard.symlink_to('/usr/bin/python3')
+        hook = f'{guard} -IB {shlex.quote(str(Path(__file__).resolve()))} --check-transaction'
+        yield [*apt, '--no-purge', '-o', 'DPkg::Pre-Install-Pkgs::=' + hook,
+               '-o', f'DPkg::Tools::Options::{guard}::Version=2', *args]
+
+
 def install_node(args, names, paths, transition, options):
     subprocess.check_call(['apt-get', *options, '-o', 'APT::Update::Error-Mode=any', 'update'])
     # Request only the top-level package so automatic dependencies stay automatic.
@@ -203,18 +251,18 @@ def install_node(args, names, paths, transition, options):
             break
     else:
         raise ValueError('No station candidate')
-    install = ['apt-get', *options, '-y', '--no-remove', '--no-install-recommends', 'install', f'{target}={version}']
-    if paths or options:
-        subprocess.check_call([*install, '--download-only'])
-        if names and not transition:
-            require(not retirement() and station(False) == names, 'Node changed during enrollment')
-            return
-        require(station(True) == names, 'Station packages changed during download')
-        require(retirement() == paths, 'Station hooks changed during download')
-        for path in paths:
-            if path != TOOL:
-                path.unlink()
-    subprocess.check_call(install)
+    with station_install(options, f'{target}={version}') as install:
+        if paths or options:
+            subprocess.check_call([*install, '--download-only'])
+            if names and not transition:
+                require(not retirement() and station(False) == names, 'Node changed during enrollment')
+                return
+            require(station(True) == names, 'Station packages changed during download')
+            require(retirement() == paths, 'Station hooks changed during download')
+            for path in paths:
+                if path != TOOL:
+                    path.unlink()
+        subprocess.check_call(install)
     if transition:
         for script in INFO.iterdir():
             if script.name.startswith('wsprrypi') and script.suffix in ('.preinst', '.postinst', '.prerm', '.postrm'):
@@ -246,6 +294,9 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        if sys.argv[1:] == ['--check-transaction']:
+            check_transaction(sys.stdin)
+        else:
+            main()
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         sys.exit(f'Station bootstrap stopped. {error}')

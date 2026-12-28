@@ -84,6 +84,25 @@ class AptStatus(unittest.TestCase):
                 (cache, "broken_count", 1, "blocked")]:
             with patch.object(obj, attr, value):
                 check(expected)
+        sync = Mock(is_installed=True, marked_delete=True)
+        sync._pkg.current_state = 6
+        sync._pkg.selected_state = 1
+        chrony = Mock(is_installed=False, marked_install=True, marked_delete=False, marked_downgrade=False)
+        chrony.candidate.origins = [Mock(trusted=True)]
+        with patch.dict(cache, {"systemd-timesyncd": sync}):
+            check("blocked")
+            cache["chrony"] = chrony
+            check("available")
+            with patch.object(sync._pkg, "selected_state", 2):
+                check("blocked")
+            with patch.object(chrony, "marked_install", False):
+                check("blocked")
+            with patch.object(chrony.candidate.origins[0], "trusted", False):
+                check("blocked")
+            cache["ntpsec"] = Mock(marked_delete=True)
+            check("blocked")
+            del cache["systemd-timesyncd"]
+            check("blocked")
         del cache["wsprrypi"]
         check("available")
         policy.version_compare.return_value = -1
@@ -566,6 +585,8 @@ def main(args, schema_bytes):
 
     def test_web_boundary(self):
         core, web, meta = Path('debian/control').read_text().split('\n\n')[1:]
+        self.assertIn('chrony', [d.strip() for d in core.split('Depends:')[1].split('Suggests:')[0].split(',')])
+        self.assertNotIn('time-daemon', core)
         self.assertIn('Suggests: rp1-gpclk-dkms', core)
         self.assertNotIn('rp1-gpclk-dkms (', core)
         for text in ('php', 'apache2', 'wsprrypi-web', 'grafana', 'postgresql'):
