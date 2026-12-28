@@ -15,6 +15,8 @@ On an eligible RC.2.7 node with admission hooks, finish recovery and review hold
 
 New nodes enroll in testing by default. Existing nodes keep their channel. Stable does not offer this release candidate.
 
+**Pi 5 and Compute Module 5** — Onboard GPIO output requires the separate [RP1 GPCLK driver](https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html). WsprryPi does not install it. Si5351 output does not require RP1 GPCLK. The driver is optional and will not conflict with Si5351 operation when installed and idle.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/WsprryPi/WsprryPi/refs/heads/devel/scripts/install.sh | sudo bash
 ```

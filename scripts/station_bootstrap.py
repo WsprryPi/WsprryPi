@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -29,6 +30,7 @@ RETIRED = (*DROPINS, Path('/etc/systemd/system/wsprrypi-apt-recovery.service'),
            TOOL.with_name('rp1_coordinator.py'), TOOL.with_name('station_reader.py'),
            TOOL.with_name('apt_first_install.py'))
 INFO = Path('/var/lib/dpkg/info')
+DEVICE_TREE = Path('/proc/device-tree')
 PACKAGES = ('wsprrypi-core', 'wsprrypi-web', 'wsprrypi')
 
 
@@ -172,7 +174,8 @@ def bootstrap(args):
         if names and not transition:
             print('Already managed by APT. Use APT for updates.')
             return
-        install_node(args, names, paths, transition, [])
+        board = install_node(args, names, paths, transition, [])
+        show_output_guide(board)
         return
 
     # Let only this transaction see the new components. The live source stays
@@ -185,9 +188,10 @@ def bootstrap(args):
         staged = Path(folder)/SOURCE.name
         staged.write_text(desired)
         staged.chmod(0o644)
-        install_node(args, names, paths, transition, ['-o', 'Dir::Etc::sourceparts=' + folder])
+        board = install_node(args, names, paths, transition, ['-o', 'Dir::Etc::sourceparts=' + folder])
         require(trusted(SOURCE).decode() == original, 'APT source changed during transition')
         staged.replace(SOURCE)
+    show_output_guide(board)
 
 
 def check_time_swap(removals, installs):
@@ -236,6 +240,71 @@ def station_install(options, request):
                '-o', f'DPkg::Tools::Options::{guard}::Version=2', *args]
 
 
+def print_advisory(message):
+    # A failed diagnostic stream must not change the package transaction result.
+    try:
+        print(message, file=sys.stderr)
+    except OSError:
+        pass
+
+
+def advise_rp1():
+    # Match the standalone driver's supported board and SoC pairs.
+    try:
+        raw = (DEVICE_TREE / 'compatible').read_bytes()
+        model = (DEVICE_TREE / 'model').read_bytes()
+    except OSError:
+        return
+    if not raw.endswith(b'\0') or not model.endswith(b'\0'):
+        return
+    ids = raw[:-1].split(b'\0')
+    boards = [item for item in ids if item.startswith(b'raspberrypi,')]
+    socs = [item for item in ids if item.startswith(b'brcm,bcm')]
+    models = {
+        b'raspberrypi,5-model-b': (b'Raspberry Pi 5', b'Raspberry Pi 5 Model B'),
+        b'raspberrypi,5-compute-module': (b'Raspberry Pi Compute Module 5', b'Raspberry Pi Compute Module 5 Lite'),
+    }
+    if (len(boards) != 1 or socs not in ([b'brcm,bcm2712'], [b'brcm,bcm2712d0'])
+            or not all(item.isascii() and item for item in ids)
+            or b'\0' in model[:-1]):
+        return
+    name = re.sub(rb' [Rr]ev [0-9]+(?:\.[0-9]+)*\Z', b'', model[:-1])
+    if name in models.get(boards[0], ()):
+        board = 'Raspberry Pi 5' if boards[0] == b'raspberrypi,5-model-b' else 'Compute Module 5'
+        print_advisory(
+            f'{board} detected.\n'
+            'Direct GPIO output requires RP1 GPCLK.\n'
+            'An external Si5351 does not need this driver.\nDetails follow installation.')
+        return board
+
+
+def show_output_guide(board):
+    if not board:
+        return
+    print_advisory(f"""
+==============================================
+{board} detected - Radio output
+Where does your radio signal come from?
+
+Directly from a GPIO pin on the Pi?
+  You need the separate RP1 GPCLK driver.
+  WsprryPi does not install it. Follow the
+  guide below to check or install the driver
+  before transmitting.
+
+An external Si5351 clock generator?
+  You do not need RP1 GPCLK, even if the
+  Si5351 connects to the Pi's GPIO header.
+  The optional RP1 driver can stay installed
+  and idle without affecting the Si5351.
+
+Not sure? Finish setup now. You can install
+the driver later if you choose GPIO output.
+
+RP1 GPCLK installation and requirements:
+https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html""")
+
+
 def install_node(args, names, paths, transition, options):
     subprocess.check_call(['apt-get', *options, '-o', 'APT::Update::Error-Mode=any', 'update'])
     # Request only the top-level package so automatic dependencies stay automatic.
@@ -259,9 +328,10 @@ def install_node(args, names, paths, transition, options):
                 return
             require(station(True) == names, 'Station packages changed during download')
             require(retirement() == paths, 'Station hooks changed during download')
-            for path in paths:
-                if path != TOOL:
-                    path.unlink()
+        board = advise_rp1()
+        for path in paths:
+            if path != TOOL:
+                path.unlink()
         subprocess.check_call(install)
     if transition:
         for script in INFO.iterdir():
@@ -273,6 +343,7 @@ def install_node(args, names, paths, transition, options):
                      'managed-proxy.json', 'rp1-application-takeover.json'):
             (ROOT/name).unlink(missing_ok=True)
         CONFIG.unlink()
+    return board
 
 
 def main():

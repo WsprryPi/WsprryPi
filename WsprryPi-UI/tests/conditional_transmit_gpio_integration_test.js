@@ -985,6 +985,8 @@ async function browserTest() {
     equal(field("gpio_manual_ppm").disabled, false,
         "disabled system-clock estimation must leave manual GPIO PPM editable");
 
+    syncOutputChoices();
+    ok(field("rp1DriverHelp").hidden, "Earlier Pis have no RP1 prerequisite");
     window.WSPRRYPI_PLATFORM.raspberryPiGeneration = 5;
     window.WSPRRYPI_PLATFORM.gpioClockTransmissionSupported = false;
     window.WSPRRYPI_PLATFORM.gpioClockTransmissionError =
@@ -1005,6 +1007,8 @@ async function browserTest() {
     ok(field("transmit_gpio").disabled && field("transmit_gpio").checked,
         "Unavailable saved GPIO stays selected and disabled");
     ok(field("backendStatus").textContent.includes("RP1"), "show unavailable RP1 status");
+    ok(!field("rp1DriverHelp").hidden && field("rp1DriverHelp").querySelector("a"),
+        "Unavailable local Pi 5 GPIO must link to driver guidance");
     equal(field("legacy-gpio-power-group").hidden, true,
         "Pi 5 must not substitute the legacy GPIO power control");
     equal(field("gpio-backend-panel").hidden, false,
@@ -1039,6 +1043,10 @@ async function browserTest() {
         "an explicit Si5351 selection must update the persisted backend");
     equal(field("si5351-backend-panel").hidden, false,
         "an explicit Si5351 selection must reveal its configuration panel");
+    ok(field("rp1DriverHelp").textContent.includes("optional and will not conflict"),
+        "Selecting Si5351 explains idle driver coexistence");
+    ok(field("rp1DriverHelp").querySelector("a") && !field("backendPlatformHint").textContent.includes("provider"),
+        "Disabled GPIO retains a guide link without a provider warning for Si5351");
 
     // Metadata fixtures: no adapter probes.
     for (const value of ["0", "", "12.345678", "-3.5"]) {

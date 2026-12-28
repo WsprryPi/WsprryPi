@@ -25,7 +25,7 @@ class Bootstrap(unittest.TestCase):
         self.status = 'wsprrypi-core installed'
         self.holds = 'rp1-gpclk-dkms'
         self.commands = []
-        for context in (patch.multiple(b, ROOT=root, INFO=root, CONFIG=root/'enrollment.json',
+        for context in (patch.multiple(b, DEVICE_TREE=root, ROOT=root, INFO=root, CONFIG=root/'enrollment.json',
                                        SOURCE=root/'source', TOOL=root/'tool', RETIRED=(),
                                        APT=root/'apt', DPKG=root/'dpkg'),
                         patch.object(b, 'trusted', Path.read_bytes), patch.object(b, 'enroll', return_value=None),
@@ -84,7 +84,10 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(b.SOURCE.read_text(), original)
         self.assertTrue(b.CONFIG.exists() and b.TOOL.exists())
         self.assertFalse(list(b.ROOT.glob('.wsprrypi-*')))
-        b.bootstrap(self.args)
+        self.pi5()
+        with patch.object(sys, 'stderr', io.StringIO()) as err:
+            b.bootstrap(self.args)
+        self.assert_guide(err.getvalue())
         self.assertEqual(b.SOURCE.read_text(), 'reviewed')
         self.assertFalse(b.CONFIG.exists() or b.TOOL.exists())
         self.assertEqual(other.read_text(), 'unrelated')
@@ -172,13 +175,97 @@ class Bootstrap(unittest.TestCase):
         b.enroll.assert_called_once_with('development')
         self.assertFalse(self.commands)
 
+    def pi5(self, model=b'Raspberry Pi 5 Model B Rev 1.0', ids=b'raspberrypi,5-model-b\0brcm,bcm2712\0'):
+        (b.DEVICE_TREE/'model').write_bytes(model+b'\0')
+        (b.DEVICE_TREE/'compatible').write_bytes(ids)
+
+    def test_advisory_identity_and_order(self):
+        self.status = ''
+        for model, ids in (
+            (b'Raspberry Pi 5', b'raspberrypi,5-model-b\0brcm,bcm2712\0'),
+            (b'Raspberry Pi Compute Module 5 Lite Rev 1.1', b'raspberrypi,5-compute-module\0brcm,bcm2712d0\0'),
+        ):
+            self.pi5(model, ids)
+            with patch.object(sys, 'stderr', io.StringIO()) as err, patch.object(sys, 'stdout', io.StringIO()) as out:
+                def check(cmd):
+                    if 'install' in cmd:
+                        self.assertEqual(err.getvalue().count('Details follow installation.'), 1)
+                        self.assertNotIn('Radio output', err.getvalue())
+                        raise subprocess.CalledProcessError(100, cmd)
+                with patch.object(b.subprocess, 'check_call', side_effect=check), self.assertRaises(subprocess.CalledProcessError):
+                    b.bootstrap(self.args)
+                self.assertEqual(out.getvalue(), '')
+                self.assertIn('An external Si5351 does not need this driver.', err.getvalue())
+                self.assertNotIn('https://', err.getvalue())
+                self.assertNotIn('Radio output', err.getvalue())
+                board = 'Compute Module 5' if b'Compute' in model else 'Raspberry Pi 5'
+                with patch.object(sys, 'stderr', io.StringIO()) as success:
+                    b.bootstrap(self.args)
+                self.assert_guide(success.getvalue(), board)
+
+    def assert_guide(self, text, board='Raspberry Pi 5'):
+        self.assertEqual(text.count('Details follow installation.'), 1)
+        self.assertEqual(text.count(f'{board} detected - Radio output'), 1)
+        self.assertLess(text.index('Details follow installation.'), text.index('Radio output'))
+        self.assertEqual(text.count('https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html'), 1)
+        prose = ' '.join(text.split())
+        for phrase in ('Directly from a GPIO pin', 'check or install the driver before transmitting',
+                       "Si5351 connects to the Pi's GPIO header", 'optional RP1 driver',
+                       'installed and idle without affecting the Si5351', 'Not sure?', 'install the driver later'):
+            self.assertIn(phrase, prose)
+        guide = text[text.index('==='):].splitlines()
+        # Leave room for the prompt, including a wrapped URL on a narrow terminal.
+        self.assertLessEqual(sum((len(line) // 48) + 1 for line in guide), 23)
+        for line in text.splitlines():
+            self.assertLessEqual(len(line), 79 if line.startswith('https://') else 47)
+
+    def test_unwritable_advisory_stream(self):
+        self.pi5()
+        self.status = ''
+        with patch.object(sys, 'stderr') as err:
+            err.write.side_effect = BrokenPipeError()
+            b.bootstrap(self.args)
+            self.assertEqual(err.write.call_count, 2)
+            self.assertIn('install', self.commands[-1])
+
+    def test_no_guide_on_late_source_failure(self):
+        self.legacy()
+        self.pi5()
+        b.enroll.return_value = b.SOURCE.read_text(), 'reviewed'
+        with patch.object(Path, 'replace', side_effect=OSError('source update failed')), patch.object(sys, 'stderr', io.StringIO()) as err:
+            with self.assertRaisesRegex(OSError, 'source update failed'):
+                b.bootstrap(self.args)
+            self.assertIn('Details follow installation.', err.getvalue())
+            self.assertNotIn('Radio output', err.getvalue())
+
+    def test_no_advice_for_ambiguous_or_ineligible_hosts(self):
+        with patch.object(sys, 'stderr', io.StringIO()) as err:
+            b.advise_rp1()  # No device tree
+            for ids in (b'', b'raspberrypi,4-model-b\0brcm,bcm2711\0', b'raspberrypi,500\0brcm,bcm2712\0',
+                        b'raspberrypi,5-model-b\0brcm,bcm2712', b'raspberrypi,5-model-b\0brcm,bcm2712\0brcm,bcm2711\0'):
+                self.pi5(ids=ids)
+                b.advise_rp1()
+            self.pi5(model=b'Raspberry Pi 500')
+            b.advise_rp1()
+            self.pi5()
+            with patch.object(Path, 'read_bytes', side_effect=PermissionError):
+                b.advise_rp1()
+            with patch.object(sys, 'stdout', io.StringIO()):
+                b.bootstrap(self.args)  # Already managed
+                self.args.repository_only = True
+                b.bootstrap(self.args)
+            self.assertEqual(err.getvalue(), '')
+
     def test_cli_selects_only_station_packages(self):
+        self.pi5()
         self.status = ''
         for option, target in (('--full', 'wsprrypi'), ('--no-web', 'wsprrypi-core'),
                                ('--core-only', 'wsprrypi-core')):
             with patch.object(sys, 'argv', ['bootstrap', option, '--no-rp1', '--channel', 'stable']), \
                     patch.object(b.os, 'geteuid', return_value=0), patch.dict(b.os.environ, {}, clear=True):
-                b.main()
+                with patch.object(sys, 'stderr', io.StringIO()) as err:
+                    b.main()
+                self.assert_guide(err.getvalue())
             b.enroll.assert_called_with('stable')
             self.assertEqual(self.commands[-1][-1], target+'=4.0.0~rc.2.8-1')
             self.assertFalse(any('rp1' in str(command) for command in self.commands))
@@ -258,8 +345,10 @@ class Bootstrap(unittest.TestCase):
                 if str(path) == receipt:
                     return not after or any('--download-only' in cmd for cmd in self.commands)
                 return exists(path)
-            with patch.object(b.os.path, 'lexists', present), self.assertRaisesRegex(ValueError, 'Managed RP1'):
+            self.pi5()
+            with patch.object(sys, 'stderr', io.StringIO()) as err, patch.object(b.os.path, 'lexists', present), self.assertRaisesRegex(ValueError, 'Managed RP1'):
                 b.bootstrap(self.args)
+            self.assertEqual(err.getvalue(), '')
             if not after:
                 b.enroll.assert_not_called()
                 self.assertFalse(self.commands)

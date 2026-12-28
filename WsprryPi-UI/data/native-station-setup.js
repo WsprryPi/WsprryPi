@@ -40,12 +40,14 @@
     function backendDisplay() {
         backend = client.draft.Operation["Transmit Backend"];
         const supported = backend === gpioBackend() || backend === "si5351" && synthesizer;
+        root.ConfigurationRecovery.driverHelp(node("rp1DriverHelp"), output, backend === "si5351");
         const hint = node("backendPlatformHint");
         const messages = {"rp1-neutral":"RP1 is installed and awaiting initial setup.",
             "rp1-missing":"The RP1 provider is unavailable.", "rp1-inhibited":"Onboard output is inhibited.",
             "rp1-unconfirmed":"RP1 route readiness is unconfirmed.", "rp1-unsupported":"This build has no RP1 output support."};
         const savedName = typeof backend === "string" ? backend : "unknown";
-        hint.textContent = supported ? messages[output] || "" :
+        const status = backend === "si5351" && output === "rp1-missing" ? "" : messages[output];
+        hint.textContent = supported ? status || "" :
             "Saved output (" + savedName + ") is unavailable. " + (gpioBackend() || synthesizer ?
                 "Choose an available output to change it." : "No alternative output has been verified.");
         node("transmit_backend").checked = backend === "si5351";

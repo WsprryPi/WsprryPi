@@ -140,6 +140,26 @@
         if (installing) lockOrdinaryControls();
         node('configurationRecoveryPanel')?.setAttribute('aria-busy',String(busy));
     }
+    function driverHelp(container, state, si5351, gpioDisabled = false) {
+        if (!container) return;
+        const supported = ['rp1-neutral','rp1-unconfirmed','rp1-missing','rp1-inhibited','rp1-gpclk'].includes(state);
+        const optional = si5351 && (supported || state === 'rp1-unsupported');
+        const gpio = supported && (!si5351 || gpioDisabled || state === 'rp1-missing');
+        const key = (optional ? 'si' : '') + (gpio ? 'gpio' : '');
+        if (container.dataset.guidance === key) return;
+        container.dataset.guidance = key;
+        container.hidden = !key;
+        container.replaceChildren();
+        if (optional) container.append('Si5351 does not need RP1 GPCLK. The driver is optional and will not conflict with Si5351 when installed and idle.');
+        if (gpio) {
+            const link = element('a', '', 'RP1 GPCLK installation and ownership');
+            link.href = 'https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            container.append((optional ? ' ' : '') + 'Onboard GPIO requires the separate RP1 GPCLK driver. ', link, '.');
+        }
+    }
+
     const onboardHints = {
         'rp1-neutral':'RP1 is installed. No onboard output route is active.',
         'rp1-missing':'The RP1 provider is unavailable. You can save settings with transmission off.',
@@ -226,7 +246,18 @@
         if (backendField && onboardHints[onboard]) {
             const hint = element('p','form-text',onboardHints[onboard]);
             hint.id = id + '-onboard'; row.append(hint);
-            input.setAttribute('aria-describedby',input.getAttribute('aria-describedby') + ' ' + hint.id);
+            const help = element('div','form-text');
+            help.id = id + '-driver';
+            row.append(help);
+            const updateHelp = () => {
+                const si = choice.enum[input.value] === 'si5351';
+                hint.textContent = si && onboard === 'rp1-missing' ? '' : onboardHints[onboard];
+                hint.hidden = !hint.textContent;
+                driverHelp(help, onboard, si);
+            };
+            updateHelp();
+            input.addEventListener('change',updateHelp);
+            input.setAttribute('aria-describedby',input.getAttribute('aria-describedby') + ' ' + hint.id + ' ' + help.id);
         }
         if (invalid || actual === undefined) mark('Saved value unavailable. Enter or choose a value explicitly.');
         function mark(text) {message.textContent = text;input.setAttribute('aria-invalid','true');}
@@ -486,7 +517,6 @@
             for (const id of ['configurationRecoverySave','configurationRecoverySaveBottom']) {
                 if (node(id)) {node(id).textContent = 'Confirm board and save';node(id).hidden = unavailable;}
             }
-            if (onboard === 'rp1-missing') feedback('Install the RP1 provider before confirming GPIO output, or select an attached Si5351.');
         } else if (value.validation === 'migration_required') {
             if (node('configurationRecoveryExplanation')) node('configurationRecoveryExplanation').textContent = 'Startup could not verify the saved state. Keep Transmit off and use the recovery status to identify the affected record.';
         } else if (outputHeld) {
@@ -522,6 +552,7 @@
         lockOrdinaryControls();
     });
     root.ConfigurationRecovery = Object.freeze({
+        driverHelp,
         get externalSelectable() { return si5351Built && client.draft?.Operation?.['Transmit Backend'] === 'rp1-gpclk'; },
         showSavedHandback() {
             if (!active || blocked || busy || !initialDocument?.binding || initialDocument.writable || !root.NativeStationSetup ||

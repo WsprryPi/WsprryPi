@@ -184,7 +184,8 @@ async function main() {
             if (directory) fs.mkdirSync(directory, {recursive:true});
             for (const [name,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
                 await client.send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:name === "mobile"});
-                if (state.startsWith("identity-")) await run("document.getElementById('gridsquare').scrollIntoView({block:'center',behavior:'instant'})");
+                if (state.startsWith("driver-")) await run("document.getElementById('rp1DriverHelp').scrollIntoView({block:'center',behavior:'instant'})");
+                else if (state.startsWith("identity-")) await run("document.getElementById('gridsquare').scrollIntoView({block:'center',behavior:'instant'})");
                 else await run("window.scrollTo({top:0,behavior:'instant'})");
                 await client.settleRendering();
                 assert(await run("document.documentElement.scrollWidth <= innerWidth"));
@@ -654,6 +655,12 @@ async function main() {
                     await run("document.getElementById('transmitter-hardware-tab').click()");
                     await until("document.getElementById('transmitter-hardware-pane').classList.contains('active')","Native transmitter tab");
                     assert.equal(await run("document.getElementById('configPageTitle').textContent"),"Transmitter");
+                    const help = "document.getElementById('rp1DriverHelp')";
+                    assert(await run(help + ".getClientRects().length && document.getElementById('transmit_gpio').disabled"));
+                    assert.equal(await run(help + ".querySelector('a').href"), "https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html");
+                    assert.match(await run(help + ".textContent"), /GPIO requires the separate RP1 GPCLK driver/);
+                    assert(await run(help + ".querySelector('a').focus(), document.activeElement === " + help + ".querySelector('a')"));
+                    await capture("driver-gpio");
                     await run("document.getElementById('pi-hardware-tab').click()");
                     await until("document.getElementById('configPageTitle').textContent === 'Device I/O'", "Initial device controls");
                     assert(await run("!document.getElementById('use_led').disabled && document.getElementById('local-band-selector').hidden"));
@@ -673,6 +680,10 @@ async function main() {
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'yes')`);
                     assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/provider is unavailable/);
                     await run("document.getElementById('transmit_backend').click()");
+                    assert.match(await run(help + ".textContent"), /optional and will not conflict/);
+                    assert.equal(await run(help + ".querySelectorAll('a').length"),1);
+                    assert(await run("document.getElementById('backendPlatformHint').hidden"));
+                    await capture("driver-si5351");
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-missing', 'no')`);
                     assert.match(await run("NativeStationSetup.error"), /selected output is unavailable/);
                     await run("new Promise(resolve => setTimeout(resolve, CONFIG_AUTOSAVE_DELAY_MS + 100))");
@@ -682,6 +693,7 @@ async function main() {
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-neutral', 'yes')`);
                     await run("document.getElementById('transmit_gpio').click()");
                     assert(await run("document.getElementById('transmit_gpio').checked"), "Neutral RP1 permits configuration");
+                    assert.doesNotMatch(await run(help + ".textContent"), /optional/);
                     await run("document.getElementById('radio-tab').click()");
                     await run(`(() => {
                         const row = document.querySelector('#band-preferences-body [data-band="20m"]');
@@ -782,6 +794,8 @@ async function main() {
             const expected = output.startsWith("rp1-") ? ["Raspberry Pi 5 GPIO (RP1)","Si5351"] : ["Raspberry Pi GPIO","Si5351"];
             assert.deepEqual(labels, output === "rp1-unsupported" ? ["Si5351"] : expected);
             assert.equal(await run(backendField + ".selectedOptions[0].textContent"), label);
+            if (output.startsWith("rp1-") && label === "Si5351")
+                assert.match(await run(backendField + ".parentElement.textContent"), /optional and will not conflict/);
             assert((await run(backendField + ".parentElement.textContent")).includes(hint));
             if (process.env.WSPRRYPI_SETUP_SCREENSHOTS && hint) {
                 for (const [size,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
@@ -800,6 +814,7 @@ async function main() {
                 assert((await run(backendField + ".parentElement.textContent")).includes("unconfirmed"));
                 assert.equal(await run(field + ".value"), "KEEP DRAFT");
                 assert.equal(await run(backendField + ".selectedOptions[0].textContent"), label);
+                assert.match(await run(backendField + ".parentElement.textContent"), /optional and will not conflict/);
             }
             submittedRecovery = undefined;
             await run("document.getElementById('configurationRecoverySave').click()");

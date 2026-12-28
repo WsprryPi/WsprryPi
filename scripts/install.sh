@@ -94,7 +94,7 @@ HELP
     else
         cp -- "$directory/station_bootstrap.py" "$staged/bootstrap.py"
     fi
-    digest=48ae61948b2cc49e43b3f099c9cbe28938f0c0744c8bb0eb407344e4d0d5b15b
+    digest=6ffe59c235efd9152fc3de8f51902f70d257c02221c941a939be7cb825ab6ced
     if ! printf '%s  %s\n' "$digest" "$staged/bootstrap.py" | sha256sum --check --status; then
         printf '%s\n' 'Station bootstrap checksum mismatch. Obtain a matching installer.' >&2
         return 1

@@ -751,14 +751,15 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                         <span id="backend-label" class="form-label">RF Output Path</span>
                                         <div class="transmitter-backend-choice" role="radiogroup" aria-labelledby="backend-label">
                                             <div class="form-check">
-                                                <input type="radio" class="form-check-input" name="rf_output" id="transmit_gpio" value="gpio" aria-describedby="backendPlatformHint backendStatus" checked>
+                                                <input type="radio" class="form-check-input" name="rf_output" id="transmit_gpio" value="gpio" aria-describedby="backendPlatformHint rp1DriverHelp backendStatus" checked>
                                                 <label class="form-check-label" for="transmit_gpio">GPIO</label>
                                             </div>
                                             <div class="form-check">
-                                                <input type="radio" class="form-check-input" name="rf_output" id="transmit_backend" value="si5351" aria-describedby="backendPlatformHint backendStatus">
+                                                <input type="radio" class="form-check-input" name="rf_output" id="transmit_backend" value="si5351" aria-describedby="backendPlatformHint rp1DriverHelp backendStatus">
                                                 <label class="form-check-label" for="transmit_backend">Si5351</label>
                                             </div>
                                         </div>
+                                        <div id="rp1DriverHelp" class="form-text mt-2" hidden></div>
                                         <div id="backendPlatformHint" class="form-text mt-2" aria-live="polite" aria-atomic="true" hidden></div>
                                     </div>
                                 </div>

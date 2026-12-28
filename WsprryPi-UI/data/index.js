@@ -2346,8 +2346,11 @@ function syncOutputChoices() {
     if (selectedTransmitBackend() === "gpio" && synthUnavailable) {
         reason = si5351UnavailableMessage();
     } else if (selectedTransmitBackend() === "si5351" && gpioUnavailable) {
-        reason = rp1GpioRouteSelectable() ? rp1RouteUnavailableMessage() : gpioPlatformRestrictionMessage();
+        reason = rp1GpioRouteSelectable() ? "Onboard GPIO is unavailable." : gpioPlatformRestrictionMessage();
     }
+    window.ConfigurationRecovery?.driverHelp?.(document.getElementById("rp1DriverHelp"),
+        window.SetupTargets?.localSelected && !window.ControllerMode?.blocked && rp1GpioRouteSelectable() ? "rp1-gpclk" : "",
+        selectedTransmitBackend() === "si5351", gpioUnavailable);
     $("#backendPlatformHint").prop("hidden", !reason).text(reason);
 }
 
