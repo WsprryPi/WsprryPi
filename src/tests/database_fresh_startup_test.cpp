@@ -35,11 +35,19 @@ void check_rp1_diagnostics(const std::filesystem::path &root)
     auto reason = [&](int pin = 4, bool available = false, bool blocked = false) {
         return rp1_output_error(root, "test", pin, available, blocked);
     };
+    const auto modules = [&] {
+        Rp1Modules state;
+        rp1_module_error(root, "test", state);
+        return state;
+    };
+    check(modules() == Rp1Modules::missing, "No RP1 installation");
     check(reason().find("not detected") != std::string::npos, "Missing RP1 driver");
     write("var/lib/dpkg/info/rp1-gpclk-dkms.list", "installed");
     write("lib/modules/test/updates/dkms/rp1_gpclk_dkms.ko.xz", "");
+    check(modules() == Rp1Modules::incomplete, "Missing module build");
     check(reason().find("DKMS") != std::string::npos, "Incomplete module build");
     write("lib/modules/test/updates/dkms/rp1_route_controller.ko.zst", "");
+    check(modules() == Rp1Modules::restart, "Both installed but unloaded");
     check(reason(4,false,true).find("Restart") != std::string::npos, "Installed but unloaded driver");
     const std::string driver = "sys/module/rp1_gpclk_dkms/", controller = "sys/module/rp1_route_controller/";
     write(driver + "initstate", "live");
@@ -50,6 +58,7 @@ void check_rp1_diagnostics(const std::filesystem::path &root)
     write(controller + "parameters/pair_id", id);
     write(controller + "parameters/active_route", "1");
     write(driver + "parameters/output_inhibit", "Y");
+    check(modules() == Rp1Modules::inhibited, "Driver interlock");
     check(reason(4,true,true).find("driver configuration") != std::string::npos, "Inhibited despite accessible device");
     write(driver + "parameters/output_inhibit", "?");
     check(!reason(4,true).empty(), "Unknown output interlock");
@@ -60,8 +69,10 @@ void check_rp1_diagnostics(const std::filesystem::path &root)
     write(controller + "parameters/active_route", "2");
     check(reason(20,true).empty(), "GPIO20 route");
     write(controller + "parameters/active_route", "0");
+    check(modules() == Rp1Modules::live, "Neutral driver can be checked without a pin");
     check(!reason(4,true).empty(), "Neutral route");
     write(controller + "parameters/pair_id", "v1-" + std::string(64, 'b'));
+    check(modules() == Rp1Modules::unknown, "Mismatched pair is never healthy");
     check(reason(4,true).find("incompatible") != std::string::npos, "Mismatched driver pair");
 }
 template<class F>void refuses(F action){bool rejected=false;try{action();}catch(...){rejected=true;}check(rejected,"Expected first-install refusal");}
@@ -78,6 +89,9 @@ int main(int argc,char **argv){
         const auto output_status = [] {return std::string_view(web_server_routes::recovery_onboard_output());};
         if (rp1) {
             check(output_status()=="rp1-unconfirmed","Initial draft does not probe a driver");
+            if (std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS"))
+                check(std::string_view(web_server_routes::local_rp1_driver_status())=="unknown",
+                      "Hardware-disabled diagnostics never confirm a driver");
             set_rp1_route_transaction_inhibited(true);
             check(output_status()=="rp1-inhibited","Confirmed route inhibition reported beside the backend choice");
             set_rp1_route_transaction_inhibited(false);
@@ -148,7 +162,8 @@ int main(int argc,char **argv){
             clear_raspberry_pi_generation_override_for_test();
             config.simulated_backend_override=true;
             config.transmit_backend=TransmitBackendKind::SIMULATED;
-            check(get_raspberry_pi_generation()==-1 && !operator_exposes_rp1_gpio() && output_status()=="rp1-unconfirmed",
+            check(get_raspberry_pi_generation()==-1 && !operator_exposes_rp1_gpio() && output_status()=="rp1-unconfirmed" &&
+                std::string_view(web_server_routes::local_rp1_driver_status())=="unknown",
                 "Simulated runtime retains host settings identity without claiming provider status");
         }
         config_to_json();

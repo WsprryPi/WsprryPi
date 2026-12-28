@@ -140,6 +140,76 @@
         if (installing) lockOrdinaryControls();
         node('configurationRecoveryPanel')?.setAttribute('aria-busy',String(busy));
     }
+    // The driver check is display-only. Never update the draft or transmission eligibility.
+    const driverMessages = new Map([
+        ['neutral', 'No GPIO output pin is active.'],
+        ['gpio4', 'GPIO4 is active.'],
+        ['gpio20', 'GPIO20 is active.'],
+        ['restart', 'Restart the Raspberry Pi to activate the RP1 driver.'],
+        ['missing', 'RP1 driver not detected.'],
+        ['incomplete', 'The RP1 driver is unavailable for this kernel.'],
+        ['inhibited', 'RP1 output is inhibited.'],
+        ['unresponsive', 'The RP1 driver is not responding.'],
+        ['busy', 'RP1 driver check deferred until the transmitter is idle.'],
+        ['unknown', 'Unable to verify RP1 driver status.']
+    ]);
+    let driverRequest = 0, driverTimer;
+    function checkDriver() {
+        const field = node('rp1DriverStatus');
+        if (!field) return;
+        clearTimeout(driverTimer);
+        const request = ++driverRequest;
+        const epoch = root.ControllerMode?.verificationEpoch;
+        const selection = root.SetupTargets?.selectionEpoch;
+        const initial = initialOwner();
+        const platform = root.WSPRRYPI_PLATFORM;
+        const binding = initial ? initialDocument.binding : platform?.hostReadiness;
+        const current = () => request === driverRequest && root.ControllerMode?.transmitter &&
+            root.ControllerMode.verificationEpoch === epoch && root.SetupTargets?.localSelected &&
+            root.SetupTargets.selectionEpoch === selection && !root.document.hidden &&
+            node('transmitter-hardware-tab')?.classList.contains('active') &&
+            (initial ? initialOwner() && !blocked && binding.device_id === initialDocument.binding.device_id &&
+                binding.boot_id === initialDocument.binding.boot_id && ['rp1-neutral','rp1-unconfirmed'].includes(onboard) :
+                !active && platform === root.WSPRRYPI_PLATFORM && platform?.raspberryPiGeneration === 5 &&
+                platform.rp1GpioOperatorVisible === true);
+        field.hidden = !current();
+        if (field.hidden) { field.textContent = ''; return; }
+        field.className = 'form-text mt-2';
+        field.textContent = 'Checking RP1 driver…';
+        async function read() {
+            let state = 'unknown';
+            try {
+                const base = root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1';
+                const response = await root.fetch(base + '/host/readiness', {
+                    mode:'same-origin', credentials:'same-origin', cache:'no-store', redirect:'error',
+                    headers:{'X-WsprryPi-Check-RP1':'1'}, signal:AbortSignal.timeout(18000)
+                });
+                const host = await root.ConfigurationRecoveryClient.readControllerDocument(response,'host-readiness');
+                const result = response.headers.get('X-WsprryPi-RP1-Driver');
+                if (response.status === 200 && host.role === 'transmitter' && host.device_id === binding?.device_id &&
+                    host.boot_id === binding?.boot_id && host.state === (initial ? 'configuration_recovery' : 'ready') &&
+                    driverMessages.has(result)) state = result;
+            } catch (_) { /* Missing or invalid evidence cannot confirm operation. */ }
+            if (request !== driverRequest) return;
+            if (!current()) { field.hidden = true; field.textContent = ''; return; }
+            const ok = ['neutral','gpio4','gpio20'].includes(state);
+            const requirement = node('rp1DriverHelp')?.querySelector('.rp1-requirement');
+            if (requirement) requirement.hidden = ok;
+            const optional = node('transmit_backend').checked;
+            field.className = 'form-text mt-2' + (ok ? ' text-success-emphasis fw-semibold' :
+                optional || state === 'busy' ? '' : ['restart','inhibited','unknown'].includes(state) ? ' text-warning-emphasis' : ' text-danger-emphasis');
+            field.textContent = (ok ? 'RP1 driver installed and operational. ' : '') + driverMessages.get(state);
+            driverTimer = setTimeout(checkDriver, 60000);
+        }
+        driverTimer = setTimeout(read, 100);
+    }
+    node('configTabs')?.addEventListener('shown.bs.tab', checkDriver);
+    root.document.addEventListener('visibilitychange', checkDriver);
+    root.addEventListener('wsprry-host-status', checkDriver);
+    node('wsprform')?.addEventListener('change', event => {
+        if (event.target.name === 'rf_output') checkDriver();
+    });
+
     function driverHelp(container, state, si5351, gpioDisabled = false) {
         if (!container) return;
         const supported = ['rp1-neutral','rp1-unconfirmed','rp1-missing','rp1-inhibited','rp1-gpclk'].includes(state);
@@ -152,11 +222,12 @@
         container.replaceChildren();
         if (optional) container.append('Si5351 does not need RP1 GPCLK. The driver is optional and will not conflict with Si5351 when installed and idle.');
         if (gpio) {
-            const link = element('a', '', 'RP1 GPCLK installation and ownership');
+            const link = element('a', '', 'Raspberry Pi 5 GPIO Output (RP1 GPCLK)');
             link.href = 'https://pidocs.wsprrypi.net/devel/Advanced_Operations/rp1_gpclk.html';
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
-            container.append((optional ? ' ' : '') + 'Onboard GPIO requires the separate RP1 GPCLK driver. ', link, '.');
+            const requirement = element('span', 'rp1-requirement', 'Onboard GPIO requires the separate RP1 GPCLK driver. ');
+            container.append(optional ? ' ' : '', requirement, link, '.');
         }
     }
 
@@ -428,6 +499,7 @@
         initialEpoch = root.ControllerMode?.verificationEpoch;
         initialDocument = value;
         active = true;
+        if (oldOnboard !== onboard || !built) checkDriver();
         if (built && (oldOnboard !== onboard || oldSi5351 !== si5351Built)) {
             const section = 'Operation', key = 'Transmit Backend';
             const previous = node('configurationRecoveryFields')?.querySelector('[data-recovery-key="Transmit Backend"]');
@@ -552,7 +624,7 @@
         lockOrdinaryControls();
     });
     root.ConfigurationRecovery = Object.freeze({
-        driverHelp,
+        driverHelp, checkDriver,
         get externalSelectable() { return si5351Built && client.draft?.Operation?.['Transmit Backend'] === 'rp1-gpclk'; },
         showSavedHandback() {
             if (!active || blocked || busy || !initialDocument?.binding || initialDocument.writable || !root.NativeStationSetup ||

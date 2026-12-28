@@ -2272,6 +2272,8 @@ function refreshRp1Status() {
             (status["GPIO Clock Transmission Supported"] && status["GPIO Clock Transmission Error"].trim()) ||
             backend !== transmitBackendForPersistence() ||
             (backend === "rp1-gpclk" && settings.GPIO?.["Transmit Pin"] !== getTxPin())) return;
+        if (platform.savedTransmitPin !== settings.GPIO?.["Transmit Pin"] || platform.savedTransmitBackend !== backend)
+            window.ConfigurationRecovery?.checkDriver?.();
         platform.savedTransmitBackend = backend;
         platform.savedTransmitPin = settings.GPIO?.["Transmit Pin"];
         platform.gpioClockTransmissionSupported = status["GPIO Clock Transmission Supported"];

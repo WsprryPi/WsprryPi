@@ -19,6 +19,7 @@ async function main() {
     let php, proxy, browser, client, failure, holdConfig = true;
     let readinessUnavailable = false, holdSession = false, releaseSession;
     let boardReview, boardHeader;
+    let driverStatus, driverBoot;
     let recoveryOutput, submittedRecovery, releaseRecovery, si5351Support = "yes";
     let holdRecovery = false, readinessState, nextOrdinaryConfig, ambiguousBody, reconciledConfig;
     let maintenance = false, configStatus = 200, holdRuntime = false;
@@ -144,12 +145,14 @@ async function main() {
             }
             if (route.endsWith("/host/discovery")) return json({available: true, candidates: []});
             if (route.endsWith("/targets")) return json({contract: "Wsprry-Control/1", schema: "targets", targets: []});
+            if (route.endsWith("/host/readiness") && req.headers["x-wsprrypi-check-rp1"] === "1" && driverStatus)
+                res.setHeader("X-WsprryPi-RP1-Driver", driverStatus);
             if (route.endsWith("/host/readiness") && readinessUnavailable) {
                 readinessUnavailable = false;
                 return json({contract:"Wsprry-Control/1",schema:"target-error",error:{code:"authority_pending",retryable:false}},503);
             }
             if (route.endsWith("/host/readiness")) return json({contract: "Wsprry-Control/1", schema: "host-readiness",
-                device_id: "a".repeat(32), boot_id: "b".repeat(32), role: "transmitter", state: readinessState || (recoveryOutput ? "configuration_recovery" : "ready"), recovery_editable: !readinessState && !!recoveryOutput});
+                device_id: "a".repeat(32), boot_id: req.headers["x-wsprrypi-check-rp1"] && driverBoot || "b".repeat(32), role: "transmitter", state: readinessState || (recoveryOutput ? "configuration_recovery" : "ready"), recovery_editable: !readinessState && !!recoveryOutput});
             if (route.endsWith("/host/local-output")) return json({local_requested: false, local_effective: false});
             const upstream = http.request({hostname: "127.0.0.1", port: phpPort, path: req.url, method: req.method, headers: req.headers}, reply => {
                 res.writeHead(reply.statusCode, reply.headers);
@@ -545,6 +548,12 @@ async function main() {
             await until("window.SetupTargets?.localWritable && typeof transmitBackendForPersistence === 'function' && !configAutosaveSuspended && transmitBackendForPersistence() === " +
                 JSON.stringify(backend), "Ordinary Setup loads " + backend);
             assert.equal(count("PATCH","/config"), before);
+            driverStatus = backend === "rp1-gpclk" ? "gpio4" : "missing";
+            await run("document.getElementById('transmitter-hardware-tab').click()");
+            const driver = "document.getElementById('rp1DriverStatus')";
+            await until(driver + ".textContent.includes('" + (backend === "rp1-gpclk" ? "GPIO4 is active" : "not detected") + "')", "Local driver status");
+            if (backend === "si5351") assert(!await run(driver + ".className.includes('danger')"));
+            await run("document.getElementById('radio-tab').click()");
             if (backend === "rp1-gpclk") {
                 await until("['4','20'].includes(document.getElementById('tx_pin').value)", "Saved RP1 pin");
                 assert.equal(count("GET","/api/rp1-gpclk-route"), 0);
@@ -589,6 +598,7 @@ async function main() {
             config.draft.Operation["Transmit Backend"] = backend;
             if (validation === "initialization") config.draft.WSPR["Band Preferences"] = {"40m":7038600};
             recoveryOutput = output;
+            driverStatus = output === "rp1-unconfirmed" ? "neutral" : undefined;
             const page = validation === "initialization" ? "maintenance" : "config";
             const installOrigin = output === "rp1-unconfirmed" ? origin + "/wsprrypi" : origin;
             const ordinaryBefore = count("GET", "/config");
@@ -644,6 +654,22 @@ async function main() {
                 const expected = structuredClone(config.draft);
                 if (output === "rp1-unconfirmed") {
                     await run("document.getElementById('transmitter-hardware-tab').click()");
+                    const status = "document.getElementById('rp1DriverStatus')";
+                    await until(status + ".textContent.includes('RP1 driver installed and operational')", "Automatic first-run check");
+                    driverBoot = "c".repeat(32);
+                    await run("ConfigurationRecovery.checkDriver()");
+                    await until(status + ".textContent.includes('Unable to verify')", "Reject success from another boot");
+                    driverBoot = undefined;
+                    for (const [state,message] of [["busy","deferred"],["incomplete","unavailable"],["restart","Restart"],["inhibited","inhibited"],["invalid","Unable to verify"],
+                        ["unresponsive","not responding"],["neutral","No GPIO output pin is active"]]) {
+                        driverStatus = state;
+                        await run("ConfigurationRecovery.checkDriver()");
+                        await until(status + ".textContent.includes('" + message + "')", "Initial RP1 check " + state);
+                        assert.equal(await run(status + ".className.includes('success')"), state === "neutral");
+                    }
+                    assert.equal(submittedRecovery, undefined, "Driver checks never save a draft");
+                    assert(!await run("document.getElementById('rp1DriverHelp').innerText.includes('requires')"));
+                    await capture("driver-neutral");
                     const pin = "document.getElementById('tx_pin')";
                     await until(pin + ".getClientRects().length", "Visible RP1 pin selector");
                     assert(await run(pin + ".matches(':enabled')"), "Initial Setup permits RP1 pin selection");
@@ -667,7 +693,7 @@ async function main() {
                     await capture("initial-device-io");
                     await run("document.getElementById('transmitter-hardware-tab').click()");
                     await run(`ConfigurationRecovery.accept(${JSON.stringify(config)}, 'rp1-neutral', 'yes')`);
-                    assert.match(await run("document.getElementById('backendPlatformHint').textContent"),/installed and awaiting initial setup/);
+                    await until("document.getElementById('rp1DriverStatus').textContent.includes('Unable to verify')", "A neutral hint alone cannot confirm operation");
                     await capture("initial-neutral");
                     const deferredReads = () => requests.filter(r => /\/(devices|discovery|insights-presence)$/.test(r.route)).length;
                     const seen = deferredReads();

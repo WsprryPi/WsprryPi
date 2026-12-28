@@ -58,6 +58,16 @@ def request(port, method, path, body=None, headers=None, with_revision=False, wi
         time.sleep(.025)
 
 
+def check_driver_display(port, expected):
+    # Local presentation metadata must leave readiness unchanged in both
+    # initial Setup and normal operation. Simulation cannot confirm hardware.
+    for check in (False, True):
+        status, reply, headers = request(port, "GET", "/api/control/v1/host/readiness",
+            headers={"X-WsprryPi-Check-RP1": "1"} if check else {}, with_headers=True)
+        assert status == 200 and json.loads(reply) == json.loads(expected), (status, reply)
+        assert headers.get("X-WsprryPi-RP1-Driver") == ("unknown" if check else None), headers
+
+
 def read_target_snapshot(port, device_id, resource):
     path = f"/api/control/v1/targets/{device_id}/{resource}"
     status, body = request(port, "GET", path, wait_for_target_snapshot=True)
@@ -246,6 +256,8 @@ def main():
                         pass
                     assert web.poll() is None and time.monotonic() < deadline, (root / "service.log").read_text()
                     time.sleep(0.03)
+                if args.initialization:
+                    check_driver_display(port, body)
                 if not (args.initialization or args.network_safety_off):
                     # Leave a full rate window for eight first-attempt reads. The
                     # ordinary request helper retries capacity and would mask it.
@@ -426,6 +438,8 @@ def main():
                 assert status == 200 and replay == reply, ("Existing Stop must preserve the accepted recovery receipt", status, replay, reply)
                 trace_document = json.loads(trace.read_bytes())
                 assert all(not event["rf_on"] for event in trace_document["events"])
+                if args.initialization:
+                    check_driver_display(port, readiness)
                 if not (args.initialization or args.network_safety_off):
                     check_interactive_enable(executable, ledger, port, record, context)
                     enabled = scheduling_intent(executable, ledger)

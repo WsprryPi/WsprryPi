@@ -443,6 +443,11 @@ void register_control(
         response.status = result.status;
         response.set_header("Cache-Control", "no-store");
         response.set_header("X-Content-Type-Options", "nosniff");
+        // Local Setup presentation only. Ordinary readiness and draft reads never probe hardware.
+        if (request.method == "GET" && request.path == "/api/control/v1/host/readiness" && result.status == 200 &&
+            request.get_header_value_count("X-WsprryPi-Check-RP1") == 1 &&
+            request.get_header_value("X-WsprryPi-Check-RP1") == "1" && !controller_only_mode())
+            response.set_header("X-WsprryPi-RP1-Driver", local_rp1_driver_status());
         if (request.method=="GET" && request.path=="/api/control/v1/host/configuration-recovery" && result.status==200) {
             response.set_header("X-WsprryPi-Onboard-Output",recovery_onboard_output());
             if (wsprrypi::board::held())

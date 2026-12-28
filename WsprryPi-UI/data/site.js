@@ -1795,6 +1795,7 @@ function populateConfig(callback = null) {
                 const platform = getConfigSection(configJson, "Platform");
 
                 window.WSPRRYPI_PLATFORM = {
+                    hostReadiness: recoveryState,
                     model: getConfigValue(platform, "Platform", "Model", ""),
                     raspberryPiGeneration: Number.isInteger(platform["Raspberry Pi Generation"])
                         ? platform["Raspberry Pi Generation"] : -1,
@@ -2241,6 +2242,7 @@ function populateConfig(callback = null) {
                         restorePersistedConfigDraft();
                     }
                     window.SetupTargets?.localLoaded?.();
+                    window.ConfigurationRecovery?.checkDriver?.();
                     if (typeof suspendConfigAutosave === "function") {
                         suspendConfigAutosave(false);
                     }

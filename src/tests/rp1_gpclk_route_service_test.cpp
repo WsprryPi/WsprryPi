@@ -35,6 +35,27 @@ int main() {
         return j.dump();
     };
     Rp1GpclkRouteService client(command);
+    assert(std::string(client.driverStatus()) == "inhibited");
+    assert(calls == "status " && active == 0);
+    calls.clear();
+    Rp1GpclkRouteService display([&](const std::string &action) {
+        assert(action == "status");
+        auto reply = Json::parse(command(action));
+        reply["outputInhibited"] = "N";
+        reply["rebootRequired"] = false;
+        return reply.dump();
+    });
+    for (active = 0; active <= 2; ++active) {
+        generation = active;
+        assert(std::string(display.driverStatus()) == (active == 0 ? "neutral" : active == 1 ? "gpio4" : "gpio20"));
+    }
+    active = generation = 0;
+    inhibited = false;
+    assert(std::string(client.driverStatus()) == "restart");
+    inhibited = true;
+    Rp1GpclkRouteService broken([](auto) { return "{}"; });
+    assert(std::string(broken.driverStatus()) == "unresponsive");
+    calls.clear();
     auto save = [&]{ calls += "save "; saved=true; };
     refuses([&]{client.start(5);});
     assert(calls.empty());

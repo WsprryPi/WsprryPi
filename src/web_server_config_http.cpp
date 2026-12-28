@@ -6,6 +6,13 @@
 #include "web_server_config_http.hpp"
 
 #include "version.hpp"
+#include "backend_capabilities.hpp"
+#if defined(__linux__) && WSPRRYPI_BACKEND_RP1_GPCLK
+#include "rp1_gpclk_route_service.hpp"
+#include "rp1_output_status.hpp"
+#include <sys/utsname.h>
+#include <cstdlib>
+#endif
 #include "config_handler.hpp"
 #include "config_handler_serialization.hpp"
 #include "json.hpp"
@@ -27,6 +34,38 @@ const char *recovery_onboard_output() {
     if (generation >= 1 && generation <= 4 && transmit_backend_is_compiled(TransmitBackendKind::GPIO))
         return "gpio";
     return generation < 1 ? "unknown" : "unsupported";
+}
+
+const char *local_rp1_driver_status() {
+#if defined(__linux__) && WSPRRYPI_BACKEND_RP1_GPCLK
+    // Simulation can retain a Pi 5 settings identity without access to hardware.
+    if (std::getenv("WSPRRYPI_DISABLE_HARDWARE_ACCESS") || !operator_exposes_rp1_gpio()) return "unknown";
+    struct utsname host{};
+    if (::uname(&host) != 0) return "unknown";
+    using wsprrypi::Rp1Modules;
+    Rp1Modules modules;
+    wsprrypi::rp1_module_error("/", host.release, modules);
+    switch (modules) {
+    case Rp1Modules::missing: return "missing";
+    case Rp1Modules::restart: return "restart";
+    case Rp1Modules::incomplete: return "incomplete";
+    case Rp1Modules::inhibited: return "inhibited";
+    case Rp1Modules::live: {
+        if (rp1_route_transaction_inhibited_state()) return "inhibited";
+        // Leave scheduled output and Test Tone alone. Never hold settings or
+        // tone locks while waiting for the provider subprocess.
+        {
+            std::unique_lock tone(test_tone_lifecycle_mutex(), std::try_to_lock);
+            std::unique_lock settings(config_update_mutex(), std::try_to_lock);
+            if (!tone || !settings || !rp1_gpclk_application_idle_state().complete()) return "busy";
+        }
+        const auto status = wsprrypi::productionRp1GpclkRouteService().driverStatus();
+        return rp1_route_transaction_inhibited_state() ? "inhibited" : status;
+    }
+    default: break;
+    }
+#endif
+    return "unknown";
 }
 
 RouteResponse build_config_response()

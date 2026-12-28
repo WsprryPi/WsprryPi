@@ -229,7 +229,7 @@
         retainLocal();root.PiTargetEditors?.leave?.();++sequence;loading = false;choice = value;current = null;root.PicoTargetEditors.leave();
         if (value === 'local') {
             if (!localDraft && !root.ControllerMode?.active) root.suspendConfigAutosave?.(false);
-            render();if (root.ControllerMode?.active) showTab('fleet-tab');
+            render();root.ConfigurationRecovery?.checkDriver?.();if (root.ControllerMode?.active) showTab('fleet-tab');
         } else {
             root.DeviceCatalogUi.explore?.(value);showTab('fleet-tab');
         }

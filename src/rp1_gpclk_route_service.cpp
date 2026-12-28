@@ -63,6 +63,22 @@ Json Rp1GpclkRouteService::run(const std::string &command) {
     return state;
 }
 
+// Skip a busy controller. Serialize with route changes because concurrent
+// admin operations can fail with EBUSY. Never bind a frame or select a pin.
+const char *Rp1GpclkRouteService::driverStatus() noexcept {
+    try {
+        std::unique_lock lock(mutex_, std::try_to_lock);
+        if (!lock) return "busy";
+        const auto state = run("status");
+        if (state.at("outputInhibited") == "Y") return "inhibited";
+        if (state.at("rebootRequired") == true) return "restart";
+        if (state.at("route") == 0) return "neutral";
+        return state.at("route") == 1 ? "gpio4" : "gpio20";
+    } catch (...) {
+        return "unresponsive";
+    }
+}
+
 Json Rp1GpclkRouteService::effect(const std::string &command) {
     try { return run(command); }
     catch (const std::exception &) {
