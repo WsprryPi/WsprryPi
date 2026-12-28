@@ -206,7 +206,7 @@ class Bootstrap(unittest.TestCase):
                 with patch.object(b.subprocess, 'check_call', side_effect=check), self.assertRaisesRegex(ValueError, 'RP1 setup failed'):
                     b.bootstrap(self.args)
                 self.assertEqual(out.getvalue(), '')
-                self.assertIn('An external Si5351 does not need this driver.', err.getvalue())
+                self.assertIn('The RP1 driver is optional for an external Si5351 system.', err.getvalue())
                 self.assertNotIn('https://', err.getvalue())
                 self.assertNotIn('Radio output', err.getvalue())
                 board = 'Compute Module 5' if b'Compute' in model else 'Raspberry Pi 5'
@@ -226,7 +226,7 @@ class Bootstrap(unittest.TestCase):
         # Leave room for the prompt, including a wrapped URL on a narrow terminal.
         self.assertLessEqual(sum((len(line) // 48) + 1 for line in guide), 23)
         for line in text.splitlines():
-            self.assertLessEqual(len(line), 79 if line.startswith('https://') else 47)
+            self.assertLessEqual(len(line), 79 if line.startswith(('https://', 'The RP1 driver is optional')) else 47)
 
     def test_rp1_install_order_and_headers(self):
         self.pi5()

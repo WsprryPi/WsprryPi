@@ -385,7 +385,7 @@ def output_plan(board, args, names, transition):
 def announce_output(result):
     board, reason = result
     print_advisory(f'{board} detected.\n' + (reason or 'Installing the RP1 driver for GPIO output.') +
-                   '\nAn external Si5351 does not need this driver.\nDetails follow installation.')
+                   '\nThe RP1 driver is optional for an external Si5351 system.\nDetails follow installation.')
 
 
 def show_output_guide(result):
