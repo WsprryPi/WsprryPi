@@ -13,10 +13,11 @@
     <details class="mt-3" id="selector-active" hidden><summary>Compare Saved and Active Settings</summary>
         <dl id="selector-differences" class="mt-2 text-break"></dl>
     </details>
-    <div class="row g-3 align-items-end" id="selector-amp" hidden>
+    <div class="row g-3 align-items-end" id="selector-amp" data-manual-save hidden>
         <div class="col-md-4"><label class="form-check"><input type="checkbox" id="selector-ptt-enabled" class="form-check-input"> Enable Amp Control</label></div>
         <div class="col-md-4"><label class="form-label" for="selector-ptt-pin">Amp GPIO</label><input class="form-control" type="number" id="selector-ptt-pin" min="-1" max="27" step="1"></div>
         <div class="col-md-4"><label class="form-check"><input type="checkbox" id="selector-ptt-polarity" class="form-check-input"> Amp Active High</label></div>
+        <div class="col-12 form-text">Apply amplifier changes in Band Selection.</div>
     </div>
     <details class="mt-3" id="selector-details" hidden><summary>Expander and Circuit Settings</summary>
         <div class="row g-3 mt-1">
@@ -29,9 +30,12 @@
                     <select class="form-select" id="selector-<?= $key ?>"><?php foreach ($choices as $value=>$text): ?><option value="<?= $value ?>"><?= $text ?></option><?php endforeach ?></select>
                 </div>
             <?php endforeach ?>
-            <div class="col-md-6"><label for="selector-adapter" class="form-label">Adapter Bus Number or Durable USB Identity</label><input id="selector-adapter" class="form-control" list="selector-adapters" autocomplete="off"><datalist id="selector-adapters"></datalist></div>
+            <?php foreach (['adapter'=>'I2C Adapter', 'address'=>'I2C Address'] as $key=>$label): ?>
+                <div class="col-md-4"><label for="selector-<?= $key ?>" class="form-label"><?= $label ?></label>
+                    <select id="selector-<?= $key ?>" class="form-select"></select>
+                </div>
+            <?php endforeach ?>
             <?php foreach ([
-                'address'=>['Seven-Bit Address (Decimal)',127],
                 'speed'=>['Declared Bus Speed (Hz)',100000],
                 'inversion_mask'=>['Inversion Mask (0–255)',255],
                 'idle'=>['Idle Pattern (0–255)',255],
@@ -48,22 +52,30 @@
             <?php endforeach ?>
         </div>
         <p class="form-text" id="selector-budget" aria-live="polite"></p>
-        <p class="form-text">Confirm the idle pattern, inversion, and timing against the connected circuit. Keep the amplifier independently inhibited at power-up and during faults.</p>
-        <label class="form-check"><input class="form-check-input" type="checkbox" id="selector-confirm-idle"> I confirmed the idle outputs for this circuit.</label>
-        <label class="form-check"><input class="form-check-input" type="checkbox" id="selector-confirm-timing"> I confirmed release, settling, lead, and tail timing.</label>
+        <p class="form-text mw-100 mb-0">Confirm the idle pattern, inversion, and timing against the connected circuit. Keep the amplifier independently inhibited at power-up and during faults.</p>
     </details>
     <details class="mt-3" id="selector-assignments" hidden><summary>Band Assignments</summary>
         <div class="row g-3 mt-1">
             <div class="col-md-4"><label class="form-label" for="selector-mode">Assignment Mode</label><select class="form-select" id="selector-mode"><option value="simple">Simple</option><option value="binary">Advanced / Binary</option></select></div>
             <div class="col-md-4"><label class="form-label" for="selector-band">Band</label><select class="form-select" id="selector-band"></select></div>
             <div class="col-md-4" id="selector-simple-row"><label class="form-label" for="selector-channel">Output</label><select class="form-select" id="selector-channel"><option value="">Unassigned</option><?php for ($i=0;$i<8;++$i): ?><option value="<?= $i ?>">P<?= $i ?> · channel <?= $i+1 ?></option><?php endfor ?></select></div>
-            <div class="col-md-4" id="selector-binary-row" hidden><label class="form-label" for="selector-byte">Logical Byte (Blank is Unassigned)</label><input id="selector-byte" class="form-control" type="number" min="0" max="255" step="1"></div>
+            <fieldset class="col-md-4" id="selector-binary-row" hidden>
+                <legend class="form-label float-none fs-6 fw-bold">Logical Outputs</legend>
+                <div class="d-flex" id="selector-bits">
+                    <?php for ($i=7;$i>=0;--$i): ?>
+                        <label class="d-flex flex-column align-items-center flex-fill">
+                            <input class="form-check-input" type="checkbox" data-bit="<?= $i ?>">
+                            P<?= $i ?><span class="small" data-relay-channel aria-label="Channel <?= $i+1 ?>">#<?= $i+1 ?></span>
+                        </label>
+                    <?php endfor ?>
+                </div>
+                <label class="form-check mt-2"><input class="form-check-input" type="checkbox" id="selector-unassigned"> Unassigned</label>
+            </fieldset>
         </div>
-        <div id="selector-bits" class="d-flex flex-wrap gap-3 mt-3"><?php for ($i=7;$i>=0;--$i): ?><label class="form-check"><input class="form-check-input" type="checkbox" data-bit="<?= $i ?>"> P<?= $i ?><span data-relay-channel> / channel <?= $i+1 ?></span></label><?php endfor ?></div>
     </details>
     <p id="selector-status" class="form-text mt-3 text-break" role="status"></p>
     <div class="d-flex flex-wrap gap-2">
-        <button type="button" class="btn btn-primary" id="selector-save" hidden disabled>Apply Settings</button>
+        <button type="button" class="btn btn-primary" id="selector-save" hidden disabled>Confirm and Apply Settings</button>
         <button type="button" class="btn btn-outline-secondary" id="selector-retry" hidden>Retry</button>
         <button type="button" class="btn btn-outline-secondary" id="selector-reload" hidden>Reload Saved Settings</button>
     </div>

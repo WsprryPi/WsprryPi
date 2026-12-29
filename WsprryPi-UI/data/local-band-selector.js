@@ -36,18 +36,20 @@
     const matches = (data,req) => same(data.band_selector,req.band_selector) && same(data.ptt,req.ptt);
     const active = data => !data.status.activation_held && !data.status.restart_required &&
         !data.status.output.fault && same(data.band_selector,data.status.active) && same(data.ptt,data.status.active_ptt);
+    const amp = field("amp");
     const inputs = root.querySelectorAll("input,select,button:not(#selector-reload)");
     const lockInputs = locked => { for (const input of inputs) input.disabled = locked; };
     lockInputs(true);
     const value = key => field(key).value;
-    const number = key => value(key) === "" ? null : field(key).valueAsNumber;
+    const number = key => value(key) === "" ? null : Number(value(key));
     const boundPtt = () => [saved?.status.active?.route, saved?.band_selector.route, value("route")].includes("i2c");
     const feedback = message => { field("feedback").textContent = message; };
     function updateRoute() {
         const bound = boundPtt();
         const ordinary = document.getElementById("use_amp")?.closest(".row");
-        if (ordinary) { ordinary.hidden = bound; ordinary.inert = bound; }
-        field("amp").hidden = !expanderSelected();
+        if (ordinary) { ordinary.hidden = expanderSelected(); ordinary.inert = bound; }
+        if (ordinary && !recoveryEditor && ordinary.nextElementSibling !== amp) ordinary.after(amp);
+        amp.hidden = !expanderSelected();
         field("save").hidden = !expanderSelected();
         for (const label of root.querySelectorAll("[data-relay-channel]")) label.hidden = value("board") !== "relay";
         document.getElementById("native-band-table").hidden = value("route") !== "native";
@@ -85,7 +87,7 @@
         field("binary-row").hidden = simple;
         field("bits").classList.toggle("d-none", simple);
         field("channel").value = draft.simple[band] ?? "";
-        field("byte").value = draft.binary[band] ?? "";
+        field("unassigned").checked = draft.binary[band] == null;
         for (const bit of root.querySelectorAll("[data-bit]"))
             bit.checked = Boolean((draft.binary[band] || 0) & (1 << Number(bit.dataset.bit)));
     }
@@ -99,21 +101,41 @@
         }
         field("budget").classList.toggle("text-danger-emphasis", sum > 1500);
     }
+    let defaultIdle;
+    function showAddresses(address) {
+        const base = value("chip") === "pcf8574a" ? 0x38 : 0x20;
+        const picker = field("address");
+        picker.replaceChildren(new Option("Select an address", ""));
+        for (let n = base; n < base + 8; ++n)
+            picker.add(new Option("0x" + n.toString(16).toUpperCase(), String(n)));
+        picker.value = address ?? "";
+    }
     function populate(data) {
         cancelTimer();
         retry = circuitDirty = awaitingActivation = false;
         saved = data;
         draft = structuredClone(data.band_selector);
         for (const key of ["route","mode","board","chip","between_jobs",...numbers]) field(key).value = draft[key] ?? "";
-        field("adapter").value = draft.adapter?.identity ?? draft.adapter?.bus ?? "";
-        field("adapters").replaceChildren(...(window.WSPRRYPI_PLATFORM?.i2cBuses || []).map(bus =>
-            new Option(bus.Name, bus.Identity || String(bus.Number))));
+        defaultIdle = draft.idle == null;
+        if (defaultIdle) field("idle").value = draft.inversion_mask;
+        showAddresses(draft.address);
+        const adapter = String(draft.adapter?.identity ?? draft.adapter?.bus ?? "");
+        const picker = field("adapter");
+        picker.replaceChildren(new Option("Select an adapter", ""));
+        const buses = window.WSPRRYPI_PLATFORM?.i2cBuses || [];
+        for (const bus of buses) {
+            const label = "I2C " + bus.Number + (bus.Name ? " — " + bus.Name : "");
+            if (bus.Identity) picker.add(new Option(label + " (stable identity)", bus.Identity));
+            picker.add(new Option(label + (bus.Identity ? " (numeric bus)" : ""), String(bus.Number)));
+        }
+        if (adapter && ![...picker.options].some(option => option.value === adapter))
+            picker.add(new Option("Saved adapter (unavailable) — " + adapter, adapter));
+        picker.value = adapter;
         field("speed").value = draft.speed?.hz ?? "";
         field("ptt-enabled").checked = data.ptt.enabled;
         field("ptt-pin").value = data.ptt.pin;
         field("ptt-polarity").checked = data.ptt.active_high;
         field("band").replaceChildren(...Object.keys(draft.simple).sort((a,b) => parseFloat(b)*(b.endsWith("cm")?.01:1) - parseFloat(a)*(a.endsWith("cm")?.01:1)).map(b => new Option(b,b)));
-        field("confirm-idle").checked = field("confirm-timing").checked = Boolean(draft.confirmation);
         renderStatus(data);
         budget(); displayBand(); updateRoute();
     }
@@ -268,9 +290,7 @@
         p.adapter = adapter === "" ? null : /^\d+$/.test(adapter) ? {bus:Number(adapter)} : {identity:adapter};
         p.speed = number("speed") === null ? null : {hz:number("speed"), adapter:p.adapter, source:"declared"};
         const ptt = boundPtt() ? {enabled:field("ptt-enabled").checked,pin:number("ptt-pin"),active_high:field("ptt-polarity").checked} : saved.ptt;
-        p.confirmation = null;
-        if (field("confirm-idle").checked && field("confirm-timing").checked)
-            p.confirmation = Object.fromEntries([...bound.map(key => [key,p[key]]),["ptt",ptt]]);
+        p.confirmation = Object.fromEntries([...bound.map(key => [key,p[key]]),["ptt",ptt]]);
         return {expected_revision:saved.revision, band_selector:p, ptt};
     }
     function queueMethod() {
@@ -300,7 +320,7 @@
             syncControls();
             return;
         }
-        const invalid = explicit && [...root.querySelectorAll("input[type=number]")].find(el=>!el.closest("#selector-amp[hidden]") && !el.validity.valid);
+        const invalid = explicit && [...inputs].filter(el => el.type === "number").find(el=>!el.closest("#selector-amp[hidden]") && !el.validity.valid);
         if (invalid) {
             const group = invalid.closest("details");
             if (!group) invalid.reportValidity();
@@ -312,10 +332,6 @@
             field("details").open = true;
             feedback(field("budget").textContent);
             field("release_ms").focus(); return;
-        }
-        if (explicit && !request().band_selector.confirmation) {
-            feedback("Confirm the idle outputs and timing before applying settings.");
-            field("details").open = true; field("confirm-idle").focus(); return;
         }
         const id = ++generation;
         reading = false;
@@ -373,7 +389,10 @@
             }
         }
     }
-    root.addEventListener("input", event => {
+    amp.addEventListener("change", event => event.stopPropagation());
+    amp.addEventListener("input", edit);
+    root.addEventListener("input", edit);
+    function edit(event) {
         event.stopPropagation();
         if (!draft) return;
         if (event.target !== field("band") && event.target !== field("route")) {
@@ -384,17 +403,11 @@
             field("reload").hidden = false;
         }
         const id = event.target.id.slice("selector-".length);
-        if (bound.includes(id) || id.startsWith("ptt-")) {
-            field("confirm-idle").checked = field("confirm-timing").checked = false;
-            if (id === "adapter") field("speed").value = "";
-        }
-        if (id === "byte") {
-            draft.binary[value("band")] = number("byte");
-            for (const bit of root.querySelectorAll("[data-bit]"))
-                bit.checked = Boolean((number("byte") || 0) & (1 << Number(bit.dataset.bit)));
-        }
+        if (id === "adapter") field("speed").value = "";
+        if (id === "idle") defaultIdle = false;
+        if (id === "inversion_mask" && defaultIdle) field("idle").value = value(id);
         if (holds.includes(id)) budget();
-    });
+    }
     root.addEventListener("change", event => {
         event.stopPropagation();
         if (!draft) return;
@@ -410,12 +423,15 @@
                 populate(saved);
                 field("route").value = route;
             }
-            if (route === "i2c" && saved.band_selector.route !== "i2c")
-                field("confirm-idle").checked = field("confirm-timing").checked = false;
             attempted = null;
             awaitingActivation = false;
             queueMethod();
             updateRoute();
+        }
+        if (id === "selector-chip") showAddresses(null);
+        if (id === "selector-unassigned") {
+            draft.binary[value("band")] = event.target.checked ? null : 0;
+            displayBand();
         }
         if (id === "selector-board") updateRoute();
         if (id === "selector-channel") draft.simple[value("band")] = value("channel") === "" ? null : Number(value("channel"));
@@ -449,6 +465,7 @@
                 const data = await response.json();
                 if (!window.ConfigurationRecovery?.active || recoveryEditor || !data.status.startup_output_recovery) return;
                 recoveryEditor = true;
+                field("details").before(amp);
                 panel.prepend(root);
                 populate(data);
                 field("reload").disabled = false;

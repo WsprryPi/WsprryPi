@@ -108,11 +108,15 @@ async function main() {
             sel("assignments").open=true;
             changeSelector("band","20m");
         `);
-        assert.equal(await evaluate('sel("byte").value'),"0");
+        assert(await evaluate('!sel("unassigned").checked && !document.querySelector("[data-bit]:checked")'));
+        assert(await evaluate('sel("address").selectedOptions[0].text==="0x21" && sel("adapter").value.startsWith("usb:")'));
+        assert(await evaluate('sel("amp").previousElementSibling.contains(document.getElementById("use_amp")) && !sel("amp").hidden'));
+        await evaluate('sel("unassigned").click()');
+        assert(await evaluate('sel("unassigned").checked'));
         await evaluate('document.querySelectorAll("[data-bit]")[5].click()');
-        assert.equal(await evaluate('sel("byte").value'),"4");
+        assert(await evaluate('!sel("unassigned").checked && document.querySelector("[data-bit]:checked").dataset.bit==="2"'));
         await evaluate('changeSelector("mode","simple");changeSelector("mode","binary")');
-        assert.equal(await evaluate('sel("byte").value'),"4");
+        assert(await evaluate('!sel("unassigned").checked && document.querySelector("[data-bit]:checked").dataset.bit==="2"'));
         assert.equal(await evaluate("selectorPosts.length"),0);
         assert.equal(await evaluate('sel("save").matches(":disabled")'),false);
         await evaluate('sel("save").click()');
@@ -131,14 +135,14 @@ async function main() {
         assert.match(await evaluate('sel("active").querySelector("summary").textContent'),/Compare Saved/);
         await evaluate('changeSelector("band","20m");changeSelector("lead_ms","801");changeSelector("settle_ms","800")');
         assert.match(await evaluate('sel("budget").textContent'),/exceed/);
-        assert.equal(await evaluate('sel("confirm-timing").checked'),false);
+        assert(await evaluate('!sel("confirm-timing") && !sel("confirm-idle")'));
         await evaluate('sel("save").click()');
         assert.equal(await evaluate('document.activeElement===sel("release_ms") && selectorPosts.length===1'),true);
         assert.match(await evaluate('sel("differences").textContent'),/address.*32/);
         await evaluate('sel("band").focus()');
         await client.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
         await client.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
-        assert.equal(await evaluate('document.activeElement===sel("byte") && document.activeElement.matches(":focus-visible")'),true);
+        assert.equal(await evaluate('document.activeElement===document.querySelector("[data-bit]") && document.activeElement.matches(":focus-visible")'),true);
         await waitFor(()=>evaluate('Number(getComputedStyle(document.getElementById("pi-hardware-pane")).opacity)===1'),"visible Pi I/O pane");
         await evaluate('document.documentElement.style.scrollBehavior="auto"; document.querySelectorAll(".tab-pane").forEach(p=>p.style.transition="none")');
         for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
@@ -178,6 +182,11 @@ async function main() {
         }
         if (evidence) for (const [device,width,height] of [["desktop",1440,1000],["mobile",390,844]]) {
             await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:device==="mobile"});
+            assert(await evaluate(`(() => {
+                const hint = document.getElementById("band-gpio-hint");
+                const summary = hint.previousElementSibling;
+                return summary.clientWidth === hint.clientWidth && getComputedStyle(summary).font === getComputedStyle(hint).font;
+            })()`));
             await evaluate('sel("edit-lock").scrollIntoView({block:"center",behavior:"instant"})');
             assert(await evaluate('sel("edit-lock").checkVisibility() && document.documentElement.scrollWidth<=innerWidth'));
             const shot = await client.send("Page.captureScreenshot",{format:"png"});
@@ -193,9 +202,9 @@ async function main() {
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("saved and active")'),"verified readback after lost response");
         assert(await evaluate('selectorPosts[1].band_selector.route==="manual" && selectorPosts[1].band_selector.lead_ms===200 && DeviceCatalogUi.hostRevision==="tag8"'));
         await evaluate('changeSelector("route","i2c");changeSelector("ptt-pin","99");sel("save").click()');
-        assert(await evaluate('!sel("ptt-pin").validity.valid && !sel("save").hidden && sel("save").textContent==="Apply Settings"'));
-        await evaluate('changeSelector("ptt-pin","17");sel("save").click()');
-        assert(await evaluate('sel("feedback").textContent.includes("Confirm") && selectorPosts.length===2'));
+        assert(await evaluate('!sel("ptt-pin").validity.valid && !sel("save").hidden && sel("save").textContent==="Confirm and Apply Settings"'));
+        await evaluate('changeSelector("ptt-pin","17");changeSelector("inversion_mask","128");changeSelector("chip","pcf8574a")');
+        assert(await evaluate('sel("idle").value==="0" && sel("address").value==="" && sel("address").options[8].text==="0x3F" && selectorPosts.length===2'));
         await evaluate('changeSelector("route","manual")');
         // A local PATCH advances both revisions. The queued selector must use
         // the new revision, and a successful POST must return the new form tag.
@@ -226,8 +235,8 @@ async function main() {
         assert.equal(await evaluate('selectorPosts.length'),3);
         await evaluate('changeSelector("route","i2c")');
         await evaluate('new Promise(resolve=>setTimeout(resolve,1000))');
-        assert(await evaluate('!sel("save").hidden && !sel("confirm-idle").checked && !sel("confirm-timing").checked && selectorPosts.length===3'));
-        await evaluate('window.holdActivation=true;sel("confirm-idle").click();sel("confirm-timing").click();sel("save").click()');
+        assert(await evaluate('!sel("save").hidden && selectorPosts.length===3'));
+        await evaluate('window.holdActivation=true;sel("save").click()');
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("saved but not active")'),"activation hold");
         await evaluate('selectorView.status.activation_held=false; LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('DeviceCatalogUi.hostRevision==="tag11" && sel("feedback").textContent.includes("saved and active")'),"explicit I²C application");
@@ -242,8 +251,11 @@ async function main() {
         await waitFor(()=>evaluate('sel("route").disabled && !document.getElementById("native-band-table").disabled'),"native autosave revision");
         await evaluate('selectorView.revision="14";selectorView.band_selector.route="manual";LocalBandSelector.refresh()');
         await waitFor(()=>evaluate('document.getElementById("native-band-table").disabled && sel("edit-lock").textContent.includes("method changed")'),"external method change");
-        await evaluate('selectorView.status.startup_output_recovery=true;selectorView.status.active_route="i2c";selectorView.status.output.fault="Adapter unavailable.";sel("reload").click()');
+        await evaluate('selectorView.band_selector.idle=null;selectorView.status.startup_output_recovery=true;selectorView.status.active_route="i2c";selectorView.status.output.fault="Adapter unavailable.";sel("reload").click()');
         await waitFor(()=>evaluate('!sel("save").disabled'),"explicit conflict reload");
+        assert(await evaluate('sel("idle").value===sel("inversion_mask").value'));
+        await evaluate('changeSelector("inversion_mask","128")');
+        assert(await evaluate('sel("idle").value==="128"'));
         const outputRecovery = {...cases.find(v=>v.valid && v.family==="configuration-recovery" && v.value.binding).value,
             writable:false,validation:"unvalidated"};
         await evaluate(`window.refuseRead=false; ConfigurationRecovery.accept(${JSON.stringify(outputRecovery)}, undefined, undefined, "output_recovery")`);

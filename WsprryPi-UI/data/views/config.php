@@ -1127,7 +1127,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                 <?php include __DIR__ . "/local-band-selector.php"; ?>
                                 <fieldset hidden disabled aria-describedby="selector-edit-lock" id="native-band-table" aria-labelledby="native-band-title">
                                     <h3 id="native-band-title" class="transmitter-backend-fields__title">Band GPIO</h3>
-                                    <p class="config-panel__summary">
+                                    <p class="form-text mw-100 mb-0">
                                         Assign optional GPIO outputs by band, including whether each output is enabled and whether it drives active-high.
                                     </p>
                                     <div id="band-gpio-hint" class="form-text mt-2 mb-3">
