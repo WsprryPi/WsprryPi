@@ -75,6 +75,8 @@ files, with relative path, size, and SHA-256
 
 The v1 manifest deliberately contains no installation identifier, encryption key, recipient, fingerprint, or upload destination. Those values are not needed to inspect the readable archive and some are selected only after finalization. Collection errors, omissions, and partial results SHALL be recorded.
 
+Private archives contain no symbolic links. When the collector removes links, `omitted-symlinks.txt` records their shell-escaped bundle paths. A `preserved` entry means the OS release or a recognized Apache configuration and its enablement record are already captured. A `review` entry raises `symlinks_omitted` because the link is unexpected or the corresponding evidence is incomplete. Treat paths as untrusted text.
+
 ## Local Creation, Review, and Finalization
 
 Each admitted job owns its support context, review state, finalized archive, encrypted file, receipt, and upload state. A rejected request, including a failure to start collection, leaves the current job unchanged. A new job cannot use a previous job’s downloads or consent. A request without a GitHub issue produces a receipt with a null `issue_url`.

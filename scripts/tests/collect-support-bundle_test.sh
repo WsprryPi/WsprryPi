@@ -40,6 +40,66 @@ assert_no_workdirs() {
   [[ -z "$leaked" ]] || fail "collector work directory was retained: $leaked"
 }
 
+# Exercise the real private staging functions in isolation from host links.
+(
+  source <(sed -n '/^redact_file_in_place() {/,/^}/p; /^link_evidence_preserved() {/,/^}/p; /^omit_private_symlinks() {/,/^}/p' "$COLLECTOR")
+  OUT_ROOT="$TEST_ROOT/links"
+  OUT_DIR="$OUT_ROOT/bundle"
+  SYMLINKS_OMITTED=0
+  APACHE_COPY_INCOMPLETE=0
+  apache="$OUT_DIR/configs/apache2"
+  mkdir -p "$OUT_DIR"/{commands,system} "$apache"/{conf,sites}-{available,enabled}
+  release="$OUT_DIR/commands/os_release.txt"
+  tree="$OUT_DIR/commands/apache_enabled_config_tree.txt"
+  inventory="$OUT_DIR/omitted-symlinks.txt"
+  printf 'ID=debian\n' > "$release"
+  ln -s ../usr/lib/os-release "$OUT_DIR/system/os-release"
+  for name in 000-default charset localized-error-pages other-vhosts-access-log security serve-cgi-bin wsprrypi; do
+    group=conf
+    if [[ "$name" == 000-default ]]; then group=sites; fi
+    echo fixture > "$apache/$group-available/$name.conf"
+    ln -s "../$group-available/$name.conf" "$apache/$group-enabled/$name.conf"
+    echo "lrwxrwxrwx root root 35 2026-12-21 10:01 /etc/apache2/$group-enabled/$name.conf -> ../$group-available/$name.conf" >> "$tree"
+  done
+  omit_private_symlinks
+  [[ "$SYMLINKS_OMITTED" == 0 && "$(grep -c '^preserved' "$inventory")" == 8 ]] || fail "normal links warned"
+  [[ -z "$(find "$OUT_DIR" -type l -print)" ]] || fail "link retained"
+  assert_contains "$inventory" 'configs/apache2/conf-enabled/wsprrypi.conf'
+  assert_not_contains "$inventory" '../'
+  [[ ! -e "$OUT_ROOT/links" ]] || fail "raw link targets retained"
+  APACHE_COPY_INCOMPLETE=1
+  if link_evidence_preserved configs/apache2/conf-enabled/wsprrypi.conf ../conf-available/wsprrypi.conf; then
+    fail "partial configuration copy accepted"
+  fi
+  APACHE_COPY_INCOMPLETE=0
+  if link_evidence_preserved system/os-release $'../usr/lib/os-release\n'; then fail "altered release link accepted"; fi
+  echo secret > "$OUT_ROOT/outside"
+  ln -s "$OUT_ROOT/outside" "$apache/conf-available/security.conf.link"
+  ln -s ../conf-available/security.conf.link "$apache/conf-enabled/security.conf"
+  ln -s ../conf-available/charset.conf "$apache/conf-enabled/charset.conf"
+  rm "$apache/conf-available/charset.conf"
+  ln -s ../conf-available/wsprrypi.conf "$apache/conf-enabled/wsprrypi.conf"
+  : > "$tree"
+  printf 'ID=debian\n[command exited with status: 1]\n' > "$release"
+  ln -s ../usr/lib/os-release "$OUT_DIR/system/os-release"
+  ln -s "$OUT_ROOT/outside" "$OUT_DIR/"$'odd\nname'
+  omit_private_symlinks
+  [[ "$SYMLINKS_OMITTED" == 1 && "$(grep -c '^review' "$inventory")" == 6 ]] || fail "unsafe or incomplete link evidence suppressed"
+  assert_not_contains "$inventory" 'outside'
+  assert_contains "$OUT_ROOT/outside" secret
+  [[ -z "$(find "$OUT_DIR" -type l -print)" ]] || fail "unexpected link retained"
+  mkdir "$OUT_ROOT/external"
+  echo "DocumentRoot /outside" > "$OUT_ROOT/external/private.conf"
+  echo "DocumentRoot /inside" > "$apache/sites-available/regular.conf"
+  ln -s "$OUT_ROOT/external/private.conf" "$apache/sites-enabled/external.conf"
+  rmdir "$apache/conf-enabled"
+  ln -s "$OUT_ROOT/external" "$apache/conf-enabled"
+  source <(sed -n '/^run_cmd() {/,/^}/p; /^run_cmd apache_document_roots /,/{} +$/p' "$COLLECTOR" |
+    sed 's|/etc/apache2/|"$apache"/|g')
+  assert_contains "$OUT_DIR/commands/apache_document_roots.txt" 'DocumentRoot /inside'
+  assert_not_contains "$OUT_DIR/commands/apache_document_roots.txt" 'DocumentRoot /outside'
+)
+
 # Directory prefixes are literal paths, not shell patterns.
 literal_prefix='/tmp/project[*?]\path with spaces'
 literal_file="${literal_prefix}/nested/file.ini"

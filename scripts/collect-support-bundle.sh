@@ -47,6 +47,7 @@ CONTACT_VALUE=""
 PROJECT_VERSION=""
 MANIFEST_INCLUDED=0
 SYMLINKS_OMITTED=0
+APACHE_COPY_INCOMPLETE=0
 
 usage() {
   cat <<EOF
@@ -353,9 +354,13 @@ copy_if_exists() {
   local src="$1"
   local dest_dir="$2"
 
-  if [[ -e "$src" ]]; then
+  if [[ -e "$src" || ( -n "$CASE_ID" && -L "$src" ) ]]; then
     mkdir -p "$dest_dir"
-    cp -R "$src" "$dest_dir/" 2>/dev/null || true
+    if ! cp -R "$src" "$dest_dir/" 2>/dev/null; then
+      case "$src" in
+        /etc/apache2/conf-available|/etc/apache2/sites-available) APACHE_COPY_INCOMPLETE=1 ;;
+      esac
+    fi
   fi
 }
 
@@ -861,7 +866,14 @@ PROJECT_PATH="$(detect_project_path)"
 log "Collecting system summary..."
 
 run_cmd uname uname -a
-run_cmd os_release cat /etc/os-release
+# Read only a regular release file, never an arbitrary link destination.
+if [[ -L /etc/os-release ]]; then
+  if [[ ! -L /usr/lib/os-release && -f /usr/lib/os-release ]]; then
+    run_cmd os_release cat /usr/lib/os-release
+  fi
+elif [[ -f /etc/os-release ]]; then
+  run_cmd os_release cat /etc/os-release
+fi
 run_cmd hostnamectl hostnamectl
 run_cmd date_local date
 run_cmd date_utc date -u
@@ -1220,7 +1232,10 @@ copy_if_exists /etc/apache2/sites-enabled "${OUT_DIR}/configs/apache2"
 copy_if_exists /etc/apache2/conf-available "${OUT_DIR}/configs/apache2"
 copy_if_exists /etc/apache2/conf-enabled "${OUT_DIR}/configs/apache2"
 
-run_cmd apache_document_roots sh -c "grep -RhiE '^[[:space:]]*(DocumentRoot|Alias|ProxyPass|ProxyPassReverse|<Directory|DirectoryIndex)' /etc/apache2/sites-enabled /etc/apache2/sites-available /etc/apache2/conf-enabled /etc/apache2/conf-available 2>/dev/null || true"
+# Do not follow links, including a linked configuration directory.
+run_cmd apache_document_roots find /etc/apache2/sites-enabled /etc/apache2/sites-available \
+  /etc/apache2/conf-enabled /etc/apache2/conf-available -type f -exec grep -hiE \
+  '^[[:space:]]*(DocumentRoot|Alias|ProxyPass|ProxyPassReverse|<Directory|DirectoryIndex)' {} +
 run_cmd apache_enabled_config_tree sh -c "find /etc/apache2/sites-enabled /etc/apache2/conf-enabled -maxdepth 2 -printf '%M %u %g %s %TY-%Tm-%Td %TH:%TM %p -> %l\n' 2>/dev/null || true"
 run_cmd var_www_tree sh -c "find /var/www -maxdepth 3 -printf '%M %u %g %s %TY-%Tm-%Td %TH:%TM %p -> %l\n' 2>/dev/null || true"
 
@@ -1336,13 +1351,54 @@ log "Redacting sensitive fields..."
 
 redact_tree
 
+# Check only the redacted, link-free staging tree. Never resolve a link to
+# obtain missing data. Unknown layouts and incomplete captures still warn.
+link_evidence_preserved() {
+  local path="$1" target="$2" name="${1##*/}" group release="$OUT_DIR/commands/os_release.txt"
+  case "$path" in
+    system/os-release)
+      [[ "$target" == ../usr/lib/os-release || "$target" == /usr/lib/os-release ]] &&
+        [[ -f "$release" ]] && grep -q '^ID=.' "$release" &&
+        ! grep -q '^\[command exited with status:' "$release"
+      return ;;
+    configs/apache2/sites-enabled/000-default.conf) group=sites ;;
+    configs/apache2/conf-enabled/charset.conf|configs/apache2/conf-enabled/localized-error-pages.conf|\
+    configs/apache2/conf-enabled/other-vhosts-access-log.conf|configs/apache2/conf-enabled/security.conf|\
+    configs/apache2/conf-enabled/serve-cgi-bin.conf|configs/apache2/conf-enabled/wsprrypi.conf) group=conf ;;
+    *) return 1 ;;
+  esac
+  local available="$group-available/$name" tree="$OUT_DIR/commands/apache_enabled_config_tree.txt"
+  [[ "$APACHE_COPY_INCOMPLETE" == 0 && "$target" == "../$available" && -f "$OUT_DIR/configs/apache2/$available" &&
+     -s "$OUT_DIR/configs/apache2/$available" && -f "$tree" ]] &&
+    awk -v link="/etc/apache2/$group-enabled/$name" -v dest="$target" '
+      /^l/ && NF == 9 && $7 == link && $8 == "->" && $9 == dest { found=1 }
+      END { exit !found }
+    ' "$tree"
+}
+
+omit_private_symlinks() {
+  local records="$OUT_ROOT/links" inventory="$OUT_DIR/omitted-symlinks.txt" path target reason
+  # NUL delimiters preserve odd filenames and trailing newlines in targets.
+  find "$OUT_DIR" -type l -printf '%P\0%l\0' -delete > "$records" || return 1
+  if [[ ! -s "$records" ]]; then rm -f "$records"; return; fi
+  while IFS= read -r -d '' path; do
+    IFS= read -r -d '' target || return 1
+    if link_evidence_preserved "$path" "$target"; then
+      reason=preserved
+    else
+      reason=review
+      SYMLINKS_OMITTED=1
+    fi
+    LC_ALL=C printf '%s\t%q\n' "$reason" "$path" || return 1
+  done < "$records" > "$inventory" || return 1
+  rm -f "$records" || return 1
+  redact_file_in_place "$inventory"
+}
+
 create_private_manifest() {
   local manifest="${OUT_DIR}/manifest.json" manifest_tmp="${OUT_ROOT}/manifest.json.tmp" created path relative size digest first=1
   [[ -n "$CASE_ID" ]] || return 0
-  if find "$OUT_DIR" -type l -print -quit | grep -q .; then
-    find "$OUT_DIR" -type l -delete || fail "Unable to omit support-bundle symbolic links."
-    SYMLINKS_OMITTED=1
-  fi
+  omit_private_symlinks || fail "Unable to inventory and omit support-bundle symbolic links."
   if find "$OUT_DIR" -mindepth 1 ! -type d ! -type f -print -quit | grep -q .; then
     fail "Support bundle contains an unsupported filesystem node."
   fi
