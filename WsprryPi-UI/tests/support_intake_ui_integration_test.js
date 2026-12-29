@@ -433,6 +433,13 @@ async function browserTest(direct = false) {
         send.click();
         ok(send.getClientRects().length && send.getAttribute("aria-busy") === "true" && !send.querySelector(".spinner-border").classList.contains("d-none"),
             "send shows progress while awaiting the Pi");
+        ok(send.textContent.includes("Checking files and upload permission") &&
+            status.classList.contains("visually-hidden"), "only the button displays permission progress");
+        if (direct === "success") {
+            await wait(() => send.textContent.includes("Sending…"), "button tracks upload progress");
+            ok(send.textContent.includes("won’t cancel") && send.textContent === status.textContent,
+                "busy button and live region share the transfer notice");
+        }
         if (direct !== "success") {
             await wait(() => status.textContent.includes("Transfer unconfirmed"), "mismatched receipt");
             ok(field("supportGithubContinuationPanel").classList.contains("d-none"), "no false success");
@@ -442,6 +449,15 @@ async function browserTest(direct = false) {
         if (direct === "success") {
             ok(!field("supportGithubContinuationPanel").classList.contains("d-none"),
                 "accepted upload report reveals the GitHub continuation");
+            for (const id of ["copySupportGithubCommentButton", "openSupportGithubIssueButton"]) {
+                const action = field(id);
+                const label = document.createRange();
+                label.selectNodeContents(action);
+                const box = action.getBoundingClientRect();
+                const text = label.getBoundingClientRect();
+                ok(Math.abs(text.top + text.height / 2 - box.top - box.height / 2) <= 1,
+                    id + " label is vertically centered");
+            }
             equal(field("openSupportGithubIssueButton").getAttribute("href"),
                 "https://github.com/WsprryPi/WsprryPi/issues/414",
                 "existing issue link is fixed to the validated WsprryPi issue");
@@ -490,6 +506,7 @@ async function browserTest(direct = false) {
         if (direct !== "lost" && direct !== "stale") expected.push(prefix);
         equal(sent.join(","), expected.join(","), "single send and status only");
         ok(send.disabled, "no replay");
+        ok(!status.classList.contains("visually-hidden"), "final transfer result stays visible");
         equal(send.getAttribute("aria-busy"), "false", "busy state clears after transfer");
         field("supportDirectPanel").scrollIntoView({block:"center"});
         return { direct: true };
@@ -927,10 +944,15 @@ async function main() {
                 expression: `(${browserTest.toString()})(${JSON.stringify(direct)})`, awaitPromise: true, returnByValue: true,
             });
             if (dir && direct === "success") {
-                await waitFor(() => client.evaluate('document.getElementById("sendSupportPair")?.getAttribute("aria-busy") === "true"'), "upload progress");
-                for (const width of [1440, 390]) {
+                await waitFor(() => client.evaluate('document.getElementById("sendSupportPair")?.textContent.includes("Sending…")'), "upload progress");
+                for (const width of [1440, 390, 320]) {
                     await client.send("Emulation.setDeviceMetricsOverride", {width, height:844, deviceScaleFactor:1, mobile:width<600});
                     await client.evaluate('document.getElementById("supportDirectPanel").scrollIntoView({block:"center",behavior:"instant"})');
+                    assert.equal(await client.evaluate(`(() => {
+                        const button = document.getElementById("sendSupportPair");
+                        return button.clientWidth > 0 && button.scrollWidth <= button.clientWidth &&
+                            button.scrollHeight <= button.clientHeight && button.getBoundingClientRect().right <= innerWidth;
+                    })()`), true, "spinner and progress fit at " + width);
                     const image = await client.send("Page.captureScreenshot", {format:"png"});
                     fs.writeFileSync(path.join(dir, "sending-" + width + ".png"), Buffer.from(image.data, "base64"));
                 }

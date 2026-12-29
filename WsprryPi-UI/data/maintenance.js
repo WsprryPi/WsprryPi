@@ -686,11 +686,19 @@ function initLocalMaintenance() {
         directConsent.disabled = !directReady();
     }
 
+    function showTransferProgress(message) {
+        // Keep the live region available while the disabled button is busy.
+        if (directStatus.textContent === message) return;
+        directStatus.textContent = message;
+        directButton.querySelector(".send-label").textContent = message;
+    }
+
     function updateDirectActions() {
         directPanel.classList.toggle("d-none", !directPolicy || !supportEncrypted);
         directButton.setAttribute("aria-busy", String(directSending));
         directButton.querySelector(".spinner-border").classList.toggle("d-none", !directSending);
-        directButton.querySelector(".send-label").textContent = directSending ? "Sending…" : "Send both files";
+        directStatus.classList.toggle("visually-hidden", directSending);
+        if (!directSending) directButton.querySelector(".send-label").textContent = "Send both files";
         const ask = !supportExistingIssueNumber && directReady() && approved(directConsent);
         pin.disabled = !ask;
         if (!ask) pin.value = "";
@@ -733,8 +741,8 @@ function initLocalMaintenance() {
         supportBundleStatus.textContent = "Candidate approved.";
         setSupportBundleActions();
         supportEncryptionMessage.textContent = "The encrypted bundle and receipt are ready.";
+        showTransferProgress("Checking files and upload permission…");
         if (automatic) directButton.scrollIntoView({ block: "center", behavior: "instant" });
-        directStatus.textContent = "The Pi is checking the files and upload permission…";
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 210000);
         options.signal = controller.signal;
@@ -763,7 +771,7 @@ function initLocalMaintenance() {
                     return;
                 }
                 if (result.transfer !== "sending") throw new Error();
-                directStatus.textContent = "Submission in progress on the Pi. Closing this page will not cancel it.";
+                showTransferProgress("Sending… Closing this page won’t cancel the upload.");
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             throw new Error();

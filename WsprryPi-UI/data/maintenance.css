@@ -303,6 +303,23 @@
     display: none;
 }
 
+#supportGithubContinuationPanel .btn,
+#sendSupportPair {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#sendSupportPair[aria-busy="true"] {
+    opacity: 1;
+    white-space: normal;
+    text-wrap: balance;
+}
+
+#sendSupportPair .spinner-border {
+    flex-shrink: 0;
+}
+
 #supportOneClickHelp {
     max-width: 75ch;
 }
