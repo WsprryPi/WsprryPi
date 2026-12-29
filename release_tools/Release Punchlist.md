@@ -2,7 +2,18 @@
 
 ## Station distribution
 
-The [published APT candidate](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.7) uses the [signed station repository](../docs/development/station-packaging.md). [Packaging acceptance](../docs/development/station-package-acceptance.md) passed. Keep [#491](https://github.com/WsprryPi/WsprryPi/issues/491) open for release. Stable publication still requires every applicable gate below.
+[Station releases](https://github.com/WsprryPi/WsprryPi/releases) use the [signed station repository](../docs/development/station-packaging.md). [Packaging acceptance](../docs/development/station-package-acceptance.md) passed. Keep [#491](https://github.com/WsprryPi/WsprryPi/issues/491) open for release. Stable publication still requires every applicable gate below.
+
+## Synchronize versions before tagging
+
+Apply this checklist to every prerelease and stable release. Synchronize references before freezing the build source. **Do not tag until every check passes on the exact commit to be tagged.**
+
+- [ ] Record the intended Git tag, application version, installer branch, APT channel, archive identifier, and Debian versions for Bookworm and Trixie in the [release evidence](Release-Evidence.md). Distinguish the application tag from the APT archive tag.
+- [ ] Check the [README](../README.md), current installation links in the [distribution guide](../docs/development/orchestration-simplification.md), applicable [prerelease](Prerelease-Notes.md) or [stable notes](Release-Notes.md), GitHub release draft, and matching [handbook source](https://github.com/WsprryPi/WsprryPi-Docs/blob/devel/docs/Install/index.md). Compare the rendered instructions, bootstrap command, default companion branch, channel, package versions, and release links. Check unpublished links against their planned destinations.
+- [ ] From a clean checkout of the candidate commit, run `bash scripts/install.sh --version` and `dpkg-parsechangelog -SVersion`. Compare the banner, top changelog entry, build version, and packaged executable version with the recorded release. Verify package versions, exact dependency pins, and staged APT indexes for both architectures in each suite.
+- [ ] Recompute the bootstrap digest pinned in the installer and the [installation inventory](non-pi-installation-inventory.md) checksums from the final files. Verify the installer banner test expects the intended version.
+- [ ] Search both candidate repositories for the previous tag, release label, Debian version, and archive identifier. Review every match. Preserve historical evidence, prior changelog entries, compatibility thresholds, and intentional test fixtures. Check independently versioned dependencies against their own approved revisions.
+- [ ] Record the application and handbook commit IDs and check results. If anything changes, repeat the affected checks and rebuild affected artifacts. Immediately before tagging, confirm the tag target matches the reviewed application commit. Stop on any mismatch.
 
 <a id="saved-items"></a>
 <a id="future-final-40-stable-release-gate"></a>
@@ -59,7 +70,7 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 
 ### 8. ▧ Build and publish v4.0.0
 
-- Integrate the accepted result into `main`. Confirm its identity and repeat affected acceptance if it changed. Create the annotated `v4.0.0` tag and follow exact-tag CI through successful completion.
+- Integrate the accepted result into `main`. Confirm its identity and repeat affected acceptance if it changed. Complete the [version checks](#synchronize-versions-before-tagging) on the final commit. Create the annotated `v4.0.0` tag and follow exact-tag CI through successful completion.
 - Verify final ARMv6 and AArch64 executables for Bookworm and Trixie against accepted inputs. Generate `SHA256SUMS` and `publication-manifest.json`. Verify all six draft downloads, release metadata, and the installer opening.
 - Coordinate stable manual and application publication. Publish v4.0.0 as the latest stable release.
 
