@@ -729,7 +729,7 @@ int main(int argc, char **argv) {
     const auto retained_receipt = manager.receipt_reference(private_id);
     std::ifstream receipt_input(retained_receipt.archive_path);
     const nlohmann::json receipt_json = nlohmann::json::parse(receipt_input);
-    assert(receipt_json["upload_state"] == "encrypted_artifact_ready");
+    assert(receipt_json["upload_state"] == "encrypted_artifact_downloaded");
     const auto manual_intake = intake_result;
     intake_result.request_url = "https://www.dropbox.com/request/leak-me?unsafe=1";
     const auto malformed_handoff = require_response(client.Get(handoff_path, headers));

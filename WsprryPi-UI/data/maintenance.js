@@ -966,15 +966,15 @@ function initLocalMaintenance() {
         if (supportIntakeActive) {
             supportIntakeMessage.textContent = `Private upload is available until ${formatIntakeExpiry(result.expiresAt)}. No file has been uploaded.`;
         } else if (result.status === "expired") {
-            supportIntakeMessage.textContent = "The availability check expired. Select Check again, then confirm your choice. No files were sent.";
+            supportIntakeMessage.textContent = "The availability check expired. No files were sent. Confirm your choice after rechecking.";
         } else if (result.status === "disabled") {
-            supportIntakeMessage.textContent = "Private upload is temporarily disabled. Your bundle stays on the Pi. Check again later.";
+            supportIntakeMessage.textContent = "Private upload is temporarily disabled. Your bundle stays on the Pi.";
         } else if (result.status === "upgrade_required") {
             supportIntakeMessage.textContent = `Upgrade to WsprryPi ${result.minimumVersion} or later before uploading. Your local bundle is unchanged.`;
             supportIntakeUpgradeLink.href = result.releaseUrl;
             supportIntakeUpgradeLink.classList.remove("d-none");
         } else {
-            supportIntakeMessage.textContent = "Private upload availability could not be checked. Check the Pi’s internet connection and try again. Your bundle stays on the Pi.";
+            supportIntakeMessage.textContent = "Private upload availability could not be checked. Check the Pi’s internet connection. Your bundle stays on the Pi.";
             checkSupportIntakeButton.textContent = "Try again";
         }
     }
@@ -1046,6 +1046,7 @@ function initLocalMaintenance() {
         if (directSending || directFinished || supportEncryptionInFlight || supportBundleDeleteInFlight || supportBundlePageUnloading) return;
         const checkedJob = supportBundleJobId;
         supportIntakeInFlight = true;
+        if (document.activeElement === checkSupportIntakeButton) supportIntakeMessage.focus({ preventScroll: true });
         supportIntakeMessage.textContent = "Checking private upload availability…";
         supportIntakeSignedMessage.classList.add("d-none");
         supportIntakeUpgradeLink.classList.add("d-none");

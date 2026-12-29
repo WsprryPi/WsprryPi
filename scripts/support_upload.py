@@ -176,7 +176,7 @@ def approved_pair(request):
             or not re.fullmatch("[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}", case)
             or meta["case_id"] != case or meta["artifact_id"] != job
             or meta["issue_url"] != request["issue"] or meta["project_id"] != "wsprrypi"
-            or meta["schema_version"] != 1 or meta["upload_state"] != "encrypted_artifact_ready"
+            or meta["schema_version"] != 1 or meta["upload_state"] != "encrypted_artifact_downloaded"
             or meta["bundle_encryption_key_id"] != request["key"]
             or meta["encrypted_filename"] != stem + ".tar.gz.age"
             or Path(meta["archive_filename"]).name != meta["archive_filename"]):

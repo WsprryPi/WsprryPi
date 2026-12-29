@@ -131,10 +131,10 @@ encrypted_size
 encrypted_sha256
 bundle_encryption_key_id
 issue_url, nullable
-upload_state = encrypted_artifact_ready
+upload_state = encrypted_artifact_downloaded
 ```
 
-The receipt records that the encrypted file is ready. It does not establish a download, submission, or delivery. The maintainer inspection tool also accepts earlier receipts marked `encrypted_artifact_downloaded`.
+Support Inbox requires the literal `encrypted_artifact_downloaded` for version 1 receipts. The Pi creates the receipt at encryption time. This field proves neither a browser download nor delivery. The Python maintainer inspector also accepts `encrypted_artifact_ready` from affected development builds. Keep the original receipt unchanged.
 
 Documentation and UI MUST distinguish a hash, a digital signature, and encryption. A hash alone MUST NOT be called a signature. A bundle application signature is optional and, if implemented, attests to the manifest and file hashes rather than the user's identity.
 

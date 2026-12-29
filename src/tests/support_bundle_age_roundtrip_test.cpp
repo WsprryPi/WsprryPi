@@ -153,7 +153,7 @@ int main(int argc, char **argv) {
     const auto receipt_result = write_support_bundle_receipt(root, receipt);
     assert(receipt_result.written());
     const auto receipt_json = nlohmann::json::parse(read_all(receipt_result.path));
-    assert(receipt_json["upload_state"] == "encrypted_artifact_ready");
+    assert(receipt_json["upload_state"] == "encrypted_artifact_downloaded");
     assert(receipt_json["archive_filename"] == finalized.bundle.basename());
     assert(receipt_json["archive_size"] == finalized.bundle.size());
     assert(receipt_json["archive_sha256"] == finalized.bundle.sha256());

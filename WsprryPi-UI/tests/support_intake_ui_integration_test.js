@@ -271,6 +271,9 @@ async function browserTest(direct = false) {
     equal(calls.at(-1).body, undefined, "finalize adds no alternate payload");
     await wait(() => !field("supportIntakePanel").classList.contains("d-none"), "intake action after finalization");
     await wait(() => field("supportIntakeMessage").textContent.includes("Private upload is available"), "active state");
+    const retry = field("checkSupportIntakeButton");
+    ok(retry.parentElement === field("supportIntakeMessage").parentElement &&
+        getComputedStyle(retry).textDecorationLine.includes("underline"), "retry is an inline link beside the status");
     equal(calls.filter((call) => call.name === "support intake").length, 1,
         "approval automatically checks once");
     ok(!document.body.textContent.includes("secret-capability"), "Dropbox capability must not enter rendered text");
@@ -330,6 +333,7 @@ async function browserTest(direct = false) {
                 "expiry withdraws consent and explains recovery");
             field("checkSupportIntakeButton").click();
             await wait(() => !consent.disabled, "availability restored");
+            ok(document.activeElement === field("supportIntakeMessage"), "keyboard focus stays near the retry result");
             ok(send.disabled && !consent.checked, "a new check never restores consent");
             consent.click();
         }
@@ -635,7 +639,7 @@ async function capture(client, outputPath, width, height, state, theme = "light"
                 button.textContent = "Check again";
                 button.disabled = true;
             } else {
-                message.textContent = "Private upload availability could not be checked. Check the Pi’s internet connection and try again. Your bundle stays on the Pi.";
+                message.textContent = "Private upload availability could not be checked. Check the Pi’s internet connection. Your bundle stays on the Pi.";
                 button.textContent = "Try again";
             }
             document.getElementById(state === "active" ? "supportDirectPanel" :

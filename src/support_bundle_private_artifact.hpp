@@ -157,7 +157,8 @@ struct SupportBundleReceipt {
     std::string encrypted_sha256;
     std::string bundle_encryption_key_id;
     std::optional<std::string> issue_url;
-    std::string upload_state = "encrypted_artifact_ready";
+    // Support Inbox v1 wire constant, independent of browser downloads.
+    std::string upload_state = "encrypted_artifact_downloaded";
 };
 
 enum class SupportBundleReceiptFailure {

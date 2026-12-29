@@ -413,7 +413,7 @@ SupportBundleReceiptResult write_support_bundle_receipt(
         !valid_key_or_recipient(receipt.bundle_encryption_key_id, 128) ||
         !receipt.bundle_encryption_key_id.starts_with("wsprrypi-bundle-") ||
         (receipt.issue_url && !valid_issue_url(*receipt.issue_url)) ||
-        receipt.upload_state != "encrypted_artifact_ready" ||
+        receipt.upload_state != "encrypted_artifact_downloaded" ||
         !receipt.archive_filename.ends_with(".tar.gz") ||
         receipt.encrypted_filename != "wsprrypi-support-" + receipt.case_id + "-" +
             receipt.artifact_id + ".tar.gz.age")

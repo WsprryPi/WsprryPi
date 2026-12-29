@@ -365,23 +365,13 @@ require __DIR__ . '/../card_header.php';
                                 aria-labelledby="supportIntakeTitle">
                                 <div>
                                     <h3 id="supportIntakeTitle" class="h6 mb-1">Private Upload Availability</h3>
-                                    <p id="supportIntakeMessage" class="mb-0" role="status" aria-live="polite" aria-atomic="true">
-                                        Check whether this version can use the current private support channel.
+                                    <p class="mb-0">
+                                        <span id="supportIntakeMessage" tabindex="-1" role="status" aria-live="polite" aria-atomic="true">Checking private upload availability…</span>
+                                        <button id="checkSupportIntakeButton" type="button" class="link-primary text-decoration-underline bg-transparent border-0 p-0 text-nowrap" disabled>Check again</button>
                                     </p>
                                 </div>
                                 <p id="supportIntakeSignedMessage" class="maintenance-support-intake__signed-message d-none mb-0"></p>
-                                <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <button id="checkSupportIntakeButton" type="button" class="btn btn-outline-primary">
-                                        Check again
-                                    </button>
-                                    <a
-                                        id="supportIntakeUpgradeLink"
-                                        class="btn btn-outline-primary d-none"
-                                        target="_blank"
-                                        rel="noopener noreferrer">
-                                        Download latest version
-                                    </a>
-                                </div>
+                                <a id="supportIntakeUpgradeLink" class="link-primary me-auto d-none" target="_blank" rel="noopener noreferrer">Download latest version</a>
                             </section>
                             <section id="supportEncryptionPanel" class="maintenance-support-intake d-none" aria-labelledby="supportEncryptionTitle">
                                 <div>

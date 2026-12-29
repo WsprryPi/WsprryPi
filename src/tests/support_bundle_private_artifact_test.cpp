@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
         {"archive_sha256", receipt.archive_sha256}, {"encrypted_filename", receipt.encrypted_filename},
         {"encrypted_size", receipt.encrypted_size}, {"encrypted_sha256", receipt.encrypted_sha256},
         {"bundle_encryption_key_id", receipt.bundle_encryption_key_id}, {"issue_url", *receipt.issue_url},
-        {"upload_state", "encrypted_artifact_ready"}};
+        {"upload_state", "encrypted_artifact_downloaded"}};
     assert(receipt_json == expected_receipt);
     for (const auto* field : {"schema_version", "archive_size", "encrypted_size"})
         assert(receipt_json[field].is_number_unsigned() || receipt_json[field].is_number_integer());
@@ -214,6 +214,11 @@ int main(int argc, char **argv) {
     const auto immutable_receipt = read_all(receipt_result.path);
     assert(write_support_bundle_receipt(root, receipt).failure ==
            SupportBundleReceiptFailure::output_collision);
+    assert(read_all(receipt_result.path) == immutable_receipt);
+    auto incompatible = receipt;
+    incompatible.upload_state = "encrypted_artifact_ready";
+    assert(write_support_bundle_receipt(root, incompatible).failure ==
+           SupportBundleReceiptFailure::invalid_receipt);
     assert(read_all(receipt_result.path) == immutable_receipt);
     receipt.archive_filename = "../plaintext.tar.gz";
     assert(write_support_bundle_receipt(root, receipt).failure ==
