@@ -63,7 +63,7 @@
         return root.WsprryControl.validControllerDocument({contract:root.WsprryControl.contract,schema:'target-save',binding:context.binding,capability_revision:context.capability_revision,expected_revision:item.client.current.revision,operation_id:'0'.repeat(32),candidate},'target-save');
     }
     function policyText(candidate){
-        const schedule=candidate.scheduling,solar=schedule.solar,lines=['Solar selection: '+(solar.enabled?'on':'off'),'Target locator: '+(solar.location.locator||'not set')];
+        const schedule=candidate.scheduling,solar=schedule.solar,lines=['Signal Setup mode: '+candidate.configuration.Operation.Mode,'Solar selection: '+(solar.enabled?'on':'off'),'Target locator: '+(solar.location.locator||'not set')];
         for(const name of ['day','night','morning','evening']){
             const period=solar[name],list=period.wspr_override||candidate.configuration.WSPR;
             lines.push(name+': '+(Object.hasOwn(period,'enabled')?(period.enabled?'on':'off')+'; elevation ['+period.lower_mdeg/1000+', '+period.upper_mdeg/1000+') degrees':period.allow?'allow':'skip'));
@@ -82,6 +82,7 @@
         const pending=!!c?.operation;
         if(item?.fields){
             item.fields.disabled=!capable;
+            item.modeLegend.textContent=(c.paused&&dirty?'Draft mode':'Signal Setup mode')+' · '+item.mode;
             item.solarFields.hidden=!advanced;
             item.solarFields.disabled=!advanced;
             item.basic.hidden=advanced;
@@ -94,7 +95,7 @@
                 if(period.toggle.checked)period.repairing=false;
                 else if(invalid)period.repairing=true;
                 period.fields.disabled=!period.toggle.checked&&!period.repairing;
-                period.profile.parentElement.hidden=!period.wspr.value.trim();
+                if(period.profile)period.profile.parentElement.hidden=!period.wspr.value.trim();
                 period.fields.hidden=period.fields.disabled;
                 period.heading.textContent=periodNames[period.name]+' · '+(period.toggle.checked?'On':'Off');
             }
@@ -161,13 +162,19 @@
         item.panel.replaceChildren();item.inputs={};item.periods=[];
         const fields=el('fieldset');item.fields=fields;item.panel.append(fields);
         item.inputs.solar=row(fields,'Advanced Scheduling','checkbox',draft.scheduling.solar.enabled);
-        item.basic=el('p','form-text mt-2 mb-0','Manage Basic Scheduling in Setup → Signal Setup → WSPR Transmission Plan. The station uses each frequency in order, then repeats the list.');
+        const mode=draft.configuration.Operation.Mode;item.mode=mode;
+        const wspr=mode==='WSPR';
+        item.basic=el('p','form-text mt-2 mb-0',wspr?'Manage Basic Scheduling in Setup → Signal Setup → WSPR Transmission Plan. The station uses each frequency in order, then repeats the list.':'Manage '+mode+' frequencies and timing in Signal Setup.');
         item.basic.id='schedule-basic';fields.append(item.basic);
         const solarFields=el('fieldset','mt-3');item.solarFields=solarFields;fields.append(solarFields);
         solarFields.id='schedule-periods';
         item.inputs.solar.setAttribute('aria-controls',solarFields.id);
-        solarFields.append(el('p','config-panel__summary mb-3','Choose when the station may transmit. The Pi calculates sunrise and sunset from the grid locator.'));
-        solarFields.firstChild.id='schedule-description';
+        item.modeLegend=el('legend','h5 mb-2');
+        item.modeLegend.id='schedule-signal-mode';
+        solarFields.append(item.modeLegend);
+        const description=el('p','config-panel__summary mb-3','Choose when the station may transmit. The Pi calculates sunrise and sunset from the grid locator.');
+        description.id='schedule-description';
+        solarFields.append(description);
         item.inputs.locator=row(solarFields,'Station Grid Locator','text',draft.scheduling.solar.location.locator,'Enter 4, 6, or 8 characters, such as EM18IG. The station waits if this is blank.');
         item.inputs.locator.maxLength=8;
         item.inputs.locator.classList.add('schedule-locator');
@@ -180,11 +187,15 @@
             const gray=Object.hasOwn(original,'enabled'),toggle=row(group,gray?'Use this period':'Allow transmissions','checkbox',gray?original.enabled:original.allow);
             const inside=el('fieldset','schedule-period-fields mt-3');group.append(inside);const values={name,original,toggle,fields:inside,heading};
             if(gray){inside.append(el('p','form-text mb-2 schedule-wide','Choose the sun’s angle above the horizon. Negative angles are below the horizon. The period includes the lower limit and ends at the upper limit.'));values.lower=row(inside,'Sun’s Lower Angle (°)','text',String(original.lower_mdeg/1000));values.upper=row(inside,'Sun’s Upper Angle (°)','text',String(original.upper_mdeg/1000));}
-            values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'',wsprFrequencyHint);
-            values.wspr.parentElement.classList.add('schedule-wide');
-            const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR Frequency Profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
-            for(const v of ['existing_common','wrc15']){const option=el('option','',v==='wrc15'?'WRC-15':'Existing/Common');option.value=v;select.append(option);}select.value=original.wspr_override?.['Frequency Profile']||draft.configuration.WSPR['Frequency Profile'];values.profile=select;profileWrap.append(label,select);inside.append(profileWrap);
-            values.cw=row(inside,'CW Base Frequency (Hz)','text',original.cw_base_hz||'','The station keeps the CW shift from Signal Setup.');
+            if(wspr){
+                values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'',wsprFrequencyHint);
+                values.wspr.parentElement.classList.add('schedule-wide');
+                const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR Frequency Profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
+                for(const v of ['existing_common','wrc15']){const option=el('option','',v==='wrc15'?'WRC-15':'Existing/Common');option.value=v;select.append(option);}select.value=original.wspr_override?.['Frequency Profile']||draft.configuration.WSPR['Frequency Profile'];values.profile=select;profileWrap.append(label,select);inside.append(profileWrap);
+            }else{
+                const hint={QRSS:'Set the QRSS carrier frequency.',FSKCW:'Set the space frequency. Signal Setup supplies the shift.',DFCW:'Set the dot frequency. Signal Setup supplies the shift.'};
+                values.cw=row(inside,'CW Base Frequency (Hz)','text',original.cw_base_hz||'',hint[mode]);
+            }
             item.periods.push(values);solarFields.append(group);
         }
         item.panel.removeAttribute('aria-invalid');item.changed=false;item.valid=true;item.panel.oninput=()=>update(item);item.panel.onchange=()=>update(item);
@@ -208,17 +219,21 @@
             value.lower_mdeg=number(p.lower);value.upper_mdeg=number(p.upper);
             if(value.lower_mdeg!==null&&value.upper_mdeg!==null&&value.lower_mdeg>=value.upper_mdeg){invalid(p.lower,label+': lower elevation must be below upper elevation.');invalid(p.upper,label+': upper elevation must be above lower elevation.');}
         }else value.allow=p.toggle.checked;
-            value.wspr_override=p.wspr.value.trim()?{...(copy(p.original.wspr_override)||{'Frequency Profile':p.profile.value,'Band Preferences':copy(draft.configuration.WSPR['Band Preferences'])}),Frequency:p.wspr.value,'Frequency Profile':p.profile.value}:null;
-            // An unchanged stored override may have been saved with another backend.
-            const original=p.original.wspr_override;
-            const changed=p.wspr.value!==original?.Frequency||p.profile.value!==original?.['Frequency Profile'];
-            const error=value.wspr_override&&changed
-                ? wsprFrequencyError(p.wspr.value,draft.configuration.Operation['Transmit Backend'],
-                    value.wspr_override['Band Preferences'],draft.configuration.GPIO['Use Direct PPS Calibration']) : '';
-            if(error)invalid(p.wspr,label+' WSPR Frequencies — '+error);
-            else check(p.wspr,label+': check the WSPR frequencies or leave the list blank.',probe=>probe[p.name].wspr_override=value.wspr_override);
-            value.cw_base_hz=p.cw.value||null;
-            check(p.cw,label+': use positive CW base Hz with up to eight decimal places and no trailing fractional zeros, or leave blank.',probe=>probe[p.name].cw_base_hz=value.cw_base_hz);
+            // The copied period retains the inactive mode's complete saved override.
+            if(p.wspr){
+                value.wspr_override=p.wspr.value.trim()?{...(copy(p.original.wspr_override)||{'Frequency Profile':p.profile.value,'Band Preferences':copy(draft.configuration.WSPR['Band Preferences'])}),Frequency:p.wspr.value,'Frequency Profile':p.profile.value}:null;
+                // An unchanged stored override may have been saved with another backend.
+                const original=p.original.wspr_override;
+                const changed=p.wspr.value!==original?.Frequency||p.profile.value!==original?.['Frequency Profile'];
+                const error=value.wspr_override&&changed
+                    ? wsprFrequencyError(p.wspr.value,draft.configuration.Operation['Transmit Backend'],
+                        value.wspr_override['Band Preferences'],draft.configuration.GPIO['Use Direct PPS Calibration']) : '';
+                if(error)invalid(p.wspr,label+' WSPR Frequencies — '+error);
+                else check(p.wspr,label+': check the WSPR frequencies or leave the list blank.',probe=>probe[p.name].wspr_override=value.wspr_override);
+            }else{
+                value.cw_base_hz=p.cw.value||null;
+                check(p.cw,label+': use positive CW base Hz with up to eight decimal places and no trailing fractional zeros, or leave blank.',probe=>probe[p.name].cw_base_hz=value.cw_base_hz);
+            }
         }
         if(errors.length)throw Error(errors[0]);return solar;
     }
@@ -248,6 +263,12 @@
     async function read(item,replacement=null){
         const client=replacement||item.client;
         await client.read();
+        // A reviewed receipt can advance the revision while retaining an unsent draft.
+        // Never let a schedule save restore a different Signal Setup mode.
+        if(!replacement&&client.dirty&&client.draft.configuration.Operation.Mode!==client.current.saved.configuration.Operation.Mode){
+            client.pause();
+            throw Object.assign(Error('revision_conflict'),{code:'revision_conflict'});
+        }
         // Invalid text only lives in the form. Never rebase it on another
         // station revision just because the last parsed draft was clean.
         if(!replacement&&item.changed&&!item.valid&&item.baseline!==editScope(client)){
