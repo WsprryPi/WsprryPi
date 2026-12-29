@@ -44,6 +44,15 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
     }
     let raw='';for await(const part of request)raw+=part;const body=JSON.parse(raw);assert.equal(body.binding.device_id,device);
     receipt={contract,schema:'target-operation',binding:body.binding,operation_id:body.operation_id,request_digest:'c'.repeat(64),revision:String(++revision).padStart(64,'0'),state:'committed',error:null};
+    if(['earlier-committed','earlier-rejected'].includes(rejectSave)){
+     const id='9'.repeat(32);
+     const earlier={...receipt,operation_id:id};
+     if(rejectSave==='earlier-rejected')Object.assign(earlier,{state:'rejected',revision:null,error:{code:'candidate_invalid',retryable:false}});
+     receipts.set(id,earlier);
+     reply({contract,schema:'target-error',error:{code:'recovery_required',retryable:false}},503,
+       {Location:'/api/control/v1/targets/'+device+'/operations/'+id,'X-WsprryPi-Recovery-Resource':'settings'});
+     return;
+    }
     if(rejectSave==='direct'){
      reply({contract,schema:'target-error',error:{code:'candidate_invalid',retryable:false}},400);
      return;
@@ -218,6 +227,10 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
    assert.equal(await run("document.querySelector('#schedule-fields details input[type=text]').value"),'14097000.12345678');
    await captureState('mode-'+mode,'#schedule-periods',[1440,390]);
   }
+  await field('CW Base Frequency (Hz)','14097000.1234567891');
+  assert(await run("document.querySelector('#schedule-fields .scheduling-field-error')?.textContent.includes('nine decimal places')"));
+  await field('CW Base Frequency (Hz)','14097000.123456789');
+  assert.equal(await run("document.querySelectorAll('#schedule-fields input[aria-invalid=true]').length"),0);
   await field('CW Base Frequency (Hz)','NaN');await field('Allow transmissions',false);
   const select=async id=>{await run(`document.getElementById('setup-device').value='pi:'+${JSON.stringify(id)};document.getElementById('setup-device').dispatchEvent(new Event('change'))`);await waitFor(()=>run(`SchedulingEditor.state?.device===${JSON.stringify(id)}&&!SchedulingEditor.state.paused`),'target scheduling context');};
   assert.equal(await run("document.querySelector('#schedule-fields input[aria-invalid=true]')?.value"),'NaN');
@@ -361,6 +374,32 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert.equal(await selectedMode(),'Advanced (unsaved changes)');
   beforeLocal++;
   assert.equal(writeCount(),beforeLocal);
+  // A receipt for a previous request must never confirm this unsent draft.
+  for(const state of ['committed','rejected']){
+   rejectSave='earlier-'+state;
+   await run("document.getElementById('schedule-save').click()");
+   await waitFor(()=>run("SchedulingEditor.state.pending&&!document.getElementById('schedule-check').disabled"),'earlier operation');
+   await run("document.getElementById('schedule-check').click()");
+   await waitFor(()=>run("!document.getElementById('schedule-check').disabled"),'earlier receipt settled');
+   assert(await run("SchedulingEditor.state.pending&&SchedulingEditor.state.changed&&document.getElementById('schedule-feedback').innerText.includes('Compare settings')"),state);
+   if(state==='rejected'){
+    settings.saved.scheduling.solar.day.wspr_override.Frequency='30m@6L';
+    settings.revision=context.configuration_revision='d'.repeat(64);
+   }
+   await run("document.getElementById('schedule-read-review').click()");
+   await waitFor(()=>run("!document.getElementById('schedule-confirm-review').disabled"),'comparison ready');
+   await run("document.getElementById('schedule-confirm-review').click()");
+   if(state==='rejected'){
+    await waitFor(()=>run("!SchedulingEditor.state.pending&&SchedulingEditor.state.paused&&!document.getElementById('schedule-discard').disabled"),'changed hidden list blocks stale save');
+    assert(await run("document.getElementById('schedule-save').disabled && document.getElementById('schedule-discard').checkVisibility()"));
+    await run("window.confirm=()=>true;document.getElementById('schedule-discard').click()");
+    await waitFor(()=>run("!document.getElementById('schedule-fields').inert&&!SchedulingEditor.state.changed"),'fresh settings after explicit discard');
+    await field('Advanced Scheduling',true);
+   }
+   await waitFor(()=>run("!SchedulingEditor.state.pending&&!document.getElementById('schedule-save').disabled"),'earlier receipt retired');
+   assert.equal(writeCount(),++beforeLocal);
+  }
+  rejectSave=false;
   // A concurrent saved policy must not replace this tab's unsaved policy on readback.
   await field('Station Grid Locator','EM18JJ');
   await run("document.querySelector('#schedule-fields details').open=true");

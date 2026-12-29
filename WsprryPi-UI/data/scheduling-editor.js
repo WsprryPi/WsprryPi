@@ -232,7 +232,7 @@
                 else check(p.wspr,label+': check the WSPR frequencies or leave the list blank.',probe=>probe[p.name].wspr_override=value.wspr_override);
             }else{
                 value.cw_base_hz=p.cw.value||null;
-                check(p.cw,label+': use positive CW base Hz with up to eight decimal places and no trailing fractional zeros, or leave blank.',probe=>probe[p.name].cw_base_hz=value.cw_base_hz);
+                check(p.cw,label+': use positive CW base Hz with up to nine decimal places and no trailing fractional zeros, or leave blank.',probe=>probe[p.name].cw_base_hz=value.cw_base_hz);
             }
         }
         if(errors.length)throw Error(errors[0]);return solar;
@@ -260,12 +260,19 @@
             binding.profile_generation,capability_revision,authorization?.pair_id,
             authorization?.authorization_generation,client.current.revision]);
     }
+    // A schedule PUT includes the entire station configuration and the other
+    // mode's overrides. Comparing a prior receipt never authorizes replacing them.
+    function protectedSettings(candidate){
+        const inactive=candidate.configuration.Operation.Mode==='WSPR'?'cw_base_hz':'wspr_override';
+        const overrides=Object.keys(periodNames).map(name=>candidate.scheduling.solar[name][inactive]);
+        return JSON.stringify([candidate.configuration,overrides],(_,value)=>
+            value&&typeof value==='object'&&!Array.isArray(value)
+                ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value);
+    }
     async function read(item,replacement=null){
         const client=replacement||item.client;
         await client.read();
-        // A reviewed receipt can advance the revision while retaining an unsent draft.
-        // Never let a schedule save restore a different Signal Setup mode.
-        if(!replacement&&client.dirty&&client.draft.configuration.Operation.Mode!==client.current.saved.configuration.Operation.Mode){
+        if(!replacement&&client.dirty&&protectedSettings(client.draft)!==protectedSettings(client.current.saved)){
             client.pause();
             throw Object.assign(Error('revision_conflict'),{code:'revision_conflict'});
         }
@@ -317,7 +324,7 @@
     });
     async function resumeRejected(item){
         // Revalidate the binding and revision before unlocking the retained draft.
-        if(item.client.operation||selected!==item||item.requestEpoch!==epoch)return;
+        if(item.client.operation||selected!==item||item.requestEpoch!==epoch||!available.has(item.client.device))return;
         try{await read(item);}
         catch(error){
             if(error.code==='revision_conflict')throw error;
@@ -327,6 +334,10 @@
         tell(item,'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.');
     }
     async function handleSaveResult(item,result,checking=false){
+        if(checking&&item.client.operation?.foreign){
+            tell(item,'This result belongs to an earlier request. Your draft was not saved. Select Compare settings before continuing.');
+            return;
+        }
         if(result.state==='rejected'){
             await resumeRejected(item);
             return;
