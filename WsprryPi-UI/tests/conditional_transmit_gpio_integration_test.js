@@ -203,11 +203,10 @@ async function captureBandPreferencesScreenshot(client, outputPath) {
             });
             const details = document.getElementById("band-preferences");
             details.open = true;
-            details.scrollIntoView({ block: "start" });
-            document.scrollingElement.scrollTop = Math.max(
-                0,
-                window.scrollY + details.getBoundingClientRect().top - 120
-            );
+            window.scrollTo({
+                top: window.scrollY + details.getBoundingClientRect().top - 120,
+                behavior: "instant"
+            });
             document.querySelectorAll(".toast.show").forEach((toast) => toast.classList.remove("show"));
         })()`,
     });
@@ -662,9 +661,61 @@ async function browserTest() {
             { preset: "60m:wrc15", band: "60m", dial_frequency_hz: 5364700, existing_common: false }
         ])
     });
+    const modesFor = band => Array.from(document.querySelectorAll(
+        '#band-preferences-body tr[data-band="' + band + '"] .band-preference-mode option'
+    ), option => option.value).join(",");
+    for (const band of preferenceBands) {
+        equal(modesFor(band), band === "60m" ? "default,preset,custom" : "default,custom",
+            band + " must offer Preset only with multiple choices");
+    }
+    currentWsprBandPreferences["20m"] = "20m";
+    renderBandPreferenceRows();
+    equal(modesFor("20m"), "default,custom", "saved single preset stays out of the menu");
+    equal(buildConfigPayload().WSPR["Band Preferences"]["20m"], "20m", "retain saved preset");
+    const savedClear = document.querySelector('#band-preferences-body tr[data-band="20m"] .band-preference-clear');
+    ok(!savedClear.hidden, "saved single preset can be cleared");
+    savedClear.click();
+    ok(!("20m" in buildConfigPayload().WSPR["Band Preferences"]), "clear saved single preset");
+    const catalogPresets = currentWsprBandPreferenceCatalog.presets;
+    const fullCatalog = currentWsprBandPreferenceCatalog;
+    const twenty = catalogPresets.find(entry => entry.band === "20m");
+    updateBandPreferenceCatalog({...fullCatalog, presets: [twenty, {...twenty}]});
+    equal(modesFor("20m"), "default,custom", "duplicate names are not separate choices");
+    updateBandPreferenceCatalog({...fullCatalog, presets: [twenty, {...twenty, preset: "20m:alternative"}]});
+    equal(modesFor("20m"), "default,preset,custom", "additional names enable Preset on other bands");
+    updateBandPreferenceCatalog(fullCatalog);
+    currentWsprBandPreferenceCatalog.presets = [];
+    window.NativeStationSetup.refreshPresets();
+    equal(modesFor("60m"), "default,custom", "no presets available");
+    currentWsprBandPreferenceCatalog.presets = catalogPresets;
+    window.NativeStationSetup.refreshPresets();
+    equal(modesFor("60m"), "default,preset,custom", "restore Preset after catalog refresh");
+    equal(modesFor("20m"), "default,custom", "single preset after catalog refresh");
+    currentWsprBandPreferences["60m"] = "60m:wrc15";
+    updateBandPreferenceCatalog({...fullCatalog, presets: catalogPresets.filter(entry => entry.preset !== "60m:wrc15")});
+    const unavailableRow = document.querySelector('#band-preferences-body tr[data-band="60m"]');
+    const unavailableSelect = unavailableRow.querySelector(".band-preference-preset");
+    equal(unavailableSelect.value, "60m:wrc15", "show unavailable saved choice until cleared");
+    unavailableRow.querySelector(".band-preference-clear").click();
+    ok(!unavailableSelect.querySelector("option[disabled]") && unavailableSelect.value,
+        "Clear must leave an available choice for the next preset edit");
+    updateBandPreferenceCatalog(fullCatalog);
     const sixtyRow = document.querySelector('#band-preferences-body tr[data-band="60m"]');
     equal(sixtyRow.querySelector(".band-preference-mode").value, "default",
         "60 m preference must default to following the selected profile");
+    const preferenceMode = sixtyRow.querySelector(".band-preference-mode");
+    const preferenceError = sixtyRow.querySelector(".band-preferences__error");
+    preferenceMode.value = "custom";
+    handleBandPreferenceInput({ target: preferenceMode });
+    ok(preferenceError.textContent, "empty custom dial must show an error");
+    const dialDraft = sixtyRow.querySelector(".band-preference-custom");
+    dialDraft.value = "52.";
+    updateBandPreferenceCatalog(fullCatalog);
+    equal(document.querySelector('#band-preferences-body tr[data-band="60m"] .band-preference-custom').value,
+        "52.", "catalog refresh preserves unfinished dial input");
+    preferenceMode.value = "default";
+    handleBandPreferenceInput({ target: preferenceMode });
+    equal(preferenceError.textContent, "", "Default must clear the custom dial error");
     sixtyRow.querySelector(".band-preference-mode").value = "preset";
     sixtyRow.querySelector(".band-preference-preset").value = "60m:wrc15";
     handleBandPreferenceInput({ target: sixtyRow.querySelector(".band-preference-preset") });

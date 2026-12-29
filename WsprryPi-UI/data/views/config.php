@@ -317,11 +317,11 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
 
                                     <details class="band-preferences" id="band-preferences">
                                         <summary>
-                                            <span>Band preferences</span>
+                                            <span>Advanced</span>
                                             <span class="band-preferences__summary" id="band-preferences-summary">No custom preferences</span>
                                         </summary>
                                         <p class="form-text band-preferences__intro">
-                                            Choose the default convention, a named preset, or a custom dial frequency for each bare band name. Explicit numeric and qualified frequency entries remain unchanged.
+                                            For band names like 60m, <strong>Default</strong> uses the built-in dial frequency and follows Frequency Profile on 60m. When a band has multiple presets, <strong>Preset</strong> keeps your choice even if the profile changes. <strong>Custom</strong> lets you enter a dial frequency in Hz. Numeric and qualified entries stay unchanged.
                                         </p>
                                         <div id="band-preferences-status" class="band-preferences__status" role="status" aria-live="polite">
                                             Loading effective frequencies…

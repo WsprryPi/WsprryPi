@@ -756,7 +756,15 @@ async function main() {
                         const row = document.querySelector('#band-preferences-body [data-band="20m"]');
                         const mode = row.querySelector('.band-preference-mode'), custom = row.querySelector('.band-preference-custom');
                         mode.value = 'custom';mode.dispatchEvent(new Event('change',{bubbles:true}));
+                        const error = row.querySelector('.band-preferences__error');
+                        if (!error.textContent) throw Error("Missing empty dial error");
+                        mode.value = 'default';mode.dispatchEvent(new Event('change',{bubbles:true}));
+                        if (error.textContent || custom.validationMessage || NativeStationSetup.invalidEdit)
+                            throw Error("Default retained a custom dial error");
+                        mode.value = 'custom';mode.dispatchEvent(new Event('change',{bubbles:true}));
                         custom.value = '14095600';custom.dispatchEvent(new Event('input',{bubbles:true}));
+                        if (mode.classList.contains('is-invalid') || error.textContent)
+                            throw Error("Corrected dial left invalid controls");
                     })()`);
                     expected.WSPR["Band Preferences"]["20m"] = 14095600;
                     await run("document.getElementById('qrss_mode').click();document.getElementById('mode_dfcw').click();document.getElementById('cw_speed_qrss6').click()");

@@ -154,18 +154,9 @@
     // the focused input and lose partially entered custom frequencies.
     function refreshPresets() {
         for (const row of form.querySelectorAll("#band-preferences-body tr")) {
-            const band = row.dataset.band, select = row.querySelector(".band-preference-preset");
-            const saved = currentWsprBandPreferences[band], presets = bandPreferencePresets(band);
-            select.replaceChildren(...presets.map(entry => new Option(entry.preset + " — " +
-                formatBandPreferenceFrequency(entry.dial_frequency_hz),entry.preset)));
-            if (typeof saved === "string") {
-                if (!presets.some(entry => entry.preset === saved)) {
-                    const option = new Option(saved + " (saved)",saved);
-                    option.disabled = true;select.add(option);
-                }
-                select.value = saved;
-            }
-            row.querySelector('.band-preference-mode option[value="preset"]').disabled = !presets.length;
+            const mode = row.querySelector(".band-preference-mode").value;
+            const saved = currentWsprBandPreferences[row.dataset.band];
+            populateBandPreferenceOptions(row, mode === "custom" ? mode : bandPreferenceMode(saved));
         }
         refreshBandPreferenceRows();
     }
@@ -255,6 +246,7 @@
         client.set("WSPR","Band Preferences",value);
         currentWsprBandPreferences = value;
         refreshBandPreferenceRows();
+        clearFieldValidationState(mode);
         for (const field of row.querySelectorAll("select,input,button")) invalid.delete(field);
     }
 

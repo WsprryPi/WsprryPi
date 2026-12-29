@@ -523,6 +523,22 @@ legend {
     padding-top: 0.85rem;
 }
 
+.band-preferences > summary > span:first-child::before {
+    content: "";
+    display: inline-block;
+    margin-right: 0.55em;
+    border-block: 0.32em solid transparent;
+    border-left: 0.45em solid currentColor;
+}
+
+.band-preferences[open] > summary > span:first-child::before {
+    transform: rotate(90deg);
+}
+
+.band-preferences > summary::-webkit-details-marker {
+    display: none;
+}
+
 .band-preferences > summary {
     display: flex;
     align-items: baseline;

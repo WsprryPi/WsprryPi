@@ -79,7 +79,8 @@ function bandPreferenceMode(value) {
 }
 
 function bandPreferencePresets(band) {
-    return currentWsprBandPreferenceCatalog?.presets?.filter((entry) => entry.band === band) || [];
+    const entries = currentWsprBandPreferenceCatalog?.presets?.filter(entry => entry.band === band) || [];
+    return entries.filter((entry, index) => entries.findIndex(other => other.preset === entry.preset) === index);
 }
 
 function defaultBandPreferenceEntry(band) {
@@ -120,7 +121,9 @@ function effectiveBandPreferenceFrequencies(band) {
 function validateBandPreferenceControls() {
     let valid = true;
     document.querySelectorAll(".band-preference-custom").forEach((field) => {
+        const error = field.closest("td")?.querySelector(".band-preferences__error");
         if (field.hidden || field.disabled) {
+            if (error) error.textContent = "";
             field.setCustomValidity("");
             clearFieldValidationState(field);
             return;
@@ -130,7 +133,6 @@ function validateBandPreferenceControls() {
         const fieldValid = /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(value);
         field.setCustomValidity(fieldValid ? "" : "Enter a positive whole-number dial frequency in Hz.");
         setFieldValidationState(field, fieldValid);
-        const error = field.closest("td")?.querySelector(".band-preferences__error");
         if (error) error.textContent = fieldValid ? "" : field.validationMessage;
         valid = valid && fieldValid;
     });
@@ -143,6 +145,28 @@ function updateBandPreferenceSummary() {
     if (summary) summary.textContent = count === 0 ? "No custom preferences" : `${count} preference${count === 1 ? "" : "s"}`;
 }
 
+function populateBandPreferenceOptions(row, mode) {
+    const band = row.dataset.band;
+    const presets = bandPreferencePresets(band);
+    const saved = currentWsprBandPreferences[band];
+    const preset = row.querySelector(".band-preference-preset");
+    preset.replaceChildren(...presets.map(entry => new Option(
+        entry.preset + " — " + formatBandPreferenceFrequency(entry.dial_frequency_hz), entry.preset)));
+    if (typeof saved === "string") {
+        if (!presets.some(entry => entry.preset === saved)) {
+            const unavailable = new Option(saved + " (saved)", saved);
+            unavailable.disabled = true;
+            preset.add(unavailable);
+        }
+        preset.value = saved;
+    }
+    const select = row.querySelector(".band-preference-mode");
+    select.replaceChildren(new Option("Default", "default"));
+    if (presets.length > 1) select.add(new Option("Preset", "preset"));
+    select.add(new Option("Custom", "custom"));
+    select.value = mode === "preset" && presets.length <= 1 ? "default" : mode;
+}
+
 function renderBandPreferenceRows() {
     const body = document.getElementById("band-preferences-body");
     if (!body) return;
@@ -150,30 +174,21 @@ function renderBandPreferenceRows() {
     for (const band of WSPR_BAND_PREFERENCE_NAMES) {
         const preference = currentWsprBandPreferences[band];
         const mode = bandPreferenceMode(preference);
-        const presets = bandPreferencePresets(band);
         const row = document.createElement("tr");
         row.dataset.band = band;
-        const presetOptions = presets.map((entry) =>
-            `<option value="${entry.preset}">${entry.preset} — ${formatBandPreferenceFrequency(entry.dial_frequency_hz)}</option>`
-        ).join("");
         row.innerHTML = `
             <td data-label="Band">${band}</td>
-            <td data-label="Use"><select class="form-select band-preference-mode" aria-label="${band} preference type">
-                <option value="default">Default</option>
-                <option value="preset"${presets.length ? "" : " disabled"}>Preset</option>
-                <option value="custom">Custom</option>
-            </select></td>
+            <td data-label="Use"><select class="form-select band-preference-mode" aria-label="${band} preference type"></select></td>
             <td data-label="Selection"><div class="band-preferences__selection">
                 <span class="band-preference-default-label">Built-in default</span>
-                <select class="form-select band-preference-preset" aria-label="${band} named preset">${presetOptions}</select>
+                <select class="form-select band-preference-preset" aria-label="${band} named preset"></select>
                 <input class="form-control band-preference-custom" type="text" inputmode="numeric" autocomplete="off" aria-label="${band} custom dial frequency in Hz" placeholder="Dial Hz">
                 <button type="button" class="btn btn-outline-secondary band-preference-clear" aria-label="Clear ${band} preference">Clear</button>
             </div><span class="band-preferences__error" aria-live="polite"></span></td>
             <td data-label="Effective dial" class="band-preferences__value band-preference-dial"></td>
             <td data-label="RF center / Test Tone" class="band-preferences__value band-preference-tone"></td>`;
         body.appendChild(row);
-        row.querySelector(".band-preference-mode").value = mode;
-        row.querySelector(".band-preference-preset").value = typeof preference === "string" ? preference : (presets[0]?.preset || "");
+        populateBandPreferenceOptions(row, mode);
         row.querySelector(".band-preference-custom").value = typeof preference === "number" ? String(preference) : "";
     }
     refreshBandPreferenceRows();
@@ -185,12 +200,18 @@ function refreshBandPreferenceRows() {
         const mode = row.querySelector(".band-preference-mode").value;
         const preset = row.querySelector(".band-preference-preset");
         const custom = row.querySelector(".band-preference-custom");
-        row.querySelector(".band-preference-default-label").hidden = mode !== "default";
+        const label = row.querySelector(".band-preference-default-label");
+        const saved = currentWsprBandPreferences[band];
+        const unavailable = preset.querySelector("option[disabled]");
+        if (unavailable && unavailable.value !== saved) unavailable.remove();
+        const retained = mode === "default" && typeof saved === "string";
+        label.hidden = mode !== "default";
+        label.textContent = retained ? saved + " (saved)" : "Built-in default";
         preset.hidden = mode !== "preset";
         preset.disabled = mode !== "preset";
         custom.hidden = mode !== "custom";
         custom.disabled = mode !== "custom";
-        row.querySelector(".band-preference-clear").hidden = mode === "default";
+        row.querySelector(".band-preference-clear").hidden = mode === "default" && !retained;
         const effective = effectiveBandPreferenceFrequencies(band);
         row.querySelector(".band-preference-dial").textContent = formatBandPreferenceFrequency(effective.dial);
         row.querySelector(".band-preference-tone").textContent = formatBandPreferenceFrequency(effective.tone);
@@ -205,7 +226,7 @@ function updateBandPreferenceCatalog(catalog) {
     if (status) status.textContent = catalog
         ? `RF center / Test Tone includes the ${formatBandPreferenceFrequency(catalog.audioOffsetHz)} placement above USB dial. Scheduled WSPR may add random placement.`
         : "Effective frequencies are unavailable while the controller catalog is unavailable.";
-    if (window.ConfigurationRecovery?.initializing) {
+    if (document.querySelector("#band-preferences-body tr")) {
         window.NativeStationSetup.refreshPresets();
     } else renderBandPreferenceRows();
 }
