@@ -61,6 +61,47 @@ async function main() {
                         byId("qrss_mode").closest("fieldset").querySelector("legend").textContent === "Signal Mode"`));
                     await run('window.scrollTo({top:0,behavior:"instant"})');
                 }
+                if (tab === "fleet") {
+                    assert(await run(`(() => {
+                        const device = byId("fleet-device");
+                        const panel = device.closest("fieldset.config-panel");
+                        const group = device.closest(".fleet-catalog");
+                        const style = getComputedStyle(group);
+                        return panel.querySelector("legend").textContent === "Device Management" &&
+                            panel.contains(byId("fleet-refresh")) && !group.querySelector(":scope > :is(h3,h4,h5)") &&
+                            device.labels.length === 1 && device.labels[0].textContent === "Saved and Nearby Devices" &&
+                            style.borderTopWidth === "0px" && style.backgroundColor === "rgba(0, 0, 0, 0)";
+                    })()`));
+                    await run(`
+                        const originalFetch = window.fetch;
+                        const profile = {id:"bench", name:"Workshop transmitter", method:"manual",
+                            settings:{Transport:"usb", Endpoint:"/dev/serial/by-id/" + "a".repeat(64), "Device ID":"a".repeat(32)}};
+                        window.fetch = (url, options) => {
+                            if (String(url).endsWith("/host/devices"))
+                                return Promise.resolve(Response.json({scope:"wsprrypi-device-catalog/1", profiles:[profile], active_id:profile.id}));
+                            if (String(url).endsWith("/host/discovery"))
+                                return Promise.resolve(Response.json({available:true, candidates:[], usb:{available:true, candidates:[]}}));
+                            return originalFetch(url, options);
+                        };
+                        byId("fleet-refresh").click();
+                    `);
+                    await h.waitFor(() => run('byId("fleet-device").value === "known:bench"'), "Fleet profile");
+                    await run('window.fetch = originalFetch');
+                    if (width === 390) {
+                        await client.send("Emulation.setDeviceMetricsOverride", {width:320, height:800, deviceScaleFactor:1, mobile:true});
+                        await run('byId("fleet-catalog-controls").scrollIntoView({block:"center",behavior:"instant"})');
+                        await capture("320-fleet");
+                        await client.send("Emulation.setDeviceMetricsOverride", {width, height:950, deviceScaleFactor:1, mobile:true});
+                    }
+                    for (const action of ["fleet-add", "fleet-edit"]) {
+                        await run(`byId("${action}").click(); byId("fleet-editor").scrollIntoView({block:"start",behavior:"instant"}); window.scrollBy(0,-120)`);
+                        assert(await run('document.activeElement === byId("fleet-name") && byId("fleet-editor").checkVisibility()'));
+                        await capture(width + "-" + action);
+                        await run('byId("fleet-editor-cancel").click()');
+                        assert(await run(`byId("fleet-editor").hidden && document.activeElement === byId("${action}")`));
+                    }
+                    await run('byId("fleet-catalog-controls").scrollIntoView({block:"center",behavior:"instant"})');
+                }
                 await capture(width + "-" + tab);
             }
             assert(await run('byId("backendStatus").textContent === WSPRRYPI_PLATFORM.gpioClockTransmissionError && byId("backendPlatformHint").hidden'));

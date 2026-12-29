@@ -1,12 +1,11 @@
 <?php // SPDX-License-Identifier: MIT ?>
 
 <div id="device-fleet">
-    <section id="fleet-catalog-controls" class="transmitter-backend-fields" aria-labelledby="fleet-catalog-title">
-        <h3 id="fleet-catalog-title" class="transmitter-backend-fields__title">Device Management</h3>
-        <section class="fleet-catalog mb-4" data-manual-save aria-labelledby="fleet-catalog-heading">
-            <h4 id="fleet-catalog-heading" class="cw-control-section__title">Known and Nearby Devices</h4>
-            <label class="form-label" for="fleet-device">Saved Output or Nearby Device</label>
-            <select class="form-select" id="fleet-device" aria-describedby="fleet-device-detail" disabled>
+    <fieldset id="fleet-catalog-controls" class="config-panel mb-4">
+        <legend id="fleet-catalog-title">Device Management</legend>
+        <div class="fleet-catalog" data-manual-save>
+            <label class="form-label" for="fleet-device">Saved and Nearby Devices</label>
+            <select class="form-select text-truncate" id="fleet-device" aria-describedby="fleet-device-detail" disabled>
                 <option value="">Loading devices…</option>
             </select>
             <p class="form-text" id="fleet-device-detail">Exploring devices does not change the active connection.</p>
@@ -21,7 +20,7 @@
             </div>
             <p id="fleet-feedback" class="form-text mt-2" role="status" aria-live="polite"></p>
             <div id="fleet-editor" class="fleet-editor mt-3" hidden>
-                <h5 id="fleet-editor-heading" class="cw-control-section__title">Add Device</h5>
+                <h3 id="fleet-editor-heading" class="cw-control-section__title mb-3">Add Device</h3>
                 <div class="row gx-3 gy-3">
                     <div class="col-12 col-lg-6 config-stacked-field">
                         <label class="form-label" for="fleet-name">Display Name</label>
@@ -93,8 +92,6 @@
                 </div>
                 <p id="fleet-editor-feedback" class="form-text mt-2" role="status" aria-live="polite"></p>
             </div>
-        </section>
-
-
-    </section>
+        </div>
+    </fieldset>
 </div>
