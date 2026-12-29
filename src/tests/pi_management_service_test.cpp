@@ -352,7 +352,16 @@ int main(){
   check(store.settings()["scheduling"]==draft&&!config.transmit,"Exact stored draft cannot activate output");
   auto retained_metadata=draft;retained_metadata["solar"]["evening"]["wspr_override"]["Frequency"]="20m@5H 0 30m";
   const auto typed=parse_solar_configuration(retained_metadata,config);
-  check(typed.locator=="EM18AA12"&&!typed.solar_enabled&&!typed.day.allow&&
+  auto moved=config;
+  moved.grid_square="FN31PR";
+  check(parse_solar_configuration(retained_metadata,moved).locator=="FN31PR","Station edits supersede the stored solar locator");
+  moved.grid_square="  fn31Pr ";
+  check(parse_solar_configuration(retained_metadata,moved).locator=="FN31PR","Normalize station identity only for solar geometry");
+  moved.grid_square="ZZ99";
+  check(!parse_solar_configuration(retained_metadata,moved).locator,"Placeholder station grid cannot fall back to the stored solar site");
+  moved.grid_square.clear();
+  check(!parse_solar_configuration(retained_metadata,moved).locator,"No stale solar site when station grid is missing");
+  check(typed.locator=="EM18"&&!typed.solar_enabled&&!typed.day.allow&&
       typed.night.cw_base_nhz==14097000000000001ULL&&typed.evening.wspr_override->entries.size()==3&&
       typed.evening.wspr_override->entries.front().selector_gpio==5,
       "Typed copy preserves precision, skips, metadata and full period policy");

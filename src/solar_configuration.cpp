@@ -56,9 +56,17 @@ void validate_stored_solar(const Json &value){
 }
 SolarPolicyConfig parse_solar_configuration(const Json &value,const ArgParserConfig &ordinary,const Json *previous,bool validate_changes){
     validate_stored_solar(value);SolarPolicyConfig result;
-    const auto &solar=value.at("solar");const auto &location=solar.at("location").at("locator");
+    const auto &solar=value.at("solar");
     result.solar_enabled=solar.at("enabled").get<bool>();
-    if(!location.is_null())result.locator=location.get<std::string>();
+    // Keep validating the stored location for compatibility, but always use
+    // the current station site, including after a Station Setup edit.
+    constexpr auto whitespace=" \t\r\n\f\v";
+    const auto first=ordinary.grid_square.find_first_not_of(whitespace);
+    if(first!=std::string::npos){
+        auto grid=ordinary.grid_square.substr(first,ordinary.grid_square.find_last_not_of(whitespace)-first+1);
+        for(char &c:grid)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
+        if(solar_locator_center(grid))result.locator=grid;
+    }
     for(const auto &[name,period]:std::initializer_list<std::pair<const char *,SolarPeriodPolicy *>>{{"day",&result.day},{"night",&result.night},{"morning",&result.morning},{"evening",&result.evening}}){
         const auto &source=solar.at(name);const auto old=previous?&previous->at("solar").at(name):nullptr;
         if(source.contains("allow"))period->allow=source.at("allow").get<bool>();

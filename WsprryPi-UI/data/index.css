@@ -1336,7 +1336,6 @@ legend {
 }
 #schedule-fields .schedule-period-fields > div { min-width: 0; }
 #schedule-fields .schedule-wide { grid-column: 1 / -1; }
-#schedule-fields .schedule-locator { max-width: 16rem; }
 #schedule-fields .schedule-period-fields[hidden] { display: none; }
 @media (max-width: 575.98px) {
     #schedule-actions > button { flex: 1 1 100%; }

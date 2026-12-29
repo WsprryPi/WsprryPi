@@ -41,12 +41,18 @@
         }catch{if(request===localRead)localKey='';}
     }
     const periodNames={day:'Day',night:'Night',morning:'Sunrise',evening:'Sunset'};
-    function summary(solar){
+    function stationGrid(candidate){
+        const grid=candidate.configuration.WSPR['Grid Square'];
+        const match=/^[ \t\r\n\f\v]*([A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2})?)?)[ \t\r\n\f\v]*$/i.exec(grid);
+        return match?match[1].toUpperCase():null;
+    }
+    function summary(candidate){
+        const solar=candidate.scheduling.solar,grid=stationGrid(candidate);
         if(!solar.enabled)return 'Basic Scheduling repeats the Signal Setup frequency list.';
         const periods=Object.keys(periodNames).filter(key=>solar[key].allow||solar[key].enabled);
-        if(!solar.location.locator)return 'Enter a grid locator before the Pi can use this schedule.';
+        if(!grid)return 'Enter a valid grid locator in Station Setup before the Pi can use this schedule.';
         if(!periods.length)return 'No periods are selected. The Pi will wait until you allow a period.';
-        return 'Scheduled periods for '+solar.location.locator+' include '+periods.map(key=>periodNames[key]).join(', ')+'.';
+        return 'Scheduled periods for '+grid+' include '+periods.map(key=>periodNames[key]).join(', ')+'.';
     }
     function row(parent,label,type,value,hint=''){
         const wrap=el('div','mb-3'),l=el('label','form-label',label),input=el('input',type==='checkbox'?'form-check-input ms-2':'form-control'),help=el('div','form-text',hint),id='schedule-field-'+(++serial);
@@ -63,7 +69,7 @@
         return root.WsprryControl.validControllerDocument({contract:root.WsprryControl.contract,schema:'target-save',binding:context.binding,capability_revision:context.capability_revision,expected_revision:item.client.current.revision,operation_id:'0'.repeat(32),candidate},'target-save');
     }
     function policyText(candidate){
-        const schedule=candidate.scheduling,solar=schedule.solar,lines=['Signal Setup mode: '+candidate.configuration.Operation.Mode,'Solar selection: '+(solar.enabled?'on':'off'),'Target locator: '+(solar.location.locator||'not set')];
+        const schedule=candidate.scheduling,solar=schedule.solar,lines=['Signal Setup mode: '+candidate.configuration.Operation.Mode,'Solar selection: '+(solar.enabled?'on':'off'),'Target locator: '+(stationGrid(candidate)||'not set')];
         for(const name of ['day','night','morning','evening']){
             const period=solar[name],list=period.wspr_override||candidate.configuration.WSPR;
             lines.push(name+': '+(Object.hasOwn(period,'enabled')?(period.enabled?'on':'off')+'; elevation ['+period.lower_mdeg/1000+', '+period.upper_mdeg/1000+') degrees':period.allow?'allow':'skip'));
@@ -150,7 +156,7 @@
             group.append(el('dt','',label),el('dd','',value));
             node('summary').append(group);
         }
-        node('hold').textContent=({clock:'Waiting for the station clock to synchronize.',location:'Enter the station grid locator to start scheduling.',authority:'Waiting for the Pi to confirm its settings.',storage:'Check storage on the Pi.',recovery:'The Pi needs recovery before it can transmit.',solar:'Waiting for the next allowed period.',transmit_off:'Turn on Transmit when you are ready.',disabled:'The Pi is waiting to transmit.'})[status?.waiting_reason]||'';
+        node('hold').textContent=({clock:'Waiting for the station clock to synchronize.',location:'Enter a valid grid locator in Station Setup to start scheduling.',authority:'Waiting for the Pi to confirm its settings.',storage:'Check storage on the Pi.',recovery:'The Pi needs recovery before it can transmit.',solar:'Waiting for the next allowed period.',transmit_off:'Turn on Transmit when you are ready.',disabled:'The Pi is waiting to transmit.'})[status?.waiting_reason]||'';
         if(saved.pending_application==='held')node('hold').textContent='The Pi has saved the schedule but cannot apply it yet.';
         if(saved.pending_application==='next_occurrence')node('hold').textContent='The Pi will use these settings at the next scheduled start.';
         node('observation').replaceChildren();for(const [label,value]of rows)node('observation').append(el('dt','',label),el('dd','',String(value)));
@@ -172,12 +178,9 @@
         item.modeLegend=el('legend','h5 mb-2');
         item.modeLegend.id='schedule-signal-mode';
         solarFields.append(item.modeLegend);
-        const description=el('p','config-panel__summary mb-3','Choose when the station may transmit. The Pi calculates sunrise and sunset from the grid locator.');
+        const description=el('p','config-panel__summary mb-3','Choose when the station may transmit. The Pi calculates sunrise and sunset from the grid locator in Station Setup.');
         description.id='schedule-description';
         solarFields.append(description);
-        item.inputs.locator=row(solarFields,'Station Grid Locator','text',draft.scheduling.solar.location.locator,'Enter 4, 6, or 8 characters, such as EM18IG. The station waits if this is blank.');
-        item.inputs.locator.maxLength=8;
-        item.inputs.locator.classList.add('schedule-locator');
         item.warning=el('p','form-text text-warning-emphasis');
         item.warning.setAttribute('role','status');
         solarFields.append(item.warning);
@@ -208,8 +211,9 @@
             const group=input.closest('details');if(group)group.open=true;errors.push(message);
         };
         const check=(input,message,apply)=>{const probe=copy(baseline);apply(probe);if(!validSolar(item,probe))invalid(input,message);};
-        solar.enabled=item.inputs.solar.checked;solar.location.locator=item.inputs.locator.value||null;
-        check(item.inputs.locator,'Enter a valid 4, 6, or 8 character grid locator.',probe=>probe.location.locator=solar.location.locator);
+        solar.enabled=item.inputs.solar.checked;
+        // A stale location alone is not an operator edit, even after a rejected save.
+        solar.location.locator=item.client.current.saved.scheduling.solar.location.locator;
         for(const p of item.periods){const value=solar[p.name],label=periodNames[p.name];if(Object.hasOwn(value,'enabled')){
             value.enabled=p.toggle.checked;
             const number=input=>{
@@ -358,6 +362,10 @@
         node('read').addEventListener('click',()=>void run(read));
         node('save').addEventListener('click',()=>void run(async item=>{
             if(!item.valid)throw Error('Correct the schedule before saving.');
+            // Mirror the station grid in the existing wire field only on explicit save.
+            const draft=item.client.draft;
+            draft.scheduling.solar.location.locator=stationGrid(draft);
+            item.client.setSolar(draft.scheduling.solar);
             let result;
             try{result=await item.client.save();}
             catch(error){
@@ -370,7 +378,7 @@
         node('check').addEventListener('click',()=>void run(async item=>{
             await handleSaveResult(item,await item.client.check(),true);
         }));
-        node('preview').addEventListener('click',()=>{if(selected?.valid)node('preview-result').textContent=summary(selected.client.draft.scheduling.solar);});
+        node('preview').addEventListener('click',()=>{if(selected?.valid)node('preview-result').textContent=summary(selected.client.draft);});
         node('discard').addEventListener('click',()=>void run(async item=>{
             if((item.changed||item.client.dirty)&&!root.confirm('Discard your changes and reload the saved schedule?'))return;
             const replacement=root.PiTargetClient.create({device:item.target.device_id,local:item.local,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'});

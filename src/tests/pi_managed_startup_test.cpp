@@ -80,7 +80,11 @@ int main(int argc,char **argv){
         check(while_reading,"An ordinary configuration reader cannot revoke verified output admission through mutex contention");
         const auto sentinel=root+"/unrelated";put(sentinel,"unrelated bytes");
         check(!symlink(sentinel.c_str(),(ini+".tmp").c_str()),"Predictable temporary symlink fixture");
-        patch_all_from_web({{"CW",{{"Message","STARTUP OWNER"}}}});
+        patch_all_from_web({{"CW",{{"Message","STARTUP OWNER"}}},{"WSPR",{{"Grid Square","FN31pr"}}}});
+        const auto relocated=current_native_solar_snapshot();
+        check(relocated.generation>solar_copy.generation&&relocated.policy.locator=="FN31PR"&&
+            owner.store().settings()["scheduling"]["solar"]["location"]["locator"]=="EM18",
+            "Station Setup moves the solar site without a schedule write");
         check(bytes(sentinel)=="unrelated bytes"&&std::filesystem::is_symlink(ini+".tmp")&&!std::filesystem::is_symlink(ini),
             "Managed save bypasses the predictable temporary symlink without touching unrelated bytes");
         check(!unlink((ini+".tmp").c_str()),"Remove temporary fixture link");
