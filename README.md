@@ -16,7 +16,7 @@ A Pi can also serve as a network transmitter while running its own schedule. The
 
 ## Installation and use
 
-For Raspberry Pi OS Bookworm and Trixie, follow [Install or update](https://pidocs.wsprrypi.net/devel/Install/index.html) for [RC.2.8](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.8). Review conversion and service interruptions before running the installer. For existing APT nodes, see [updates and recovery](https://pidocs.wsprrypi.net/devel/Install/station_updates.html).
+For Raspberry Pi OS Bookworm and Trixie, follow [Install or update](https://pidocs.wsprrypi.net/devel/Install/index.html) for [RC.3](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.3). Review conversion and service interruptions before running the installer. For existing APT nodes, see [updates and recovery](https://pidocs.wsprrypi.net/devel/Install/station_updates.html).
 
 **Stop if WsprryPi manages RP1 or ownership is uncertain.** Keep both packages, hooks, and receipts intact. Read the [driver warning](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v3.0.0) before any upgrade.
 

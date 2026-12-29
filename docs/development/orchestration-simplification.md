@@ -164,4 +164,4 @@ Remove dead entry points, obsolete tests covering only deleted behavior, stale r
 
 The one-time transition is complete. [RP1-GPCLK-DKMS v3.0.0](https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v3.0.0) preceded the [signed APT packages](https://github.com/WsprryPi/apt/releases/tag/apt-20261227.1), installer, and redirects. Compatible components now release and upgrade independently. No standing publication order applies.
 
-See the [RC.2.8 release](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.2.8) and [handbook](https://pidocs.wsprrypi.net/devel/Install/index.html) for installation and enrollment. Nodes with managed RP1 or uncertain ownership must stop before upgrading.
+See the [RC.3 release](https://github.com/WsprryPi/WsprryPi/releases/tag/v4.0.0-rc.3) and [handbook](https://pidocs.wsprrypi.net/devel/Install/index.html) for installation and enrollment. Nodes with managed RP1 or uncertain ownership must stop before upgrading.

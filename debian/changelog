@@ -1,3 +1,12 @@
+wsprrypi (4.0.0~rc.3-1) testing; urgency=medium
+
+  * Require Chrony and load the i2c-dev interface on station startup.
+  * Check for station updates using signed local APT indexes.
+  * Use the station grid locator and frequency profile for scheduling.
+  * Support private submission of diagnostic bundles with operator consent.
+
+ -- WsprryPi Project <noreply@github.com>  Tue, 29 Dec 2026 23:47:05 +0000
+
 wsprrypi (4.0.0~rc.2.8-1) UNRELEASED; urgency=medium
 
   * Return station service and package management to Debian.
