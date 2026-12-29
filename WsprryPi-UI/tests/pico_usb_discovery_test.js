@@ -30,6 +30,7 @@ async function run() {
     const field = id => fields.get(id);
     const events = {}, requests = [], timers = new Map();
     let nextTimer = 0, identifyResolve, delayIdentify = false, failUsb = false;
+    let wifi = [], failDiscovery = false;
     let usb = [{id:"usb-test",instance:"WsprryPico SERIAL-C",binding:"usb",state:"online",settings:{...defaults,
         Endpoint:"/dev/serial/by-id/pico-if04", "USB Serial":"SERIAL-C", "USB Vendor ID":51966, "USB Product ID":16402}}];
     const root = {
@@ -41,7 +42,8 @@ async function run() {
             let value;
             if (url.endsWith("/status")) value = {host:{selected:false}};
             else if (url.endsWith("/host/devices")) value = {scope:"wsprrypi-device-catalog/1",profiles:[],active_id:""};
-            else if (url.endsWith("/host/discovery")) value = {available:false,reason:"Avahi unavailable",candidates:[],
+            else if (url.endsWith("/host/discovery") && failDiscovery) throw new Error("Discovery interrupted");
+            else if (url.endsWith("/host/discovery")) value = {available:true,candidates:wifi,
                 usb:{available:!failUsb,reason:failUsb?"USB inventory unavailable":"",candidates:usb}};
             else if (url.endsWith("/host/discovery/identify")) {
                 if (delayIdentify) await new Promise(resolve=>{identifyResolve=resolve;});
@@ -50,7 +52,7 @@ async function run() {
             return {ok:true,headers:{get:()=> '"revision"'},json:async()=>value};
         }
     };
-    vm.runInNewContext(source, {window:root, AbortController, console,
+    vm.runInNewContext(source, {window:root, AbortController, console, structuredClone,
         setTimeout:(fn,ms)=>{timers.set(++nextTimer,{fn,ms});return nextTimer;}, clearTimeout:id=>timers.delete(id)});
     events.DOMContentLoaded();
 
@@ -104,6 +106,25 @@ async function run() {
     assert.equal(field("fleet-editor").hidden, true);
     assert.equal(field("fleet-identity").value, "");
     assert.equal(root.DeviceCatalogUi.selected(), false, "Discovery cannot select an execution backend");
+    const radio = {id:"garden", instance:"Garden", binding:"consumer", state:"online", target:"garden.local.", port:80};
+    wifi = [radio];
+    await field("fleet-refresh").fire("click");
+    field("fleet-device").value = "nearby:garden";
+    field("fleet-device").fire("change");
+    failDiscovery = true;
+    await field("fleet-refresh").fire("click");
+    assert.equal(root.DeviceCatalogUi.nearbyDevices.length, 0, "Failed refresh must retire network and USB observations");
+    assert.equal(field("fleet-device").options[0].value, "");
+    assert.doesNotMatch(field("fleet-discovery-status").textContent, /listed automatically/);
+    failDiscovery = false;
+    wifi = [null, {...radio, target:"http://printer.local"}, {...radio, instance:" "}, {...radio, state:"removed"}];
+    usb = ["0", -1, 65536, true].map(value => ({...usb[0], settings:{...usb[0].settings, "USB Vendor ID":value}}));
+    await field("fleet-refresh").fire("click");
+    assert.equal(root.DeviceCatalogUi.nearbyDevices.length, 0, "Malformed records must stay out of both menus");
+    assert.match(field("fleet-discovery-status").textContent, /No nearby WsprryPico/);
+    wifi = [radio];
+    await field("fleet-refresh").fire("click");
+    assert.equal(field("fleet-device").options[0].value, "nearby:garden");
     console.log("USB discovery UI: automatic list, populated identity, no implicit selection, unplug, errors and late replies passed");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

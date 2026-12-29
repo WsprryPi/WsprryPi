@@ -76,17 +76,50 @@ async function main() {
                         const originalFetch = window.fetch;
                         const profile = {id:"bench", name:"Workshop transmitter", method:"manual",
                             settings:{Transport:"usb", Endpoint:"/dev/serial/by-id/" + "a".repeat(64), "Device ID":"a".repeat(32)}};
+                        const radio = {id:"radio", instance:"Garden station", interface:2, state:"online", binding:"consumer", target:"garden.local", port:80};
+                        const observations = [
+                            {id:"hp", instance:"HP OfficeJet", state:"invalid"},
+                            {id:"zebra", instance:"Zebra Technologies", state:"removed"},
+                            {...radio, id:"fake", instance:"WsprryPico", binding:""},
+                            {...radio, id:"stale", state:"stale"},
+                            {...radio, id:"wrong-port", port:8080},
+                            radio
+                        ];
                         window.fetch = (url, options) => {
                             if (String(url).endsWith("/host/devices"))
                                 return Promise.resolve(Response.json({scope:"wsprrypi-device-catalog/1", profiles:[profile], active_id:profile.id}));
                             if (String(url).endsWith("/host/discovery"))
-                                return Promise.resolve(Response.json({available:true, candidates:[], usb:{available:true, candidates:[]}}));
+                                return Promise.resolve(Response.json({available:true, candidates:observations, usb:{available:true, candidates:[
+                                    {id:"attached", instance:"USB station", state:"online", binding:"usb",
+                                        settings:{Transport:"usb", Endpoint:"/dev/ttyACM0", "USB Serial":"PICO123", "USB Vendor ID":11914, "USB Product ID":10}}
+                                ]}}));
                             return originalFetch(url, options);
                         };
                         byId("fleet-refresh").click();
                     `);
                     await h.waitFor(() => run('byId("fleet-device").value === "known:bench"'), "Fleet profile");
-                    await run('window.fetch = originalFetch');
+                    assert.deepEqual(await run('Array.from(byId("fleet-device").options, option => option.value)'),
+                        ["known:bench", "nearby:attached", "nearby:radio"]);
+                    if (directory) {
+                        await run('byId("fleet-device").size = 6; byId("fleet-device").scrollIntoView({block:"center",behavior:"instant"})');
+                        await capture(width + "-fleet-options");
+                        await run('byId("fleet-device").removeAttribute("size")');
+                    }
+                    await run(`
+                        byId("fleet-device").value = "nearby:radio";
+                        byId("fleet-device").dispatchEvent(new Event("change"));
+                        radio.state = "removed";
+                        byId("fleet-refresh").click();
+                    `);
+                    await h.waitFor(() => run('byId("fleet-device").options.length === 2'), "Expired advertisement removed");
+                    assert.deepEqual(await run('Array.from(byId("fleet-device").options, option => option.value)'),
+                        ["known:bench", "nearby:attached"]);
+                    assert(await run('!byId("fleet-device").querySelector("optgroup:empty") && !byId("fleet-device").value && byId("fleet-manage").disabled'));
+                    await run(`
+                        byId("fleet-device").value = "known:bench";
+                        byId("fleet-device").dispatchEvent(new Event("change"));
+                        window.fetch = originalFetch;
+                    `);
                     if (width === 390) {
                         await client.send("Emulation.setDeviceMetricsOverride", {width:320, height:800, deviceScaleFactor:1, mobile:true});
                         await run('byId("fleet-catalog-controls").scrollIntoView({block:"center",behavior:"instant"})');

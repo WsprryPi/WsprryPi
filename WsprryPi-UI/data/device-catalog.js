@@ -166,6 +166,7 @@
             fleetOptionsSignature = signature;
             selector.replaceChildren();
             const group = (label, entries) => {
+                if (!entries.length) return;
                 const optgroup = root.document.createElement("optgroup"); optgroup.label = label;
                 for (const [value, text] of entries) {
                     const option = root.document.createElement("option"); option.value = value; option.textContent = text;
@@ -209,6 +210,23 @@
             : candidate ? `${candidate.binding === "consumer" ? "Consumer Wi-Fi requires the expected device ID and an authenticated password login. " : "HTTPS requires device-specific trust and identity validation. "}SRV: ${candidate.target || "unresolved"}:${candidate.port || "?"}; interface ${candidate.interface}, protocol ${candidate.protocol}, domain ${candidate.domain}. This advertisement is not proof of RF readiness or identity.`
             : fleetCatalog.active_unmatched ? "Choose the intended saved management profile." : "Choose a saved device or nearby candidate. Exploring does not connect or save.";
     }
+    // Discovery also reports unrelated DNS-SD services and expired records.
+    // The controller assigns "consumer" only after validating WsprryPico TXT data.
+    function fleetCandidates(source, binding) {
+        if (source?.available !== true || !Array.isArray(source.candidates)) return [];
+        return source.candidates.filter(candidate => {
+            if (candidate?.state !== "online" || candidate.binding !== binding ||
+                typeof candidate.id !== "string" || !candidate.id.trim() ||
+                typeof candidate.instance !== "string" || !candidate.instance.trim()) return false;
+            if (binding === "consumer")
+                return candidate.port === 80 && validNetworkIdentity(candidate.target);
+            const settings = candidate.settings;
+            return settings?.Transport === "usb" && usbInterfaceReference(settings.Endpoint) &&
+                boundedReference(settings["USB Serial"], 128) && settings["USB Serial"].trim() &&
+                [settings["USB Vendor ID"], settings["USB Product ID"]].every(value =>
+                    Number.isInteger(value) && value > 0 && value <= 65535);
+        });
+    }
     async function fleetLoad() {
         if (root.ConfigurationRecovery?.initializing || !byId("fleet-device") || root.ControllerMode?.blocked || fleetBusy || fleetLoading) return;
         fleetLoading = true;
@@ -226,19 +244,19 @@
             if (root.ControllerMode?.blocked) return;
             fleetCatalog = catalog;
             fleetRevision = catalogResponse.headers?.get?.("ETag") || "";
-            fleetDiscovery = discovery;
-            if (!Array.isArray(fleetDiscovery.candidates)) fleetDiscovery.candidates = [];
-            if (!Array.isArray(fleetDiscovery.usb?.candidates)) fleetDiscovery.usb = {available:false, candidates:[]};
-            if (!fleetDiscovery.usb.available) fleetDiscovery.usb.candidates = [];
+            fleetDiscovery = {
+                ...discovery, candidates:fleetCandidates(discovery, "consumer"),
+                usb:{...discovery.usb, candidates:fleetCandidates(discovery.usb, "usb")}
+            };
             fleetRender();
             if (fleetReadFailed) fleetFeedback("Device list refreshed.");
             fleetReadFailed = false;
-            const network = fleetDiscovery.available ?
+            const network = fleetDiscovery.available === true ?
                 fleetDiscovery.candidates.length ? "Nearby observations are connection hints, not device authentication." :
-                    "Avahi is listening, but no service has been observed. Multicast reachability is unverified." :
+                    "No nearby WsprryPico was found on the network." :
                 `${fleetDiscovery.reason || "Discovery unavailable"}. Manual entry remains available.`;
             const usb = fleetDiscovery.usb;
-            byId("fleet-discovery-status").textContent = `${usb.available
+            byId("fleet-discovery-status").textContent = `${usb.available === true
                 ? usb.reason || (usb.candidates.length ? "Attached USB Picos are listed automatically." : "No USB Pico is attached.")
                 : usb.reason || "USB discovery unavailable."} ${network}`;
         } catch (error) {
@@ -248,8 +266,9 @@
                 selector.replaceChildren(new Option("Device list unavailable", ""));
                 selector.disabled = true;
             }
-            if (fleetDiscovery?.usb) {
-                fleetDiscovery.usb = {available:false, reason:"USB discovery unavailable; refresh the device list.", candidates:[]};
+            if (fleetDiscovery) {
+                fleetDiscovery = null;
+                byId("fleet-discovery-status").textContent = "Nearby devices unavailable. Refresh the list to try again.";
                 fleetRender();
             }
             fleetFeedback(error.message);
