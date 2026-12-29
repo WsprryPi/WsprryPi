@@ -609,18 +609,12 @@ int main(int argc, char **argv) {
     assert(response_json(get_status(client, headers, private_id))["workflow_state"] ==
            "candidate_ready");
     assert(response_json(get_status(client, headers, private_id))["i2c_probe_status"] == "succeeded");
-    const auto premature_finalize = finalize_bundle(client, headers, private_id);
-    assert(premature_finalize.status == 409 &&
-           response_json(premature_finalize)["error"] == "download_required");
     const auto guarded_finalize = finalize_bundle(client, foreign_origin, private_id);
     assert(guarded_finalize.status == 403);
     const auto body_finalize = require_response(client.Post(
         "/api/support-bundles/" + private_id + "/finalize", headers, "{}",
         "application/json"));
     assert(body_finalize.status == 400);
-    assert(get_download(client, headers, private_id).status == 200);
-    wait_for_workflow_state(
-        client, headers, private_id, "candidate_downloaded");
     const auto finalized = finalize_bundle(client, headers, private_id);
     assert(finalized.status == 200);
     assert(response_json(finalized)["workflow_state"] == "finalized");
@@ -630,12 +624,7 @@ int main(int argc, char **argv) {
     assert(lstat((storage_root / private_id / "WsprryPi-support-test.tar.gz").c_str(),
                  &finalized_info) == 0);
     assert((finalized_info.st_mode & 0777) == 0400);
-    assert(get_download(client, headers, private_id).status == 200);
 
-    const auto encrypted = manager.encrypt_candidate(
-        private_id, std::string(kSupportBundleProductionKeyId),
-        std::string(kSupportBundleProductionAgeRecipient), fake_age);
-    assert(encrypted.status == SupportBundleEncryptionStatus::encrypted);
     const auto submit_path = "/api/support-bundles/" + private_id + "/submit";
     const std::string consent = R"({"consent":true,"generation":32})";
     auto submit = [&] {
@@ -650,11 +639,10 @@ int main(int argc, char **argv) {
             R"({"consent":true,"generation":"32"})"}) {
         assert(require_response(client.Post(submit_path, headers, bad, "application/json")).status == 400);
     }
-    const auto encrypted_download = require_response(client.Get(
-        "/api/support-bundles/" + private_id + "/encrypted", headers));
-    assert(encrypted_download.status == 200 && !encrypted_download.body.empty());
-    wait_for_workflow_state(
-        client, headers, private_id, "encrypted_downloaded");
+    const auto encrypted = manager.encrypt_candidate(
+        private_id, std::string(kSupportBundleProductionKeyId),
+        std::string(kSupportBundleProductionAgeRecipient), fake_age);
+    assert(encrypted.status == SupportBundleEncryptionStatus::encrypted);
     assert(manager.receipt_reference(private_id).status ==
            SupportBundleDownloadReferenceStatus::available);
     const std::string upload_report_path =
@@ -672,17 +660,13 @@ int main(int argc, char **argv) {
     intake_result.signing_key_id = "wsprrypi-intake-2026-01";
     intake_result.bundle_key_id = "wsprrypi-bundle-2026-01";
     intake_result.direct_issue_upload = true;
-    assert(submit().status == 409); // No receipt download yet.
+
     if (argc == 2 && std::string(argv[1]) == "--offline-upload") {
         assert(fs::exists("/tmp/wsprrypi-isolated-upload-fixture"));
         // Only in the isolated fixture with a local provider double.
         intake_result.direct_issue_upload = true;
         intake_result.expires_at = "2099-01-01T00:00:00Z";
         intake_result.generation = 32;
-        assert(require_response(client.Get("/api/support-bundles/" + private_id + "/receipt", headers)).status == 200);
-        for (int i = 0; i < 200 && !manager.lookup(private_id)->receipt_downloaded; ++i)
-            std::this_thread::sleep_for(5ms);
-        assert(manager.lookup(private_id)->receipt_downloaded);
         std::cout << "READY " << port << " " << private_id << std::endl;
         std::string command;
         assert(std::getline(std::cin, command));
@@ -715,6 +699,12 @@ int main(int argc, char **argv) {
         fs::remove_all(storage_root);
         return 0;
     }
+    const auto encrypted_download = require_response(client.Get(
+        "/api/support-bundles/" + private_id + "/encrypted", headers));
+    assert(encrypted_download.status == 200 && !encrypted_download.body.empty());
+    wait_for_workflow_state(
+        client, headers, private_id, "encrypted_downloaded");
+    assert(get_download(client, headers, private_id).status == 200);
     const int successful_handoff_start = intake_calls;
     const std::string handoff_path =
         "/api/support-bundles/" + private_id + "/handoff";
@@ -739,7 +729,7 @@ int main(int argc, char **argv) {
     const auto retained_receipt = manager.receipt_reference(private_id);
     std::ifstream receipt_input(retained_receipt.archive_path);
     const nlohmann::json receipt_json = nlohmann::json::parse(receipt_input);
-    assert(receipt_json["upload_state"] == "encrypted_artifact_downloaded");
+    assert(receipt_json["upload_state"] == "encrypted_artifact_ready");
     const auto manual_intake = intake_result;
     intake_result.request_url = "https://www.dropbox.com/request/leak-me?unsafe=1";
     const auto malformed_handoff = require_response(client.Get(handoff_path, headers));
@@ -801,10 +791,10 @@ int main(int argc, char **argv) {
            SupportBundleEncryptionStatus::encrypted);
     const auto repeated = require_response(client.Post(base + "/encrypt", headers));
     assert(repeated.status == 200 && response_json(repeated)["workflow_state"] == "encrypted");
-    assert(require_response(client.Get(base + "/receipt", headers)).status == 409);
+    assert(require_response(client.Get(base + "/receipt", headers)).status == 200);
     const auto early_handoff = require_response(client.Get(base + "/handoff", headers));
     assert(early_handoff.status == 409 &&
-           response_json(early_handoff)["error"] == "encrypted_download_required");
+           response_json(early_handoff)["error"] == "intake_not_active");
     const auto current = require_response(client.Get(base + "/encrypted", headers));
     assert(current.status == 200 && current.body == "encrypted:def");
     wait_for_workflow_state(client, headers, anonymous_id, "encrypted_downloaded");

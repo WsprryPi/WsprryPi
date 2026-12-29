@@ -79,7 +79,7 @@ The v1 manifest deliberately contains no installation identifier, encryption key
 
 Each admitted job owns its support context, review state, finalized archive, encrypted file, receipt, and upload state. A rejected request, including a failure to start collection, leaves the current job unchanged. A new job cannot use a previous job’s downloads or consent. A request without a GitHub issue produces a receipt with a null `issue_url`.
 
-The browser MUST require a completed download of the current readable archive and an explicit review acknowledgment before approval. Downloading the same unchanged archive again during the active job preserves that acknowledgment. Collection, approval, encryption, and submission each require their own action. Restored checkboxes and enabled buttons grant no permission. A page reload or history restoration clears browser consent, even for the same issue.
+The browser MUST require explicit approval of the retained candidate. The readable download is optional and does not grant or revoke approval. Finalization validates the checksum file and the archive against the collector’s recorded digest even when the browser skips the download. After finalization, the browser checks private upload availability automatically. If the check expires before encryption or submission, the operator must check again and renew consent for that action. Collection, approval, encryption, and submission each require their own action. Restored checkboxes and enabled buttons grant no permission. A page reload or history restoration clears browser consent, even for the same issue.
 
 Starting a new collection does not delete retained files. Expiration of an earlier job removes only its own files. A late download callback for an earlier job cannot authorize the current job’s next step.
 
@@ -87,12 +87,13 @@ Bundle generation SHALL produce:
 
 1. A readable local archive for the user.
 2. An encrypted upload artifact containing the exact bytes of that archive.
+3. A readable receipt for the encrypted artifact.
 
 The current WsprryPi `.tar.gz` format MAY remain the readable artifact; this contract does not require ZIP.
 
-The readable archive SHALL be saved locally before upload. The application SHALL show its filename or download result, size, case ID, included data categories, collection warnings, and a warning that the bundle may identify the user, station, equipment, or network. It SHALL offer local download or saving and separate controls to continue or cancel.
+The Pi SHALL retain the readable archive locally before upload. The application SHALL show its filename or download result, size, case ID, included data categories, collection warnings, and a warning that the bundle may identify the user, station, equipment, or network. It SHALL offer local download or saving and separate controls to continue or cancel.
 
-The application SHOULD encourage inspection. It MUST NOT prevent the user from opening the readable artifact or upload merely because collection completed. Upload requires separate, explicit consent.
+The application SHOULD encourage inspection. It MUST allow the user to download the readable archive independently of encryption and submission. Upload requires separate, explicit consent.
 
 The required sequence is:
 
@@ -100,12 +101,14 @@ The required sequence is:
 choose collection options and support context
 collect
 build readable archive
-present review
+offer optional download for local review
 either cancel/recollect with changed options, or approve the retained candidate
 finalize readable archive
 hash the exact readable archive bytes
 encrypt those exact bytes
-upload only the encrypted artifact
+verify the ciphertext and write the readable receipt
+offer both files for independent optional download
+send the encrypted artifact and receipt only with separate consent
 ```
 
 The application MUST NOT recollect diagnostics between review and encryption.
@@ -128,14 +131,16 @@ encrypted_size
 encrypted_sha256
 bundle_encryption_key_id
 issue_url, nullable
-upload_state = encrypted_artifact_downloaded
+upload_state = encrypted_artifact_ready
 ```
+
+The receipt records that the encrypted file is ready. It does not establish a download, submission, or delivery. The maintainer inspection tool also accepts earlier receipts marked `encrypted_artifact_downloaded`.
 
 Documentation and UI MUST distinguish a hash, a digital signature, and encryption. A hash alone MUST NOT be called a signature. A bundle application signature is optional and, if implemented, attests to the manifest and file hashes rather than the user's identity.
 
 ## Bundle Encryption
 
-After review and consent, the application SHALL encrypt the exact readable archive bytes with the WsprryPi bundle-encryption public key using a standard format such as `age`.
+After approval and encryption consent, the application SHALL encrypt the exact readable archive bytes with the WsprryPi bundle-encryption public key using a standard format such as `age`.
 
 It SHALL record the key identifier, require successful non-empty exact-size and SHA-256-verified output, retain the readable archive unless the user deletes it explicitly, and never upload the readable archive. Real packaged-`age` encrypt/decrypt fixtures validate the format; the application does not claim that superficial ciphertext parsing proves decryptability.
 
@@ -163,7 +168,7 @@ Validate the issue number locally and construct the canonical WsprryPi issue URL
 
 GitHub requires an authenticated user or authenticated intermediary to create or comment on an issue. The application MUST explain that sign-in is required and MUST NOT contain maintainer GitHub credentials or create issues automatically. WsprryPi does not provide an anonymous issue-creation intermediary.
 
-If the issue is created after encryption, the case ID SHALL correlate it with the bundle. The version-1 downloaded receipt is immutable and is not retroactively rewritten; it retains the issue reference known when encryption began.
+If the issue is created after encryption, the case ID SHALL correlate it with the bundle. The version-1 receipt is immutable and is not retroactively rewritten; it retains the issue reference known when encryption began.
 
 ## Non-GitHub Workflow
 
@@ -181,9 +186,9 @@ The controlled beta requires signed protocol 2 with the single pinned issuer. Th
 
 Use **Maintenance** on a trusted LAN. The ordinary HTTP console needs no workstation certificates or browser security exceptions. HTTP does not protect this local hop. A network attacker could change the interface or consent and read downloads, including the unencrypted archive. The Pi needs outbound HTTPS and a working system trust store for delivery. Local export remains available offline.
 
-For an enabled existing issue, create and download the readable candidate, inspect it, and approve encryption. Download the encrypted bundle and receipt. Check the issue number and case ID, give separate consent, and select the send button once. Keep both files. The Pi requests two temporary links and sends the already approved encrypted file followed by the receipt. The Pi checks both Dropbox content hashes. Confirmed delivery still requires maintainer review. For private support or a follow-up, obtain a six-digit invitation privately from the maintainer. After both downloads, check the separate send consent, enter the PIN exactly as supplied, including leading zeroes, and select **Send both files**. Unchecking consent clears the PIN. HTTP exposes the PIN on the LAN. Use SSH on an untrusted network.
+Create the readable candidate. Download it to inspect the contents if desired. Approve the candidate and wait for the automatic availability check. Give separate permission to encrypt. Encryption prepares the encrypted bundle and matching receipt on the Pi. Either download is optional. Check the issue number and case ID, give separate send consent, and select **Send both files** once. The Pi requests two temporary links and sends the encrypted file followed by the receipt. It checks both Dropbox content hashes. Confirmed delivery still requires maintainer review. For private support or a follow-up, obtain a six-digit invitation privately from the maintainer. Enter the PIN after giving send consent, including leading zeroes. Unchecking consent clears the PIN. HTTP exposes the PIN on the LAN. Use SSH on an untrusted network.
 
-Closing the page does not cancel a submitted job. If the page loses contact, the Pi restarts, or the result is uncertain, retain both downloads and give the maintainer the case ID privately. Ask for reconciliation before another attempt. Do not switch to manual delivery or start a replacement case to retry an uncertain transfer. The Pi does not restore or replay an interrupted submission after restart. Existing local expiration and startup cleanup still apply.
+Closing the page does not cancel a submitted job. If the page loses contact, the Pi restarts, or the result is uncertain, retain any local copies and give the maintainer the case ID privately. Ask for reconciliation before another attempt. Do not switch to manual delivery or start a replacement case to retry an uncertain transfer. The Pi does not restore or replay an interrupted submission after restart. Existing local expiration and startup cleanup still apply.
 
 The same-origin command is `POST /api/support-bundles/{job-id}/submit` with JSON `{"consent":true,"generation":32}`, using the generation returned by the current signed policy. A 202 response reserves one attempt. Poll the job with GET for `transfer` values `sending`, `unavailable`, `uncertain`, or `delivered`. GET never starts a transfer. The job owner blocks replacement, deletion, and expiry while sending. The backend resolves the signed policy again before issuance. The browser cannot select paths, keys, commands, or destinations. The uploader verifies the original receipt bytes, job identities, file sizes, and SHA-256 digests before requesting links. Issue uploads use the [protocol 2 request](#option-b-issue-upload-wire-contract). For a PIN job, include a string `invitation_pin` in the same-origin request. The helper redeems it once with the reviewed case and artifact IDs. Only the helper sees the two upload URLs. The encrypted file limit is 25 MiB and the receipt limit is 16 KiB.
 

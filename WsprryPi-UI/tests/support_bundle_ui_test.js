@@ -25,12 +25,12 @@ assert.ok(!view.includes("id=\"supportBundleModal\""), "normal support workflow 
 includes(view, "id=\"supportBundleExistingIssue\"", "existing issue correlation must be offered");
 includes(view, "id=\"supportBundleNewIssue\"", "new issue correlation must be offered");
 includes(view, "id=\"supportBundleNoGithub\"", "non-GitHub support must be offered");
-includes(view, "I reviewed this candidate", "local review consent must be explicit");
+includes(view, "I approve this candidate", "local review consent must be explicit");
 includes(view, "aria-live=\"polite\"", "progress must be announced politely");
 includes(view, "role=\"alert\"", "immediate failures must use alert treatment");
 includes(view, "Delete from Pi", "cleanup retry must be explicitly destructive");
 includes(view, "id=\"supportIntakePanel\"", "private upload availability must use an inline panel");
-includes(view, "Check private upload availability", "intake resolution must require an explicit action");
+includes(view, "Check again", "availability check can be retried");
 includes(view, "id=\"supportEncryptionConsent\"", "local encryption must require explicit consent");
 includes(view, "Download encrypted bundle", "encrypted artifact must have an explicit download action");
 includes(view, "Download receipt", "receipt must be separately downloadable");
@@ -54,7 +54,7 @@ includes(script, "stopSupportBundlePolling();", "terminal and unload paths must 
 includes(script, "await response.blob();", "download must receive the complete archive into a Blob");
 includes(script, "if (!response.ok)", "non-OK downloads must be rejected before cleanup");
 includes(script, "if (blob.size === 0", "incomplete downloads must not be treated as complete");
-includes(script, "supportBundleDownloaded = true", "complete download must unlock local review");
+includes(script, "void checkSupportIntake();", "approval must start the availability check");
 includes(script, "revoke(supportBundleReviewed)", "reset must revoke approval for the next workflow");
 includes(script, "setDownloadAvailability(downloadWasAvailable)", "failed deletion must not invent download availability while collection is active");
 includes(script, "/finalize`", "review approval must call the finalize endpoint");
@@ -63,7 +63,7 @@ includes(script, "safeSupportBundleFilename", "attachment filenames must be vali
 includes(script, "/^[A-Za-z0-9][A-Za-z0-9._-]*\\.tar\\.gz$/i", "unsafe attachment filenames must fall back");
 includes(script, "SUPPORT_BUNDLE_FILENAME_FALLBACK", "safe filename fallback must exist");
 includes(script, "will expire automatically within 24 hours", "cleanup failure must explain retention");
-includes(script, "Your browser chose the save location", "UI must not claim a filesystem path");
+includes(script, "Check your browser’s downloads", "UI must not claim a filesystem path");
 assert.ok(!script.includes("window.open"), "availability must not open an external upload page");
 includes(script, "/encrypt`", "encryption consent must call the guarded encryption endpoint");
 includes(script, "No file has been uploaded", "encryption states must not claim upload");
@@ -74,7 +74,7 @@ includes(script, "cache: \"no-store\"", "intake checks must not use a browser ca
 includes(script, "parseSupportIntakeResponse", "intake responses must be validated before display");
 includes(script, "clearSupportIntakeState();", "workflow reset must clear intake state");
 assert.ok(!script.includes("requestUrl"), "Dropbox request capability must not be retained in UI state");
-includes(script, "supportEncryptedDownloaded = true", "handoff must wait for completed ciphertext download");
+assert.ok(!script.includes("supportEncryptedDownloaded"), "sending must not depend on downloads");
 assert.ok(!script.includes("secret-capability"), "Dropbox capability must never be embedded in UI code");
 includes(script, "Maintainer review is pending", "completion copy must preserve confirmation boundaries");
 includes(script, "showSupportGithubContinuation();", "GitHub continuation must follow the accepted upload report");

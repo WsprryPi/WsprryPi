@@ -62,11 +62,7 @@ void register_download_routes(
                 set_private_json(response, 409, {{"error", "not_ready"}});
                 return;
             }
-            set_artifact_download(
-                response, std::move(opened.file), "application/json",
-                [&manager, id](bool success, std::uint64_t size) {
-                    if (success) manager.receipt_downloaded(id, size);
-                });
+            set_artifact_download(response, std::move(opened.file), "application/json");
         });
 
     server.Get(

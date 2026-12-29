@@ -254,7 +254,7 @@ SupportBundleFinalizationResult finalize_support_bundle(
     if (descriptor < 0) return {SupportBundleFinalizationFailure::open_failed, {}};
     struct stat before {};
     if (fstat(descriptor, &before) != 0 || !S_ISREG(before.st_mode) ||
-        before.st_uid != geteuid() || (before.st_mode & 0777) != 0600) {
+        before.st_nlink != 1 || before.st_uid != geteuid() || (before.st_mode & 07777) != 0600) {
         close(descriptor); return {SupportBundleFinalizationFailure::unsafe_file, {}};
     }
     if (before.st_size <= 0) { close(descriptor); return {SupportBundleFinalizationFailure::empty, {}}; }
@@ -267,7 +267,7 @@ SupportBundleFinalizationResult finalize_support_bundle(
     }
     struct stat after {};
     if (fstat(descriptor, &after) != 0 || before.st_dev != after.st_dev ||
-        before.st_ino != after.st_ino || before.st_size != after.st_size ||
+        before.st_ino != after.st_ino || after.st_nlink != 1 || before.st_size != after.st_size ||
         before.st_mtime != after.st_mtime) {
         close(descriptor); return {SupportBundleFinalizationFailure::changed, {}};
     }
@@ -413,7 +413,7 @@ SupportBundleReceiptResult write_support_bundle_receipt(
         !valid_key_or_recipient(receipt.bundle_encryption_key_id, 128) ||
         !receipt.bundle_encryption_key_id.starts_with("wsprrypi-bundle-") ||
         (receipt.issue_url && !valid_issue_url(*receipt.issue_url)) ||
-        receipt.upload_state != "encrypted_artifact_downloaded" ||
+        receipt.upload_state != "encrypted_artifact_ready" ||
         !receipt.archive_filename.ends_with(".tar.gz") ||
         receipt.encrypted_filename != "wsprrypi-support-" + receipt.case_id + "-" +
             receipt.artifact_id + ".tar.gz.age")

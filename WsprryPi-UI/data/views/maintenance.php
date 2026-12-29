@@ -274,7 +274,7 @@ require __DIR__ . '/../card_header.php';
                             aria-labelledby="supportBundlePanelTitle">
                             <h2 id="supportBundlePanelTitle" class="maintenance-section-title h5 mb-0">Support Bundle</h2>
                             <p class="maintenance-pane__body mb-0">
-                                Create a private diagnostic candidate, download the readable archive, and review it before approving the exact bytes for encryption.
+                                Create a diagnostic bundle on this Pi. Downloads are optional. Nothing is sent until you choose Send both files.
                             </p>
                             <div
                                 id="supportBundleStatus"
@@ -339,17 +339,24 @@ require __DIR__ . '/../card_header.php';
                             </section>
                             <section id="supportBundleReview" class="maintenance-support-review d-none" aria-labelledby="supportBundleReviewTitle">
                                 <div>
-                                    <h3 id="supportBundleReviewTitle" class="h6 mb-1">Review Candidate</h3>
+                                    <h3 id="supportBundleReviewTitle" class="h6 mb-1">Approve Candidate</h3>
                                     <p class="mb-0">Case ID: <strong id="supportBundleCaseId" class="font-monospace"></strong></p>
                                 </div>
                                 <ol class="maintenance-support-steps mb-0">
-                                    <li>Download the readable <code>.tar.gz</code> archive.</li>
-                                    <li>Open it locally and inspect the manifest and diagnostic files.</li>
+                                    <li>To inspect the diagnostics before sharing, download the readable <code>.tar.gz</code> archive and open it locally.</li>
                                     <li>Delete and recollect if anything should not be shared.</li>
                                 </ol>
                                 <div id="supportBundleReviewConsent" class="form-check d-none">
                                     <input id="supportBundleReviewed" autocomplete="off" class="form-check-input" type="checkbox">
-                                    <label class="form-check-label" for="supportBundleReviewed">I reviewed this candidate and approve these exact bytes for encryption.</label>
+                                    <label class="form-check-label" for="supportBundleReviewed">I approve this candidate for encryption.</label>
+                                </div>
+                                <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
+                                    <button id="downloadSupportBundleButton" type="button" class="btn btn-outline-primary d-none" disabled>
+                                        Download readable candidate
+                                    </button>
+                                    <button id="finalizeSupportBundleButton" autocomplete="off" type="button" class="btn btn-primary d-none" disabled>
+                                        Approve candidate
+                                    </button>
                                 </div>
                             </section>
                             <section
@@ -365,7 +372,7 @@ require __DIR__ . '/../card_header.php';
                                 <p id="supportIntakeSignedMessage" class="maintenance-support-intake__signed-message d-none mb-0"></p>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
                                     <button id="checkSupportIntakeButton" type="button" class="btn btn-outline-primary">
-                                        Check private upload availability
+                                        Check again
                                     </button>
                                     <a
                                         id="supportIntakeUpgradeLink"
@@ -378,17 +385,17 @@ require __DIR__ . '/../card_header.php';
                             </section>
                             <section id="supportEncryptionPanel" class="maintenance-support-intake d-none" aria-labelledby="supportEncryptionTitle">
                                 <div>
-                                    <h3 id="supportEncryptionTitle" class="h6 mb-1">Encrypt Reviewed Candidate</h3>
+                                    <h3 id="supportEncryptionTitle" class="h6 mb-1">Encrypt Approved Candidate</h3>
                                     <p id="supportEncryptionMessage" class="mb-0" role="status" aria-live="polite" aria-atomic="true">
                                         Encryption runs locally on this Pi. The readable archive remains available and no file is uploaded.
                                     </p>
                                 </div>
                                 <div class="form-check">
                                     <input id="supportEncryptionConsent" autocomplete="off" class="form-check-input" type="checkbox">
-                                    <label class="form-check-label" for="supportEncryptionConsent">Encrypt the exact candidate I reviewed for the WsprryPi maintainer.</label>
+                                    <label class="form-check-label" for="supportEncryptionConsent">Encrypt the approved candidate for the WsprryPi maintainer.</label>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <button id="encryptSupportBundleButton" autocomplete="off" type="button" class="btn btn-primary" disabled>Encrypt reviewed candidate</button>
+                                    <button id="encryptSupportBundleButton" autocomplete="off" type="button" class="btn btn-primary" disabled>Encrypt approved candidate</button>
                                     <button id="downloadEncryptedSupportBundleButton" type="button" class="btn btn-outline-primary d-none">Download encrypted bundle</button>
                                     <button id="downloadSupportReceiptButton" type="button" class="btn btn-outline-secondary d-none">Download receipt</button>
                                 </div>
@@ -401,7 +408,7 @@ require __DIR__ . '/../card_header.php';
                                 <p id="supportDirectStatus" class="mb-0" role="status"></p>
                                 <div class="form-check">
                                     <input id="supportDirectConsent" autocomplete="off" class="form-check-input" type="checkbox" disabled>
-                                    <label class="form-check-label" for="supportDirectConsent">I reviewed the bundle and agree to send both files to Dropbox.</label>
+                                    <label class="form-check-label" for="supportDirectConsent">I agree to send the encrypted bundle and readable receipt to Dropbox.</label>
                                 </div>
                                 <div id="supportInvitation" class="d-none">
                                     <label for="supportInvitationPin" class="form-label">Six-Digit Invitation PIN</label>
@@ -409,7 +416,7 @@ require __DIR__ . '/../card_header.php';
                                     <p id="supportPinHelp" class="form-text mb-0">Use the private PIN from the maintainer. HTTP exposes it on the local network. Use SSH on an untrusted network.</p>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
-                                    <button id="sendSupportPair" autocomplete="off" type="button" class="btn btn-primary" disabled>Send both files</button>
+                                    <button id="sendSupportPair" autocomplete="off" type="button" class="btn btn-primary" disabled><span class="spinner-border spinner-border-sm me-2 d-none" aria-hidden="true"></span><span class="send-label">Send both files</span></button>
                                 </div>
                             </section>
                             <section id="supportGithubContinuationPanel" class="maintenance-support-intake d-none" aria-labelledby="supportGithubContinuationTitle">
@@ -437,12 +444,6 @@ require __DIR__ . '/../card_header.php';
                             <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
                                 <button id="createSupportBundleButton" type="button" class="btn btn-primary">
                                     Start support bundle
-                                </button>
-                                <button id="downloadSupportBundleButton" type="button" class="btn btn-outline-primary d-none" disabled>
-                                    Download readable candidate
-                                </button>
-                                <button id="finalizeSupportBundleButton" autocomplete="off" type="button" class="btn btn-primary d-none" disabled>
-                                    Approve reviewed candidate
                                 </button>
                                 <button id="deleteSupportBundleButton" type="button" class="btn btn-outline-danger d-none" disabled>
                                     Delete from Pi

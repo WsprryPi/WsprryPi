@@ -250,9 +250,6 @@ void register_job_mutation_routes(
             case SupportBundleFinalizationStatus::not_ready:
                 set_error(response, 409, "not_ready");
                 return;
-            case SupportBundleFinalizationStatus::download_required:
-                set_error(response, 409, "download_required");
-                return;
             case SupportBundleFinalizationStatus::artifact_invalid:
                 set_error(response, 409, "artifact_invalid");
                 return;

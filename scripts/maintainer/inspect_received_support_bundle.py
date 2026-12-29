@@ -122,7 +122,7 @@ def parse_receipt(raw: bytes) -> dict[str, object]:
         and isinstance(value["archive_sha256"], str) and DIGEST.fullmatch(value["archive_sha256"])
         and isinstance(value["encrypted_sha256"], str) and DIGEST.fullmatch(value["encrypted_sha256"])
         and (issue is None or isinstance(issue, str) and ISSUE_URL.fullmatch(issue))
-        and value["upload_state"] == "encrypted_artifact_downloaded"
+        and value["upload_state"] in ("encrypted_artifact_ready", "encrypted_artifact_downloaded")
         and value["encrypted_filename"] == f"wsprrypi-support-{case_id}-{artifact_id}.tar.gz.age"
     )
     if not valid:

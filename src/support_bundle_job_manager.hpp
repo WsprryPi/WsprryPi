@@ -44,7 +44,6 @@ struct SupportBundleJobSnapshot {
     std::string case_id;
     SupportBundlePrivateLifecycle private_lifecycle = SupportBundlePrivateLifecycle::none;
     SupportTransfer transfer = SupportTransfer::idle;
-    bool receipt_downloaded = false;
 };
 enum class SupportBundleDownloadReferenceStatus {
     available,
@@ -102,7 +101,6 @@ enum class SupportBundleFinalizationStatus {
     malformed_or_unknown_id,
     not_private,
     not_ready,
-    download_required,
     artifact_invalid,
 };
 struct SupportBundleFinalizationOutcome {
@@ -159,7 +157,6 @@ public:
     SupportBundleUploadTransitionStatus mark_upload_page_opened(const std::string &id);
     SupportBundleUploadTransitionStatus report_upload_complete(const std::string &id);
     SupportBundleDownloadDeletionResult delete_download(const std::string &id);
-    void receipt_downloaded(const std::string &id, std::uint64_t size);
     bool submit(const std::string &id, std::function<std::string()> authorize,
                 const std::string &pin = {});
     void shutdown();

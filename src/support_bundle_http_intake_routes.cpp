@@ -162,7 +162,7 @@ void register_intake_routes(
                 set_private_json(
                     response,
                     409,
-                    {{"error", "encrypted_download_required"}});
+                    {{"error", "not_ready"}});
                 set_handoff_headers(response);
                 return;
             }

@@ -144,6 +144,12 @@ class MaintainerIntakeInspectionTest(unittest.TestCase):
             "https://github.com/WsprryPi/WsprryPi/issues/414"))
         self.assertEqual(list(self.work.iterdir()), [])
 
+    def test_ready_receipt_needs_no_browser_download(self) -> None:
+        self.write_receipt({"upload_state": "encrypted_artifact_ready"})
+        self.assertEqual(self.invoke().status, MODULE.InspectionStatus.inspected)
+        self.write_receipt({"upload_state": "delivered"})
+        self.assertEqual(self.invoke().status, MODULE.InspectionStatus.invalid_receipt)
+
     def test_manifest_has_an_independent_bounded_size(self) -> None:
         manifest = self.manifest()
         manifest["collection_warnings"] = ["x" * MODULE.MAX_RECEIPT]

@@ -470,6 +470,11 @@ int main(int argc, char **argv) {
     lifecycle_context.problem_description = "schedule stopped";
     lifecycle_context.contact = "radio@example.test";
 
+    const auto write_checksum = [](const std::filesystem::path &archive, const std::string &hash) {
+        const auto sidecar = archive.string() + ".sha256";
+        std::ofstream(sidecar) << hash << "  " << archive.filename().string() << "\n";
+        assert(chmod(sidecar.c_str(), 0600) == 0);
+    };
     auto lifecycle_executor = make_private_executor();
     SupportBundleJobManager lifecycle(
         lifecycle_executor, [] { return id('4'); }, root,
@@ -487,8 +492,13 @@ int main(int argc, char **argv) {
     assert(chmod(lifecycle_archive.c_str(), 0600) == 0);
     assert(lifecycle.lookup(lifecycle_job->id)->private_lifecycle ==
            SupportBundlePrivateLifecycle::candidate_ready);
+
     assert(lifecycle.finalize_candidate(lifecycle_job->id).status ==
-           SupportBundleFinalizationStatus::download_required);
+           SupportBundleFinalizationStatus::artifact_invalid);
+    write_checksum(lifecycle_archive, std::string(64, 'b'));
+    assert(lifecycle.finalize_candidate(lifecycle_job->id).status ==
+           SupportBundleFinalizationStatus::artifact_invalid);
+    write_checksum(lifecycle_archive, lifecycle_executor->digest);
     assert(lifecycle.mark_candidate_downloaded(lifecycle_job->id, 4) ==
            SupportBundleCandidateDownloadStatus::marked);
     assert(lifecycle.finalize_candidate(lifecycle_job->id).status ==
@@ -513,6 +523,10 @@ int main(int argc, char **argv) {
                                    "WsprryPi-support-test.tar.gz";
     { std::ofstream output(finalized_archive); output << "def"; }
     assert(chmod(finalized_archive.c_str(), 0600) == 0);
+    write_checksum(finalized_archive, finalized_executor->digest);
+    // Skipping the browser download still requires the collector's original digest.
+    assert(finalized.finalize_candidate(finalized_job->id).status ==
+           SupportBundleFinalizationStatus::artifact_invalid);
     assert(finalized.mark_candidate_downloaded(finalized_job->id, 3) ==
            SupportBundleCandidateDownloadStatus::marked);
     assert(finalized.mark_candidate_downloaded(finalized_job->id, 3) ==
@@ -539,9 +553,9 @@ int main(int argc, char **argv) {
     assert(encrypted.status == SupportBundleDownloadReferenceStatus::available);
     struct stat encrypted_info{};
     assert(lstat(encrypted.archive_path.c_str(), &encrypted_info) == 0 &&
-           (encrypted_info.st_mode & 0777) == 0600);
+           (encrypted_info.st_mode & 0777) == 0400);
     assert(finalized.receipt_reference(finalized_job->id).status ==
-           SupportBundleDownloadReferenceStatus::not_ready);
+           SupportBundleDownloadReferenceStatus::available);
     assert(finalized.mark_upload_page_opened("bad") ==
            SupportBundleUploadTransitionStatus::malformed_or_unknown_id);
     assert(finalized.report_upload_complete("bad") ==
@@ -644,6 +658,7 @@ int main(int argc, char **argv) {
         const auto path = directory / "WsprryPi-support-test.tar.gz";
         { std::ofstream output(path); output << candidate; }
         assert(chmod(path.c_str(), 0600) == 0);
+        write_checksum(path, sequential_executor->digest);
         assert(sequential.mark_candidate_downloaded(job->id, candidate.size()) ==
                SupportBundleCandidateDownloadStatus::marked);
         assert(sequential.finalize_candidate(job->id).status ==
@@ -659,6 +674,21 @@ int main(int argc, char **argv) {
         assert(encrypt(root / "missing-age") == SupportBundleEncryptionStatus::encryption_failed);
         assert(sequential.encrypted_reference(job->id).status ==
                SupportBundleDownloadReferenceStatus::not_ready);
+        const auto receipt_path = directory / ("wsprrypi-support-" + case_id + "-" +
+                                               job->id + ".receipt.json");
+        previous_id = job->id;
+        if (i == 4) {
+            std::ofstream(receipt_path) << "collision";
+            assert(encrypt(fake_age) == SupportBundleEncryptionStatus::receipt_failed);
+            assert(sequential.receipt_reference(job->id).status ==
+                   SupportBundleDownloadReferenceStatus::not_ready);
+            assert(sequential.mark_upload_page_opened(job->id) ==
+                   SupportBundleUploadTransitionStatus::unavailable);
+            assert(read_bytes(receipt_path) == "collision");
+            assert(sequential.encrypted_reference(job->id).status ==
+                   SupportBundleDownloadReferenceStatus::not_ready);
+            assert(std::filesystem::remove(receipt_path));
+        }
         assert(encrypt(fake_age) == SupportBundleEncryptionStatus::encrypted);
         assert(encrypt(fake_age) == SupportBundleEncryptionStatus::already_encrypted);
         auto rejected = issue_context;
@@ -679,24 +709,6 @@ int main(int argc, char **argv) {
         assert(cipher.archive_path.parent_path() == directory);
         assert(read_bytes(cipher.archive_path) == expected);
         assert(cipher.expected_sha256 == digest(expected));
-        assert(sequential.receipt_reference(job->id).status ==
-               SupportBundleDownloadReferenceStatus::not_ready);
-        const auto receipt_path = directory / ("wsprrypi-support-" + case_id + "-" +
-                                               job->id + ".receipt.json");
-        previous_id = job->id;
-        if (i == 4) {
-            std::ofstream(receipt_path) << "collision";
-            assert(sequential.mark_encrypted_downloaded(job->id, expected.size()) ==
-                   SupportBundleCandidateDownloadStatus::unavailable);
-            assert(sequential.receipt_reference(job->id).status ==
-                   SupportBundleDownloadReferenceStatus::not_ready);
-            assert(sequential.mark_upload_page_opened(job->id) ==
-                   SupportBundleUploadTransitionStatus::unavailable);
-            assert(read_bytes(receipt_path) == "collision");
-            assert(sequential.delete_download(job->id).status ==
-                   SupportBundleDownloadDeletionStatus::removed);
-            continue;
-        }
         assert(sequential.mark_encrypted_downloaded(job->id, expected.size()) ==
                SupportBundleCandidateDownloadStatus::marked);
         assert(sequential.receipt_reference(job->id).archive_path == receipt_path);

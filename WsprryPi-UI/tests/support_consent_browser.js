@@ -11,8 +11,8 @@ async function consentScenario(index, issue, stage, inject = true) {
             await new Promise(resolve => requestAnimationFrame(resolve));
         }
     };
-    const job = "candidate-" + index;
-    const caseId = "case-" + index;
+    const job = index.toString(16).padStart(32, "a");
+    const caseId = "7K3M-9QFX-2DP" + index;
     const base = "/api/support-bundles";
     const path = base + "/" + job;
     const calls = [];
@@ -38,8 +38,8 @@ async function consentScenario(index, issue, stage, inject = true) {
             }
             return json({id: job, case_id: caseId});
         }
-        if (url === path) return json({state: "succeeded", download_available: true, case_id: caseId});
-        if (url === path + "/finalize") return json({workflow_state: "finalized"});
+        if (url === path) return json({id: job, state: "succeeded", download_available: true, case_id: caseId});
+        if (url === path + "/finalize") return json({id: job, case_id: caseId, workflow_state: "finalized"});
         if (url === path + "/encrypt") return json({workflow_state: "encrypted"});
         if (url === "/api/support-intake") return json({
             status: "active", generation: 32, expires_at: "2099-01-01T00:00:00Z",
@@ -143,9 +143,9 @@ async function consentScenario(index, issue, stage, inject = true) {
         const provider = window.fetchWithEndpointFallback;
         window.fetchWithEndpointFallback = async (endpoint, options) => {
             if (endpoint.proxyUrl === path + "/finalize") return {ok: true, json: () => held};
-            if (endpoint.proxyUrl === base) return json({id: "replacement", case_id: "new-case"});
-            if (endpoint.proxyUrl === base + "/replacement") {
-                return json({state: "succeeded", download_available: true, case_id: "new-case"});
+            if (endpoint.proxyUrl === base) return json({id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", case_id: "7K3M-9QFX-2DPB"});
+            if (endpoint.proxyUrl === base + "/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") {
+                return json({id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", state: "succeeded", download_available: true, case_id: "7K3M-9QFX-2DPB"});
             }
             return provider(endpoint, options);
         };
@@ -155,10 +155,10 @@ async function consentScenario(index, issue, stage, inject = true) {
         field("createSupportBundleButton").click();
         field("confirmCreateSupportBundleButton").click();
         await wait(() => download.dataset.available === "true", "recollected");
-        release({workflow_state: "finalized"});
+        release({id: job, case_id: caseId, workflow_state: "finalized"});
         download.click();
         await wait(() => downloads.length === 3, "replacement bytes");
-        assert(await downloads[2] === "synthetic bytes " + base + "/replacement/download" &&
+        assert(await downloads[2] === "synthetic bytes " + base + "/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/download" &&
             field("checkSupportIntakeButton").disabled && clear() && approve.disabled, "stale finalization");
         return;
     }
@@ -166,7 +166,6 @@ async function consentScenario(index, issue, stage, inject = true) {
     await wait(() => !field("checkSupportIntakeButton").disabled, "approval");
     assert(!encryption.checked && field("encryptSupportBundleButton").disabled, "independent encryption");
     if (stage === "approved") return;
-    field("checkSupportIntakeButton").click();
     await wait(() => !field("supportEncryptionPanel").classList.contains("d-none"), "active policy");
     blocked(encryption, field("encryptSupportBundleButton"));
     encryption.click();

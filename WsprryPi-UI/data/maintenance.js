@@ -499,19 +499,18 @@ function initLocalMaintenance() {
     const SUPPORT_BUNDLE_POLL_INTERVAL_MS = 2000;
     const SUPPORT_BUNDLE_FILENAME_FALLBACK = "wsprrypi-support-bundle.tar.gz";
     let supportBundleJobId = "";
+    let currentCaseId = "";
     let supportBundlePollTimer = null;
     let supportBundleCreateInFlight = false;
     let supportBundleDownloadInFlight = false;
     let supportBundleDeleteInFlight = false;
     let supportBundleFinalizeInFlight = false;
     let supportBundlePageUnloading = false;
-    let supportBundleDownloaded = false;
     let supportBundleFinalized = false;
     let supportIntakeInFlight = false;
     let supportEncryptionInFlight = false;
     let supportIntakeActive = false;
     let supportEncrypted = false;
-    let supportEncryptedDownloaded = false;
     let supportContextKind = "";
     let supportExistingIssueNumber = "";
 
@@ -605,7 +604,6 @@ function initLocalMaintenance() {
     const directButton = document.getElementById("sendSupportPair");
     const directStatus = document.getElementById("supportDirectStatus");
     let directPolicy = null;
-    let directPair = {};
     let directSending = false;
     let directFinished = false;
 
@@ -627,19 +625,22 @@ function initLocalMaintenance() {
     }
 
     function directReady() {
-        return directPolicy && supportEncryptedDownloaded && directPair.encrypted && directPair.receipt &&
+        return directPolicy && supportEncrypted &&
             !directSending && !directFinished && !supportIntakeInFlight && !supportBundleDeleteInFlight;
     }
 
     function updateConsentAvailability() {
-        supportBundleReviewed.disabled = !supportBundleDownloaded || supportBundleFinalized || supportBundleFinalizeInFlight;
+        supportBundleReviewed.disabled = downloadSupportBundleButton.dataset.available !== "true" || supportBundleFinalized || supportBundleFinalizeInFlight;
         supportEncryptionConsent.disabled = !supportBundleFinalized || !supportIntakeActive || supportEncrypted ||
             supportEncryptionInFlight || supportIntakeInFlight;
         directConsent.disabled = !directReady();
     }
 
     function updateDirectActions() {
-        directPanel.classList.toggle("d-none", !directPolicy || !supportEncryptedDownloaded);
+        directPanel.classList.toggle("d-none", !directPolicy || !supportEncrypted);
+        directButton.setAttribute("aria-busy", String(directSending));
+        directButton.querySelector(".spinner-border").classList.toggle("d-none", !directSending);
+        directButton.querySelector(".send-label").textContent = directSending ? "Sending…" : "Send both files";
         const ask = !supportExistingIssueNumber && directReady() && approved(directConsent);
         pin.disabled = !ask;
         if (!ask) pin.value = "";
@@ -650,8 +651,16 @@ function initLocalMaintenance() {
         directConsent.parentElement.classList.toggle("d-none", directFinished);
     }
 
+    function requireCurrentIntake() {
+        if (directPolicy && Date.parse(directPolicy.expiresAt) > Date.now()) return true;
+        showSupportIntakeResult({ status: "expired" });
+        setSupportBundleActions();
+        checkSupportIntakeButton.focus();
+        return false;
+    }
+
     async function sendSupportPair() {
-        if (!directReady() || !approved(directConsent)) return;
+        if (!directReady() || !approved(directConsent) || !requireCurrentIntake()) return;
         const payload = { consent: true, generation: directPolicy.generation };
         if (!supportExistingIssueNumber) {
             if (pin.disabled || !/^[0-9]{6}$/.test(pin.value)) return;
@@ -664,9 +673,9 @@ function initLocalMaintenance() {
         const options = { mode: "same-origin", redirect: "error", cache: "no-store" };
         directSending = true;
         supportIntakeMessage.textContent = supportExistingIssueNumber ? "Private support for issue #" + supportExistingIssueNumber : "Private support by invitation";
-        supportBundleStatus.textContent = "Reviewed bundle finalized.";
+        supportBundleStatus.textContent = "Candidate approved.";
         setSupportBundleActions();
-        supportEncryptionMessage.textContent = "Keep both downloaded files.";
+        supportEncryptionMessage.textContent = "The encrypted bundle and receipt are ready.";
         directStatus.textContent = "The Pi is checking the files and upload permission…";
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 210000);
@@ -683,7 +692,7 @@ function initLocalMaintenance() {
                 if (!poll.ok) throw new Error();
                 const result = await poll.json();
                 if (!current()) return;
-                if (result.id !== job || result.case_id !== supportBundleCaseId.textContent) throw new Error();
+                if (result.id !== job || result.case_id !== currentCaseId) throw new Error();
                 if (result.transfer === "delivered") {
                     directStatus.textContent = "Dropbox received both files. Both hashes matched. Maintainer review is pending.";
                     showSupportGithubContinuation();
@@ -691,8 +700,8 @@ function initLocalMaintenance() {
                 }
                 if (result.transfer === "unavailable") {
                     directStatus.textContent = supportExistingIssueNumber
-                        ? "Issue upload unavailable. Keep both downloads and your case ID. Contact the maintainer for a private PIN if needed. Start a new bundle to use it."
-                        : "Invitation unavailable. Keep both downloads and your case ID. Contact the maintainer privately. Never post your PIN on GitHub.";
+                        ? "Issue upload unavailable. Keep your case ID. Contact the maintainer for a private PIN if needed. Start a new bundle to use it."
+                        : "Invitation unavailable. Keep your case ID. Contact the maintainer privately. Never post your PIN on GitHub.";
                     return;
                 }
                 if (result.transfer !== "sending") throw new Error();
@@ -702,14 +711,13 @@ function initLocalMaintenance() {
             throw new Error();
         } catch {
             if (current()) directStatus.textContent =
-                "Transfer unconfirmed. Keep both downloads and your case ID. Ask the maintainer to check your case before retrying.";
+                "Transfer unconfirmed. Keep your case ID. Ask the maintainer to check your case before retrying.";
         } finally {
             clearTimeout(timeout);
             if (job === supportBundleJobId) {
                 directFinished = true;
                 directSending = false;
                 revoke(directConsent);
-                directPair = {};
                 document.getElementById("supportDirectTitle").textContent = "Transfer status";
                 setSupportBundleActions();
             }
@@ -730,20 +738,19 @@ function initLocalMaintenance() {
             supportBundleDownloadInFlight || supportBundleDeleteInFlight ||
             supportBundleFinalizeInFlight ||
             (supportBundleJobId !== "" && supportBundlePollTimer !== null);
-        downloadSupportBundleButton.disabled = !hasReadyDownload || supportBundleDownloadInFlight;
+        downloadSupportBundleButton.disabled = !hasReadyDownload || supportBundleDownloadInFlight || supportBundleDeleteInFlight;
         deleteSupportBundleButton.disabled = supportBundleJobId === "" || supportBundleDeleteInFlight || directSending;
         finalizeSupportBundleButton.disabled = supportBundleReviewed.disabled || !approved(supportBundleReviewed);
-        checkSupportIntakeButton.disabled = !supportBundleFinalized || supportIntakeInFlight || directSending || directFinished;
+        checkSupportIntakeButton.disabled = !supportBundleFinalized || supportBundleDeleteInFlight || supportIntakeInFlight || supportEncryptionInFlight || directSending || directFinished;
         encryptSupportBundleButton.disabled = !approved(supportEncryptionConsent) || supportEncryptionConsent.disabled;
     }
 
     function clearSupportIntakeState() {
         directPolicy = null;
-        directPair = {};
         directFinished = false;
         revoke(directConsent);
         directStatus.textContent = "";
-        document.getElementById("supportDirectTitle").textContent = "Send both files for review";
+        document.getElementById("supportDirectTitle").textContent = "Send Both Files for Review";
         directPanel.classList.add("d-none");
         supportIntakeInFlight = false;
         supportIntakePanel.classList.add("d-none");
@@ -752,7 +759,7 @@ function initLocalMaintenance() {
         supportIntakeSignedMessage.classList.add("d-none");
         supportIntakeUpgradeLink.removeAttribute("href");
         supportIntakeUpgradeLink.classList.add("d-none");
-        checkSupportIntakeButton.textContent = "Check private upload availability";
+        checkSupportIntakeButton.textContent = "Check again";
         supportEncryptionPanel.classList.add("d-none");
         revoke(supportEncryptionConsent);
         encryptSupportBundleButton.classList.remove("d-none");
@@ -760,7 +767,6 @@ function initLocalMaintenance() {
         downloadEncryptedSupportBundleButton.classList.add("d-none");
         downloadSupportReceiptButton.classList.add("d-none");
         supportIntakeActive = false;
-        supportEncryptedDownloaded = false;
         supportGithubContinuationPanel.classList.add("d-none");
         supportGithubExistingIssueActions.classList.add("d-none");
         supportGithubNewIssueActions.classList.add("d-none");
@@ -776,7 +782,7 @@ function initLocalMaintenance() {
     }
 
     function showSupportGithubContinuation() {
-        const caseId = supportBundleCaseId.textContent;
+        const caseId = currentCaseId;
         supportGithubContinuationPanel.classList.remove("d-none");
         supportGithubCopyStatus.textContent = "";
         if (supportContextKind === "existing_github_issue" &&
@@ -805,20 +811,31 @@ function initLocalMaintenance() {
     }
 
     async function copySupportGithubComment() {
+        const text = supportGithubComment.value;
+        if (!text || supportGithubContinuationPanel.classList.contains("d-none")) return;
+        let copied = false;
         try {
-            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-                throw new Error("clipboard unavailable");
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+                copied = true;
             }
-            await navigator.clipboard.writeText(supportGithubComment.value);
-            supportGithubCopyStatus.textContent = "Public comment copied. Open the issue and post it yourself.";
         } catch {
-            window.setTimeout(() => {
-                supportGithubComment.focus({ preventScroll: true });
-                supportGithubComment.select();
-                supportGithubComment.setSelectionRange(0, supportGithubComment.value.length);
-                supportGithubCopyStatus.textContent = "Copy was not available. The comment is selected so you can copy it manually.";
-            }, 0);
+            // Local HTTP and restricted browsers may only allow selection-based copying.
         }
+        if (text !== supportGithubComment.value) return;
+        if (!copied) {
+            supportGithubComment.focus({ preventScroll: true });
+            supportGithubComment.select();
+            supportGithubComment.setSelectionRange(0, text.length);
+            try {
+                copied = document.activeElement === supportGithubComment && document.execCommand("copy");
+            } catch {
+                // Keep the selection for manual copying.
+            }
+        }
+        supportGithubCopyStatus.textContent = copied
+            ? "Public comment copied. Open the issue and post it yourself."
+            : "The comment is selected so you can copy it manually. Use Copy, Ctrl+C, or ⌘C.";
     }
 
     function hasExactKeys(value, required, optional = []) {
@@ -935,47 +952,39 @@ function initLocalMaintenance() {
     function showSupportIntakeResult(result) {
         directPolicy = result.direct ? result : null;
         revoke(directConsent);
-        directStatus.textContent = directPair.receipt && directPair.encrypted ? "Both downloads are ready." :
-            "Download the encrypted bundle and receipt before sending both files.";
+        directStatus.textContent = supportExistingIssueNumber
+            ? "For GitHub issue #" + supportExistingIssueNumber + ". Downloads are optional."
+            : "Use your private invitation PIN. Downloads are optional.";
         supportIntakeSignedMessage.textContent = result.userMessage || "";
         supportIntakeSignedMessage.classList.toggle("d-none", !result.userMessage);
         supportIntakeUpgradeLink.removeAttribute("href");
         supportIntakeUpgradeLink.classList.add("d-none");
         checkSupportIntakeButton.textContent = "Check again";
-        if (result.status === "active") {
-            supportIntakeActive = true;
+        supportIntakeActive = result.status === "active";
+        supportEncryptionPanel.classList.toggle("d-none", !supportIntakeActive && !supportEncrypted);
+        if (!supportEncrypted) revoke(supportEncryptionConsent);
+        if (supportIntakeActive) {
             supportIntakeMessage.textContent = `Private upload is available until ${formatIntakeExpiry(result.expiresAt)}. No file has been uploaded.`;
-            supportEncryptionPanel.classList.remove("d-none");
+        } else if (result.status === "expired") {
+            supportIntakeMessage.textContent = "The availability check expired. Select Check again, then confirm your choice. No files were sent.";
         } else if (result.status === "disabled") {
-            supportIntakeActive = false;
-            supportEncryptionPanel.classList.add("d-none");
-            revoke(supportEncryptionConsent);
-            setSupportBundleActions();
-            supportIntakeMessage.textContent = `Private upload is temporarily disabled. This configuration expires ${formatIntakeExpiry(result.expiresAt)}. Your local bundle is unchanged.`;
+            supportIntakeMessage.textContent = "Private upload is temporarily disabled. Your bundle stays on the Pi. Check again later.";
         } else if (result.status === "upgrade_required") {
-            supportIntakeActive = false;
-            supportEncryptionPanel.classList.add("d-none");
-            revoke(supportEncryptionConsent);
-            setSupportBundleActions();
             supportIntakeMessage.textContent = `Upgrade to WsprryPi ${result.minimumVersion} or later before uploading. Your local bundle is unchanged.`;
             supportIntakeUpgradeLink.href = result.releaseUrl;
             supportIntakeUpgradeLink.classList.remove("d-none");
         } else {
-            supportIntakeActive = false;
-            supportEncryptionPanel.classList.add("d-none");
-            revoke(supportEncryptionConsent);
-            setSupportBundleActions();
-            supportIntakeMessage.textContent = "Private upload availability could not be checked. Your local bundle is unchanged. Try again.";
+            supportIntakeMessage.textContent = "Private upload availability could not be checked. Check the Pi’s internet connection and try again. Your bundle stays on the Pi.";
             checkSupportIntakeButton.textContent = "Try again";
         }
     }
 
     async function encryptSupportBundle() {
         if (!supportBundleFinalized || !supportIntakeActive || supportIntakeInFlight || supportEncrypted ||
-            !approved(supportEncryptionConsent) || supportEncryptionInFlight) return;
+            !approved(supportEncryptionConsent) || supportEncryptionInFlight || !requireCurrentIntake()) return;
         const jobId = supportBundleJobId;
         supportEncryptionInFlight = true;
-        supportEncryptionMessage.textContent = "Encrypting the reviewed candidate on this Pi…";
+        supportEncryptionMessage.textContent = "Encrypting the approved candidate on this Pi…";
         setSupportBundleActions();
         try {
             const response = await fetchWithEndpointFallback(
@@ -983,10 +992,11 @@ function initLocalMaintenance() {
             const value = await response.json();
             if (jobId !== supportBundleJobId) return;
             if (!response.ok || value.workflow_state !== "encrypted") throw new Error("encryption failed");
-            supportEncryptionMessage.textContent = "Encrypted bundle ready. Download it before downloading the receipt. No file has been uploaded.";
+            supportEncryptionMessage.textContent = "Encrypted bundle and receipt ready. Download either file for your records. No file has been uploaded.";
             supportEncrypted = true;
             encryptSupportBundleButton.classList.add("d-none");
             downloadEncryptedSupportBundleButton.classList.remove("d-none");
+            downloadSupportReceiptButton.classList.remove("d-none");
         } catch {
             if (jobId !== supportBundleJobId) return;
             supportEncryptionMessage.textContent = "Encryption did not complete. The readable archive is unchanged. Check availability and try again.";
@@ -999,7 +1009,7 @@ function initLocalMaintenance() {
     }
 
     async function downloadPrivateArtifact(kind, button, filename) {
-        if (directSending || !supportEncrypted || (kind === "receipt" && !supportEncryptedDownloaded)) return;
+        if (!supportEncrypted || button.disabled || supportBundleDeleteInFlight) return;
         const downloadJob = supportBundleJobId;
         button.disabled = true;
         try {
@@ -1011,23 +1021,11 @@ function initLocalMaintenance() {
             if (downloadJob !== supportBundleJobId || supportBundlePageUnloading) return;
             if (!blob.size) throw new Error("empty download");
             invokeBrowserDownload(blob, safePrivateArtifactFilename(response.headers.get("Content-Disposition"), filename));
-            if (directPolicy && !directSending && !directFinished) {
-                directPair[kind] = true;
-                revoke(directConsent);
-                directStatus.textContent = directPair.receipt && directPair.encrypted ? "Both downloads are ready." :
-                    directPair.encrypted ? "Download the receipt before sending both files." : "Download the encrypted bundle again.";
-            }
-            if (directFinished || directSending) return;
-            if (kind === "encrypted") {
-                supportEncryptedDownloaded = true;
-                supportEncryptionMessage.textContent = "Encrypted bundle downloaded. Download its receipt for your records. No file has been uploaded.";
-                downloadSupportReceiptButton.classList.remove("d-none");
-            } else {
-                supportEncryptionMessage.textContent = "Receipt downloaded. Keep both files together. No file has been uploaded.";
-            }
+            supportEncryptionMessage.textContent = kind === "encrypted"
+                ? "Encrypted bundle download requested." : "Receipt download requested.";
         } catch {
             if (downloadJob !== supportBundleJobId) return;
-            supportEncryptionMessage.textContent = "Download did not complete. Your files remain on the Pi; try again.";
+            supportEncryptionMessage.textContent = "Download did not complete. Try again if the bundle is still available.";
         } finally {
             if (downloadJob === supportBundleJobId) {
                 button.disabled = false;
@@ -1045,7 +1043,7 @@ function initLocalMaintenance() {
 
     async function checkSupportIntake() {
         if (!supportBundleFinalized || supportIntakeInFlight) return;
-        if (directSending || directFinished) return;
+        if (directSending || directFinished || supportEncryptionInFlight || supportBundleDeleteInFlight || supportBundlePageUnloading) return;
         const checkedJob = supportBundleJobId;
         supportIntakeInFlight = true;
         supportIntakeMessage.textContent = "Checking private upload availability…";
@@ -1055,6 +1053,8 @@ function initLocalMaintenance() {
         try {
             const response = await fetchWithEndpointFallback(SUPPORT_INTAKE_ENDPOINT, {
                 method: "GET",
+                redirect: "error",
+                signal: AbortSignal.timeout(45000),
                 cache: "no-store"
             });
             const value = await response.json();
@@ -1062,9 +1062,9 @@ function initLocalMaintenance() {
             if ((!response.ok && !(response.status === 503 && result?.status === "unavailable")) || !result) {
                 throw new Error("invalid intake response");
             }
-            if (checkedJob === supportBundleJobId) showSupportIntakeResult(result);
+            if (checkedJob === supportBundleJobId && !supportBundlePageUnloading) showSupportIntakeResult(result);
         } catch {
-            if (checkedJob === supportBundleJobId) showSupportIntakeResult({ status: "unavailable" });
+            if (checkedJob === supportBundleJobId && !supportBundlePageUnloading) showSupportIntakeResult({ status: "unavailable" });
         } finally {
             if (checkedJob === supportBundleJobId) {
                 supportIntakeInFlight = false;
@@ -1114,8 +1114,8 @@ function initLocalMaintenance() {
             collect: "Support bundle collection failed. Check the controller log and available disk space.",
             status: "Support bundle status could not be checked. Try again shortly.",
             download: "The support bundle could not be downloaded. Try the download again.",
-            delete: "The Pi-side support bundle could not be removed. Your downloaded file is safe; the Pi-side copy will expire automatically within 24 hours.",
-            finalize: "The reviewed candidate could not be finalized. The readable archive remains available; verify it has not changed and try again."
+            delete: "The Pi-side support bundle could not be removed. The Pi-side copy will expire automatically within 24 hours.",
+            finalize: "The approved candidate could not be finalized. The readable archive remains available; verify it has not changed and try again."
         };
         return messages[action] || "The support bundle operation did not complete. Try again.";
     }
@@ -1159,11 +1159,12 @@ function initLocalMaintenance() {
             }
             stopSupportBundlePolling();
             if (snapshot.state === "succeeded" && snapshot.download_available === true) {
-                if (typeof snapshot.case_id === "string") {
-                    supportBundleCaseId.textContent = snapshot.case_id;
-                }
+                if (snapshot.id !== jobId || snapshot.case_id !== currentCaseId)
+                    throw new Error("unexpected support case");
                 supportBundleReview.classList.remove("d-none");
-                setSupportBundleStatus("ready", "Readable candidate ready. Download and inspect it locally.");
+                supportBundleReviewConsent.classList.remove("d-none");
+                finalizeSupportBundleButton.classList.remove("d-none");
+                setSupportBundleStatus("ready", "Candidate ready. Download it to inspect the diagnostics, or approve it here.");
                 setDownloadAvailability(true);
                 return;
             }
@@ -1220,15 +1221,16 @@ function initLocalMaintenance() {
                 return;
             }
             const snapshot = await response.json();
-            if (!snapshot || typeof snapshot.id !== "string" || snapshot.id === "") {
-                throw new Error("missing job id");
+            if (!snapshot || typeof snapshot.id !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(snapshot.id) ||
+                typeof snapshot.case_id !== "string" || !/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}$/.test(snapshot.case_id)) {
+                throw new Error("invalid support case");
             }
             resetSupportBundleWorkflow();
             supportContextKind = supportContext.kind;
             supportExistingIssueNumber = issue;
             supportBundleJobId = snapshot.id;
-            supportBundleCaseId.textContent = typeof snapshot.case_id === "string"
-                ? snapshot.case_id : "Pending";
+            currentCaseId = snapshot.case_id;
+            supportBundleCaseId.textContent = currentCaseId;
             supportBundleSetup.classList.add("d-none");
             supportBundleReview.classList.remove("d-none");
             createSupportBundleButton.classList.add("d-none");
@@ -1270,9 +1272,10 @@ function initLocalMaintenance() {
         downloadEncryptedSupportBundleButton.disabled = false;
         downloadSupportReceiptButton.disabled = false;
         supportBundleJobId = "";
+        currentCaseId = "";
+        supportBundleCaseId.textContent = "";
         supportContextKind = "";
         supportExistingIssueNumber = "";
-        supportBundleDownloaded = false;
         supportBundleFinalized = false;
         revoke(supportBundleReviewed);
         supportBundleReview.classList.add("d-none");
@@ -1319,7 +1322,7 @@ function initLocalMaintenance() {
     }
 
     async function downloadSupportBundle() {
-        if (supportBundleDownloadInFlight || supportBundleJobId === "" ||
+        if (supportBundleDownloadInFlight || supportBundleDeleteInFlight || supportBundleJobId === "" ||
             downloadSupportBundleButton.dataset.available !== "true") {
             return;
         }
@@ -1337,16 +1340,13 @@ function initLocalMaintenance() {
                 throw new Error("download request failed");
             }
             const blob = await response.blob();
-            if (jobId !== supportBundleJobId) return;
+            if (jobId !== supportBundleJobId || supportBundlePageUnloading) return;
             if (blob.size === 0) {
                 throw new Error("incomplete download");
             }
             const filename = safeSupportBundleFilename(response.headers.get("Content-Disposition"));
             invokeBrowserDownload(blob, filename);
-            supportBundleDownloaded = true;
-            supportBundleReviewConsent.classList.remove("d-none");
-            finalizeSupportBundleButton.classList.remove("d-none");
-            setSupportBundleStatus("downloaded", `Downloaded: ${filename}. Your browser chose the save location. Open and review it before approval.`);
+            setSupportBundleStatus("downloaded", `Download requested for ${filename}. Check your browser’s downloads.`);
         } catch {
             if (jobId !== supportBundleJobId) return;
             setSupportBundleStatus("failed", "Support bundle download did not complete.");
@@ -1360,12 +1360,12 @@ function initLocalMaintenance() {
     }
 
     async function finalizeSupportBundle() {
-        if (supportBundleFinalized || supportBundleFinalizeInFlight || !supportBundleDownloaded ||
+        if (supportBundleFinalized || supportBundleFinalizeInFlight || downloadSupportBundleButton.dataset.available !== "true" ||
             !approved(supportBundleReviewed) || supportBundleJobId === "") return;
         const jobId = supportBundleJobId;
         supportBundleFinalizeInFlight = true;
         clearSupportBundleAlert();
-        setSupportBundleStatus("finalizing", "Finalizing the exact reviewed candidate bytes.");
+        setSupportBundleStatus("finalizing", "Preparing the approved candidate for encryption…");
         setSupportBundleActions();
         try {
             const response = await fetchWithEndpointFallback(
@@ -1375,11 +1375,12 @@ function initLocalMaintenance() {
             if (!response.ok) throw new Error("finalize request failed");
             const snapshot = await response.json();
             if (jobId !== supportBundleJobId) return;
-            if (snapshot.workflow_state !== "finalized") throw new Error("finalize state missing");
+            if (snapshot.id !== jobId || snapshot.case_id !== currentCaseId || snapshot.workflow_state !== "finalized") throw new Error("finalize state missing");
             supportBundleFinalized = true;
             finalizeSupportBundleButton.classList.add("d-none");
             supportIntakePanel.classList.remove("d-none");
-            setSupportBundleStatus("finalized", "Reviewed candidate finalized. These exact bytes are immutable and retained on the Pi for encryption.");
+            void checkSupportIntake();
+            setSupportBundleStatus("finalized", "Candidate approved for encryption.");
         } catch {
             if (jobId !== supportBundleJobId) return;
             setSupportBundleStatus("failed", "Candidate finalization did not complete.");

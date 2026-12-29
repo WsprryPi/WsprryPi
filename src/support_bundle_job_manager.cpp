@@ -1,5 +1,7 @@
 #include "native_calendar_time.hpp"
 #include "support_bundle_job_manager.hpp"
+#include "support_bundle_checksum_file.hpp"
+#include "support_bundle_download_file.hpp"
 
 #include <ctime>
 #include "station_prefix.hpp"
@@ -327,12 +329,9 @@ SupportBundleFinalizationOutcome SupportBundleJobManager::finalize_candidate(
     if (job_->state != SupportBundleJobState::succeeded || !job_->download_available) {
         return {SupportBundleFinalizationStatus::not_ready, job_};
     }
-    if (job_->private_lifecycle != SupportBundlePrivateLifecycle::candidate_downloaded) {
-        return {SupportBundleFinalizationStatus::download_required, job_};
-    }
-    if (!downloaded_archive_size_) {
-        return {SupportBundleFinalizationStatus::artifact_invalid, job_};
-    }
+    if (job_->private_lifecycle != SupportBundlePrivateLifecycle::candidate_ready &&
+        job_->private_lifecycle != SupportBundlePrivateLifecycle::candidate_downloaded)
+        return {SupportBundleFinalizationStatus::not_ready, job_};
     std::filesystem::path archive_path;
     std::filesystem::path checksum_path;
     if (!safe_download_references(storage_root_, job_directory_, id,
@@ -341,16 +340,22 @@ SupportBundleFinalizationOutcome SupportBundleJobManager::finalize_candidate(
                                   checksum_path)) {
         return {SupportBundleFinalizationStatus::artifact_invalid, job_};
     }
+    // Approval must enforce the same checksum record even without a browser download.
+    const SupportBundleDownloadReference reference{
+        SupportBundleDownloadReferenceStatus::available, archive_path, validated_archive_filename_,
+        checksum_path, validated_checksum_filename_, validated_sha256_};
+    if (!validate_support_bundle_checksum_file(reference).valid())
+        return {SupportBundleFinalizationStatus::artifact_invalid, job_};
     struct stat archive_info {};
     if (lstat(archive_path.c_str(), &archive_info) != 0 ||
         !S_ISREG(archive_info.st_mode) || S_ISLNK(archive_info.st_mode) ||
         archive_info.st_uid != geteuid() || (archive_info.st_mode & 0777) != 0600 ||
         archive_info.st_size < 0 ||
-        static_cast<std::uint64_t>(archive_info.st_size) != *downloaded_archive_size_) {
+        (downloaded_archive_size_ && static_cast<std::uint64_t>(archive_info.st_size) != *downloaded_archive_size_)) {
         return {SupportBundleFinalizationStatus::artifact_invalid, job_};
     }
     auto finalized = finalize_support_bundle(archive_path, validated_sha256_,
-                                              128ULL * 1024ULL * 1024ULL);
+                                              kSupportBundleProductionMaximumArchiveBytes);
     if (!finalized.finalized()) {
         return {SupportBundleFinalizationStatus::artifact_invalid, job_};
     }
@@ -388,6 +393,27 @@ SupportBundleEncryptionOutcome SupportBundleJobManager::encrypt_candidate(
     auto result = encrypt_support_bundle(request);
     if (!result.encrypted())
         return {SupportBundleEncryptionStatus::encryption_failed, job_, result.failure};
+    // Publish the pair together. A failed receipt must not block a fresh encryption attempt.
+    const auto receipt_failure = [&] {
+        unlink(result.artifact.path.c_str());
+        return SupportBundleEncryptionOutcome{SupportBundleEncryptionStatus::receipt_failed, job_};
+    };
+    auto verified = finalize_support_bundle(result.artifact.path, result.artifact.sha256,
+                                            result.artifact.size);
+    if (!verified.finalized() || verified.bundle.size() != result.artifact.size)
+        return receipt_failure();
+    const std::string created = receipt_timestamp();
+    if (created.empty()) return receipt_failure();
+    SupportBundleReceipt receipt;
+    receipt.case_id = job_->case_id; receipt.artifact_id = id; receipt.created_at_utc = created;
+    receipt.archive_filename = finalized_bundle_->basename();
+    receipt.archive_size = finalized_bundle_->size(); receipt.archive_sha256 = finalized_bundle_->sha256();
+    receipt.encrypted_filename = result.artifact.basename;
+    receipt.encrypted_size = result.artifact.size; receipt.encrypted_sha256 = result.artifact.sha256;
+    receipt.bundle_encryption_key_id = result.artifact.key_id; receipt.issue_url = issue_url_;
+    auto written = write_support_bundle_receipt(job_directory_, receipt);
+    if (!written.written()) return receipt_failure();
+    receipt_artifact_ = std::move(written);
     encrypted_artifact_ = std::move(result.artifact);
     return {SupportBundleEncryptionStatus::encrypted, job_};
 }
@@ -406,27 +432,12 @@ SupportBundleCandidateDownloadStatus SupportBundleJobManager::mark_encrypted_dow
     std::lock_guard lock(mutex_);
     if (!valid_id(id) || !job_ || job_->id != id)
         return SupportBundleCandidateDownloadStatus::malformed_or_unknown_id;
-    if (receipt_artifact_ && receipt_artifact_->written())
+    if (job_->private_lifecycle == SupportBundlePrivateLifecycle::encrypted_downloaded ||
+        job_->private_lifecycle == SupportBundlePrivateLifecycle::upload_page_opened ||
+        job_->private_lifecycle == SupportBundlePrivateLifecycle::upload_reported_complete)
         return SupportBundleCandidateDownloadStatus::already_marked;
     if (!encrypted_artifact_ || encrypted_artifact_->size != size || !finalized_bundle_)
         return SupportBundleCandidateDownloadStatus::unavailable;
-    auto downloaded = finalize_support_bundle(encrypted_artifact_->path,
-                                               encrypted_artifact_->sha256,
-                                               encrypted_artifact_->size);
-    if (!downloaded.finalized() || downloaded.bundle.size() != encrypted_artifact_->size)
-        return SupportBundleCandidateDownloadStatus::unavailable;
-    const std::string created = receipt_timestamp();
-    if (created.empty()) return SupportBundleCandidateDownloadStatus::unavailable;
-    SupportBundleReceipt receipt;
-    receipt.case_id = job_->case_id; receipt.artifact_id = id; receipt.created_at_utc = created;
-    receipt.archive_filename = finalized_bundle_->basename();
-    receipt.archive_size = finalized_bundle_->size(); receipt.archive_sha256 = finalized_bundle_->sha256();
-    receipt.encrypted_filename = encrypted_artifact_->basename;
-    receipt.encrypted_size = encrypted_artifact_->size; receipt.encrypted_sha256 = encrypted_artifact_->sha256;
-    receipt.bundle_encryption_key_id = encrypted_artifact_->key_id; receipt.issue_url = issue_url_;
-    auto result = write_support_bundle_receipt(job_directory_, receipt);
-    if (!result.written()) return SupportBundleCandidateDownloadStatus::unavailable;
-    receipt_artifact_ = std::move(result);
     job_->private_lifecycle = SupportBundlePrivateLifecycle::encrypted_downloaded;
     return SupportBundleCandidateDownloadStatus::marked;
 }
@@ -611,18 +622,14 @@ SupportTransfer run_upload(const std::string &input, const std::atomic_bool &sto
 }
 }
 
-void SupportBundleJobManager::receipt_downloaded(const std::string &id, std::uint64_t size) {
-    std::lock_guard lock(mutex_);
-    if (job_ && job_->id == id && receipt_artifact_ && receipt_artifact_->contents.size() == size)
-        job_->receipt_downloaded = true;
-}
-
 bool SupportBundleJobManager::submit(const std::string &id, std::function<std::string()> authorize,
                 const std::string &pin) {
     std::lock_guard lock(mutex_);
     if (shutting_down_ || !job_ || job_->id != id || job_->transfer != SupportTransfer::idle ||
-        job_->private_lifecycle != SupportBundlePrivateLifecycle::encrypted_downloaded ||
-        !job_->receipt_downloaded || issue_url_.has_value() != pin.empty() || !finalized_bundle_ || !receipt_artifact_ ||
+        (job_->private_lifecycle != SupportBundlePrivateLifecycle::finalized &&
+         job_->private_lifecycle != SupportBundlePrivateLifecycle::encrypted_downloaded) ||
+        issue_url_.has_value() != pin.empty() || !finalized_bundle_ ||
+        !receipt_artifact_ || !receipt_artifact_->written() ||
         !encrypted_artifact_ || encrypted_artifact_->key_id != kSupportBundleProductionKeyId)
         return false;
     try {

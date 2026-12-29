@@ -134,8 +134,11 @@ async function browserTest(direct = false) {
         headers: { get: () => 'attachment; filename="wsprrypi-support-test.tar.gz"' },
     });
 
+    const jobId = "a".repeat(32);
+    const jobPath = "/api/support-bundles/" + jobId;
     const calls = [];
     let deleteResponse = response({});
+    let finalizeCase = "A7K3-M9QF-X2DP";
     let intakeResponse = response({
         status: "active",
         generation: 32,
@@ -155,24 +158,26 @@ async function browserTest(direct = false) {
     window.fetchWithEndpointFallback = async (endpoint, options = {}) => {
         const method = options.method || "GET";
         const route = `${method} ${endpoint.proxyUrl}`;
-        const allowed = new Set(["POST /api/support-bundles", "GET /api/support-bundles/job-32", "DELETE /api/support-bundles/job-32",
-            "GET /api/support-bundles/job-32/download", "POST /api/support-bundles/job-32/finalize", "POST /api/support-bundles/job-32/encrypt",
-            "GET /api/support-bundles/job-32/encrypted", "GET /api/support-bundles/job-32/receipt",
-            "GET /api/support-intake"]);
+        const allowed = new Set(["POST /api/support-bundles", "GET " + jobPath, "DELETE " + jobPath,
+            "GET " + jobPath + "/download", "POST " + jobPath + "/finalize", "POST " + jobPath + "/encrypt",
+            "GET " + jobPath + "/encrypted", "GET " + jobPath + "/receipt", "GET /api/support-intake"]);
         ok(allowed.has(route), "strict support route: " + route);
         calls.push({ name: endpoint.name, method, url: endpoint.proxyUrl, body: options.body });
-        if (endpoint.name === "support intake") return intakeResponse;
+        if (endpoint.name === "support intake") {
+            ok(options.signal && options.redirect === "error", "automatic checks are bounded and refuse redirects");
+            return intakeResponse;
+        }
         if (endpoint.name === "support bundles" && options.method === "POST" &&
             endpoint.proxyUrl.endsWith("/api/support-bundles")) {
             const payload = JSON.parse(options.body);
             equal(Object.keys(payload).sort().join(","), "probe_i2c,support_context", "closed create request");
             equal(typeof payload.probe_i2c, "boolean", "probe policy is an explicit boolean");
-            return response({ id: "job-32", case_id: "A7K3-M9QF-X2DP" });
+            return response({ id: jobId, case_id: "A7K3-M9QF-X2DP" });
         }
         if (endpoint.name === "support bundles" && options.method === "DELETE") return deleteResponse;
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/download")) return readableDownload;
-        if (endpoint.name === "support bundles" && options.method === "POST" && endpoint.proxyUrl === "/api/support-bundles/job-32/finalize") {
-            return response({ workflow_state: "finalized" });
+        if (endpoint.name === "support bundles" && options.method === "POST" && endpoint.proxyUrl === jobPath + "/finalize") {
+            return response({ id: jobId, case_id: finalizeCase, workflow_state: "finalized" });
         }
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/encrypt")) {
             return response({ workflow_state: "encrypted" });
@@ -183,13 +188,14 @@ async function browserTest(direct = false) {
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/receipt")) {
             return { ...response({}), blob: async () => sidecar };
         }
-        if (endpoint.name === "support bundles" && (options.method || "GET") === "GET" && endpoint.proxyUrl === "/api/support-bundles/job-32") {
-            return response({ state: "succeeded", download_available: true, case_id: "A7K3-M9QF-X2DP" });
+        if (endpoint.name === "support bundles" && (options.method || "GET") === "GET" && endpoint.proxyUrl === jobPath) {
+            return response({ id: jobId, state: "succeeded", download_available: true, case_id: "A7K3-M9QF-X2DP" });
         }
         throw Error(`Unexpected support fixture request: ${options.method || "GET"} ${endpoint.proxyUrl}`);
     };
     URL.createObjectURL = () => "blob:test";
     URL.revokeObjectURL = () => {};
+    const fixtureFetch = window.fetch.bind(window);
     const downloadNames = [];
     HTMLAnchorElement.prototype.click = function () { downloadNames.push(this.download); };
     let copiedText = "";
@@ -218,9 +224,9 @@ async function browserTest(direct = false) {
     const downloadCalls = calls.filter(call => call.url.endsWith("/download")).length;
     field("downloadSupportBundleButton").click();
     equal(calls.filter(call => call.url.endsWith("/download")).length, downloadCalls, "pending download is single-flight");
-    ok(field("supportBundleReviewConsent").classList.contains("d-none"), "partial download cannot enable review");
+    ok(!field("supportBundleReviewConsent").classList.contains("d-none"), "approval does not depend on a download");
     field("finalizeSupportBundleButton").click();
-    equal(calls.filter(call => call.url.endsWith("/finalize")).length, 0, "partial bytes cannot be finalized");
+    equal(calls.filter(call => call.url.endsWith("/finalize")).length, 0, "download cannot grant approval");
     releaseBlob(new Blob([]));
     await wait(() => field("supportBundleStatus").textContent.includes("did not complete"), "empty Blob refusal");
     equal(downloadNames.length, 0, "empty Blob never reaches browser download");
@@ -242,27 +248,31 @@ async function browserTest(direct = false) {
     field("confirmCreateSupportBundleButton").click();
     await wait(() => field("downloadSupportBundleButton").dataset.available === "true", "replacement candidate ready", 6000);
     readableDownload = {...response({}), headers: {get: () => 'attachment; filename="../../private.tar.gz"'}};
-    field("downloadSupportBundleButton").click();
-    await wait(() => !field("supportBundleReviewConsent").classList.contains("d-none"), "review consent");
-    equal(downloadNames.at(-1), "wsprrypi-support-bundle.tar.gz", "unsafe server filename uses exact safe fallback");
+    if (!direct) {
+        field("downloadSupportBundleButton").click();
+        await wait(() => downloadNames.length === 1, "optional download");
+        equal(downloadNames.at(-1), "wsprrypi-support-bundle.tar.gz", "unsafe server filename uses exact safe fallback");
+    }
     equal(calls.filter((call) => call.name === "support intake").length, 0,
         "download must not resolve intake");
     readableDownload = response({});
     field("supportBundleReviewed").click();
     await wait(() => field("finalizeSupportBundleButton").disabled === false, "finalize action enabled");
+    if (!direct) {
+        finalizeCase = "ZZZZ-ZZZZ-ZZZZ";
+        field("finalizeSupportBundleButton").click();
+        await wait(() => field("supportBundleStatus").dataset.state === "failed", "wrong case refused");
+        ok(!calls.some(call => call.name === "support intake"), "wrong case cannot unlock intake");
+        finalizeCase = "A7K3-M9QF-X2DP";
+    }
     field("finalizeSupportBundleButton").click();
-    equal(calls.at(-1).url, "/api/support-bundles/job-32/finalize", "review uses the exact bound finalize endpoint");
+    equal(calls.at(-1).url, jobPath + "/finalize", "review uses the exact bound finalize endpoint");
     equal(calls.at(-1).method, "POST", "finalize is an explicit mutation");
     equal(calls.at(-1).body, undefined, "finalize adds no alternate payload");
     await wait(() => !field("supportIntakePanel").classList.contains("d-none"), "intake action after finalization");
-    equal(calls.filter((call) => call.name === "support intake").length, 0,
-        "finalization must not resolve intake without explicit check");
-
-    field("checkSupportIntakeButton").click();
-    field("checkSupportIntakeButton").click();
     await wait(() => field("supportIntakeMessage").textContent.includes("Private upload is available"), "active state");
     equal(calls.filter((call) => call.name === "support intake").length, 1,
-        "duplicate clicks must produce one request");
+        "approval automatically checks once");
     ok(!document.body.textContent.includes("secret-capability"), "Dropbox capability must not enter rendered text");
     ok(![...document.querySelectorAll("a")].some((link) => link.href.includes("secret-capability")),
         "Dropbox capability must not enter a link");
@@ -271,24 +281,29 @@ async function browserTest(direct = false) {
     ok(!field("supportEncryptionPanel").classList.contains("d-none"),
         "active intake must reveal local encryption consent");
     field("supportEncryptionConsent").click();
+    if (direct === "success") {
+        field("checkSupportIntakeButton").click();
+        await wait(() => !field("supportEncryptionConsent").disabled, "policy refresh");
+        ok(!field("supportEncryptionConsent").checked && field("encryptSupportBundleButton").disabled,
+            "new availability result requires fresh encryption consent");
+        field("supportEncryptionConsent").click();
+    }
     field("encryptSupportBundleButton").click();
     await wait(() => !field("downloadEncryptedSupportBundleButton").classList.contains("d-none"),
         "encrypted download action");
-    field("downloadEncryptedSupportBundleButton").click();
-    await wait(() => !field("downloadSupportReceiptButton").classList.contains("d-none"),
-        "receipt after encrypted download");
+    ok(!field("downloadSupportReceiptButton").classList.contains("d-none"), "receipt available immediately");
     if (direct) {
         const consent = field("supportDirectConsent");
         const send = field("sendSupportPair");
         const status = field("supportDirectStatus");
-        ok(consent.disabled && send.disabled, "receipt required");
-        field("downloadSupportReceiptButton").click();
-        await wait(() => !consent.disabled, "receipt ready");
+        ok(!consent.disabled && send.disabled, "send requires consent only");
+        equal(downloadNames.length, 0, "no forced downloads");
         const sent = [];
-        const prefix = "/api/support-bundles/job-32";
+        const prefix = jobPath;
         let polls = 0;
         window.fetch = async (url, options) => {
-            if (url === "/api/control/v1/status") return response({});
+            if (url === "/api/control/v1/status" || url === "/version" || url === "index.php?station_warning=1")
+                return fixtureFetch(url, options);
             sent.push(url);
             equal(options.mode, "same-origin", "local requests only");
             equal(options.redirect, "error", "redirects refused");
@@ -299,14 +314,29 @@ async function browserTest(direct = false) {
                 return Response.json({transfer:"sending"}, {status:202});
             }
             equal(url, prefix, "only local status");
-            return Response.json({id:direct === "stale" ? "job-33" : "job-32", case_id:"A7K3-M9QF-X2DP",
+            return Response.json({id:direct === "stale" ? "b".repeat(32) : jobId, case_id:"A7K3-M9QF-X2DP",
                 transfer: polls++ === 0 ? "sending" : direct === "success" ? "delivered" : "uncertain"});
         };
         send.click();
         equal(sent.length, 0, "explicit consent required");
         consent.click();
+        if (direct === "success") {
+            const now = Date.now;
+            Date.now = () => Date.parse("2100-01-01T00:00:00Z");
+            try { send.click(); } finally { Date.now = now; }
+            ok(document.activeElement === field("checkSupportIntakeButton"), "focus follows expiry recovery");
+            equal(sent.length, 0, "expired policy cannot start a submission");
+            ok(!consent.checked && field("supportIntakeMessage").textContent.includes("expired"),
+                "expiry withdraws consent and explains recovery");
+            field("checkSupportIntakeButton").click();
+            await wait(() => !consent.disabled, "availability restored");
+            ok(send.disabled && !consent.checked, "a new check never restores consent");
+            consent.click();
+        }
         send.click();
         send.click();
+        ok(send.getClientRects().length && send.getAttribute("aria-busy") === "true" && !send.querySelector(".spinner-border").classList.contains("d-none"),
+            "send shows progress while awaiting the Pi");
         if (direct !== "success") {
             await wait(() => status.textContent.includes("Transfer unconfirmed"), "mismatched receipt");
             ok(field("supportGithubContinuationPanel").classList.contains("d-none"), "no false success");
@@ -339,6 +369,8 @@ async function browserTest(direct = false) {
                 "clipboard success status");
             equal(copiedText, field("supportGithubComment").value,
                 "clipboard receives exactly the reviewed public comment");
+            const originalCommand = document.execCommand;
+            document.execCommand = () => false;
             navigator.clipboard.writeText = async () => { throw new Error("denied"); };
             field("copySupportGithubCommentButton").click();
             await wait(() => field("supportGithubCopyStatus").textContent.includes("selected"),
@@ -349,19 +381,29 @@ async function browserTest(direct = false) {
                 "clipboard failure selects the public comment from its first character");
             equal(field("supportGithubComment").selectionEnd, field("supportGithubComment").value.length,
                 "clipboard failure selects the complete public comment");
+            document.execCommand = originalCommand;
+            Object.defineProperty(navigator, "clipboard", {configurable:true, value:undefined});
+            document.addEventListener("copy", event => {
+                event.preventDefault();
+                const area = field("supportGithubComment");
+                window.copiedSelection = area.value.slice(area.selectionStart, area.selectionEnd);
+            }, {once:true});
         }
         const expected = [prefix + "/submit"];
         if (direct !== "lost") expected.push(prefix);
         if (direct !== "lost" && direct !== "stale") expected.push(prefix);
         equal(sent.join(","), expected.join(","), "single send and status only");
         ok(send.disabled, "no replay");
+        equal(send.getAttribute("aria-busy"), "false", "busy state clears after transfer");
         field("supportDirectPanel").scrollIntoView({block:"center"});
         return { direct: true };
     }
     field("downloadSupportReceiptButton").click();
-    await wait(() => field("supportEncryptionMessage").textContent.includes("Receipt downloaded"),
+    await wait(() => field("supportEncryptionMessage").textContent.includes("Receipt download requested"),
         "receipt download state");
 
+    field("downloadEncryptedSupportBundleButton").click();
+    await wait(() => field("supportEncryptionMessage").textContent.includes("Encrypted bundle download requested"), "ciphertext after receipt");
     intakeResponse = response({
         status: "disabled",
         generation: 33,
@@ -372,8 +414,8 @@ async function browserTest(direct = false) {
     });
     field("checkSupportIntakeButton").click();
     await wait(() => field("supportIntakeMessage").textContent.includes("temporarily disabled"), "disabled state");
-    ok(field("supportEncryptionPanel").classList.contains("d-none"),
-        "non-active intake must revoke encryption authorization");
+    ok(!field("supportEncryptionPanel").classList.contains("d-none") && field("supportDirectConsent").disabled,
+        "disabled upload retains local files and prevents sending");
 
     intakeResponse = response({
         status: "upgrade_required",
@@ -415,7 +457,7 @@ async function browserTest(direct = false) {
     deleteResponse = response({});
     field("deleteSupportBundleButton").click();
     await wait(() => field("supportIntakePanel").classList.contains("d-none"), "delete reset");
-    equal(field("checkSupportIntakeButton").textContent, "Check private upload availability",
+    equal(field("checkSupportIntakeButton").textContent, "Check again",
         "reset restores initial action");
     ok(field("supportGithubContinuationPanel").classList.contains("d-none") &&
         !field("openSupportGithubIssueButton").hasAttribute("href") &&
@@ -450,7 +492,6 @@ async function browserTest(direct = false) {
         field("finalizeSupportBundleButton").click();
         await wait(() => !field("supportIntakePanel").classList.contains("d-none"),
             `${kind} finalized`);
-        field("checkSupportIntakeButton").click();
         await wait(() => !field("supportEncryptionPanel").classList.contains("d-none"),
             `${kind} intake active`);
         field("supportEncryptionConsent").click();
@@ -466,11 +507,13 @@ async function browserTest(direct = false) {
         pin.value = "012345";
         pin.dispatchEvent(new Event("input"));
         window.fetch = async (url, options) => {
+            if (url === "/api/control/v1/status" || url === "/version" || url === "index.php?station_warning=1")
+                return fixtureFetch(url, options);
             if (url.endsWith("/submit")) {
                 equal(JSON.parse(options.body).invitation_pin, "012345", "leading zero");
                 return Response.json({}, {status:202});
             }
-            return response({id:"job-32", case_id:"A7K3-M9QF-X2DP", transfer:"delivered"});
+            return response({id:jobId, case_id:"A7K3-M9QF-X2DP", transfer:"delivered"});
         };
         field("sendSupportPair").click();
         await wait(() => !field("supportGithubContinuationPanel").classList.contains("d-none"),
@@ -546,7 +589,16 @@ async function capture(client, outputPath, width, height, state, theme = "light"
             document.getElementById("supportIntakePanel").classList.remove("d-none");
             document.getElementById("createSupportBundleButton").classList.add("d-none");
             document.getElementById("supportBundleStatus").dataset.state = "finalized";
-            document.getElementById("supportBundleStatus").textContent = "Reviewed candidate finalized. No file has been uploaded.";
+            document.getElementById("supportBundleStatus").textContent = "Candidate approved for encryption.";
+            document.getElementById("supportDirectPanel").classList.add("d-none");
+            document.getElementById("supportIntakeSignedMessage").classList.add("d-none");
+            document.getElementById("supportBundleReviewConsent").classList.remove("d-none");
+            document.getElementById("supportBundleReviewed").checked = true;
+            document.getElementById("supportBundleReviewed").disabled = true;
+            document.getElementById("downloadSupportBundleButton").classList.remove("d-none");
+            document.getElementById("downloadSupportBundleButton").disabled = false;
+            document.getElementById("deleteSupportBundleButton").classList.remove("d-none");
+            document.getElementById("deleteSupportBundleButton").disabled = false;
             document.getElementById("supportEncryptionPanel").classList.add("d-none");
             document.getElementById("supportGithubContinuationPanel").classList.add("d-none");
             const state = ${JSON.stringify(state)};
@@ -555,33 +607,23 @@ async function capture(client, outputPath, width, height, state, theme = "light"
             const link = document.getElementById("supportIntakeUpgradeLink");
             button.disabled = false;
             link.classList.add("d-none");
-            if (state === "active" || state === "reported") {
+            if (state === "active") {
                 message.textContent = "Private upload is available until Oct 1, 2099, 12:00 AM UTC. No file has been uploaded.";
                 button.textContent = "Check again";
                 document.getElementById("supportEncryptionPanel").classList.remove("d-none");
                 document.getElementById("supportEncryptionConsent").checked = true;
-                document.getElementById("supportEncryptionConsent").disabled = false;
-                document.getElementById("encryptSupportBundleButton").classList.remove("d-none");
-                document.getElementById("encryptSupportBundleButton").disabled = false;
+                document.getElementById("supportEncryptionConsent").disabled = true;
+                document.getElementById("supportEncryptionMessage").textContent = "The encrypted bundle and receipt are ready.";
+                for (const id of ["downloadEncryptedSupportBundleButton", "downloadSupportReceiptButton"]) {
+                    document.getElementById(id).classList.remove("d-none");
+                }
+                document.getElementById("encryptSupportBundleButton").classList.add("d-none");
                 for (const id of ["supportDirectPanel", "supportInvitation", "supportDirectConsent", "supportInvitationPin"]) {
                     const control = document.getElementById(id);
                     control.classList.remove("d-none");
                     control.disabled = false;
                 }
                 document.getElementById("supportDirectConsent").checked = true;
-                if (state === "reported") {
-                    document.getElementById("supportDirectPanel").classList.add("d-none");
-                    document.getElementById("supportEncryptionPanel").classList.add("d-none");
-                    const github = document.getElementById("supportGithubContinuationPanel");
-                    github.classList.remove("d-none");
-                    document.getElementById("supportGithubContinuationMessage").textContent =
-                        "GitHub cannot be updated automatically. Sign in, then post the prepared case note yourself.";
-                    document.getElementById("supportGithubExistingIssueActions").classList.remove("d-none");
-                    document.getElementById("supportGithubComment").value =
-                        "A support bundle was generated and uploaded through the private support channel.\\n\\nCase ID: A7K3-M9QF-X2DP\\n\\nNo diagnostic bundle or transfer link is attached to this public comment.";
-                    document.getElementById("openSupportGithubIssueButton").href =
-                        "https://github.com/WsprryPi/WsprryPi/issues/414";
-                }
             } else if (state === "upgrade") {
                 document.getElementById("supportEncryptionPanel").classList.add("d-none");
                 message.textContent = "Upgrade to WsprryPi 1.4.0 or later before uploading. Your local bundle is unchanged.";
@@ -589,16 +631,14 @@ async function capture(client, outputPath, width, height, state, theme = "light"
                 link.href = "https://github.com/WsprryPi/WsprryPi/releases/latest";
                 link.classList.remove("d-none");
             } else if (state === "loading") {
-                document.getElementById("supportBundleReview").classList.add("d-none");
                 message.textContent = "Checking private upload availability…";
-                button.textContent = "Check private upload availability";
+                button.textContent = "Check again";
                 button.disabled = true;
             } else {
-                message.textContent = "Private upload availability could not be checked. Your local bundle is unchanged. Try again.";
+                message.textContent = "Private upload availability could not be checked. Check the Pi’s internet connection and try again. Your bundle stays on the Pi.";
                 button.textContent = "Try again";
             }
-            document.getElementById(state === "reported" ? "supportGithubContinuationPanel" :
-                state === "active" ? "supportDirectPanel" :
+            document.getElementById(state === "active" ? "supportDirectPanel" :
                     "supportIntakePanel").scrollIntoView({ block: "center", behavior: "instant" });
         })()`,
     });
@@ -699,9 +739,9 @@ async function main() {
                     window.fetch = async (url,options) => {
                         if (String(url).endsWith("/api/support-bundles")) {
                             ++probePosts;
-                            return Response.json({id:"test-candidate"},{status:202});
+                            return Response.json({id:"cccccccccccccccccccccccccccccccc",case_id:"A7K3-M9QF-X2DP"},{status:202});
                         }
-                        if (String(url).endsWith("/test-candidate")) {
+                        if (String(url).endsWith("/cccccccccccccccccccccccccccccccc")) {
                             ++statusReads;
                             return Response.json({state:"failed",failure_category:"collector_failed"});
                         }
@@ -769,15 +809,34 @@ async function main() {
             }, "Maintenance scripts and idle host firmware status");
             await dismissUiRefreshPrompt(client);
             console.log(await client.evaluate(`(${networkSafetyBehavior.toString()})()`));
-            const result = await client.send("Runtime.evaluate", {
+            const workflow = client.send("Runtime.evaluate", {
                 expression: `(${browserTest.toString()})(${JSON.stringify(direct)})`, awaitPromise: true, returnByValue: true,
             });
+            if (dir && direct === "success") {
+                await waitFor(() => client.evaluate('document.getElementById("sendSupportPair")?.getAttribute("aria-busy") === "true"'), "upload progress");
+                for (const width of [1440, 390]) {
+                    await client.send("Emulation.setDeviceMetricsOverride", {width, height:844, deviceScaleFactor:1, mobile:width<600});
+                    await client.evaluate('document.getElementById("supportDirectPanel").scrollIntoView({block:"center",behavior:"instant"})');
+                    const image = await client.send("Page.captureScreenshot", {format:"png"});
+                    fs.writeFileSync(path.join(dir, "sending-" + width + ".png"), Buffer.from(image.data, "base64"));
+                }
+            }
+            const result = await workflow;
             if (result.exceptionDetails) {
                 const detail = result.exceptionDetails.exception && result.exceptionDetails.exception.description;
                 throw new Error(detail || result.exceptionDetails.text || "Browser test failed");
             }
             if (direct) {
                 assert.deepEqual(result.result.value, {direct:true});
+                if (direct === "success") {
+                    // The HTTP copy command needs a fresh browser user gesture.
+                    await client.evaluate('document.getElementById("copySupportGithubCommentButton").focus()');
+                    for (const type of ["keyDown", "keyUp"]) {
+                        await client.send("Input.dispatchKeyEvent", {type, key:" ", code:"Space", windowsVirtualKeyCode:32});
+                    }
+                    assert(await client.evaluate('window.copiedSelection === document.getElementById("supportGithubComment").value && document.getElementById("supportGithubCopyStatus").textContent.includes("copied")'),
+                        "HTTP copy event receives the complete public comment");
+                }
                 const dir = process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR;
                 if (dir) {
                     for (const width of [1440, 390]) {
@@ -785,6 +844,16 @@ async function main() {
                         await client.evaluate('document.getElementById("supportDirectPanel").scrollIntoView({block:"center",behavior:"instant"})');
                         const image = await client.send("Page.captureScreenshot", {format:"png"});
                         fs.writeFileSync(path.join(dir, direct + "-" + width + ".png"), Buffer.from(image.data, "base64"));
+                    }
+                    if (direct === "success") {
+                        for (const [width, theme, suffix] of [[1440, "light", "desktop"], [390, "light", "mobile"], [1440, "dark", "dark-desktop"]]) {
+                            await client.send("Emulation.setDeviceMetricsOverride", {width, height:width === 390 ? 844 : 1100, deviceScaleFactor:1, mobile:width === 390});
+                            await client.evaluate(`document.documentElement.setAttribute("data-bs-theme", "${theme}");
+                                document.getElementById("supportGithubContinuationPanel").scrollIntoView({block:"center",behavior:"instant"})`);
+                            await client.settleRendering();
+                            const image = await client.send("Page.captureScreenshot", {format:"png"});
+                            fs.writeFileSync(path.join(dir, "support-upload-reported-" + suffix + ".png"), image.data, "base64");
+                        }
                     }
                 }
                 continue;
@@ -796,12 +865,6 @@ async function main() {
                     "support-intake-active-desktop.png"), 1440, 1100, "active");
                 await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
                     "support-invitation-mobile.png"), 390, 844, "active");
-                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                    "support-upload-reported-desktop.png"), 1440, 1100, "reported");
-                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                    "support-upload-reported-mobile.png"), 390, 844, "reported");
-                await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
-                    "support-upload-reported-dark-desktop.png"), 1440, 1100, "reported", "dark");
                 await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,
                     "support-intake-upgrade-desktop.png"), 1440, 1100, "upgrade");
                 await capture(client, path.join(process.env.WSPRRYPI_SUPPORT_INTAKE_SCREENSHOT_DIR,

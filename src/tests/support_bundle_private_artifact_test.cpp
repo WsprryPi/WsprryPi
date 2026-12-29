@@ -112,6 +112,11 @@ int main(int argc, char **argv) {
 
     const fs::path wrong = root / "wrong.tar.gz";
     write_private(wrong, "readable-bundle");
+    const auto alias = root / "alias.tar.gz";
+    fs::create_hard_link(wrong, alias);
+    assert(finalize_support_bundle(wrong, std::string(64, '0'), 1024).failure ==
+           SupportBundleFinalizationFailure::unsafe_file);
+    assert(fs::remove(alias));
     auto wrong_digest = finalize_support_bundle(wrong, std::string(64, '0'), 1024);
     assert(wrong_digest.failure == SupportBundleFinalizationFailure::digest_mismatch);
     assert((fs::status(wrong).permissions() & fs::perms::owner_write) != fs::perms::none);
@@ -197,7 +202,7 @@ int main(int argc, char **argv) {
         {"archive_sha256", receipt.archive_sha256}, {"encrypted_filename", receipt.encrypted_filename},
         {"encrypted_size", receipt.encrypted_size}, {"encrypted_sha256", receipt.encrypted_sha256},
         {"bundle_encryption_key_id", receipt.bundle_encryption_key_id}, {"issue_url", *receipt.issue_url},
-        {"upload_state", "encrypted_artifact_downloaded"}};
+        {"upload_state", "encrypted_artifact_ready"}};
     assert(receipt_json == expected_receipt);
     for (const auto* field : {"schema_version", "archive_size", "encrypted_size"})
         assert(receipt_json[field].is_number_unsigned() || receipt_json[field].is_number_integer());
