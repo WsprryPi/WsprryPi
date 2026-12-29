@@ -613,6 +613,56 @@ function initLocalMaintenance() {
     const pin = document.getElementById("supportInvitationPin");
     const invitation = document.getElementById("supportInvitation");
 
+    const oneClick = document.getElementById("supportOneClick");
+    const oneClickPin = document.getElementById("supportOneClickPin");
+    const oneClickInvitation = document.getElementById("supportOneClickInvitation");
+    const bundlePanel = document.getElementById("supportBundlePanel");
+    let optedIn = false;
+    let submission = null;
+
+    function updateOneClick() {
+        oneClick.checked = optedIn;
+        const needsPin = optedIn && selectedSupportContextKind() !== "existing_github_issue";
+        oneClickInvitation.classList.toggle("d-none", !needsPin);
+        oneClickPin.disabled = !needsPin;
+        if (!needsPin) oneClickPin.value = "";
+        confirmCreateSupportBundleButton.textContent = optedIn ? "Create and send" : "Create readable candidate";
+    }
+
+    function clearOneClick() {
+        optedIn = false;
+        if (submission) submission.pin = "";
+        submission = null;
+        bundlePanel.classList.remove("submitting-without-review");
+        updateOneClick();
+    }
+
+    function currentSubmission(request) {
+        return request && submission === request && request.job === supportBundleJobId &&
+            !supportBundlePageUnloading && !supportBundleDeleteInFlight;
+    }
+
+    async function submitWithoutReview(request) {
+        try {
+            await finalizeSupportBundle(request);
+            if (!currentSubmission(request) || !supportBundleFinalized || !supportIntakeActive) return;
+            setSupportBundleStatus("encrypting", "Encrypting the support bundle on this Pi…");
+            await encryptSupportBundle(request);
+            if (!currentSubmission(request) || !supportEncrypted) return;
+            await sendSupportPair(request);
+        } finally {
+            if (submission === request) {
+                clearOneClick();
+                setSupportBundleActions();
+                const reason = !supportBundleFinalized ? "Approval could not be confirmed."
+                    : !supportIntakeActive ? "Check private upload availability below."
+                    : "Encryption could not be confirmed.";
+                setSupportBundleStatus("stopped", "Automatic submission stopped. No files were sent. " + reason);
+                supportBundleStatus.scrollIntoView({ block: "center", behavior: "instant" });
+            }
+        }
+    }
+
     function revoke(control) {
         if (control === directConsent) pin.value = "";
         grants.delete(control);
@@ -659,12 +709,13 @@ function initLocalMaintenance() {
         return false;
     }
 
-    async function sendSupportPair() {
-        if (!directReady() || !approved(directConsent) || !requireCurrentIntake()) return;
+    async function sendSupportPair(request) {
+        if (!directReady() || !(currentSubmission(request) || approved(directConsent)) || !requireCurrentIntake()) return;
         const payload = { consent: true, generation: directPolicy.generation };
         if (!supportExistingIssueNumber) {
-            if (pin.disabled || !/^[0-9]{6}$/.test(pin.value)) return;
-            payload.invitation_pin = pin.value;
+            const code = currentSubmission(request) ? request.pin : (pin.disabled ? "" : pin.value);
+            if (!/^[0-9]{6}$/.test(code)) return;
+            payload.invitation_pin = code;
             pin.value = "";
         }
         const job = supportBundleJobId;
@@ -672,10 +723,17 @@ function initLocalMaintenance() {
         const current = () => !supportBundlePageUnloading && job === supportBundleJobId;
         const options = { mode: "same-origin", redirect: "error", cache: "no-store" };
         directSending = true;
+        const automatic = currentSubmission(request);
+        if (automatic) {
+            clearOneClick();
+            bundlePanel.classList.add("one-click-sent");
+            document.getElementById("supportEncryptionTitle").textContent = "Optional Downloads";
+        }
         supportIntakeMessage.textContent = supportExistingIssueNumber ? "Private support for issue #" + supportExistingIssueNumber : "Private support by invitation";
         supportBundleStatus.textContent = "Candidate approved.";
         setSupportBundleActions();
         supportEncryptionMessage.textContent = "The encrypted bundle and receipt are ready.";
+        if (automatic) directButton.scrollIntoView({ block: "center", behavior: "instant" });
         directStatus.textContent = "The Pi is checking the files and upload permission…";
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 210000);
@@ -691,7 +749,7 @@ function initLocalMaintenance() {
                 const poll = await fetch(url, options);
                 if (!poll.ok) throw new Error();
                 const result = await poll.json();
-                if (!current()) return;
+                if (!current()) throw new Error();
                 if (result.id !== job || result.case_id !== currentCaseId) throw new Error();
                 if (result.transfer === "delivered") {
                     directStatus.textContent = "Dropbox received both files. Both hashes matched. Maintainer review is pending.";
@@ -710,7 +768,7 @@ function initLocalMaintenance() {
             }
             throw new Error();
         } catch {
-            if (current()) directStatus.textContent =
+            if (job === supportBundleJobId) directStatus.textContent =
                 "Transfer unconfirmed. Keep your case ID. Ask the maintainer to check your case before retrying.";
         } finally {
             clearTimeout(timeout);
@@ -979,16 +1037,17 @@ function initLocalMaintenance() {
         }
     }
 
-    async function encryptSupportBundle() {
+    async function encryptSupportBundle(request) {
         if (!supportBundleFinalized || !supportIntakeActive || supportIntakeInFlight || supportEncrypted ||
-            !approved(supportEncryptionConsent) || supportEncryptionInFlight || !requireCurrentIntake()) return;
+            !(currentSubmission(request) || approved(supportEncryptionConsent)) || supportEncryptionInFlight || !requireCurrentIntake()) return;
         const jobId = supportBundleJobId;
         supportEncryptionInFlight = true;
         supportEncryptionMessage.textContent = "Encrypting the approved candidate on this Pi…";
         setSupportBundleActions();
         try {
             const response = await fetchWithEndpointFallback(
-                supportBundleEndpoint(`/${encodeURIComponent(supportBundleJobId)}/encrypt`), { method: "POST" });
+                supportBundleEndpoint(`/${encodeURIComponent(supportBundleJobId)}/encrypt`),
+                { method: "POST", signal: AbortSignal.timeout(315000) });
             const value = await response.json();
             if (jobId !== supportBundleJobId) return;
             if (!response.ok || value.workflow_state !== "encrypted") throw new Error("encryption failed");
@@ -999,7 +1058,7 @@ function initLocalMaintenance() {
             downloadSupportReceiptButton.classList.remove("d-none");
         } catch {
             if (jobId !== supportBundleJobId) return;
-            supportEncryptionMessage.textContent = "Encryption did not complete. The readable archive is unchanged. Check availability and try again.";
+            supportEncryptionMessage.textContent = "Encryption could not be confirmed. The readable archive is unchanged. Check availability and try again.";
         } finally {
             if (jobId === supportBundleJobId) {
                 supportEncryptionInFlight = false;
@@ -1140,7 +1199,7 @@ function initLocalMaintenance() {
         try {
             const response = await fetchWithEndpointFallback(
                 supportBundleEndpoint(`/${encodeURIComponent(jobId)}`),
-                { method: "GET", cache: "no-store" }
+                { method: "GET", cache: "no-store", signal: AbortSignal.timeout(30000) }
             );
             if (!response.ok) {
                 throw new Error("status request failed");
@@ -1148,6 +1207,14 @@ function initLocalMaintenance() {
             const snapshot = await response.json();
             if (jobId !== supportBundleJobId) return;
             if (!snapshot) throw new Error("missing status");
+            if (snapshot.id !== jobId || (snapshot.case_id !== undefined && snapshot.case_id !== currentCaseId) ||
+                (snapshot.state === "succeeded" && !snapshot.case_id)) {
+                if (submission) {
+                    clearOneClick();
+                    showSupportBundleAlert("The case ID did not match. Automatic submission stopped. Check the case before continuing.");
+                }
+                throw new Error("unexpected support case");
+            }
             if (snapshot.state === "queued") {
                 setSupportBundleStatus("queued", "Support bundle queued.");
                 scheduleSupportBundlePoll(jobId);
@@ -1160,13 +1227,12 @@ function initLocalMaintenance() {
             }
             stopSupportBundlePolling();
             if (snapshot.state === "succeeded" && snapshot.download_available === true) {
-                if (snapshot.id !== jobId || snapshot.case_id !== currentCaseId)
-                    throw new Error("unexpected support case");
                 supportBundleReview.classList.remove("d-none");
                 supportBundleReviewConsent.classList.remove("d-none");
                 finalizeSupportBundleButton.classList.remove("d-none");
                 setSupportBundleStatus("ready", "Candidate ready. Download it to inspect the diagnostics, or approve it here.");
                 setDownloadAvailability(true);
+                if (currentSubmission(submission)) void submitWithoutReview(submission);
                 return;
             }
             setDownloadAvailability(false);
@@ -1192,15 +1258,28 @@ function initLocalMaintenance() {
         if (supportBundleCreateInFlight || supportBundleJobId !== "") {
             return;
         }
-        supportBundleCreateInFlight = true;
         clearSupportBundleAlert();
+        if (supportBundlePageUnloading || optedIn !== oneClick.checked) {
+            clearOneClick();
+            return;
+        }
+        if (optedIn && selectedSupportContextKind() !== "existing_github_issue" && !/^[0-9]{6}$/.test(oneClickPin.value)) {
+            showSupportBundleAlert("Enter all six digits of the invitation PIN.");
+            oneClickPin.focus();
+            return;
+        }
+        supportBundleCreateInFlight = true;
         const supportContext = supportContextPayload();
         if (!supportContext) {
             supportBundleCreateInFlight = false;
             setSupportBundleActions();
             return;
         }
-        setSupportBundleStatus("creating", "Requesting a readable support bundle…");
+        const request = optedIn ? { pin: oneClickPin.value } : null;
+        submission = request;
+        oneClickPin.value = "";
+        supportBundleSetup.inert = true;
+        setSupportBundleStatus("creating", request ? "Creating the support bundle for submission…" : "Requesting a readable support bundle…");
         let receivedResponse = false;
         const issue = supportContext.kind === "existing_github_issue" ? supportBundleIssueNumber.value.trim() : "";
         setSupportBundleActions();
@@ -1226,10 +1305,15 @@ function initLocalMaintenance() {
                 typeof snapshot.case_id !== "string" || !/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}$/.test(snapshot.case_id)) {
                 throw new Error("invalid support case");
             }
-            resetSupportBundleWorkflow();
+            // Preserve only the intent that survived this exact creation request.
+            resetSupportBundleWorkflow(request && submission === request ? request : null);
             supportContextKind = supportContext.kind;
             supportExistingIssueNumber = issue;
             supportBundleJobId = snapshot.id;
+            if (submission) {
+                submission.job = snapshot.id;
+                bundlePanel.classList.add("submitting-without-review");
+            }
             currentCaseId = snapshot.case_id;
             supportBundleCaseId.textContent = currentCaseId;
             supportBundleSetup.classList.add("d-none");
@@ -1238,6 +1322,7 @@ function initLocalMaintenance() {
             deleteSupportBundleButton.classList.remove("d-none");
             setDownloadAvailability(false);
             setSupportBundleStatus("queued", "Private support candidate queued.");
+            if (submission) supportBundleStatus.scrollIntoView({ block: "center", behavior: "instant" });
             scheduleSupportBundlePoll(supportBundleJobId);
         } catch {
             setSupportBundleStatus("failed", "Support bundle creation is unconfirmed.");
@@ -1245,6 +1330,8 @@ function initLocalMaintenance() {
                 : "No response from the controller. Check the connection and bundle status before retrying.");
         } finally {
             supportBundleCreateInFlight = false;
+            supportBundleSetup.inert = false;
+            if (!supportBundleJobId) clearOneClick();
             setSupportBundleActions();
         }
     }
@@ -1264,7 +1351,16 @@ function initLocalMaintenance() {
         }
     }
 
-    function resetSupportBundleWorkflow() {
+    function resetSupportBundleWorkflow(pending = null) {
+        if (pending) {
+            optedIn = false;
+            updateOneClick();
+        } else {
+            clearOneClick();
+        }
+        bundlePanel.classList.remove("one-click-sent");
+        document.getElementById("supportBundleReviewTitle").textContent = "Approve Candidate";
+        document.getElementById("supportEncryptionTitle").textContent = "Encrypt Approved Candidate";
         stopSupportBundlePolling();
         supportBundleDownloadInFlight = false;
         supportBundleFinalizeInFlight = false;
@@ -1291,6 +1387,7 @@ function initLocalMaintenance() {
         if (!jobId || directSending || supportBundleDeleteInFlight || jobId !== supportBundleJobId) {
             return false;
         }
+        clearOneClick();
         supportBundleDeleteInFlight = true;
         const downloadWasAvailable = downloadSupportBundleButton.dataset.available === "true";
         setSupportBundleActions();
@@ -1360,9 +1457,9 @@ function initLocalMaintenance() {
         }
     }
 
-    async function finalizeSupportBundle() {
+    async function finalizeSupportBundle(request) {
         if (supportBundleFinalized || supportBundleFinalizeInFlight || downloadSupportBundleButton.dataset.available !== "true" ||
-            !approved(supportBundleReviewed) || supportBundleJobId === "") return;
+            !(currentSubmission(request) || approved(supportBundleReviewed)) || supportBundleJobId === "") return;
         const jobId = supportBundleJobId;
         supportBundleFinalizeInFlight = true;
         clearSupportBundleAlert();
@@ -1378,10 +1475,19 @@ function initLocalMaintenance() {
             if (jobId !== supportBundleJobId) return;
             if (snapshot.id !== jobId || snapshot.case_id !== currentCaseId || snapshot.workflow_state !== "finalized") throw new Error("finalize state missing");
             supportBundleFinalized = true;
+            if (currentSubmission(request)) {
+                supportBundleReviewConsent.classList.add("d-none");
+                document.getElementById("supportBundleReviewTitle").textContent = "Support Bundle";
+            }
             finalizeSupportBundleButton.classList.add("d-none");
             supportIntakePanel.classList.remove("d-none");
-            void checkSupportIntake();
             setSupportBundleStatus("finalized", "Candidate approved for encryption.");
+            if (currentSubmission(request)) {
+                setSupportBundleStatus("checking", "Checking private upload availability…");
+                await checkSupportIntake();
+            } else {
+                void checkSupportIntake();
+            }
         } catch {
             if (jobId !== supportBundleJobId) return;
             setSupportBundleStatus("failed", "Candidate finalization did not complete.");
@@ -1395,7 +1501,10 @@ function initLocalMaintenance() {
     }
 
     document.querySelectorAll('input[name="supportBundleContextKind"]').forEach((control) => {
-        control.addEventListener("change", updateSupportContextFields);
+        control.addEventListener("change", () => {
+            clearOneClick();
+            updateSupportContextFields();
+        });
     });
     // The host startup lock can restore a saved disabled property after pageshow.
     // Only remove access here. Never enable a control held by another owner.
@@ -1428,9 +1537,16 @@ function initLocalMaintenance() {
         });
         control.addEventListener("change", setSupportBundleActions);
     }
+    oneClick.addEventListener("click", () => {
+        if (supportBundleCreateInFlight || supportBundleJobId || supportBundlePageUnloading) return;
+        optedIn = oneClick.checked;
+        updateOneClick();
+    });
+    oneClick.addEventListener("change", updateOneClick);
     createSupportBundleButton.addEventListener("click", () => {
         if (!supportBundleCreateInFlight && supportBundleJobId === "") {
             clearSupportBundleAlert();
+            clearOneClick();
             clearSupportContextErrors();
             supportBundleSetup.classList.remove("d-none");
             createSupportBundleButton.classList.add("d-none");
@@ -1439,6 +1555,7 @@ function initLocalMaintenance() {
         }
     });
     cancelCreateSupportBundleButton.addEventListener("click", () => {
+        clearOneClick();
         supportBundleSetup.classList.add("d-none");
         createSupportBundleButton.classList.remove("d-none");
         createSupportBundleButton.focus();
@@ -1461,6 +1578,7 @@ function initLocalMaintenance() {
     updateSupportContextFields();
     resetSupportBundleWorkflow();
     window.addEventListener("pagehide", () => {
+        clearOneClick();
         supportBundlePageUnloading = true;
         stopSupportBundlePolling();
         consentControls.forEach(revoke);
@@ -1468,6 +1586,7 @@ function initLocalMaintenance() {
     });
     window.addEventListener("pageshow", () => {
         const resume = supportBundlePageUnloading && ["queued", "running"].includes(supportBundleStatus.dataset.state);
+        if (!submission) clearOneClick();
         supportBundlePageUnloading = false;
         if (resume) scheduleSupportBundlePoll(supportBundleJobId);
         consentControls.forEach(revoke);

@@ -303,6 +303,16 @@
     display: none;
 }
 
+#supportOneClickHelp {
+    max-width: 75ch;
+}
+
+#supportBundlePanel.one-click-sent :is(#supportBundleReviewConsent, .maintenance-support-steps, #supportEncryptionPanel .form-check, #supportDirectPanel .form-check),
+#supportBundlePanel.submitting-without-review :is(#supportBundleReview, #supportIntakePanel, #supportEncryptionPanel, #supportDirectPanel) {
+    display: none;
+}
+
+#supportOneClickPin,
 #supportInvitationPin {
     max-width: 15rem;
 }

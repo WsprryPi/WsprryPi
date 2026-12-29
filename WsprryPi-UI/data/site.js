@@ -350,10 +350,10 @@ function cloneFetchInit(init = {}) {
 }
 
 async function fetchWithEndpointFallback(endpoint, init = {}) {
-    // Creating a candidate can start an active hardware probe. Never replay
-    // that POST on a second endpoint or discard the controller's refusal.
-    if (endpoint === SUPPORT_BUNDLES_ENDPOINT && init.method === "POST")
-        return fetch(endpoint.proxyUrl, init);
+    // Creation may probe hardware. Approval and encryption also mutate the
+    // retained job. Never replay a support POST after a refusal or lost reply.
+    if (init.method === "POST" && endpoint.name === SUPPORT_BUNDLES_ENDPOINT.name)
+        return fetch(endpoint.proxyUrl, { ...init, mode: "same-origin", redirect: "error" });
     const primaryInit = cloneFetchInit(init);
     const fallbackInit = cloneFetchInit(init);
 

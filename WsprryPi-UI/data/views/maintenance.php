@@ -274,7 +274,7 @@ require __DIR__ . '/../card_header.php';
                             aria-labelledby="supportBundlePanelTitle">
                             <h2 id="supportBundlePanelTitle" class="maintenance-section-title h5 mb-0">Support Bundle</h2>
                             <p class="maintenance-pane__body mb-0">
-                                Create a diagnostic bundle on this Pi. Downloads are optional. Nothing is sent until you choose Send both files.
+                                Create a diagnostic bundle on this Pi. Downloads are optional. Review before sending, or choose one-click submission below.
                             </p>
                             <div
                                 id="supportBundleStatus"
@@ -294,7 +294,7 @@ require __DIR__ . '/../card_header.php';
                                 <h3 id="supportBundleSetupTitle" class="h6 mb-0">Describe the Support Request</h3>
                                 <fieldset class="maintenance-support-context" aria-describedby="supportMethodHelp">
                                     <legend class="form-label mb-2">How Will You Submit This Bundle?</legend>
-                                    <p id="supportMethodHelp" class="form-text mt-0 mb-2">The service decides whether your issue qualifies. For a follow-up, choose a PIN even if you have an issue. Enter the maintainer’s six-digit PIN only at final send. Changing methods requires a new bundle.</p>
+                                    <p id="supportMethodHelp" class="form-text mt-0 mb-2">The service decides whether your issue qualifies. For a follow-up, choose a PIN even if you have an issue. Changing methods requires a new bundle.</p>
                                     <div class="form-check">
                                         <input class="form-check-input" type="radio" name="supportBundleContextKind" id="supportBundleExistingIssue" value="existing_github_issue" checked>
                                         <label class="form-check-label" for="supportBundleExistingIssue">Use a GitHub issue number for an initial submission</label>
@@ -331,6 +331,16 @@ require __DIR__ . '/../card_header.php';
                                     <input id="supportBundleProbeI2c" class="form-check-input" type="checkbox" aria-describedby="supportBundleProbeI2cHelp">
                                     <label class="form-check-label" for="supportBundleProbeI2c">Actively Probe I²C Bus 1</label>
                                     <div id="supportBundleProbeI2cHelp" class="form-text">Optional: runs <code>i2cdetect -y 1</code> against attached I²C devices.</div>
+                                </div>
+                                <div class="form-check">
+                                    <input id="supportOneClick" class="form-check-input" type="checkbox" autocomplete="off" aria-describedby="supportOneClickHelp" aria-controls="supportOneClickInvitation">
+                                    <label class="form-check-label" for="supportOneClick">Encrypt and send without review</label>
+                                    <div id="supportOneClickHelp" class="form-text">I agree to send the encrypted diagnostics and readable receipt to Dropbox automatically. Diagnostics may identify my station. The receipt may include my hostname and issue number.</div>
+                                </div>
+                                <div id="supportOneClickInvitation" class="d-none">
+                                    <label for="supportOneClickPin" class="form-label">Six-Digit Invitation PIN</label>
+                                    <input id="supportOneClickPin" class="form-control" type="password" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" aria-describedby="supportOneClickPinHelp" disabled>
+                                    <p id="supportOneClickPinHelp" class="form-text mb-0">The browser sends the PIN to the Pi only at submission. HTTP exposes it on the local network. Use SSH on an untrusted network.</p>
                                 </div>
                                 <div class="maintenance-action maintenance-action--start maintenance-action--wrap">
                                     <button id="confirmCreateSupportBundleButton" type="button" class="btn btn-primary">Create readable candidate</button>

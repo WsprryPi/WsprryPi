@@ -155,6 +155,7 @@ async function browserTest(direct = false) {
     if (direct) ok(!window.isSecureContext && !window.crypto.subtle, "ordinary LAN HTTP");
     if (direct) intakeResponse = response(directConfig);
     let readableDownload = response({});
+    let mismatched = direct === "quick-mismatch";
     window.fetchWithEndpointFallback = async (endpoint, options = {}) => {
         const method = options.method || "GET";
         const route = `${method} ${endpoint.proxyUrl}`;
@@ -180,6 +181,7 @@ async function browserTest(direct = false) {
             return response({ id: jobId, case_id: finalizeCase, workflow_state: "finalized" });
         }
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/encrypt")) {
+            if (direct === "quick-encryption-failure") return response({}, 503);
             return response({ workflow_state: "encrypted" });
         }
         if (endpoint.name === "support bundles" && endpoint.proxyUrl.endsWith("/encrypted")) {
@@ -189,7 +191,9 @@ async function browserTest(direct = false) {
             return { ...response({}), blob: async () => sidecar };
         }
         if (endpoint.name === "support bundles" && (options.method || "GET") === "GET" && endpoint.proxyUrl === jobPath) {
-            return response({ id: jobId, state: "succeeded", download_available: true, case_id: "A7K3-M9QF-X2DP" });
+            const case_id = mismatched ? "B7K3-M9QF-X2DP" : "A7K3-M9QF-X2DP";
+            mismatched = false;
+            return response({ id: jobId, state: "succeeded", download_available: true, case_id });
         }
         throw Error(`Unexpected support fixture request: ${options.method || "GET"} ${endpoint.proxyUrl}`);
     };
@@ -208,6 +212,94 @@ async function browserTest(direct = false) {
     ok(field("supportIntakePanel").classList.contains("d-none"), "intake action starts hidden");
     ok(!field("supportBundleProbeI2c").checked, "active I2C probing is opt-in in the actual template");
     field("createSupportBundleButton").click();
+    if (String(direct).startsWith("quick-")) {
+        const quick = field("supportOneClick");
+        const pin = field("supportOneClickPin");
+        const start = field("confirmCreateSupportBundleButton");
+        ok(!quick.checked && pin.disabled, "one-click starts off");
+        quick.checked = true;
+        quick.dispatchEvent(new Event("change"));
+        ok(!quick.checked, "restored checkbox cannot authorize submission");
+        quick.click();
+        field("supportBundleNoGithub").click();
+        ok(!quick.checked, "method change revokes one-click");
+        quick.click();
+        pin.value = "123";
+        start.click();
+        equal(calls.length, 0, "invalid PIN cannot start collection");
+        field("cancelCreateSupportBundleButton").click();
+        ok(!quick.checked && !pin.value, "cancel clears consent and PIN");
+        field("createSupportBundleButton").click();
+        const invited = direct === "quick-pin" || direct === "quick-new";
+        if (invited) {
+            if (direct === "quick-new") field("supportBundleNewIssue").click();
+            field("supportBundleProblemDescription").value = "Local test";
+            field("supportBundleContact").value = "test@example.invalid";
+        } else {
+            field("supportBundleExistingIssue").click();
+            field("supportBundleIssueNumber").value = "414";
+        }
+        quick.click();
+        if (invited) pin.value = "012345";
+        equal(start.textContent, "Create and send", "explicit submit label");
+        equal(calls.length, 0, "opting in alone never sends");
+        if (direct === "quick-unavailable") intakeResponse = response({ status: "unavailable" }, 503);
+        const sent = [];
+        window.fetch = async (url, options) => {
+            if (url === jobPath + "/submit") {
+                sent.push(JSON.parse(options.body));
+                return Response.json({transfer:"sending"}, {status:202});
+            }
+            if (url === jobPath) return Response.json({id:jobId, case_id:"A7K3-M9QF-X2DP", transfer:"delivered"});
+            return fixtureFetch(url, options);
+        };
+        start.click();
+        start.click();
+        if (direct === "quick-hide") {
+            window.dispatchEvent(new PageTransitionEvent("pagehide"));
+            window.dispatchEvent(new PageTransitionEvent("pageshow"));
+            await wait(() => !field("supportBundleReviewed").disabled, "manual review after navigation");
+            equal(calls.length, 2, "restoration must not auto-approve");
+        } else if (direct === "quick-mismatch") {
+            await wait(() => !field("supportBundleReviewed").disabled, "manual review after mismatched status");
+            equal(calls.length, 3, "a later valid poll cannot restore automatic consent");
+            equal(sent.length, 0, "no submission after mismatched case");
+            ok(field("supportBundleAlert").textContent.includes("case ID did not match"), "mismatch is explained");
+        } else if (direct === "quick-encryption-failure") {
+            await wait(() => field("supportBundleStatus").dataset.state === "stopped", "failed encryption");
+            equal(sent.length, 0, "no submission after failed encryption");
+            ok(!field("supportBundleReviewConsent").getClientRects().length, "no stale approval after finalization");
+            ok(field("supportBundleStatus").textContent.includes("Encryption"), "failure names the stopped step");
+            const rect = field("supportBundleStatus").getBoundingClientRect();
+            ok(rect.top > 0 && rect.bottom < innerHeight, "recovery message is visible");
+            ok(!field("supportEncryptionConsent").checked, "manual retry requires fresh consent");
+        } else if (direct === "quick-unavailable") {
+            await wait(() => field("supportBundleStatus").dataset.state === "stopped", "stopped automatic send");
+            intakeResponse = response(directConfig);
+            field("checkSupportIntakeButton").click();
+            await wait(() => !field("supportEncryptionConsent").disabled, "manual recovery");
+            ok(field("encryptSupportBundleButton").disabled, "rechecking never resumes automatic send");
+        } else {
+            await wait(() => field("supportDirectStatus").textContent.includes("Both hashes matched"), "automatic delivery");
+            equal(sent.length, 1, "exactly one submission");
+            if (direct === "quick-new") {
+                ok(!field("supportGithubNewIssueActions").classList.contains("d-none"), "new issue offered");
+                ok(!field("createSupportGithubIssueButton").href.includes("example.invalid"), "contact stays private");
+            }
+            ok(!field("supportBundleReviewConsent").getClientRects().length &&
+                !field("supportEncryptionConsent").getClientRects().length, "completed submission hides manual approvals");
+            ok(field("downloadSupportReceiptButton").getClientRects().length, "optional receipt remains available");
+            equal(sent[0].consent, true, "explicit consent");
+            equal(sent[0].generation, 32, "checked generation");
+            equal(sent[0].invitation_pin, invited ? "012345" : undefined, "PIN only in submit");
+            equal(calls.map(c => c.url).join(","), ["/api/support-bundles", jobPath, jobPath + "/finalize",
+                "/api/support-intake", jobPath + "/encrypt"].join(","), "one-click steps");
+        }
+        if (direct === "quick-hide" || direct === "quick-unavailable") equal(sent.length, 0, "no automatic retry");
+        ok(!quick.checked && !pin.value && !JSON.stringify(calls).includes("012345"), "no retained or collected PIN");
+        equal(downloadNames.length, 0, "no automatic downloads");
+        return {direct:true};
+    }
     field("supportBundleIssueNumber").value = "414";
     field("confirmCreateSupportBundleButton").click();
     await wait(() => calls.some((call) => call.name === "support bundles" && call.method === "POST"), "create call");
@@ -705,6 +797,24 @@ async function main() {
                 await client.evaluate('document.getElementById("cancelCreateSupportBundleButton").click()');
             }
             if (!index) {
+                assert(await client.evaluate(`(async () => {
+                    const original = window.fetch;
+                    try {
+                        for (const action of ["finalize", "encrypt"]) {
+                            const calls = [];
+                            window.fetch = async (url, init) => {
+                                calls.push({url, init});
+                                if (action === "encrypt") throw Error("lost reply");
+                                return Response.json({}, {status:409});
+                            };
+                            const endpoint = createEndpointDefinition("support bundles", "/api/support-bundles/job/" + action, "/fallback");
+                            try { await fetchWithEndpointFallback(endpoint, {method:"POST"}); } catch {}
+                            if (calls.length !== 1 || calls[0].url !== endpoint.proxyUrl ||
+                                calls[0].init.redirect !== "error" || calls[0].init.mode !== "same-origin") return false;
+                        }
+                        return true;
+                    } finally { window.fetch = original; }
+                })()`), "support writes never replay on a second endpoint");
                 await client.evaluate(`(() => {
                     document.getElementById("createSupportBundleButton").click();
                     document.getElementById("supportBundleExistingIssue").click();
@@ -747,7 +857,7 @@ async function main() {
                         }
                         if (String(url).endsWith("/cccccccccccccccccccccccccccccccc")) {
                             ++statusReads;
-                            return Response.json({state:"failed",failure_category:"collector_failed"});
+                            return Response.json({id:"cccccccccccccccccccccccccccccccc",state:"failed",failure_category:"collector_failed"});
                         }
                         return originalSupportFetch(url,options);
                     };
@@ -794,7 +904,7 @@ async function main() {
         await waitFor(async () => (await client.send("Page.getFrameTree")).frameTree.frame.loaderId !== previous,
             "persisted return replaces Maintenance");
         await waitFor(() => client.evaluate("document.readyState === 'complete' && window.PicoFirmwareSafety?.locked === false && !document.getElementById('supportBundleCaseId').textContent"), "post-cache reload");
-        for (const direct of [false, "lost", "stale", "mismatch", "success"]) {
+        for (const direct of ["quick-mismatch", "quick-encryption-failure", "quick-new", "quick-issue", "quick-pin", "quick-hide", "quick-unavailable", false, "lost", "stale", "mismatch", "success"]) {
             await client.send("Page.navigate", {url: `http://wspr-test.local:${phpPort}/index.php?page=maintenance`});
             await client.send("Page.bringToFront");
             await waitFor(async () => {
@@ -845,7 +955,9 @@ async function main() {
                 if (dir) {
                     for (const width of [1440, 390]) {
                         await client.send("Emulation.setDeviceMetricsOverride", {width, height:844, deviceScaleFactor:1, mobile:width<600});
-                        await client.evaluate('document.getElementById("supportDirectPanel").scrollIntoView({block:"center",behavior:"instant"})');
+                        await client.evaluate(`document.getElementById("supportDirectPanel").classList.contains("d-none")
+                            ? document.getElementById("supportBundleStatus").scrollIntoView({block:"center",behavior:"instant"})
+                            : document.getElementById("supportDirectPanel").scrollIntoView({block:"center",behavior:"instant"})`);
                         const image = await client.send("Page.captureScreenshot", {format:"png"});
                         fs.writeFileSync(path.join(dir, direct + "-" + width + ".png"), Buffer.from(image.data, "base64"));
                     }
