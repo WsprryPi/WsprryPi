@@ -7,6 +7,7 @@
 #include "config_handler.hpp"
 #include "config_handler_deserialization.hpp"
 #include "solar_configuration.hpp"
+#include "logging.hpp"
 #include "config_handler_serialization.hpp"
 #include "scheduling.hpp"
 #include "native_recurrence.hpp"
@@ -518,6 +519,7 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
         // deliberate unlock around slow backend validation. Keep the native
         // admission reservation, but do not retain duplicate recursive locks.
         configuration.unlock();tone.unlock();
+        const char *stage="station configuration validation";
         try{
             patch_config_with_persistence_coordinator(candidate["configuration"],legacy.second,
                 [&](const auto &internal,const auto &persist){
@@ -526,7 +528,9 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
                     if(config.simulated_backend_override)policy_config.transmit_backend=TransmitBackendKind::SIMULATED;
                     auto policy=saved.at("scheduling");
                     policy.at("solar")=candidate.at("scheduling").at("solar");
+                    stage="solar schedule validation";
                     (void)parse_solar_configuration(policy,policy_config,&saved["scheduling"],true);
+                    stage="settings readback capacity";
                     auto prospective=saved;
                     prospective["configuration"]=config_handler_serialization::saved_configuration_from_internal_json(internal);
                     prospective["scheduling"]=policy;
@@ -540,17 +544,22 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
                     if(readback.dump().size()>32768)
                         throw std::runtime_error("candidate_exceeds_settings_capacity");
                     auto admission=admit();
+                    stage="settings persistence";
                     store_.persist(internal,persist,operation);
                     // Runtime application may immediately reserve the next occurrence.
                     // The configuration write has committed under the configuration lock.
                     reservation.finish();
                 });
         }catch(const PairedAdmissionHeld &){return refuse(409,"authority_pending");}
-        catch(const ConfigValidationError &){return refuse(400,"candidate_invalid");}
+        catch(const ConfigValidationError &){
+            llog.logS(WARN,"Settings rejected during ",stage);
+            return refuse(400,"candidate_invalid");
+        }
         catch(const std::exception &error){
             if(std::string(error.what())=="revision_conflict")return refuse(412,"revision_conflict");
             // A committed operation can outlive runtime-application failure.
             if(const auto receipt=store_.replay(operation))return document(*receipt,"target-operation",(*receipt)["revision"]);
+            llog.logS(WARN,"Settings rejected during ",stage);
             return refuse(400,"candidate_invalid");
         }
         const auto receipt=store_.replay(operation);

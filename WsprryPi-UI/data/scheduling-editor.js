@@ -180,7 +180,7 @@
             const gray=Object.hasOwn(original,'enabled'),toggle=row(group,gray?'Use this period':'Allow transmissions','checkbox',gray?original.enabled:original.allow);
             const inside=el('fieldset','schedule-period-fields mt-3');group.append(inside);const values={name,original,toggle,fields:inside,heading};
             if(gray){inside.append(el('p','form-text mb-2 schedule-wide','Choose the sun’s angle above the horizon. Negative angles are below the horizon. The period includes the lower limit and ends at the upper limit.'));values.lower=row(inside,'Sun’s Lower Angle (°)','text',String(original.lower_mdeg/1000));values.upper=row(inside,'Sun’s Upper Angle (°)','text',String(original.upper_mdeg/1000));}
-            values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'','Enter bands or dial frequencies in order, such as 20m 40m. Use 0 to skip a slot.');
+            values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'',wsprFrequencyHint);
             values.wspr.parentElement.classList.add('schedule-wide');
             const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR Frequency Profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
             for(const v of ['existing_common','wrc15']){const option=el('option','',v==='wrc15'?'WRC-15':'Existing/Common');option.value=v;select.append(option);}select.value=original.wspr_override?.['Frequency Profile']||draft.configuration.WSPR['Frequency Profile'];values.profile=select;profileWrap.append(label,select);inside.append(profileWrap);
@@ -190,7 +190,7 @@
         item.panel.removeAttribute('aria-invalid');item.changed=false;item.valid=true;item.panel.oninput=()=>update(item);item.panel.onchange=()=>update(item);
     }
     function parse(item){
-        const baseline=item.client.draft.scheduling.solar,solar=copy(baseline),errors=[];
+        const draft=item.client.draft,baseline=draft.scheduling.solar,solar=copy(baseline),errors=[];
         for(const input of item.panel.querySelectorAll('input,select')){input.removeAttribute('aria-invalid');const old=item.panel.querySelector('#'+input.id+'-error');old?.remove();input.setAttribute('aria-describedby',input.getAttribute('aria-describedby')?.split(' ').filter(id=>!id.endsWith('-error')).join(' ')||'');}
         const invalid=(input,message)=>{
             input.setAttribute('aria-invalid','true');const error=el('div','form-text scheduling-field-error',message);error.id=input.id+'-error';input.after(error);input.setAttribute('aria-describedby',(input.getAttribute('aria-describedby')+' '+error.id).trim());
@@ -208,8 +208,15 @@
             value.lower_mdeg=number(p.lower);value.upper_mdeg=number(p.upper);
             if(value.lower_mdeg!==null&&value.upper_mdeg!==null&&value.lower_mdeg>=value.upper_mdeg){invalid(p.lower,label+': lower elevation must be below upper elevation.');invalid(p.upper,label+': upper elevation must be above lower elevation.');}
         }else value.allow=p.toggle.checked;
-            value.wspr_override=p.wspr.value.trim()?{...(copy(p.original.wspr_override)||{'Frequency Profile':p.profile.value,'Band Preferences':copy(item.client.draft.configuration.WSPR['Band Preferences'])}),Frequency:p.wspr.value,'Frequency Profile':p.profile.value}:null;
-            check(p.wspr,label+': check the WSPR frequencies or leave the list blank.',probe=>probe[p.name].wspr_override=value.wspr_override);
+            value.wspr_override=p.wspr.value.trim()?{...(copy(p.original.wspr_override)||{'Frequency Profile':p.profile.value,'Band Preferences':copy(draft.configuration.WSPR['Band Preferences'])}),Frequency:p.wspr.value,'Frequency Profile':p.profile.value}:null;
+            // An unchanged stored override may have been saved with another backend.
+            const original=p.original.wspr_override;
+            const changed=p.wspr.value!==original?.Frequency||p.profile.value!==original?.['Frequency Profile'];
+            const error=value.wspr_override&&changed
+                ? wsprFrequencyError(p.wspr.value,draft.configuration.Operation['Transmit Backend'],
+                    value.wspr_override['Band Preferences'],draft.configuration.GPIO['Use Direct PPS Calibration']) : '';
+            if(error)invalid(p.wspr,label+' WSPR Frequencies — '+error);
+            else check(p.wspr,label+': check the WSPR frequencies or leave the list blank.',probe=>probe[p.name].wspr_override=value.wspr_override);
             value.cw_base_hz=p.cw.value||null;
             check(p.cw,label+': use positive CW base Hz with up to eight decimal places and no trailing fractional zeros, or leave blank.',probe=>probe[p.name].cw_base_hz=value.cw_base_hz);
         }
@@ -231,7 +238,7 @@
                 }else tell(item,'Schedule saved. Select Refresh to reload the station settings.');
                 return;
             }
-            tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Read or check again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi could not save this schedule. Check every period, including those turned off.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and select Refresh before editing.',revision_conflict:'Saved values changed. Your draft is retained. Discard only after reviewing it.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||(item.client.operation?unconfirmed:'The request is unconfirmed. Check the connection and try Refresh.'));}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
+            tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Read or check again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and select Refresh before editing.',revision_conflict:'Saved values changed. Your draft is retained. Discard only after reviewing it.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||(item.client.operation?unconfirmed:'The request is unconfirmed. Check the connection and try Refresh.'));}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
     function editScope(client){
         const {binding,capability_revision,authorization}=client.context;
         return JSON.stringify([binding.device_id,binding.boot_id,binding.connection_generation,
@@ -287,9 +294,20 @@
             await run(read);if(generation!==epoch)item.client.pause();
         }
     });
+    async function resumeRejected(item){
+        // Revalidate the binding and revision before unlocking the retained draft.
+        if(item.client.operation||selected!==item||item.requestEpoch!==epoch)return;
+        try{await read(item);}
+        catch(error){
+            if(error.code==='revision_conflict')throw error;
+            tell(item,'The Pi rejected the schedule. Your draft is retained. Select Refresh to resume editing.');
+            return;
+        }
+        tell(item,'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.');
+    }
     async function handleSaveResult(item,result,checking=false){
         if(result.state==='rejected'){
-            tell(item,'The Pi rejected the schedule. Select Refresh to review your unsaved changes.');
+            await resumeRejected(item);
             return;
         }
         if(result.state!=='committed'){
@@ -308,7 +326,14 @@
         node('read').addEventListener('click',()=>void run(read));
         node('save').addEventListener('click',()=>void run(async item=>{
             if(!item.valid)throw Error('Correct the schedule before saving.');
-            await handleSaveResult(item,await item.client.save());
+            let result;
+            try{result=await item.client.save();}
+            catch(error){
+                if(error.code==='candidate_invalid'&&error.status>=400&&error.status<500&&!item.client.operation)
+                    return resumeRejected(item);
+                throw error;
+            }
+            await handleSaveResult(item,result);
         }));
         node('check').addEventListener('click',()=>void run(async item=>{
             await handleSaveResult(item,await item.client.check(),true);

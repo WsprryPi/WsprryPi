@@ -211,12 +211,13 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                                                 autocapitalize="off"
                                                 autocomplete="off"
                                                 spellcheck="false"
-                                                aria-describedby="frequencies-hint"
+                                                aria-describedby="frequencies-hint frequencies-error"
                                                 data-bs-toggle="tooltip"
                                                 title="Enter WSPR presets, numeric dial frequencies, or 0. Separate entries with spaces or commas."
                                                 required />
+                                            <div id="frequencies-error" class="invalid-feedback" aria-live="polite"></div>
                                             <div id="frequencies-hint" class="form-text mt-2">
-                                                WSPR entries are USB dial frequencies; RF center = dial + 1500 Hz + optional random placement. Separate entries with spaces or commas. Use presets such as `20m`, `60m:legacy`, or `60m:wrc15`; numeric values; or `0` to skip a slot. Qualified names select a WSPR dial convention, not a different amateur band. Optional `@GPIO`, `@GPIOH`, or `@GPIOL` suffixes are supported.
+                                                Use bands (20m), qualified presets (60m:legacy or 60m:wrc15), USB dial frequencies (14095600 or 14.0956MHz), or 0 to skip. Bare numbers are Hz. Separate entries with spaces or commas. Select a native filter pin with `@GPIO`, `@GPIOH`, or `@GPIOL`. Use 20m@5H for active high and 20m@5 or 20m@5L for active low. RF center is the dial plus 1500 Hz and optional random placement.
                                             </div>
                                         </div>
 

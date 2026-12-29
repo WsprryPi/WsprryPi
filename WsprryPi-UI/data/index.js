@@ -4900,30 +4900,8 @@ function validateWsprFrequencyBaseToken(token) {
         return false;
     }
 
-    const bandAliases = new Set([
-        "lf",
-        "2200m",
-        "mf",
-        "630m",
-        "160m",
-        "80m",
-        "60m",
-        "60m:legacy",
-        "60m:wrc15",
-        "40m",
-        "30m",
-        "20m",
-        "17m",
-        "15m",
-        "12m",
-        "10m",
-        "6m",
-        "4m",
-        "2m",
-        "1.25m",
-        "70cm",
-    ]);
-    if (bandAliases.has(trimmed.toLowerCase())) {
+    const band = trimmed.toLowerCase();
+    if (WSPR_BAND_PREFERENCE_NAMES.includes(band) || ["lf", "mf", "60m:legacy", "60m:wrc15"].includes(band)) {
         return true;
     }
 
@@ -4976,34 +4954,46 @@ function validateWsprFrequencyToken(token) {
     return validateWsprFrequencyBaseToken(baseToken);
 }
 
-function validateFrequencies() {
-    let valid = true;
-    const fld = document.getElementById("frequencies");
-    const raw = fld.value.trim();
+const wsprFrequencyHint = "Use bands (20m), dial frequencies (14095600 or 14.0956MHz), or 0 to skip. Separate entries with spaces or commas. For native filter GPIO, use 20m@5H (active high), 20m@5L or 20m@5 (active low).";
 
-    // Empty is invalid
-    if (!raw) {
-        valid = false;
-    }
-
+function wsprFrequencyError(raw, backend, preferences, directPps = false) {
     const tokens = splitWsprFrequencyTokens(raw);
-
-    for (const tok of tokens) {
-        if (!validateWsprFrequencyToken(tok)) {
-            valid = false;
-            break;
+    if (!tokens.length) return "Enter a WSPR band, dial frequency, or 0 to skip.";
+    // Conservative RF floors. The station still checks all tones, offsets and pin assignments.
+    const minimumRf = {"rp1-gpclk": 200000000 / 65536, gpio: 54000000 / 4096, si5351: 1000000 / 128}[backend];
+    for (const token of tokens) {
+        if (!validateWsprFrequencyToken(token)) {
+            return token.includes("@")
+                ? "Check the frequency and filter pin. Use BCM GPIO 0–27 with optional H or L, for example 20m@5H."
+                : "Enter a band such as 20m or a dial frequency such as 14095600 or 14.0956MHz.";
+        }
+        const [base, pin] = token.toLowerCase().split("@");
+        if (backend === "rp1-gpclk" && directPps && pin && Number.parseInt(pin, 10) === 17) {
+            return "GPIO17 is reserved for direct PPS calibration. Choose another filter pin.";
+        }
+        if ((base === "8m" || base === "5m") && !validBandPreferenceValue(preferences?.[base])) {
+            return "Set a dial frequency for " + base + " in Band Preferences or enter the dial frequency directly.";
+        }
+        const numeric = base.match(/^([\d.]+)(hz|khz|mhz|ghz)?$/);
+        if (!numeric) continue;
+        const hz = Number(numeric[1]) * ({khz: 1e3, mhz: 1e6, ghz: 1e9}[numeric[2]] || 1);
+        if (!Number.isSafeInteger(hz)) return "Use a dial frequency that resolves to whole Hz.";
+        if (hz && hz + 1500 - 1.5 * 1.46484375 < minimumRf) {
+            return hz + " Hz is below the transmitter range. For a band, include m (for example, 20m).";
         }
     }
+    return "";
+}
 
-    fld.setCustomValidity(
-        valid
-            ? ""
-            : "Enter WSPR presets such as 20m, 60m:legacy, or 60m:wrc15; numeric frequencies; or 0. Separate entries with spaces or commas. Optional @GPIO, @GPIOH, or @GPIOL suffixes are supported."
-    );
-
-    setFieldValidationState(fld, valid);
-
-    return valid;
+function validateFrequencies() {
+    const fld = document.getElementById("frequencies");
+    const error = wsprFrequencyError(fld.value, transmitBackendForPersistence(), currentWsprBandPreferences,
+        document.getElementById("use_direct_pps_calibration")?.checked);
+    fld.setCustomValidity(error);
+    const feedback = document.getElementById("frequencies-error");
+    if (feedback) feedback.textContent = error;
+    setFieldValidationState(fld, !error);
+    return !error;
 }
 
 function parseFrequencyWithOptionalUnits(rawValue) {

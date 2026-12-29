@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "solar_configuration.hpp"
+#include "logging.hpp"
 #include "arg_parser.hpp"
 #include "backend_capabilities.hpp"
 #include "device_management/controller_contract.hpp"
@@ -69,10 +70,16 @@ SolarPolicyConfig parse_solar_configuration(const Json &value,const ArgParserCon
             period->wspr_override=parse_list(source.at("wspr_override"),ordinary);
             if(validate_changes&&(!old||source.at("wspr_override")!=old->at("wspr_override"))){
                 for(const auto &entry:period->wspr_override->entries)if(entry.selector_gpio!=kSelectorGpioUnset){
-                    require(has_ancillary_gpio());
-                    require(!(ordinary.transmit_backend==TransmitBackendKind::RP1_GPCLK&&ordinary.gpio_use_direct_pps_calibration&&entry.selector_gpio==17));
+                    if(!has_ancillary_gpio()){
+                        llog.logS(WARN,"Schedule rejected for ",name," WSPR Frequencies. Filter GPIO is unavailable in this build.");
+                        throw std::invalid_argument("invalid_solar_configuration");
+                    }
+                    if(ordinary.transmit_backend==TransmitBackendKind::RP1_GPCLK&&ordinary.gpio_use_direct_pps_calibration&&entry.selector_gpio==17){
+                        llog.logS(WARN,"Schedule rejected for ",name," WSPR Frequencies. GPIO17 is reserved for direct PPS calibration.");
+                        throw std::invalid_argument("invalid_solar_configuration");
+                    }
                 }
-                const auto validate_list=[&](const SolarWsprList &list){
+                const auto validate_list=[&](const SolarWsprList &list,bool preference){
                     SolarModeIntent mode;mode.wspr=list;mode.wspr_audio_offset_hz=ordinary.wspr.audio_offset_hz;
                     const auto tones_allowed=[&](auto m,auto tones){
                         if(!solar_backend_frequencies(ordinary,m,tones))return false;
@@ -90,14 +97,18 @@ SolarPolicyConfig parse_solar_configuration(const Json &value,const ArgParserCon
                     for(std::size_t index=0;index<list.entries.size();++index){
                         std::array<std::size_t,5> cursors{};cursors[0]=index;
                         const auto observed=evaluate_solar_policy({},mode,{},cursors,tones_allowed);
-                        require(observed.outcome==SolarOutcome::Allowed||observed.outcome==SolarOutcome::Skipped);
+                        if(observed.outcome!=SolarOutcome::Allowed&&observed.outcome!=SolarOutcome::Skipped){
+                            llog.logS(WARN,"Schedule rejected for ",name,preference?" WSPR Band Preferences, probe ":" WSPR Frequencies, slot ",index+1,
+                                ". Check the dial frequency and transmitter limits. Dial Hz = ",list.entries[index].dial_frequency_hz);
+                            throw std::invalid_argument("invalid_solar_wspr_frequency");
+                        }
                     }
                 };
-                validate_list(*period->wspr_override);
+                validate_list(*period->wspr_override,false);
                 // Unused preferences receive the same full tone checks.
                 for(const auto &[band,pref]:period->wspr_override->preferences){
                     (void)pref;auto probe=source.at("wspr_override");probe["Frequency"]=band;
-                    validate_list(parse_list(probe,ordinary));
+                    validate_list(parse_list(probe,ordinary),true);
                 }
             }
         }
@@ -106,7 +117,10 @@ SolarPolicyConfig parse_solar_configuration(const Json &value,const ArgParserCon
             if(validate_changes&&(!old||source.at("cw_base_hz")!=old->at("cw_base_hz"))){
                 SolarModeIntent intent;intent.mode=ordinary.mode==ModeType::FSKCW||ordinary.mode==ModeType::DFCW?ordinary.mode:ModeType::QRSS;intent.cw_base_nhz=*period->cw_base_nhz;
                 const auto shift=std::round(ordinary.modulation_fsk_offset_hz*1e9L);require(std::isfinite(shift)&&shift>=static_cast<long double>(INT64_MIN)&&shift<9223372036854775808.0L);intent.cw_shift_nhz=static_cast<std::int64_t>(shift);
-                require(evaluate_solar_policy({},intent,{}, {},[&](auto m,auto tones){return solar_backend_frequencies(ordinary,m,tones);}).outcome==SolarOutcome::Allowed);
+                if(evaluate_solar_policy({},intent,{}, {},[&](auto m,auto tones){return solar_backend_frequencies(ordinary,m,tones);}).outcome!=SolarOutcome::Allowed){
+                    llog.logS(WARN,"Schedule rejected for ",name," CW Base Frequency. Check the base frequency, shift and transmitter limits.");
+                    throw std::invalid_argument("invalid_solar_configuration");
+                }
             }
         }
     }

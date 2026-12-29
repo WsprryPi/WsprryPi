@@ -11,6 +11,9 @@
         const {input,message}=item.frequency;
         const advanced=root.SchedulingEditor?.advancedFor?.(item.target.device_id)??item.client.current?.saved.scheduling.solar.enabled;
         input.disabled=!item.writable||advanced;
+        const invalid=!advanced&&input.getAttribute('aria-invalid')==='true';
+        input.classList.toggle('is-invalid',invalid);
+        message.classList.toggle('text-danger-emphasis',invalid);
         if(advanced&&message.dataset.previous===undefined){
             message.dataset.previous=message.textContent;
             message.textContent=root.SchedulingEditor.advancedHint;
@@ -83,16 +86,26 @@
             if(numeric){input.step=kind.type==='integer'?'1':'any';if(kind.minimum!==undefined)input.min=kind.minimum;if(kind.maximum!==undefined)input.max=kind.maximum;}
             if(kind.maxLength)input.maxLength=kind.maxLength;
         }
-        input.addEventListener(input.tagName==='SELECT'?'change':'input',()=>{
+        function update(){
             if(selected!==item||item.client.paused||item.busy)return;
+            const frequency=item.frequency?.input===input;
             try{
                 if(input.type==='number'&&(!input.value||!input.checkValidity()))throw Error('invalid');
                 const next=values?values[Number(input.value)]:input.type==='number'?Number(input.value):Array.isArray(value)?input.value.trim().split(/\s+/).filter(Boolean):input.value;
-                onChange(next);message.textContent='Unsaved edit.';input.setAttribute('aria-invalid','false');
+                const config=frequency?item.client.draft.configuration:null;
+                const error=frequency&&wsprFrequencyError(next,config.Operation['Transmit Backend'],
+                    config.WSPR['Band Preferences'],config.GPIO['Use Direct PPS Calibration']);
+                if(!error)onChange(next);
+                message.textContent=error||(frequency?wsprFrequencyHint:'Unsaved edit.');
+                input.setAttribute('aria-invalid',String(!!error));
             }catch(_){message.textContent='This value is not supported. Correct it before saving.';input.setAttribute('aria-invalid','true');}
             item.output=null;render();
-        });
-        if(key==='Frequency'&&parent.closest('[data-pi-section="WSPR"]'))item.frequency={input,message};
+        }
+        input.addEventListener(input.tagName==='SELECT'?'change':'input',update);
+        if(key==='Frequency'&&parent.closest('[data-pi-section="WSPR"]')){
+            item.frequency={input,message,update};
+            message.textContent=wsprFrequencyHint;
+        }
         row.append(label,input,message);parent.append(row);
     }
     function build(item){
@@ -101,7 +114,12 @@
             const group=element('details','py-3 border-bottom'),title=element('summary','h5 mb-0',section),fields=element('div','mt-3');group.dataset.piSection=section;group.open=['Operation','WSPR'].includes(section);group.append(title,fields);item.panel.append(group);
             for(const [key,value]of Object.entries(values)){
                 const rule=control.controllerPiConfigurationField(section,key);if(!rule)continue;
-                field(item,key,rule,value,fields,next=>item.client.set(section,key,next));
+                field(item,key,rule,value,fields,next=>{
+                    item.client.set(section,key,next);
+                    // Recheck the visible text, including an invalid draft that has not reached the client.
+                    if(['Band Preferences','Transmit Backend','Use Direct PPS Calibration'].includes(key)&&
+                        item.frequency&&!item.frequency.input.disabled)item.frequency.update();
+                });
             }
         }
     }

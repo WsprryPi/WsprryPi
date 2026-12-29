@@ -291,6 +291,51 @@ int main(){
   draft["solar"]["day"]["allow"]=false;
   draft["solar"]["night"]["cw_base_hz"]="14097000.000000001";
   draft["solar"]["evening"]["wspr_override"]={{"Frequency","20m 0 30m"},{"Frequency Profile","existing_common"},{"Band Preferences",Json::object()}};
+  auto bands=store.settings()["scheduling"];
+  bands["solar"]["enabled"]=true;
+  for(const auto *period:{"day","night","morning","evening"}){
+      const std::string dial=std::string(period)=="day"?"20":std::string(period)=="night"?"40":"30";
+      auto &entry=bands["solar"][period];
+      if(entry.contains("enabled"))entry["enabled"]=true;
+      entry["wspr_override"]={{"Frequency",dial},{"Frequency Profile","existing_common"},{"Band Preferences",Json::object()}};
+  }
+  const auto numeric=parse_solar_configuration(bands,config);
+  check(numeric.day.wspr_override->entries.front().dial_frequency_hz==20&&
+        numeric.night.wspr_override->entries.front().dial_frequency_hz==40&&
+        numeric.morning.wspr_override->entries.front().dial_frequency_hz==30&&
+        numeric.evening.wspr_override->entries.front().dial_frequency_hz==30,"Bare dial values are Hz");
+  if(transmit_backend_is_compiled(TransmitBackendKind::RP1_GPCLK)){
+      auto pi=config;pi.transmit_backend=TransmitBackendKind::RP1_GPCLK;pi.ppm=0;
+      pi.use_offset=true;
+      auto corrected=bands;
+      for(const auto *period:{"day","night","morning","evening"}){
+          auto &frequency=corrected["solar"][period]["wspr_override"]["Frequency"];
+          frequency=frequency.get<std::string>()+"m";
+      }
+      (void)parse_solar_configuration(corrected,pi,nullptr,true);
+      for(const auto *period:{"day","night","morning","evening"}){
+          auto isolated=corrected;
+          isolated["solar"][period]=bands["solar"][period];
+          bool refused=false;
+          try{(void)parse_solar_configuration(isolated,pi,&corrected,true);}
+          catch(const std::invalid_argument &error){refused=std::string(error.what())=="invalid_solar_wspr_frequency";}
+          check(refused,"Each bare dial independently rejected by RP1 validation");
+      }
+      auto pins=corrected;
+      pins["solar"]["day"]["wspr_override"]["Frequency"]="20m@5H, 40m@6L 0 14.0956MHz@7";
+      const auto parsed=parse_solar_configuration(pins,pi);
+      const auto &entries=parsed.day.wspr_override->entries;
+      check(entries.size()==4&&entries[0].selector_gpio==5&&entries[0].selector_gpio_active_high&&
+            entries[1].selector_gpio==6&&!entries[1].selector_gpio_active_high&&entries[2].dial_frequency_hz==0&&
+            entries[3].dial_frequency_hz==14095600&&entries[3].selector_gpio==7&&!entries[3].selector_gpio_active_high,
+            "Filter pin selection and polarity survive production schedule parsing");
+      pi.gpio_use_direct_pps_calibration=true;
+      pins["solar"]["day"]["wspr_override"]["Frequency"]="20m@17H";
+      bool refused=false;
+      try{(void)parse_solar_configuration(pins,pi,&corrected,true);}
+      catch(const std::invalid_argument &){refused=true;}
+      check(refused,"Direct PPS or unavailable GPIO prevents scheduled GPIO17 selection");
+  }
   unsigned draft_id=4096;
   const auto save_draft=[&](const Json &candidate){
       const auto ctx=Json::parse(call("context").body),saved=Json::parse(call("settings").body);

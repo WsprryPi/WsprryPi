@@ -217,6 +217,18 @@ async function captureBandPreferencesScreenshot(client, outputPath) {
         captureBeyondViewport: false,
     });
     fs.writeFileSync(outputPath, screenshot.data, "base64");
+    const original = await client.evaluate("document.getElementById('frequencies').value");
+    await client.evaluate(`(() => {
+        const field = document.getElementById('frequencies');
+        field.value = '20';
+        validateFrequencies();
+        field.scrollIntoView({block:'center',behavior:'instant'});
+    })()`);
+    await client.settleRendering();
+    assert(await client.evaluate("document.getElementById('frequencies-error').checkVisibility()"));
+    const invalid = await client.send("Page.captureScreenshot", {format:"png"});
+    fs.writeFileSync(outputPath.replace("Band_Preferences_", "WSPR_Frequency_Error_"), Buffer.from(invalid.data, "base64"));
+    await client.evaluate(`document.getElementById('frequencies').value=${JSON.stringify(original)};validateFrequencies()`);
 }
 
 async function sourceContractBehavior() {

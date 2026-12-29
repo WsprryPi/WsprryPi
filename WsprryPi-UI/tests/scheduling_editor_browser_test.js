@@ -16,6 +16,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
  context.target.device_id=device;context.binding.device_id=device;context.target.name='Workshop Pi';context.capabilities[0].write=true;context.capabilities[0].activation='next_occurrence';Object.assign(context.capabilities[0],control.controllerPiDescriptors['pi-config']);
  assert(control.validControllerDocument({contract,schema:'targets',targets:[context.target]},'targets'));
  assert(control.validControllerDocument(context,'target-context'));
+ settings.saved.configuration.Operation["Transmit Backend"]="rp1-gpclk";
  settings.binding=structuredClone(context.binding);settings.capability_revision=context.capability_revision;settings.revision=context.configuration_revision;
  const second=structuredClone(context);second.target.device_id=second.binding.device_id='c'.repeat(32);second.target.name='Second site Pi';const other=structuredClone(settings);other.binding=structuredClone(second.binding);
  let inventory=[context.target,second.target];const peers=new Map([[device,{context,settings}],['c'.repeat(32),{context:second,settings:other}]]);let revision=0;
@@ -42,6 +43,10 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
     }
     let raw='';for await(const part of request)raw+=part;const body=JSON.parse(raw);assert.equal(body.binding.device_id,device);
     receipt={contract,schema:'target-operation',binding:body.binding,operation_id:body.operation_id,request_digest:'c'.repeat(64),revision:String(++revision).padStart(64,'0'),state:'committed',error:null};
+    if(rejectSave==='direct'){
+     reply({contract,schema:'target-error',error:{code:'candidate_invalid',retryable:false}},400);
+     return;
+    }
     if(rejectSave){
      receipt={...receipt,state:'rejected',revision:null,error:{code:'candidate_invalid',retryable:false}};
      receipts.set(receipt.operation_id,structuredClone(receipt));
@@ -84,6 +89,25 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert(await run("!document.getElementById('schedule-periods').hidden && document.getElementById('schedule-basic').hidden"));await field('Station Grid Locator','EM18IG');
   assert(await run("document.getElementById('schedule-periods').textContent.includes('All periods are off')"));
   await run("document.querySelector('#schedule-fields details').open=true");await field('Allow transmissions',true);
+  await field('WSPR Frequencies','20');
+  assert(await run("document.querySelector('#schedule-fields input[aria-invalid=true]').value==='20' && document.getElementById('schedule-save').disabled"));
+  await captureState('dial-error','#schedule-fields input[aria-invalid=true]',[1440,390]);
+  await field('Allow transmissions',false);
+  assert(await run("document.querySelector('#schedule-fields input[aria-invalid=true]').checkVisibility() && document.getElementById('schedule-feedback').innerText.includes('Day WSPR Frequencies')"));
+  await field('WSPR Frequencies','0 20m 40m 30m 14095600');
+  assert(await run("!document.getElementById('schedule-save').disabled"));
+  await field('Allow transmissions',true);
+  await field('WSPR Frequencies','20m');
+  assert(await run("!document.getElementById('schedule-save').disabled"));
+  for(const bad of ['20@5H','20m@28','20m@5X','40m@5@6','0.5Hz']){
+   await field('WSPR Frequencies',bad);
+   assert(await run("document.getElementById('schedule-save').disabled"),bad);
+  }
+  await field('WSPR Frequencies','');
+  assert(await run("!document.getElementById('schedule-save').disabled"),'Blank period inherits Signal Setup');
+  const pins='20m@5H, 40m@6L 0 14.0956MHz@7';
+  await field('WSPR Frequencies',pins);
+  assert(await run("!document.getElementById('schedule-save').disabled"));
   await field('CW Base Frequency (Hz)','14097000.12345678');
   const selectedMode=()=>run("document.querySelector('#schedule-summary [data-schedule-mode]')?.checkVisibility() && document.querySelector('#schedule-summary [data-schedule-mode]').textContent");
   assert.equal(await selectedMode(),'Advanced (unsaved changes)');
@@ -109,6 +133,8 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await waitFor(()=>run("!document.getElementById('schedule-fields').inert"),'saved policy readback');
   assert.equal(writeCount(),1);assert.equal(settings.saved.scheduling.enabled,undefined);
   assert.equal(settings.saved.scheduling.solar.enabled,true);
+  assert.equal(settings.saved.scheduling.solar.day.wspr_override.Frequency,pins);
+  assert.equal(await run("Array.from(document.querySelectorAll('#schedule-fields label')).find(l=>l.textContent==='WSPR Frequencies').control.value"),pins);
   assert.equal(await selectedMode(),'Advanced');
   assert(await run("document.getElementById('schedule-observation').textContent.includes('Last confirmed scheduleAdvanced')"));
   await run("document.getElementById('radio-tab').click()");
@@ -117,6 +143,22 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   settings.revision=context.configuration_revision='4'.repeat(64);
   await run("document.getElementById('pi-target-refresh').click()");
   await waitFor(()=>run("[...document.querySelectorAll('[data-pi-section=WSPR] label')].some(label=>label.textContent==='Frequency' && !label.control.disabled && !label.parentElement.textContent.includes('Advanced Scheduling'))"),'Fresh paired read supersedes cached scheduling mode');
+  const pairedFrequency=value=>run(`(()=>{const f=[...document.querySelectorAll('[data-pi-section=WSPR] label')].find(l=>l.textContent==='Frequency').control;f.value=${JSON.stringify(value)};f.dispatchEvent(new Event('input',{bubbles:true}));return f.getAttribute('aria-invalid')})()`);
+  assert.equal(await pairedFrequency('8m@5H'),'true');
+  const pairedPreference=enabled=>run(`(()=>{
+    const dial=document.querySelector('[aria-label="8m preset or frequency in Hz"]');
+    const toggle=dial.parentElement.querySelector('input[type=checkbox]');
+    toggle.checked=${enabled};toggle.dispatchEvent(new Event('change',{bubbles:true}));
+    if(toggle.checked){dial.value='40680000';dial.dispatchEvent(new Event('input',{bubbles:true}));}
+    const field=[...document.querySelectorAll('[data-pi-section=WSPR] label')].find(l=>l.textContent==='Frequency').control;
+    return [field.value,field.getAttribute('aria-invalid')];
+  })()`);
+  assert.deepEqual(await pairedPreference(true),['8m@5H','false']);
+  assert.deepEqual(await pairedPreference(false),['8m@5H','true']);
+  assert.equal(await pairedFrequency('20'),'true');
+  await captureState('paired-frequency-error','[data-pi-section=WSPR] input[aria-invalid=true]',[1440,390]);
+  assert.equal(await pairedFrequency(pins),'false');
+  assert.equal(await pairedFrequency(settings.saved.configuration.WSPR.Frequency),'false');
   settings.saved.scheduling.solar.enabled=true;
   settings.revision=context.configuration_revision='5'.repeat(64);
   await run("document.getElementById('scheduling-tab').click()");
@@ -240,6 +282,16 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   let beforeLocal=writeCount();assert.equal(await run("document.getElementById('schedule-enabled')"),null);await field('Advanced Scheduling',false);await run("document.getElementById('schedule-preview').click()");assert.equal(writeCount(),beforeLocal,'Local drafts and review never save');
   assert.equal(await run(`document.querySelectorAll('#setup-device option[value="pi:${device}"]').length`),0,'This Pi never acquires a paired alias');
   assert(await run("!document.getElementById('frequencies').disabled && document.getElementById('schedule-periods').hidden && !document.getElementById('schedule-save').hidden"));
+  assert(await run(`wsprFrequencyError('20m@17H','rp1-gpclk',{},true).includes('GPIO17') &&
+    !wsprFrequencyError('20m@17H','rp1-gpclk',{},false) &&
+    !wsprFrequencyError('20m@17H','gpio',{},true) &&
+    wsprFrequencyError('1552','rp1-gpclk',{}).includes('below')`));
+  assert(await run(`['gpio','rp1-gpclk','si5351'].every(backend=>
+    ['20','40Hz','0.03kHz','20m@28','8m','5m',', ,'].every(v=>!!wsprFrequencyError(v,backend,{})) &&
+    ['20m@0L','40m@27H','60m:wrc15@5','14095600','0','8m@7','5m'].every(v=>!wsprFrequencyError(v,backend,{'8m':40680000,'5m':60000000})))`));
+  assert(await run(`(()=>{const f=document.getElementById('frequencies'),old=f.value;
+   f.value='20';const rejected=!validateFrequencies()&&f.validationMessage.includes('20 Hz');
+   f.value=${JSON.stringify(pins)};const valid=validateFrequencies();f.value=old;validateFrequencies();return rejected&&valid;})()`));
   const previous=structuredClone(settings.saved);
   await run("document.getElementById('schedule-save').click()");
   await waitFor(()=>run("!document.getElementById('schedule-fields').inert && document.getElementById('schedule-actions').hidden"),'Basic Scheduling saved');
@@ -251,9 +303,20 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await field('Advanced Scheduling',true);
   assert(await run("document.getElementById('frequencies').disabled && !document.getElementById('schedule-periods').hidden"));
   assert.equal(await selectedMode(),'Advanced (unsaved changes)');
+  rejectSave='direct';failReadback=true;
+  await run("document.getElementById('schedule-save').click()");
+  await waitFor(()=>run("SchedulingEditor.state.paused && !SchedulingEditor.state.pending && document.getElementById('schedule-feedback').innerText.includes('resume editing') && !document.getElementById('schedule-read').disabled"),'failed verification retains the draft read-only');
+  assert.equal(writeCount(),++beforeLocal);
+  failReadback=false;
+  await run("document.getElementById('schedule-read').click()");
+  await waitFor(()=>run("!document.getElementById('schedule-save').disabled"),'same draft after verification failure');
+  await run("document.getElementById('schedule-save').click()");
+  await waitFor(()=>run("!SchedulingEditor.state.paused && !document.getElementById('schedule-fields').inert && document.getElementById('schedule-feedback').innerText.includes('rejected') && !document.getElementById('schedule-save').disabled && !document.getElementById('schedule-preview').disabled"),'400 retains editable draft');
+  assert.equal(await selectedMode(),'Advanced (unsaved changes)');
+  assert.equal(writeCount(),++beforeLocal);
   rejectSave=true;
   await run("document.getElementById('schedule-save').click()");
-  await waitFor(()=>run("SchedulingEditor.state.paused && document.getElementById('schedule-feedback').innerText.includes('rejected') && !document.getElementById('schedule-read').disabled"),'explicit rejection with refresh available');
+  await waitFor(()=>run("!SchedulingEditor.state.paused && document.getElementById('schedule-feedback').innerText.includes('rejected') && !document.getElementById('schedule-read').disabled"),'explicit rejection with refresh available');
   rejectSave=false;
   assert.equal(settings.saved.scheduling.solar.enabled,false);
   await run("document.getElementById('schedule-read').click()");
@@ -266,7 +329,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await waitFor(()=>run("SchedulingEditor.state.pending && !document.getElementById('schedule-check').disabled"),'lost rejection');
   rejectSave=false;lost=false;
   await run("document.getElementById('schedule-check').click()");
-  await waitFor(()=>run("!SchedulingEditor.state.pending && document.getElementById('schedule-feedback').innerText.includes('rejected') && !document.getElementById('schedule-read').disabled"),'recovered rejection');
+  await waitFor(()=>run("!SchedulingEditor.state.pending && !SchedulingEditor.state.paused && document.getElementById('schedule-feedback').innerText.includes('rejected') && !document.getElementById('schedule-read').disabled"),'recovered rejection');
   await run("document.getElementById('schedule-read').click()");
   await waitFor(()=>run("!document.getElementById('schedule-fields').inert"),'draft after recovered rejection');
   assert.equal(await selectedMode(),'Advanced (unsaved changes)');
