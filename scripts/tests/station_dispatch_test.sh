@@ -22,7 +22,7 @@ refuse env BINARY_RELEASE_TAG=v4.0.0-rc.2.2 bash install.sh
 expected='Use --core-only'
 refuse env NO_WEB=true bash install.sh
 bash install.sh --help | grep 'Enroll new stations'
-bash -s -- --version <install.sh | grep -F 'v4.0.0-rc.2.8'
+bash -s -- --version <install.sh | grep -F 'v4.0.0-rc.3'
 expected='Build from a local checkout'
 refuse bash install.sh --binary-source build
 refuse env SUDO_USER=root SUDO_UID=0 bash install.sh --binary-source build

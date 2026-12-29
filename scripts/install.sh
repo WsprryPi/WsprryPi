@@ -57,7 +57,7 @@ Local checkout: install.sh --controller-only --help (Linux or macOS)
                 install.sh --binary-source build [--debug] (build only)
 HELP
             return ;;
-        -v|--version) echo 'v4.0.0-rc.2.8 (development)'; return ;;
+        -v|--version) echo 'v4.0.0-rc.3 (development)'; return ;;
     esac
     [[ $(uname -s) == Linux ]] || fail 'Use --controller-only from a local checkout.'
     if [[ ${1:-} == --binary-source && ${2:-} == build ]]; then
