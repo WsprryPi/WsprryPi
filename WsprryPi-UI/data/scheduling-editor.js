@@ -103,7 +103,7 @@
                 period.fields.disabled=!period.toggle.checked&&!period.repairing;
                 if(period.profile)period.profile.parentElement.hidden=!period.wspr.value.trim();
                 period.fields.hidden=period.fields.disabled;
-                period.heading.textContent=periodNames[period.name]+' · '+(period.toggle.checked?'On':'Off');
+                period.heading.textContent=periodNames[period.name]+': '+(period.toggle.checked?'Enabled':'Disabled');
             }
             if(item.local&&item.requestEpoch===epoch){++localRead;showLocalMode(advanced);}
         }
