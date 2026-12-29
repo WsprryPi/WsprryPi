@@ -254,6 +254,7 @@
             local=controller?null:value.targets.find(target=>target.device_id===hostId&&target.product==='WsprryPi')||null;
             managedPis=value.targets.filter(target=>target.product==='WsprryPi'&&target.device_id!==hostId);
             root.InsightsSetup?.inventory(local,managedPis,hostId);
+            root.SchedulingEditor?.localMode?.(local);
             // Native-editor rendering can select local Scheduling immediately.
             // Publish its availability first so that selection uses this snapshot.
             root.SchedulingEditor?.targetsChanged?.([...(local?[local]:[]),...managedPis]);
@@ -286,7 +287,7 @@
         get retainingLocalDraft() {return localDraft;},
         get managingPi() {return choice.startsWith('pi:');},
         get managingPico() {return choice.startsWith('known:') || choice.startsWith('managed:');},
-        selectProfile,render,editorChanged:render,localLoaded() {localReady = true;render();},
+        selectProfile,render,editorChanged:render,localLoaded() {localReady = true;if(local)root.SchedulingEditor?.localMode?.(local,true);render();},
         catalogChanged(next,nearby) {
             profiles = Array.isArray(next) ? structuredClone(next.filter(item => item && identity(item.id) && identity(item.settings?.['Device ID']))) : [];
             candidates = Array.isArray(nearby) ? structuredClone(nearby.filter(item => item && typeof item.id === 'string')) : [];render();

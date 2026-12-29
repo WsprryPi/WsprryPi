@@ -1298,7 +1298,6 @@ legend {
 /* Scheduling shares the existing instrument-panel observations and spacing. */
 .scheduling-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1rem; }
 .scheduling-summary dd { margin-bottom: .25rem; }
-#setup-scheduling > p { max-width: 70ch; }
 @media (min-width: 768px) { .scheduling-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 .scheduling-review { white-space: pre-wrap; }
@@ -1321,4 +1320,24 @@ legend {
 .selector-replacement input[type="checkbox"] {
   width: auto;
   margin: 0;
+}
+
+#setup-scheduling .form-text { max-width: 70ch; }
+#setup-scheduling .form-text:empty,
+#schedule-actions[hidden] { display: none !important; }
+#schedule-fields .form-switch { margin-bottom: 0; }
+#schedule-fields .form-switch label { font-weight: var(--weight-semibold); }
+#schedule-fields details > summary { margin: 0; }
+#schedule-fields details[open] > summary { margin-bottom: 1rem; }
+#schedule-fields .schedule-period-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 0 1rem;
+}
+#schedule-fields .schedule-period-fields > div { min-width: 0; }
+#schedule-fields .schedule-wide { grid-column: 1 / -1; }
+#schedule-fields .schedule-locator { max-width: 16rem; }
+#schedule-fields .schedule-period-fields[hidden] { display: none; }
+@media (max-width: 575.98px) {
+    #schedule-actions > button { flex: 1 1 100%; }
 }

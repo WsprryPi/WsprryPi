@@ -6,6 +6,19 @@
     let selected=null,available=new Set(),sequence=0,serial=0;
     const element=(tag,classes,text)=>{const item=root.document.createElement(tag);if(classes)item.className=classes;if(text!==undefined)item.textContent=text;return item;};
     function tell(text){if(node('feedback'))node('feedback').textContent=text;}
+    function frequencyAccess(item){
+        if(!item?.frequency)return;
+        const {input,message}=item.frequency;
+        const advanced=root.SchedulingEditor?.advancedFor?.(item.target.device_id)??item.client.current?.saved.scheduling.solar.enabled;
+        input.disabled=!item.writable||advanced;
+        if(advanced&&message.dataset.previous===undefined){
+            message.dataset.previous=message.textContent;
+            message.textContent=root.SchedulingEditor.advancedHint;
+        }else if(!advanced&&message.dataset.previous!==undefined){
+            message.textContent=message.dataset.previous;
+            delete message.dataset.previous;
+        }
+    }
     function render(){
         if(!node('save'))return;
         const item=selected,client=item?.client,locked=root.ConfigurationRecovery?.active||root.PicoFirmwareSafety?.locked;
@@ -22,6 +35,8 @@
         node('read-output').disabled=!observable;
         node('stop').disabled=!observable||!item.output||Date.now()-item.outputAt>=30000||!client.stopAvailable||client.operation?.resource==='stop';
         for(const input of item?.panel.querySelectorAll('input,select,textarea')||[])input.disabled=!writable||input.dataset.piOptionalDisabled==='1';
+        if(item)item.writable=writable;
+        frequencyAccess(item);
         node('fields').setAttribute('aria-busy',String(!!item?.busy||!!client?.busy));root.SetupTargets?.editorChanged?.();
     }
     function field(item,key,rule,value,parent,onChange){
@@ -77,6 +92,7 @@
             }catch(_){message.textContent='This value is not supported. Correct it before saving.';input.setAttribute('aria-invalid','true');}
             item.output=null;render();
         });
+        if(key==='Frequency'&&parent.closest('[data-pi-section="WSPR"]'))item.frequency={input,message};
         row.append(label,input,message);parent.append(row);
     }
     function build(item){
@@ -98,7 +114,8 @@
     async function refresh(item){
         const invalid=!!item.panel.querySelector('[aria-invalid="true"]'),previous=item.client.context,revision=item.client.current?.revision;
         const scope=value=>value?JSON.stringify({binding:value.binding,capability_revision:value.capability_revision,pair:value.authorization?.pair_id,generation:value.authorization?.authorization_generation}):null;
-        await item.client.read();item.output=null;item.review=null;
+        const settings=await item.client.read();item.output=null;item.review=null;
+        if(selected===item)root.SchedulingEditor?.pairedRead?.(item.target.device_id,settings.saved.scheduling.solar.enabled);
         if(invalid&&previous&&(scope(previous)!==scope(item.client.context)||revision!==item.client.current?.revision)){
             item.client.pause();throw Object.assign(Error('revision_conflict'),{code:'revision_conflict'});
         }
@@ -106,7 +123,7 @@
     }
     root.PiTargetEditors=Object.freeze({
         get state(){return selected?{device:selected.target.device_id,paused:selected.client.paused,pending:!!selected.client.operation}:null;},
-        showTab(index){if(!selected)return;const sections=[['WSPR','CW'],['GPIO','Calibration','Si5351','Band GPIO'],['Operation']][index]||[];for(const group of selected.panel.children)group.hidden=!sections.includes(group.dataset.piSection);},
+        showTab(index){if(!selected)return;frequencyAccess(selected);const sections=[['WSPR','CW'],['GPIO','Calibration','Si5351','Band GPIO'],['Operation']][index]||[];for(const group of selected.panel.children)group.hidden=!sections.includes(group.dataset.piSection);},
         retainedTargets(){return [...entries.values()].filter(item=>item.client.dirty||item.client.operation||item.panel.querySelector('[aria-invalid="true"]')).map(item=>structuredClone(item.target));},
         leave(){++sequence;if(selected)selected.client.pause();selected=null;render();},
         targetsChanged(targets){available=new Set(targets.map(target=>target.device_id));if(selected&&!available.has(selected.target.device_id)){selected.client.pause();tell('This paired Pi is unavailable. Its draft is retained.');}render();},

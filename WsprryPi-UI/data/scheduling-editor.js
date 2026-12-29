@@ -4,12 +4,59 @@
     const node=id=>root.document.getElementById('schedule-'+id),copy=value=>structuredClone(value),entries=new Map();
     let selected=null,available=new Set(),serial=0,epoch=0;
     const el=(tag,classes,text)=>{const n=root.document.createElement(tag);if(classes)n.className=classes;if(text!==undefined)n.textContent=text;return n;};
-    function tell(item,text){if(item.requestEpoch!==epoch)return;item.feedback=text;if(selected===item){node('feedback').textContent=text;node('action-feedback').textContent=text;}}
-    function summary(solar){return (solar.enabled?'Solar selection on':'Ordinary schedule; solar selection off')+'; target locator '+(solar.location.locator||'not set')+'; day '+(solar.day.allow?'allowed':'skipped')+'; night '+(solar.night.allow?'allowed':'skipped')+'.';}
+    function tell(item,text){if(item.requestEpoch!==epoch)return;item.feedback=text;if(selected===item){node('feedback').textContent=text;}}
+    const advancedHint='Advanced Scheduling is enabled. Manage frequencies in Setup → Scheduling. Periods without their own list use these frequencies.';
+    let localKey='',localRead=0;
+    function showLocalMode(advanced){
+        const field=root.document.getElementById('frequencies'),hint=root.document.getElementById('frequencies-hint');
+        if(!field||!hint||root.ConfigurationRecovery?.active)return;
+        if(advanced){
+            if(!field.dataset.scheduleLock){
+                field.dataset.scheduleLock=field.disabled?'disabled':'enabled';
+                hint.dataset.basicText=hint.textContent;
+            }
+            field.disabled=true;
+            hint.textContent=advancedHint;
+        }else if(field.dataset.scheduleLock){
+            field.disabled=field.dataset.scheduleLock==='disabled';
+            hint.textContent=hint.dataset.basicText;
+            delete field.dataset.scheduleLock;delete hint.dataset.basicText;
+        }
+    }
+    // Signal Setup can open before Scheduling. Read only verified local settings
+    // without opening an editor, taking ownership of a draft, or sending a save.
+    async function localMode(target,refresh=false){
+        const key=target&&[target.device_id,target.connection_generation,target.profile_generation,root.ControllerMode?.verificationEpoch].join('/');
+        if(root.ConfigurationRecovery?.active||(!refresh&&key===localKey))return;
+        localKey=key;const request=++localRead;
+        if(!target||root.ControllerMode?.blocked)return;
+        const verification=root.ControllerMode?.verificationEpoch;
+        const item=entries.get(target.device_id);
+        if(item?.local&&item.inputs&&item.changed){showLocalMode(item.inputs.solar.checked);return;}
+        try{
+            const client=root.PiTargetClient.create({device:target.device_id,local:true,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'});
+            const settings=await client.read();
+            if(request===localRead&&!root.ControllerMode?.blocked&&verification===root.ControllerMode?.verificationEpoch)
+                showLocalMode(settings.saved.scheduling.solar.enabled);
+        }catch{if(request===localRead)localKey='';}
+    }
+    const periodNames={day:'Day',night:'Night',morning:'Sunrise',evening:'Sunset'};
+    function summary(solar){
+        if(!solar.enabled)return 'Basic Scheduling repeats the Signal Setup frequency list.';
+        const periods=Object.keys(periodNames).filter(key=>solar[key].allow||solar[key].enabled);
+        if(!solar.location.locator)return 'Enter a grid locator before the Pi can use this schedule.';
+        if(!periods.length)return 'No periods are selected. The Pi will wait until you allow a period.';
+        return 'Scheduled periods for '+solar.location.locator+' include '+periods.map(key=>periodNames[key]).join(', ')+'.';
+    }
     function row(parent,label,type,value,hint=''){
         const wrap=el('div','mb-3'),l=el('label','form-label',label),input=el('input',type==='checkbox'?'form-check-input ms-2':'form-control'),help=el('div','form-text',hint),id='schedule-field-'+(++serial);
         input.id=id;l.htmlFor=id;input.type=type;if(type==='checkbox')input.checked=value;else input.value=value??'';
-        help.id=id+'-hint';input.setAttribute('aria-describedby',help.id);input.autocomplete='off';wrap.append(l,input,help);parent.append(wrap);return input;
+        if(type==='checkbox'){
+            wrap.className='form-check form-switch';
+            input.className='form-check-input';input.setAttribute('role','switch');
+            l.className='form-check-label';
+        }
+        help.id=id+'-hint';input.setAttribute('aria-describedby',help.id);input.autocomplete='off';if(type==='checkbox')wrap.append(input,l,help);else wrap.append(l,input,help);parent.append(wrap);return input;
     }
     function validSolar(item,solar){
         const context=item.client.context,candidate=item.client.draft;candidate.scheduling.solar=solar;
@@ -30,10 +77,40 @@
         const connected=exists&&!c.paused&&!c.busy&&!item.busy&&available.has(c.device)&&!locked;
         const capable=connected&&c.context?.capabilities.some(v=>v.resource==='pi-scheduling'&&v.write);
         node('fields').inert=!connected;
-        if(item?.fields){item.fields.disabled=!capable;item.solarFields.disabled=!item.inputs.solar.checked;for(const period of item.periods){period.fields.disabled=!period.toggle.checked;period.heading.textContent=period.name[0].toUpperCase()+period.name.slice(1)+' · '+(Object.hasOwn(period.original,'enabled')?(period.toggle.checked?'gray-line on':'gray-line off'):(period.toggle.checked?'allow':'skip'));}}
+        const advanced=!!item?.inputs?.solar.checked;
+        const dirty=!!(item?.changed||c?.dirty);
+        const pending=!!c?.operation;
+        if(item?.fields){
+            item.fields.disabled=!capable;
+            item.solarFields.hidden=!advanced;
+            item.solarFields.disabled=!advanced;
+            item.basic.hidden=advanced;
+            item.warning.textContent=item.periods.some(period=>period.toggle.checked)?'':
+                'All periods are off. Turn on at least one period to allow transmissions.';
+            item.inputs.solar.setAttribute('aria-describedby',advanced?'schedule-description':'schedule-basic');
+            for(const period of item.periods){
+                // Let the operator repair a retained error without enabling transmissions.
+                const invalid=!!period.fields.querySelector('[aria-invalid=true]');
+                if(period.toggle.checked)period.repairing=false;
+                else if(invalid)period.repairing=true;
+                period.fields.disabled=!period.toggle.checked&&!period.repairing;
+                period.profile.parentElement.hidden=!period.wspr.value.trim();
+                period.fields.hidden=period.fields.disabled;
+                period.heading.textContent=periodNames[period.name]+' · '+(period.toggle.checked?'On':'Off');
+            }
+            if(item.local&&item.requestEpoch===epoch){++localRead;showLocalMode(advanced);}
+        }
+        node('status').hidden=!advanced||!!c?.paused;
+        if(item?.fields&&c.paused&&!dirty&&!pending)item.basic.hidden=true;
+        node('actions').hidden=!exists||(!advanced&&!dirty&&!pending&&!!item?.fields&&!c.paused);
+        node('save').hidden=!advanced&&!dirty;
+        node('preview').hidden=!advanced;
+        node('read').hidden=!advanced&&!!item?.fields&&!c.paused;
+        node('discard').hidden=!dirty||pending;
+        node('preview-result').hidden=!advanced;
         node('read').disabled=!exists||c.busy||item?.busy||locked;
         node('save').disabled=!!root.ControllerMode?.blocked||!capable||!item.valid||!c.dirty||!c.context.capabilities.some(v=>v.resource==='pi-config'&&v.write);
-        node('preview').disabled=!exists||!item.valid;node('discard').disabled=!exists||c.busy||item?.busy||!!c.operation||locked;
+        node('preview').disabled=!connected||!item.valid;node('discard').disabled=!exists||c.busy||item?.busy||!!c.operation||locked;
         node('check').hidden=!c?.operation;node('check').disabled=!exists||c.busy||item?.busy||locked;
         node('recovery').hidden=!c?.operation;node('read-review').disabled=!exists||c.busy||item?.busy||locked;
         node('confirm-review').disabled=!item?.review||!exists||c.busy||item?.busy||locked;
@@ -41,32 +118,53 @@
     }
     function observe(item,status){
         if(selected!==item||item.requestEpoch!==epoch)return;
-        const saved=item.client.current,rows=[['Saved solar selection',saved.saved.scheduling.solar.enabled?'Enabled':'Disabled'],['Saved revision',saved.revision],['Active revision',status?.active_revision||'Unknown'],['Application',saved.pending_application],['Configured output',item.client.draft.configuration.Operation['Transmit Backend']],['Transmit permission',status?(status.transmit_effective?'On':'Off'):'Unknown'],['Waiting reason',status?.waiting_reason||'Unknown'],['Target clock',status?.clock.state||'Unknown'],['Selected period',status?.selection||'Unknown'],['Selected RF frequencies (Hz)',status?.selected_frequencies_hz.join(', ')||'Unknown'],['Next start forecast (UTC nanoseconds)',status?.forecast==='known'?status.next_start_utc_ns:'Unknown'],['Prolonged solar window',status?.prolonged_window===null||status?.prolonged_window===undefined?'Unknown':status.prolonged_window?'Yes':'No'],['Observation age at read (ms)',status?.observation_age_ms??'Unknown']];
-        const compact=[['Solar selection',saved.saved.scheduling.solar.enabled?'On':'Off'],['Application',saved.pending_application],['Transmit',status?(status.transmit_effective?'On':'Off'):'Unknown']];
+        const saved=item.client.current;
+        if(status?.revision!==saved.revision)status=null;
+        const rows=[['Station output',saved.saved.configuration.Operation['Transmit Backend']],
+            ['Frequencies (Hz)',status?.selected_frequencies_hz.join(', ')||'Unavailable']];
+        const next=status?.forecast==='known'&&status.next_start_utc_ns!=null?new Date(Number(BigInt(status.next_start_utc_ns)/1000000n)).toISOString().slice(0,19).replace('T',' ')+' UTC':'Unavailable';
+        const compact=[['Scheduling',saved.saved.scheduling.solar.enabled?'Advanced':'Basic'],
+            ['Transmit',status?(status.transmit_effective?'On':'Off'):'Unknown'],['Next start estimate',next]];
         node('summary').replaceChildren();for(const [label,value]of compact){const group=el('div');group.append(el('dt','',label),el('dd','',String(value)));node('summary').append(group);}
-        node('hold').textContent=({clock:'The target is waiting for healthy UTC. Browser time does not supply execution time.',location:'The target is waiting for its own valid site location. No browser or controller location is used.',authority:'The Pi is waiting to confirm its saved configuration.',storage:'The target is holding work for durable storage recovery.',recovery:'The target requires execution reconciliation before another occurrence.',solar:'The target is waiting for an allowed solar window.',transmit_off:'Transmit is off.',disabled:'The Pi is waiting to transmit.'})[status?.waiting_reason]||'Forecasts are target observations and may be unknown. They do not prove execution.';
+        node('hold').textContent=({clock:'Waiting for the station clock to synchronize.',location:'Enter the station grid locator to start scheduling.',authority:'Waiting for the Pi to confirm its settings.',storage:'Check storage on the Pi.',recovery:'The Pi needs recovery before it can transmit.',solar:'Waiting for the next allowed period.',transmit_off:'Turn on Transmit when you are ready.',disabled:'The Pi is waiting to transmit.'})[status?.waiting_reason]||'';
+        if(saved.pending_application==='held')node('hold').textContent='The Pi has saved the schedule but cannot apply it yet.';
+        if(saved.pending_application==='next_occurrence')node('hold').textContent='The Pi will use these settings at the next scheduled start.';
         node('observation').replaceChildren();for(const [label,value]of rows)node('observation').append(el('dt','',label),el('dd','',String(value)));
     }
     function build(item){
-        const draft=item.client.draft;if(!draft)return;item.panel.replaceChildren();item.inputs={};item.periods=[];
-        const fields=el('fieldset','mt-3');item.fields=fields;item.panel.append(fields);
-        item.inputs.solar=row(fields,'Use Solar Day/Night Selection','checkbox',draft.scheduling.solar.enabled,'Off runs ordinary recurrence without solar location or solar clock prerequisites.');
+        const draft=item.client.draft;if(!draft)return;
+        item.baseline=editScope(item.client);
+        node('preview-result').textContent='';
+        item.panel.replaceChildren();item.inputs={};item.periods=[];
+        const fields=el('fieldset');item.fields=fields;item.panel.append(fields);
+        item.inputs.solar=row(fields,'Advanced Scheduling','checkbox',draft.scheduling.solar.enabled);
+        item.basic=el('p','form-text mt-2 mb-0','Manage Basic Scheduling in Setup → Signal Setup → WSPR Transmission Plan. The station uses each frequency in order, then repeats the list.');
+        item.basic.id='schedule-basic';fields.append(item.basic);
         const solarFields=el('fieldset','mt-3');item.solarFields=solarFields;fields.append(solarFields);
-        item.inputs.locator=row(solarFields,'Target-Site Locator','text',draft.scheduling.solar.location.locator,'4, 6 or 8 characters. Uses this target’s locator center. Blank holds solar occurrences; it does not use the browser or controller location. Native Pi GPS is unavailable.');
+        solarFields.id='schedule-periods';
+        item.inputs.solar.setAttribute('aria-controls',solarFields.id);
+        solarFields.append(el('p','config-panel__summary mb-3','Choose when the station may transmit. The Pi calculates sunrise and sunset from the grid locator.'));
+        solarFields.firstChild.id='schedule-description';
+        item.inputs.locator=row(solarFields,'Station Grid Locator','text',draft.scheduling.solar.location.locator,'Enter 4, 6, or 8 characters, such as EM18IG. The station waits if this is blank.');
         item.inputs.locator.maxLength=8;
-        const note=el('p','form-text','Blank frequency overrides inherit this target’s saved Signal Setup values. WSPR keeps full lists, skips and saved band preferences; CW uses base Hz and the saved shift. Elevations use degrees, up to three decimals, −90 through +90; lower inclusive and upper exclusive.');solarFields.append(note);
+        item.inputs.locator.classList.add('schedule-locator');
+        item.warning=el('p','form-text text-warning-emphasis');
+        item.warning.setAttribute('role','status');
+        solarFields.append(item.warning);
+        solarFields.append(el('p','form-text','Open a period to choose its frequencies. Blank frequency fields use the saved values from Signal Setup.'));
         for(const name of ['day','night','morning','evening']){
             const original=copy(draft.scheduling.solar[name]),group=el('details','py-3 border-top'),heading=el('summary','h5',name[0].toUpperCase()+name.slice(1));group.append(heading);
-            const gray=Object.hasOwn(original,'enabled'),toggle=row(group,gray?'Use This Gray-Line Period':'Allow Occurrences','checkbox',gray?original.enabled:original.allow);
-            const inside=el('fieldset');group.append(inside);const values={name,original,toggle,fields:inside,heading};
-            if(gray){values.lower=row(inside,'Lower Elevation (Degrees)','text',String(original.lower_mdeg/1000));values.upper=row(inside,'Upper Elevation (Degrees)','text',String(original.upper_mdeg/1000));}
-            values.wspr=row(inside,'WSPR Frequency List Override','text',original.wspr_override?.Frequency||'','Blank inherits. Use the existing Pi frequency-list syntax, including skip entries and selectors.');
-            const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR List Profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
-            for(const v of ['existing_common','wrc15']){const option=el('option','',v==='wrc15'?'WRC-15':'Existing common');option.value=v;select.append(option);}select.value=original.wspr_override?.['Frequency Profile']||draft.configuration.WSPR['Frequency Profile'];values.profile=select;profileWrap.append(label,select);inside.append(profileWrap);
-            values.cw=row(inside,'CW Base Override (Hz)','text',original.cw_base_hz||'','Blank inherits. Positive decimal Hz, up to eight places; the saved CW shift is preserved.');
+            const gray=Object.hasOwn(original,'enabled'),toggle=row(group,gray?'Use this period':'Allow transmissions','checkbox',gray?original.enabled:original.allow);
+            const inside=el('fieldset','schedule-period-fields mt-3');group.append(inside);const values={name,original,toggle,fields:inside,heading};
+            if(gray){inside.append(el('p','form-text mb-2 schedule-wide','Choose the sun’s angle above the horizon. Negative angles are below the horizon. The period includes the lower limit and ends at the upper limit.'));values.lower=row(inside,'Sun’s Lower Angle (°)','text',String(original.lower_mdeg/1000));values.upper=row(inside,'Sun’s Upper Angle (°)','text',String(original.upper_mdeg/1000));}
+            values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'','Enter bands or dial frequencies in order, such as 20m 40m. Use 0 to skip a slot.');
+            values.wspr.parentElement.classList.add('schedule-wide');
+            const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR Frequency Profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
+            for(const v of ['existing_common','wrc15']){const option=el('option','',v==='wrc15'?'WRC-15':'Existing/Common');option.value=v;select.append(option);}select.value=original.wspr_override?.['Frequency Profile']||draft.configuration.WSPR['Frequency Profile'];values.profile=select;profileWrap.append(label,select);inside.append(profileWrap);
+            values.cw=row(inside,'CW Base Frequency (Hz)','text',original.cw_base_hz||'','The station keeps the CW shift from Signal Setup.');
             item.periods.push(values);solarFields.append(group);
         }
-        item.changed=false;item.valid=true;item.panel.oninput=()=>update(item);item.panel.onchange=()=>update(item);
+        item.panel.removeAttribute('aria-invalid');item.changed=false;item.valid=true;item.panel.oninput=()=>update(item);item.panel.onchange=()=>update(item);
     }
     function parse(item){
         const baseline=item.client.draft.scheduling.solar,solar=copy(baseline),errors=[];
@@ -77,8 +175,8 @@
         };
         const check=(input,message,apply)=>{const probe=copy(baseline);apply(probe);if(!validSolar(item,probe))invalid(input,message);};
         solar.enabled=item.inputs.solar.checked;solar.location.locator=item.inputs.locator.value||null;
-        check(item.inputs.locator,'Target-Site Locator: use 4, 6 or 8 valid Maidenhead characters, or leave blank.',probe=>probe.location.locator=solar.location.locator);
-        for(const p of item.periods){const value=solar[p.name],label=p.name[0].toUpperCase()+p.name.slice(1);if(Object.hasOwn(value,'enabled')){
+        check(item.inputs.locator,'Enter a valid 4, 6, or 8 character grid locator.',probe=>probe.location.locator=solar.location.locator);
+        for(const p of item.periods){const value=solar[p.name],label=periodNames[p.name];if(Object.hasOwn(value,'enabled')){
             value.enabled=p.toggle.checked;
             const number=input=>{
                 if(!/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]{1,3})?$/.test(input.value)||Math.abs(Number(input.value))>90){invalid(input,label+': use elevation degrees from −90 through +90, with up to three decimals.');return null;}
@@ -88,39 +186,69 @@
             if(value.lower_mdeg!==null&&value.upper_mdeg!==null&&value.lower_mdeg>=value.upper_mdeg){invalid(p.lower,label+': lower elevation must be below upper elevation.');invalid(p.upper,label+': upper elevation must be above lower elevation.');}
         }else value.allow=p.toggle.checked;
             value.wspr_override=p.wspr.value.trim()?{...(copy(p.original.wspr_override)||{'Frequency Profile':p.profile.value,'Band Preferences':copy(item.client.draft.configuration.WSPR['Band Preferences'])}),Frequency:p.wspr.value,'Frequency Profile':p.profile.value}:null;
-            check(p.wspr,label+': enter a supported WSPR list override, or leave blank to inherit.',probe=>probe[p.name].wspr_override=value.wspr_override);
+            check(p.wspr,label+': check the WSPR frequencies or leave the list blank.',probe=>probe[p.name].wspr_override=value.wspr_override);
             value.cw_base_hz=p.cw.value||null;
             check(p.cw,label+': use positive CW base Hz with up to eight decimal places and no trailing fractional zeros, or leave blank.',probe=>probe[p.name].cw_base_hz=value.cw_base_hz);
         }
         if(errors.length)throw Error(errors[0]);return solar;
     }
     function update(item){
-        if(selected!==item||item.busy||item.client.paused)return;item.changed=true;item.review=false;
-        try{item.client.setSolar(parse(item));item.valid=true;item.changed=item.client.dirty;tell(item,'Unsaved schedule changes.');}
-        catch(error){item.valid=false;tell(item,error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
+        if(selected!==item||item.busy||item.client.paused)return;item.changed=true;item.review=false;node('preview-result').textContent='';
+        try{item.client.setSolar(parse(item));item.valid=true;item.changed=item.client.dirty;tell(item,item.changed?'Choose Save schedule to apply your changes.':'');}
+        catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or discard changes.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
         item.panel.setAttribute('aria-invalid',String(!item.valid));render();
     }
-    async function run(action){const item=selected;if(!item||item.busy||root.ControllerMode?.blocked)return;const requestEpoch=epoch;item.busy=true;item.requestEpoch=requestEpoch;render();try{await action(item);}catch(error){tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Read or check again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The target refused this policy. Correct the retained draft; disabled periods are validated too.',unsupported_resource:'This target cannot currently write the selected scheduling resource. Its draft is retained.',target_context_unavailable:'This target has no verified current scheduling context. Read or reconnect before editing.',revision_conflict:'Saved values changed. Your draft is retained. Discard only after reviewing it.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||'This request is refused or unconfirmed. Keep the draft and check the earlier scheduling request.');}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
-    async function read(item){
-        await item.client.read();let status=null;try{status=await item.client.status();}catch(error){if(error.code==='connection_changed'){item.client.pause();throw error;}}
-        if(selected!==item||item.requestEpoch!==epoch)return;
-        if(item.valid&&!item.client.operation&&!item.client.dirty)item.changed=false;
+    async function run(action){const item=selected;if(!item||item.busy||root.ControllerMode?.blocked)return;const requestEpoch=epoch;item.busy=true;item.requestEpoch=requestEpoch;render();try{await action(item);}catch(error){tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Read or check again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi could not save this schedule. Check every period, including those turned off.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and select Refresh before editing.',revision_conflict:'Saved values changed. Your draft is retained. Discard only after reviewing it.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||'The request is unconfirmed. Check the connection and try Refresh.');}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
+    function editScope(client){
+        const {binding,capability_revision,authorization}=client.context;
+        return JSON.stringify([binding.device_id,binding.boot_id,binding.connection_generation,
+            binding.profile_generation,capability_revision,authorization?.pair_id,
+            authorization?.authorization_generation,client.current.revision]);
+    }
+    async function read(item,replacement=null){
+        const client=replacement||item.client;
+        await client.read();
+        // Invalid text only lives in the form. Never rebase it on another
+        // station revision just because the last parsed draft was clean.
+        if(!replacement&&item.changed&&!item.valid&&item.baseline!==editScope(client)){
+            client.pause();
+            throw Object.assign(Error('revision_conflict'),{code:'revision_conflict'});
+        }
+        let status=null;
+        try{status=await client.status();}
+        catch(error){if(error.code==='connection_changed'){client.pause();throw error;}}
+        if(selected!==item||item.requestEpoch!==epoch||!available.has(client.device))return;
+        if(replacement){item.client=client;item.changed=false;}
+        if(item.valid&&!client.operation&&!client.dirty)item.changed=false;
+        if(item.valid)item.baseline=editScope(client);
         if(!item.changed)build(item);
-        observe(item,status);tell(item,item.client.dirty?'Saved values read. Your unsaved scheduling draft is retained.':'Saved scheduling read. Active application and forecasts are separate observations.');
+        item.savedAdvanced=client.current.saved.scheduling.solar.enabled;
+        observe(item,status);
+        tell(item,!item.valid&&!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or discard changes.':
+            item.changed||client.dirty?'Your unsaved changes are still here.':'');
     }
     root.SchedulingEditor=Object.freeze({
+        localMode,advancedHint,
+        pairedRead(device,advanced){
+            const item=entries.get(device);
+            if(item&&!item.local)item.savedAdvanced=advanced;
+        },
+        advancedFor(device){
+            const item=entries.get(device);
+            return item?.changed?item.inputs.solar.checked:item?.savedAdvanced;
+        },
         get state(){return selected?{device:selected.client.device,pending:!!selected.client.operation,paused:selected.client.paused,changed:selected.changed}:null;},
         retainedTargets({remoteOnly=false}={}){return [...entries.values()].filter(i=>(!remoteOnly||!i.local)&&(i.changed||i.client.dirty||i.client.operation)).map(i=>copy(i.target));},
-        targetsChanged(targets){available=new Set(targets.map(t=>t.device_id));if(selected&&!available.has(selected.client.device)){selected.client.pause();tell(selected,'This target is unavailable. Its confirmed settings and draft are retained; read or reconnect before editing.');}render();},
+        targetsChanged(targets){available=new Set(targets.map(t=>t.device_id));if(selected&&!available.has(selected.client.device)){selected.client.pause();tell(selected,'This Pi is unavailable. Reconnect and select Refresh to resume editing.');}render();},
         leave(){++epoch;if(selected)selected.client.pause();selected=null;},
         async select(target,local=false){
             const generation=++epoch;if(selected)selected.client.pause();let item=entries.get(target.device_id);
             if(!item){if(entries.size>=64){
                 selected=null;node('fields').replaceChildren();node('identity').textContent=target.name+' · '+target.device_id+' · unavailable';node('summary').replaceChildren(el('dt','','Selected target status'),el('dd','','Unknown; this target has no editor context.'));
-                for(const key of ['hold','action-feedback','review-values','preview-result'])node(key).textContent='';node('observation').replaceChildren();
+                for(const key of ['hold','review-values','preview-result'])node(key).textContent='';node('observation').replaceChildren();
                 node('feedback').textContent='Scheduling draft limit reached for this page. All 64 target entries are retained. Return to a retained target to resolve or copy needed drafts before reloading. No settings were sent.';render();return;
             }item={target:copy(target),client:root.PiTargetClient.create({device:target.device_id,local,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'}),panel:el('div'),local,busy:false,changed:false,valid:false,periods:[]};entries.set(target.device_id,item);}
-            selected=item;node('fields').replaceChildren(item.panel);node('identity').textContent=target.name+' · '+target.device_id+' · '+(local?'local Pi':'paired TLS');node('feedback').textContent=item.feedback||'Reading target scheduling…';node('action-feedback').textContent='';node('preview-result').textContent='';node('observation').replaceChildren();node('summary').replaceChildren(el('dt','','Selected target status'),el('dd','','Unknown until a verified read completes.'));node('hold').textContent='';node('review-values').textContent='';item.review=false;render();
+            selected=item;node('fields').replaceChildren(item.panel);node('identity').textContent=target.name+' · '+target.device_id+' · '+(local?'local Pi':'paired TLS');node('feedback').textContent=item.feedback||'Loading schedule…';node('preview-result').textContent='';node('observation').replaceChildren();node('summary').replaceChildren();node('hold').textContent='';node('review-values').textContent='';item.review=false;render();
             if(!available.has(target.device_id)){item.requestEpoch=generation;item.client.pause();tell(item,'This Pi is unavailable. Its scheduling draft and earlier request are retained read-only. Selection does not reconnect or send settings.');render();return;}
             await run(read);if(generation!==epoch)item.client.pause();
         }
@@ -128,10 +256,14 @@
     function init(){if(!node('fields'))return;
         root.addEventListener('wsprry-host-status', render);
         node('read').addEventListener('click',()=>void run(read));
-        node('save').addEventListener('click',()=>void run(async item=>{if(!item.valid)throw Error('Correct the schedule before saving.');const result=await item.client.save();if(result.state==='committed'){item.changed=false;await read(item);tell(item,'Schedule saved and read back.');}else tell(item,'Policy save is unconfirmed or refused. Draft retained; check the earlier request.');}));
+        node('save').addEventListener('click',()=>void run(async item=>{if(!item.valid)throw Error('Correct the schedule before saving.');const result=await item.client.save();if(result.state==='committed'){item.changed=false;await read(item);tell(item,'Schedule saved.');}else tell(item,'Save unconfirmed. Check save status before trying again.');}));
         node('check').addEventListener('click',()=>void run(async item=>{const result=await item.client.check();if(['committed','rejected'].includes(result.state)){await read(item);tell(item,'Earlier result '+result.state+'. No next action was submitted. Review the retained draft.');}else tell(item,'The earlier request remains unknown. Read current scheduling for review.');}));
-        node('preview').addEventListener('click',()=>{if(selected&&selected.valid)node('preview-result').textContent='Draft only: '+summary(parse(selected))+' Target-reported forecasts above describe saved execution, not this draft. No settings were sent.';});
-        node('discard').addEventListener('click',()=>void run(async item=>{if((item.changed||item.client.dirty)&&!root.confirm('Discard this target’s scheduling draft and read saved settings?'))return;item.client=root.PiTargetClient.create({device:item.target.device_id,local:item.local,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'});item.changed=false;await read(item);}));
+        node('preview').addEventListener('click',()=>{if(selected?.valid)node('preview-result').textContent=summary(selected.client.draft.scheduling.solar);});
+        node('discard').addEventListener('click',()=>void run(async item=>{
+            if((item.changed||item.client.dirty)&&!root.confirm('Discard your changes and reload the saved schedule?'))return;
+            const replacement=root.PiTargetClient.create({device:item.target.device_id,local:item.local,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'});
+            await read(item,replacement);
+        }));
         node('read-review').addEventListener('click',()=>void run(async item=>{
             const requestEpoch=epoch,value=await item.client.readRecovery();
             if(selected!==item||requestEpoch!==epoch)return;
