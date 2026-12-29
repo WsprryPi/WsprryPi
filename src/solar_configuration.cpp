@@ -13,7 +13,10 @@ namespace {
 using Json=nlohmann::json;
 void require(bool v){if(!v)throw std::invalid_argument("invalid_solar_configuration");}
 SolarWsprList parse_list(const Json &v,const ArgParserConfig &ordinary){
-    SolarWsprList result;result.frequencies=v.at("Frequency").get<std::string>();result.profile=v.at("Frequency Profile").get<std::string>();
+    SolarWsprList result;result.frequencies=v.at("Frequency").get<std::string>();
+    // The stored period profile remains part of the validated document. Resolve
+    // bare presets against the current station profile, including after edits.
+    result.profile=ordinary.wspr.frequency_profile;
     for(const auto &[key,value]:v.at("Band Preferences").items()){
         if(value.is_string())result.preferences[key]=value.get<std::string>();
         else result.preferences[key]=value.get<std::uint64_t>();

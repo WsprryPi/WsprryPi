@@ -62,10 +62,11 @@
     }
     function policyText(candidate){
         const schedule=candidate.scheduling,solar=schedule.solar,lines=['Signal Setup mode: '+candidate.configuration.Operation.Mode,'Solar selection: '+(solar.enabled?'on':'off'),'Target locator: '+(stationGrid(candidate)||'not set')];
+        lines.push('Station frequency profile '+candidate.configuration.WSPR['Frequency Profile']);
         for(const name of ['day','night','morning','evening']){
             const period=solar[name],list=period.wspr_override||candidate.configuration.WSPR;
             lines.push(name+': '+(Object.hasOwn(period,'enabled')?(period.enabled?'on':'off')+'; elevation ['+period.lower_mdeg/1000+', '+period.upper_mdeg/1000+') degrees':period.allow?'allow':'skip'));
-            lines.push('  WSPR '+(period.wspr_override?'override':'inherits')+': '+list.Frequency+'; profile '+list['Frequency Profile']+'; band preferences '+JSON.stringify(list['Band Preferences']));
+            lines.push('  WSPR '+(period.wspr_override?'override':'inherits')+': '+list.Frequency+'; band preferences '+JSON.stringify(list['Band Preferences']));
             lines.push('  CW base '+(period.cw_base_hz?'override: '+period.cw_base_hz:'inherits: '+candidate.configuration.CW['Base Frequency'])+' Hz; saved shift '+candidate.configuration.CW['Shift Hz']+' Hz');
         }
         return lines.join('\n');
@@ -93,7 +94,6 @@
                 if(period.toggle.checked)period.repairing=false;
                 else if(invalid)period.repairing=true;
                 period.fields.disabled=!period.toggle.checked&&!period.repairing;
-                if(period.profile)period.profile.parentElement.hidden=!period.wspr.value.trim();
                 period.fields.hidden=period.fields.disabled;
                 period.heading.textContent=periodNames[period.name]+': '+(period.toggle.checked?'Enabled':'Disabled');
             }
@@ -125,14 +125,15 @@
         item.modeLegend=el('legend','h5 mb-2');
         item.modeLegend.id='schedule-signal-mode';
         solarFields.append(item.modeLegend);
-        const description=el('p','config-panel__summary mb-3','Choose when the station may transmit. The Pi calculates sunrise and sunset from the grid locator in Station Setup.');
+        const description=el('p','config-panel__summary mb-3',
+            'The Pi calculates sunrise and sunset from the grid locator in Station Setup. '+
+            (wspr?'All periods use Frequency Profile, Random Offset, and Planning Mode from Signal Setup. ':'')+
+            'Open a period to set its frequencies, or leave them blank to use the saved Signal Setup values.');
         description.id='schedule-description';
         solarFields.append(description);
-        if(wspr)solarFields.append(el('p','form-text','All periods use the Random Offset and Planning Mode settings saved in Signal Setup.'));
         item.warning=el('p','form-text text-warning-emphasis');
         item.warning.setAttribute('role','status');
         solarFields.append(item.warning);
-        solarFields.append(el('p','form-text','Open a period to choose its frequencies. Blank frequency fields use the saved values from Signal Setup.'));
         for(const name of ['day','night','morning','evening']){
             const original=copy(draft.scheduling.solar[name]),group=el('details','py-3 border-top'),heading=el('summary','h5',name[0].toUpperCase()+name.slice(1));group.append(heading);
             const gray=Object.hasOwn(original,'enabled'),toggle=row(group,gray?'Use this period':'Allow transmissions','checkbox',gray?original.enabled:original.allow);
@@ -141,8 +142,6 @@
             if(wspr){
                 values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'',wsprFrequencyHint);
                 values.wspr.parentElement.classList.add('schedule-wide');
-                const profileWrap=el('div','mb-3'),label=el('label','form-label','WSPR Frequency Profile'),select=el('select','form-select');select.id='schedule-profile-'+(++serial);label.htmlFor=select.id;
-                for(const v of ['existing_common','wrc15']){const option=el('option','',v==='wrc15'?'WRC-15':'Existing/Common');option.value=v;select.append(option);}select.value=original.wspr_override?.['Frequency Profile']||draft.configuration.WSPR['Frequency Profile'];values.profile=select;profileWrap.append(label,select);inside.append(profileWrap);
             }else{
                 const hint={QRSS:'Set the QRSS carrier frequency.',FSKCW:'Set the space frequency. Signal Setup supplies the shift.',DFCW:'Set the dot frequency. Signal Setup supplies the shift.'};
                 values.cw=row(inside,'CW Base Frequency (Hz)','text',original.cw_base_hz||'',hint[mode]);
@@ -173,10 +172,13 @@
         }else value.allow=p.toggle.checked;
             // The copied period retains the inactive mode's complete saved override.
             if(p.wspr){
-                value.wspr_override=p.wspr.value.trim()?{...(copy(p.original.wspr_override)||{'Frequency Profile':p.profile.value,'Band Preferences':copy(draft.configuration.WSPR['Band Preferences'])}),Frequency:p.wspr.value,'Frequency Profile':p.profile.value}:null;
-                // An unchanged stored override may have been saved with another backend.
-                const original=p.original.wspr_override;
-                const changed=p.wspr.value!==original?.Frequency||p.profile.value!==original?.['Frequency Profile'];
+                const original=p.original.wspr_override,station=draft.configuration.WSPR;
+                const changed=p.wspr.value!==(original?.Frequency??'');
+                if(!changed)value.wspr_override=copy(original);
+                else value.wspr_override=p.wspr.value.trim()?{
+                    Frequency:p.wspr.value,'Frequency Profile':station['Frequency Profile'],
+                    'Band Preferences':copy((original||station)['Band Preferences'])
+                }:null;
                 const error=value.wspr_override&&changed
                     ? wsprFrequencyError(p.wspr.value,draft.configuration.Operation['Transmit Backend'],
                         value.wspr_override['Band Preferences'],draft.configuration.GPIO['Use Direct PPS Calibration']) : '';
@@ -326,6 +328,12 @@
             // Mirror the station grid in the existing wire field only on explicit save.
             const draft=item.client.draft;
             draft.scheduling.solar.location.locator=stationGrid(draft);
+            // Mirror the shared profile only on explicit WSPR saves. Older
+            // station software still reads this field from each period.
+            if(item.mode==='WSPR')for(const {name} of item.periods){
+                const list=draft.scheduling.solar[name].wspr_override;
+                if(list)list['Frequency Profile']=draft.configuration.WSPR['Frequency Profile'];
+            }
             item.client.setSolar(draft.scheduling.solar);
             let result;
             try{result=await item.client.save();}

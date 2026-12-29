@@ -18,6 +18,8 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
  assert(control.validControllerDocument(context,'target-context'));
  settings.saved.configuration.Operation["Transmit Backend"]="rp1-gpclk";
   settings.saved.configuration.WSPR['Grid Square']='em18Ig';
+  settings.saved.configuration.WSPR['Frequency Profile']='wrc15';
+  settings.saved.scheduling.solar.night.wspr_override={Frequency:'60m','Frequency Profile':'existing_common','Band Preferences':{'8m':40680000}};
   settings.saved.configuration.WSPR['Use Random Offset']=true;
   settings.saved.configuration.WSPR['Planner Preference']='prefer_paired';
   settings.saved.scheduling.solar.location.locator='FN42AB';
@@ -102,8 +104,11 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert(await run("document.querySelector('#schedule-fields [role=switch]').getAttribute('aria-controls')==='schedule-periods'"));
   await captureState('basic','#setup-scheduling',[1440,390]);
   await field('Advanced Scheduling',true);
+  await run("document.querySelectorAll('#schedule-periods details')[1].querySelector('input[type=checkbox]').click()");
+  for(const value of ['30m','60m'])await run(`(()=>{const n=document.querySelectorAll('#schedule-periods details')[1].querySelector('input[type=text]');n.value='${value}';n.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await run("document.querySelectorAll('#schedule-periods details')[1].querySelector('input[type=checkbox]').click()");
   await field('Advanced Scheduling',false);
-  assert.equal(await run('SchedulingEditor.state.changed'),false,'A stale stored locator alone must not dirty the schedule');
+  assert.equal(await run('SchedulingEditor.state.changed'),false,'Restoring a list and toggles must not dirty the schedule for a stale locator or profile');
   await field('Advanced Scheduling',true);
   assert(await run("!document.getElementById('schedule-periods').hidden && document.getElementById('schedule-basic').hidden"));
   assert(await run("!document.getElementById('schedule-fields').textContent.includes('Station Grid Locator') && document.getElementById('schedule-description').textContent.includes('grid locator in Station Setup')"));
@@ -139,13 +144,13 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   async function checkMode(mode){
    const wspr=mode==='WSPR';
    assert.equal(await run("document.getElementById('schedule-signal-mode').innerText"),'Signal Setup mode: '+mode);
-   assert.equal(await run("document.getElementById('schedule-periods').innerText.includes('All periods use the Random Offset and Planning Mode settings saved in Signal Setup.')"),wspr);
+   assert.equal(await run("document.getElementById('schedule-periods').innerText.includes('All periods use Frequency Profile, Random Offset, and Planning Mode from Signal Setup.')"),wspr);
    const labels=await run("[...document.querySelectorAll('#schedule-periods label')].map(l=>l.textContent)");
-   for(const [label,count] of [['WSPR Frequencies',wspr?4:0],['WSPR Frequency Profile',wspr?4:0],['CW Base Frequency (Hz)',wspr?0:4],['Sun’s Lower Angle (°)',2]])
+   for(const [label,count] of [['WSPR Frequencies',wspr?4:0],['WSPR Frequency Profile',0],['CW Base Frequency (Hz)',wspr?0:4],['Sun’s Lower Angle (°)',2]])
     assert.equal(labels.filter(v=>v===label).length,count,mode+' '+label);
   }
   await checkMode('WSPR');
-  assert(await run("document.querySelector('#schedule-fields details select').checkVisibility()"));
+  assert(await run("!document.querySelector('#schedule-fields details select')"));
   const checkAdvanced=async changed=>{
    assert(await run("document.querySelector('#schedule-fields [role=switch]').checked"));
    assert.equal(await run("SchedulingEditor.state.changed"),changed);
@@ -180,6 +185,8 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert.equal(writeCount(),1);assert.equal(settings.saved.scheduling.enabled,undefined);
   assert.equal(settings.saved.scheduling.solar.enabled,true);
   assert.equal(settings.saved.scheduling.solar.day.wspr_override.Frequency,pins);
+  assert.equal(settings.saved.scheduling.solar.day.wspr_override['Frequency Profile'],'wrc15');
+  assert.deepEqual(settings.saved.scheduling.solar.night.wspr_override,{Frequency:'60m','Frequency Profile':'wrc15','Band Preferences':{'8m':40680000}});
   assert.equal(settings.saved.configuration.WSPR['Use Random Offset'],true);
   assert.equal(settings.saved.configuration.WSPR['Planner Preference'],'prefer_paired');
   assert.equal(settings.saved.scheduling.solar.location.locator,'EM18IG');
@@ -222,7 +229,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await run("document.getElementById('schedule-read-review').click()");
   await waitFor(()=>run("!document.getElementById('schedule-confirm-review').disabled"),'full current recovery policy');
   const review=await run("document.getElementById('schedule-review-values').textContent");
-  for(const expected of ['Signal Setup mode: WSPR',settings.revision,'14097000.12345678','elevation [-6, 6)','band preferences','profile existing_common','saved shift 500 Hz','inherits: 14096900','Retained raw entries'])assert(review.includes(expected),'Recovery includes '+expected);
+  for(const expected of ['Signal Setup mode: WSPR',settings.revision,'14097000.12345678','elevation [-6, 6)','band preferences','Station frequency profile wrc15','saved shift 500 Hz','inherits: 14096900','Retained raw entries'])assert(review.includes(expected),'Recovery includes '+expected);
   assert.equal(writeCount(),2,'Recovery read never sends the retained draft');
   await captureState('recovery','#schedule-review-values');
   holdReview=true;await run("document.getElementById('schedule-read-review').click()");await waitFor(()=>heldReview,'held recovery read');

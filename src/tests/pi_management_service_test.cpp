@@ -299,6 +299,21 @@ int main(){
       if(entry.contains("enabled"))entry["enabled"]=true;
       entry["wspr_override"]={{"Frequency",dial},{"Frequency Profile","existing_common"},{"Band Preferences",Json::object()}};
   }
+  auto presets=bands;
+  for(const auto *name:{"day","night","morning","evening"})
+      presets["solar"][name]["wspr_override"]["Frequency"]="60m 60m:legacy 60m:wrc15 14095600";
+  auto station=config;
+  for(const auto *profile:{"wrc15","existing_common"}){
+      station.wspr.frequency_profile=profile;
+      const auto policy=parse_solar_configuration(presets,station);
+      for(const auto *period:{&policy.day,&policy.night,&policy.morning,&policy.evening}){
+          const auto &list=period->wspr_override.value();
+          check(list.profile==profile&&list.entries.size()==4&&
+                list.entries[0].dial_frequency_hz==(list.profile=="wrc15"?5364700:5287200)&&
+                list.entries[1].dial_frequency_hz==5287200&&list.entries[2].dial_frequency_hz==5364700&&
+                list.entries[3].dial_frequency_hz==14095600,"Every period follows the station profile only for bare presets");
+      }
+  }
   const auto numeric=parse_solar_configuration(bands,config);
   check(numeric.day.wspr_override->entries.front().dial_frequency_hz==20&&
         numeric.night.wspr_override->entries.front().dial_frequency_hz==40&&
