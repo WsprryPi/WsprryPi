@@ -105,9 +105,15 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert(await run("!document.getElementById('schedule-fields').textContent.includes('Station Grid Locator') && document.getElementById('schedule-description').textContent.includes('grid locator in Station Setup')"));
   assert(await run("document.getElementById('schedule-periods').textContent.includes('All periods are off')"));
   const periodHeadings=()=>run("[...document.querySelectorAll('#schedule-periods details > summary')].map(s=>s.textContent)");
-  assert.deepEqual(await periodHeadings(),['Day: Disabled','Night: Disabled','Sunrise: Disabled','Sunset: Disabled']);
+  assert.deepEqual(await periodHeadings(),['Day: Disabled','Night: Disabled','Morning Gray Line: Disabled','Evening Gray Line: Disabled']);
+  const toggleGrayLines=()=>run("document.querySelectorAll('#schedule-periods details:nth-last-of-type(-n+2) input[type=checkbox]').forEach(input=>input.click())");
+  await toggleGrayLines();
+  assert.deepEqual(await periodHeadings(),['Day: Disabled','Night: Disabled','Morning Gray Line: Enabled','Evening Gray Line: Enabled']);
+  await run("document.getElementById('schedule-preview').click()");
+  assert(await run("document.getElementById('schedule-preview-result').textContent.includes('Morning Gray Line, Evening Gray Line')"));
+  await toggleGrayLines();
   await run("document.querySelector('#schedule-fields details').open=true");await field('Allow transmissions',true);
-  assert.deepEqual(await periodHeadings(),['Day: Enabled','Night: Disabled','Sunrise: Disabled','Sunset: Disabled']);
+  assert.deepEqual(await periodHeadings(),['Day: Enabled','Night: Disabled','Morning Gray Line: Disabled','Evening Gray Line: Disabled']);
   await field('WSPR Frequencies','20');
   assert(await run("document.querySelector('#schedule-fields input[aria-invalid=true]').value==='20' && document.getElementById('schedule-save').disabled"));
   await captureState('dial-error','#schedule-fields input[aria-invalid=true]',[1440,390]);
@@ -129,7 +135,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert(await run("!document.getElementById('schedule-save').disabled"));
   async function checkMode(mode){
    const wspr=mode==='WSPR';
-   assert.equal(await run("document.getElementById('schedule-signal-mode').innerText"),'Signal Setup mode · '+mode);
+   assert.equal(await run("document.getElementById('schedule-signal-mode').innerText"),'Signal Setup mode: '+mode);
    const labels=await run("[...document.querySelectorAll('#schedule-periods label')].map(l=>l.textContent)");
    for(const [label,count] of [['WSPR Frequencies',wspr?4:0],['WSPR Frequency Profile',wspr?4:0],['CW Base Frequency (Hz)',wspr?0:4],['Sun’s Lower Angle (°)',2]])
     assert.equal(labels.filter(v=>v===label).length,count,mode+' '+label);

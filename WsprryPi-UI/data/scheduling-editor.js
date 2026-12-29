@@ -40,7 +40,7 @@
                 showLocalMode(settings.saved.scheduling.solar.enabled);
         }catch{if(request===localRead)localKey='';}
     }
-    const periodNames={day:'Day',night:'Night',morning:'Sunrise',evening:'Sunset'};
+    const periodNames={day:'Day',night:'Night',morning:'Morning Gray Line',evening:'Evening Gray Line'};
     function stationGrid(candidate){
         const grid=candidate.configuration.WSPR['Grid Square'];
         const match=/^[ \t\r\n\f\v]*([A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2})?)?)[ \t\r\n\f\v]*$/i.exec(grid);
@@ -88,7 +88,7 @@
         const pending=!!c?.operation;
         if(item?.fields){
             item.fields.disabled=!capable;
-            item.modeLegend.textContent=(c.paused&&dirty?'Draft mode':'Signal Setup mode')+' · '+item.mode;
+            item.modeLegend.textContent=(c.paused&&dirty?'Draft mode · ':'Signal Setup mode: ')+item.mode;
             item.solarFields.hidden=!advanced;
             item.solarFields.disabled=!advanced;
             item.basic.hidden=advanced;
