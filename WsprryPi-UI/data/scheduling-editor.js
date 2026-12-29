@@ -100,14 +100,32 @@
             }
             if(item.local&&item.requestEpoch===epoch){++localRead;showLocalMode(advanced);}
         }
-        node('status').hidden=!advanced||!!c?.paused;
+        // A lost receipt pauses the client. Show the selection without
+        // presenting observations from before the save as current status.
+        node('status').hidden=!advanced||(c.paused&&!pending);
+        node('hold').hidden=pending;
+        node('observation').closest('details').hidden=pending;
+        if(advanced){
+            const summary=node('summary');
+            let mode=summary.querySelector('[data-schedule-mode]');
+            if(!mode){
+                const group=el('div');
+                mode=el('dd');
+                mode.dataset.scheduleMode='';
+                group.append(el('dt','','Selected schedule'),mode);
+                summary.prepend(group);
+            }
+            const state=pending?' (save unconfirmed)':dirty?' (unsaved changes)':'';
+            mode.textContent='Advanced'+state;
+            for(const group of summary.children)group.hidden=pending&&!group.contains(mode);
+        }
         if(item?.fields&&c.paused&&!dirty&&!pending)item.basic.hidden=true;
         node('actions').hidden=!exists||(!advanced&&!dirty&&!pending&&!!item?.fields&&!c.paused);
         node('save').hidden=!advanced&&!dirty;
         node('preview').hidden=!advanced;
         node('read').hidden=!advanced&&!!item?.fields&&!c.paused;
-        node('discard').hidden=!dirty||pending;
-        node('preview-result').hidden=!advanced;
+        node('discard').hidden=!dirty||pending||!!item?.awaitingReadback;
+        node('preview-result').hidden=!advanced||!!item?.awaitingReadback;
         node('read').disabled=!exists||c.busy||item?.busy||locked;
         node('save').disabled=!!root.ControllerMode?.blocked||!capable||!item.valid||!c.dirty||!c.context.capabilities.some(v=>v.resource==='pi-config'&&v.write);
         node('preview').disabled=!connected||!item.valid;node('discard').disabled=!exists||c.busy||item?.busy||!!c.operation||locked;
@@ -120,12 +138,17 @@
         if(selected!==item||item.requestEpoch!==epoch)return;
         const saved=item.client.current;
         if(status?.revision!==saved.revision)status=null;
-        const rows=[['Station output',saved.saved.configuration.Operation['Transmit Backend']],
+        const rows=[['Last confirmed schedule',saved.saved.scheduling.solar.enabled?'Advanced':'Basic'],
+            ['Station output',saved.saved.configuration.Operation['Transmit Backend']],
             ['Frequencies (Hz)',status?.selected_frequencies_hz.join(', ')||'Unavailable']];
         const next=status?.forecast==='known'&&status.next_start_utc_ns!=null?new Date(Number(BigInt(status.next_start_utc_ns)/1000000n)).toISOString().slice(0,19).replace('T',' ')+' UTC':'Unavailable';
-        const compact=[['Scheduling',saved.saved.scheduling.solar.enabled?'Advanced':'Basic'],
-            ['Transmit',status?(status.transmit_effective?'On':'Off'):'Unknown'],['Next start estimate',next]];
-        node('summary').replaceChildren();for(const [label,value]of compact){const group=el('div');group.append(el('dt','',label),el('dd','',String(value)));node('summary').append(group);}
+        const compact=[['Transmit',status?(status.transmit_effective?'On':'Off'):'Unknown'],['Next start estimate',next]];
+        node('summary').replaceChildren();
+        for(const [label,value]of compact){
+            const group=el('div');
+            group.append(el('dt','',label),el('dd','',value));
+            node('summary').append(group);
+        }
         node('hold').textContent=({clock:'Waiting for the station clock to synchronize.',location:'Enter the station grid locator to start scheduling.',authority:'Waiting for the Pi to confirm its settings.',storage:'Check storage on the Pi.',recovery:'The Pi needs recovery before it can transmit.',solar:'Waiting for the next allowed period.',transmit_off:'Turn on Transmit when you are ready.',disabled:'The Pi is waiting to transmit.'})[status?.waiting_reason]||'';
         if(saved.pending_application==='held')node('hold').textContent='The Pi has saved the schedule but cannot apply it yet.';
         if(saved.pending_application==='next_occurrence')node('hold').textContent='The Pi will use these settings at the next scheduled start.';
@@ -198,7 +221,17 @@
         catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or discard changes.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
         item.panel.setAttribute('aria-invalid',String(!item.valid));render();
     }
-    async function run(action){const item=selected;if(!item||item.busy||root.ControllerMode?.blocked)return;const requestEpoch=epoch;item.busy=true;item.requestEpoch=requestEpoch;render();try{await action(item);}catch(error){tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Read or check again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi could not save this schedule. Check every period, including those turned off.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and select Refresh before editing.',revision_conflict:'Saved values changed. Your draft is retained. Discard only after reviewing it.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||'The request is unconfirmed. Check the connection and try Refresh.');}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
+    const unconfirmed='Select Check save status to see whether the Pi saved your changes.';
+    async function run(action){const item=selected;if(!item||item.busy||root.ControllerMode?.blocked)return;const requestEpoch=epoch;item.busy=true;item.requestEpoch=requestEpoch;render();try{await action(item);}catch(error){
+            if(item.awaitingReadback){
+                item.client.pause();
+                if(error.code==='revision_conflict'){
+                    item.awaitingReadback=false;
+                    tell(item,'Schedule saved, but the station settings changed again. Review your draft before discarding it.');
+                }else tell(item,'Schedule saved. Select Refresh to reload the station settings.');
+                return;
+            }
+            tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Read or check again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi could not save this schedule. Check every period, including those turned off.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and select Refresh before editing.',revision_conflict:'Saved values changed. Your draft is retained. Discard only after reviewing it.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||(item.client.operation?unconfirmed:'The request is unconfirmed. Check the connection and try Refresh.'));}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
     function editScope(client){
         const {binding,capability_revision,authorization}=client.context;
         return JSON.stringify([binding.device_id,binding.boot_id,binding.connection_generation,
@@ -218,13 +251,14 @@
         try{status=await client.status();}
         catch(error){if(error.code==='connection_changed'){client.pause();throw error;}}
         if(selected!==item||item.requestEpoch!==epoch||!available.has(client.device))return;
+        item.awaitingReadback=false;
         if(replacement){item.client=client;item.changed=false;}
         if(item.valid&&!client.operation&&!client.dirty)item.changed=false;
         if(item.valid)item.baseline=editScope(client);
         if(!item.changed)build(item);
         item.savedAdvanced=client.current.saved.scheduling.solar.enabled;
         observe(item,status);
-        tell(item,!item.valid&&!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or discard changes.':
+        tell(item,client.operation?unconfirmed:!item.valid&&!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or discard changes.':
             item.changed||client.dirty?'Your unsaved changes are still here.':'');
     }
     root.SchedulingEditor=Object.freeze({
@@ -253,11 +287,32 @@
             await run(read);if(generation!==epoch)item.client.pause();
         }
     });
+    async function handleSaveResult(item,result,checking=false){
+        if(result.state==='rejected'){
+            tell(item,'The Pi rejected the schedule. Select Refresh to review your unsaved changes.');
+            return;
+        }
+        if(result.state!=='committed'){
+            tell(item,checking?'The earlier save is still unconfirmed. Select Compare settings to review it.':unconfirmed);
+            return;
+        }
+        // The receipt confirms the write even if the following read fails.
+        item.savedAdvanced=item.inputs.solar.checked;
+        item.changed=false;
+        item.awaitingReadback=true;
+        await read(item);
+        if(!item.client.dirty)tell(item,'Schedule saved.');
+    }
     function init(){if(!node('fields'))return;
         root.addEventListener('wsprry-host-status', render);
         node('read').addEventListener('click',()=>void run(read));
-        node('save').addEventListener('click',()=>void run(async item=>{if(!item.valid)throw Error('Correct the schedule before saving.');const result=await item.client.save();if(result.state==='committed'){item.changed=false;await read(item);tell(item,'Schedule saved.');}else tell(item,'Save unconfirmed. Check save status before trying again.');}));
-        node('check').addEventListener('click',()=>void run(async item=>{const result=await item.client.check();if(['committed','rejected'].includes(result.state)){await read(item);tell(item,'Earlier result '+result.state+'. No next action was submitted. Review the retained draft.');}else tell(item,'The earlier request remains unknown. Read current scheduling for review.');}));
+        node('save').addEventListener('click',()=>void run(async item=>{
+            if(!item.valid)throw Error('Correct the schedule before saving.');
+            await handleSaveResult(item,await item.client.save());
+        }));
+        node('check').addEventListener('click',()=>void run(async item=>{
+            await handleSaveResult(item,await item.client.check(),true);
+        }));
         node('preview').addEventListener('click',()=>{if(selected?.valid)node('preview-result').textContent=summary(selected.client.draft.scheduling.solar);});
         node('discard').addEventListener('click',()=>void run(async item=>{
             if((item.changed||item.client.dirty)&&!root.confirm('Discard your changes and reload the saved schedule?'))return;

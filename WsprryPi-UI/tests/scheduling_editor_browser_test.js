@@ -9,7 +9,7 @@ const vectors=require('../../src/device_management/contract/control-controller-v
 const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
 (async()=>{
  const ui=path.resolve(__dirname,'..'),port=await freePort(),device='a'.repeat(32),host='b'.repeat(32),contract='Wsprry-Control/1';
- let php,proxy,browser,client,profile,failure,advertised=true,localMode=false,failSecond=false,holdReview=false,heldReview=false,releaseReview,lost=false,receipt=null;
+ let php,proxy,browser,client,profile,failure,advertised=true,localMode=false,failSecond=false,holdReview=false,heldReview=false,releaseReview,lost=false,rejectSave=false,failReadback=false,receipt=null;
  const calls=[],receipts=new Map(),context=sample('paired Pi context'),settings=sample('Pi closed target-settings');
  context.capabilities.push({...control.controllerPiDescriptors['pi-scheduling'],resource:'pi-scheduling',read:true,write:true,activation:'next_occurrence',maximum_bytes:32768});
  context.capabilities.push({...control.controllerPiDescriptors.stop,resource:'stop',read:false,write:true,activation:'immediate',maximum_bytes:32768});
@@ -33,12 +33,22 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
     calls.push({method:request.method,route});
     if(route.endsWith('/context')){if(failSecond&&device==='c'.repeat(32)){reply({contract,schema:'target-error',error:{code:'transport_unavailable',retryable:true}},503);return;}reply(context);return;}
     if(request.method==='GET'){
+     if(failReadback&&receipt&&route.endsWith('/settings')){
+      reply({contract,schema:'target-error',error:{code:'transport_unavailable',retryable:true}},503);return;
+     }
      if(holdReview&&route.endsWith('/settings')){holdReview=false;heldReview=true;releaseReview=()=>reply(settings,200,{'X-WsprryPi-Readback-Revision':'9'.repeat(64)});return;}
      if(route.endsWith('/status')){const value=sample('Pi closed conservative status');value.binding=structuredClone(context.binding);value.revision=settings.revision;value.solar_enabled=settings.saved.scheduling.solar.enabled;value.execution_owner=device;value.destination_id=device;reply(value);return;}
      reply(route.includes('/operations/')?receipts.get(route.split('/').at(-1)):settings,200,{'X-WsprryPi-Readback-Revision':'9'.repeat(64)});return;
     }
     let raw='';for await(const part of request)raw+=part;const body=JSON.parse(raw);assert.equal(body.binding.device_id,device);
     receipt={contract,schema:'target-operation',binding:body.binding,operation_id:body.operation_id,request_digest:'c'.repeat(64),revision:String(++revision).padStart(64,'0'),state:'committed',error:null};
+    if(rejectSave){
+     receipt={...receipt,state:'rejected',revision:null,error:{code:'candidate_invalid',retryable:false}};
+     receipts.set(receipt.operation_id,structuredClone(receipt));
+     if(lost)reply({contract,schema:'target-error',error:{code:'transport_unavailable',retryable:true}},503);
+     else reply(receipt);
+     return;
+    }
     if(body.candidate)settings.saved=structuredClone(body.candidate);
     settings.revision=receipt.revision;context.configuration_revision=receipt.revision;settings.candidate_digest=String(revision+10).padStart(64,'0');
     if(route.endsWith('/stop')){receipt.revision='e'.repeat(64);settings.saved.configuration.Operation.Transmit=false;settings.revision=receipt.revision;context.configuration_revision=receipt.revision;}
@@ -75,14 +85,32 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert(await run("document.getElementById('schedule-periods').textContent.includes('All periods are off')"));
   await run("document.querySelector('#schedule-fields details').open=true");await field('Allow transmissions',true);
   await field('CW Base Frequency (Hz)','14097000.12345678');
+  const selectedMode=()=>run("document.querySelector('#schedule-summary [data-schedule-mode]')?.checkVisibility() && document.querySelector('#schedule-summary [data-schedule-mode]').textContent");
+  assert.equal(await selectedMode(),'Advanced (unsaved changes)');
+  assert(await run("document.getElementById('schedule-observation').textContent.includes('Last confirmed scheduleBasic')"));
+  await captureState('draft-mode','#schedule-status',[1440,390]);
   await captureState('day','#schedule-periods',[1440,390]);
   assert.equal(await run("document.getElementById('schedule-enable')"),null,'No separate schedule permission');
   await run("document.getElementById('schedule-preview').click()");assert.equal(writeCount(),0,'Review draft is read-only');
   assert.equal(await run("document.getElementById('schedule-save').disabled"),false);
+  failReadback=true;
   await run("document.getElementById('schedule-save').click()");
+  await waitFor(()=>run("SchedulingEditor.state.paused && !SchedulingEditor.state.pending && !document.getElementById('schedule-read').disabled && document.getElementById('schedule-feedback').innerText.includes('Schedule saved. Select Refresh')"),'confirmed save survives failed readback');
+  assert(await run("document.getElementById('schedule-read').checkVisibility() && document.getElementById('schedule-save').disabled && !document.getElementById('schedule-status').checkVisibility()"));
+  const readCount=()=>calls.filter(call=>call.method==='GET'&&call.route.endsWith('/settings')).length;
+  const priorReads=readCount();
+  await run("document.getElementById('schedule-read').click()");
+  await waitFor(()=>readCount()>priorReads,'repeat failed read');
+  await waitFor(()=>run("!document.getElementById('schedule-read').disabled"),'repeat read settled');
+  assert(await run("document.getElementById('schedule-feedback').innerText.includes('Schedule saved.') && !document.getElementById('schedule-discard').checkVisibility() && !document.getElementById('schedule-preview-result').checkVisibility()"));
+  await captureState('confirmed-read-failed','#schedule-feedback',[1440,390]);
+  failReadback=false;
+  await run("document.getElementById('schedule-read').click()");
   await waitFor(()=>run("!document.getElementById('schedule-fields').inert"),'saved policy readback');
   assert.equal(writeCount(),1);assert.equal(settings.saved.scheduling.enabled,undefined);
   assert.equal(settings.saved.scheduling.solar.enabled,true);
+  assert.equal(await selectedMode(),'Advanced');
+  assert(await run("document.getElementById('schedule-observation').textContent.includes('Last confirmed scheduleAdvanced')"));
   await run("document.getElementById('radio-tab').click()");
   await waitFor(()=>run("document.querySelector('[data-pi-section=WSPR] input') && [...document.querySelectorAll('[data-pi-section=WSPR] label')].some(label=>label.textContent==='Frequency' && label.control.disabled && label.parentElement.textContent.includes('Advanced Scheduling'))"),'Paired station frequencies locked');
   settings.saved.scheduling.solar.enabled=false;
@@ -95,7 +123,11 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await waitFor(()=>run("!document.getElementById('schedule-fields').inert && SchedulingEditor.state && !SchedulingEditor.state.paused"),'Paired schedule restored');
   await field('Station Grid Locator','EM18II');lost=true;await run("document.getElementById('schedule-save').click()");
   await waitFor(()=>run("SchedulingEditor.state.pending&&!document.getElementById('schedule-check').disabled"),'lost policy save response');
+  assert.equal(await selectedMode(),'Advanced (save unconfirmed)');
+  assert(await run("!document.querySelector('#schedule-status details').checkVisibility() && !document.getElementById('schedule-hold').checkVisibility() && document.getElementById('schedule-summary').innerText.indexOf('Transmit')<0"));
   assert.equal(writeCount(),2);assert.equal(settings.saved.scheduling.enabled,undefined);
+  assert(await run("document.getElementById('schedule-feedback').innerText.includes('Check save status')"));
+  await captureState('unconfirmed','#schedule-status',[1440,390]);
   await run("document.getElementById('schedule-read-review').click()");
   await waitFor(()=>run("!document.getElementById('schedule-confirm-review').disabled"),'full current recovery policy');
   const review=await run("document.getElementById('schedule-review-values').textContent");
@@ -109,6 +141,8 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert.equal(await run("document.getElementById('schedule-confirm-review').disabled"),true,'Retired epoch cannot authorize review');assert.equal(await run("document.getElementById('schedule-review-values').textContent"),'');
   await run("document.getElementById('schedule-check').click()");
   await waitFor(()=>run("!SchedulingEditor.state.pending&&!SchedulingEditor.state.paused"),'exact enable receipt recovery');
+  await waitFor(()=>run("!document.getElementById('schedule-fields').inert && document.querySelector('#schedule-status details').checkVisibility()"),'station details restored after receipt');
+  assert.equal(await selectedMode(),'Advanced');
   assert.equal(writeCount(),2,'Receipt checking never resends enable');lost=false;
   // A retired ordinary read must not enable an unseen new saved candidate.
   await waitFor(()=>run("!document.getElementById('schedule-read').disabled&&!document.getElementById('pi-target-refresh').disabled"),'both target editors settled before ordinary-read race');
@@ -216,6 +250,28 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert(await run("!document.getElementById('frequencies-hint').textContent.includes('Advanced Scheduling') && document.getElementById('frequencies-hint').textContent.includes('20m')"));
   await field('Advanced Scheduling',true);
   assert(await run("document.getElementById('frequencies').disabled && !document.getElementById('schedule-periods').hidden"));
+  assert.equal(await selectedMode(),'Advanced (unsaved changes)');
+  rejectSave=true;
+  await run("document.getElementById('schedule-save').click()");
+  await waitFor(()=>run("SchedulingEditor.state.paused && document.getElementById('schedule-feedback').innerText.includes('rejected') && !document.getElementById('schedule-read').disabled"),'explicit rejection with refresh available');
+  rejectSave=false;
+  assert.equal(settings.saved.scheduling.solar.enabled,false);
+  await run("document.getElementById('schedule-read').click()");
+  await waitFor(()=>run("!document.getElementById('schedule-fields').inert"),'draft restored after rejected save');
+  assert.equal(await selectedMode(),'Advanced (unsaved changes)');
+  beforeLocal++;
+  assert.equal(writeCount(),beforeLocal);
+  rejectSave=true;lost=true;
+  await run("document.getElementById('schedule-save').click()");
+  await waitFor(()=>run("SchedulingEditor.state.pending && !document.getElementById('schedule-check').disabled"),'lost rejection');
+  rejectSave=false;lost=false;
+  await run("document.getElementById('schedule-check').click()");
+  await waitFor(()=>run("!SchedulingEditor.state.pending && document.getElementById('schedule-feedback').innerText.includes('rejected') && !document.getElementById('schedule-read').disabled"),'recovered rejection');
+  await run("document.getElementById('schedule-read').click()");
+  await waitFor(()=>run("!document.getElementById('schedule-fields').inert"),'draft after recovered rejection');
+  assert.equal(await selectedMode(),'Advanced (unsaved changes)');
+  beforeLocal++;
+  assert.equal(writeCount(),beforeLocal);
   // A concurrent saved policy must not replace this tab's unsaved policy on readback.
   await field('Station Grid Locator','EM18JJ');
   settings.saved.scheduling.solar.location.locator='FN42AB';

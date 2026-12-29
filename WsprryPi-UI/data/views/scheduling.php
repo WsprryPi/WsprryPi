@@ -4,7 +4,7 @@
         <legend>Transmission Schedule</legend>
         <div id="schedule-fields"></div>
         <div id="schedule-status" hidden>
-            <h3 class="cw-control-section__title mb-2">Saved Schedule</h3>
+            <h3 class="cw-control-section__title mb-2">Station Status</h3>
             <dl id="schedule-summary" class="scheduling-summary text-break"></dl>
             <p id="schedule-hold" class="form-text"></p>
             <details>
