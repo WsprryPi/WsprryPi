@@ -73,7 +73,7 @@
             get device(){return device;},get context(){return clone(context);},get current(){return clone(saved);},get draft(){return clone(draft);},
             get dirty(){return !!saved&&!equal(draft,saved.saved);},get paused(){return paused;},get busy(){return busy;},get operation(){return clone(pending);},get stopAvailable(){return !!stopRead&&Date.now()-stopRead.at<30000;},
             pause(){paused=true;stopRead=null;},
-            async read() {
+            async read({useConfirmedSettings=false}={}) {
                 if(busy)throw failure('management_busy');busy=true;paused=true;
                 try {
                     let next,value;
@@ -85,11 +85,16 @@
                         catch(error){if(error.code!=='connection_changed'||attempt===2)throw error;}
                     }
                     const sameIdentity=context&&equal(context.binding,next.binding)&&equal(authorization(context.authorization),authorization(next.authorization));
-                    const accepted=confirmed&&confirmed.receipt?.revision===value.revision&&sameIdentity&&equal(confirmed.body.binding,next.binding) ||
+                    const matchingSave=confirmed&&confirmed.receipt?.revision===value.revision&&sameIdentity&&equal(confirmed.body.binding,next.binding);
+                    if(useConfirmedSettings&&confirmed&&sameIdentity&&!matchingSave&&value.revision===saved?.revision)throw failure('connection_changed');
+                    const accepted=matchingSave ||
                         reviewed&&equal(reviewed.binding,next.binding)&&reviewed.revision===value.revision&&equal(authorization(reviewed.authorization),authorization(next.authorization));
                     const metadataRefresh=sameIdentity&&saved&&(equal(value.saved,saved.saved)||equal(value.saved,draft));
                     if(context&&(!equal(scope(context),scope(next))||saved&&saved.revision!==value.revision)&&draft&&!equal(draft,saved.saved)&&!accepted&&!metadataRefresh)throw failure('revision_conflict');
-                    if(!draft||!saved||equal(draft,saved.saved))draft=clone(value.saved);
+                    // A controller may normalize saved values. Only replace the submitted
+                    // draft for this exact write, with no intervening edits.
+                    const adopt=useConfirmedSettings&&matchingSave&&confirmed.resource==='settings'&&confirmed.edit===edit;
+                    if(adopt||!draft||!saved||equal(draft,saved.saved))draft=clone(value.saved);
                     context=clone(next);saved=clone(value);confirmed=null;reviewed=null;paused=!!pending;return clone(saved);
                 } finally {busy=false;}
             },

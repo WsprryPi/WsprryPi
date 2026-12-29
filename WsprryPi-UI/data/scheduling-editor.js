@@ -46,14 +46,6 @@
         const match=/^[ \t\r\n\f\v]*([A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2})?)?)[ \t\r\n\f\v]*$/i.exec(grid);
         return match?match[1].toUpperCase():null;
     }
-    function summary(candidate){
-        const solar=candidate.scheduling.solar,grid=stationGrid(candidate);
-        if(!solar.enabled)return 'Basic Scheduling repeats the Signal Setup frequency list.';
-        const periods=Object.keys(periodNames).filter(key=>solar[key].allow||solar[key].enabled);
-        if(!grid)return 'Enter a valid grid locator in Station Setup before the Pi can use this schedule.';
-        if(!periods.length)return 'No periods are selected. The Pi will wait until you allow a period.';
-        return 'Scheduled periods for '+grid+' include '+periods.map(key=>periodNames[key]).join(', ')+'.';
-    }
     function row(parent,label,type,value,hint=''){
         const wrap=el('div','mb-3'),l=el('label','form-label',label),input=el('input',type==='checkbox'?'form-check-input ms-2':'form-control'),help=el('div','form-text',hint),id='schedule-field-'+(++serial);
         input.id=id;l.htmlFor=id;input.type=type;if(type==='checkbox')input.checked=value;else input.value=value??'';
@@ -107,64 +99,19 @@
             }
             if(item.local&&item.requestEpoch===epoch){++localRead;showLocalMode(advanced);}
         }
-        // A lost receipt pauses the client. Show the selection without
-        // presenting observations from before the save as current status.
-        node('status').hidden=!advanced||(c.paused&&!pending);
-        node('hold').hidden=pending;
-        node('observation').closest('details').hidden=pending;
-        if(advanced){
-            const summary=node('summary');
-            let mode=summary.querySelector('[data-schedule-mode]');
-            if(!mode){
-                const group=el('div');
-                mode=el('dd');
-                mode.dataset.scheduleMode='';
-                group.append(el('dt','','Selected schedule'),mode);
-                summary.prepend(group);
-            }
-            const state=pending?' (save unconfirmed)':dirty?' (unsaved changes)':'';
-            mode.textContent='Advanced'+state;
-            for(const group of summary.children)group.hidden=pending&&!group.contains(mode);
-        }
         if(item?.fields&&c.paused&&!dirty&&!pending)item.basic.hidden=true;
         node('actions').hidden=!exists||(!advanced&&!dirty&&!pending&&!!item?.fields&&!c.paused);
         node('save').hidden=!advanced&&!dirty;
-        node('preview').hidden=!advanced;
-        node('read').hidden=!advanced&&!!item?.fields&&!c.paused;
-        node('discard').hidden=!dirty||pending||!!item?.awaitingReadback;
-        node('preview-result').hidden=!advanced||!!item?.awaitingReadback;
-        node('read').disabled=!exists||c.busy||item?.busy||locked;
+        node('cancel').disabled=!exists||pending||c.busy||item.busy||locked||!available.has(c.device);
         node('save').disabled=!!root.ControllerMode?.blocked||!capable||!item.valid||!c.dirty||!c.context.capabilities.some(v=>v.resource==='pi-config'&&v.write);
-        node('preview').disabled=!connected||!item.valid;node('discard').disabled=!exists||c.busy||item?.busy||!!c.operation||locked;
         node('check').hidden=!c?.operation;node('check').disabled=!exists||c.busy||item?.busy||locked;
         node('recovery').hidden=!c?.operation;node('read-review').disabled=!exists||c.busy||item?.busy||locked;
         node('confirm-review').disabled=!item?.review||!exists||c.busy||item?.busy||locked;
         root.SetupTargets?.editorChanged?.();
     }
-    function observe(item,status){
-        if(selected!==item||item.requestEpoch!==epoch)return;
-        const saved=item.client.current;
-        if(status?.revision!==saved.revision)status=null;
-        const rows=[['Last confirmed schedule',saved.saved.scheduling.solar.enabled?'Advanced':'Basic'],
-            ['Station output',saved.saved.configuration.Operation['Transmit Backend']],
-            ['Frequencies (Hz)',status?.selected_frequencies_hz.join(', ')||'Unavailable']];
-        const next=status?.forecast==='known'&&status.next_start_utc_ns!=null?new Date(Number(BigInt(status.next_start_utc_ns)/1000000n)).toISOString().slice(0,19).replace('T',' ')+' UTC':'Unavailable';
-        const compact=[['Transmit',status?(status.transmit_effective?'On':'Off'):'Unknown'],['Next start estimate',next]];
-        node('summary').replaceChildren();
-        for(const [label,value]of compact){
-            const group=el('div');
-            group.append(el('dt','',label),el('dd','',value));
-            node('summary').append(group);
-        }
-        node('hold').textContent=({clock:'Waiting for the station clock to synchronize.',location:'Enter a valid grid locator in Station Setup to start scheduling.',authority:'Waiting for the Pi to confirm its settings.',storage:'Check storage on the Pi.',recovery:'The Pi needs recovery before it can transmit.',solar:'Waiting for the next allowed period.',transmit_off:'Turn on Transmit when you are ready.',disabled:'The Pi is waiting to transmit.'})[status?.waiting_reason]||'';
-        if(saved.pending_application==='held')node('hold').textContent='The Pi has saved the schedule but cannot apply it yet.';
-        if(saved.pending_application==='next_occurrence')node('hold').textContent='The Pi will use these settings at the next scheduled start.';
-        node('observation').replaceChildren();for(const [label,value]of rows)node('observation').append(el('dt','',label),el('dd','',String(value)));
-    }
     function build(item){
         const draft=item.client.draft;if(!draft)return;
         item.baseline=editScope(item.client);
-        node('preview-result').textContent='';
         item.panel.replaceChildren();item.inputs={};item.periods=[];
         const fields=el('fieldset');item.fields=fields;item.panel.append(fields);
         item.inputs.solar=row(fields,'Advanced Scheduling','checkbox',draft.scheduling.solar.enabled);
@@ -181,6 +128,7 @@
         const description=el('p','config-panel__summary mb-3','Choose when the station may transmit. The Pi calculates sunrise and sunset from the grid locator in Station Setup.');
         description.id='schedule-description';
         solarFields.append(description);
+        if(wspr)solarFields.append(el('p','form-text','All periods use the Random Offset and Planning Mode settings saved in Signal Setup.'));
         item.warning=el('p','form-text text-warning-emphasis');
         item.warning.setAttribute('role','status');
         solarFields.append(item.warning);
@@ -242,9 +190,9 @@
         if(errors.length)throw Error(errors[0]);return solar;
     }
     function update(item){
-        if(selected!==item||item.busy||item.client.paused)return;item.changed=true;item.review=false;node('preview-result').textContent='';
+        if(selected!==item||item.busy||item.client.paused)return;item.changed=true;item.review=false;
         try{item.client.setSolar(parse(item));item.valid=true;item.changed=item.client.dirty;tell(item,item.changed?'Choose Save schedule to apply your changes.':'');}
-        catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or discard changes.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
+        catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or select Cancel to reload saved settings.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
         item.panel.setAttribute('aria-invalid',String(!item.valid));render();
     }
     const unconfirmed='Select Check save status to see whether the Pi saved your changes.';
@@ -254,10 +202,10 @@
                 if(error.code==='revision_conflict'){
                     item.awaitingReadback=false;
                     tell(item,'Schedule saved, but the station settings changed again. Review your draft before discarding it.');
-                }else tell(item,'Schedule saved. Select Refresh to reload the station settings.');
+                }else tell(item,'Schedule saved. Could not reload station settings. Reconnect and reopen Scheduling.');
                 return;
             }
-            tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Read or check again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and select Refresh before editing.',revision_conflict:'Saved values changed. Your draft is retained. Discard only after reviewing it.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||(item.client.operation?unconfirmed:'The request is unconfirmed. Check the connection and try Refresh.'));}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
+            tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Try again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and reopen Scheduling before editing.',revision_conflict:'Saved values changed. Your draft is retained. Select Cancel to replace it with saved settings.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||(item.client.operation?unconfirmed:'Could not load station settings. Check the connection and reopen Scheduling.'));}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
     function editScope(client){
         const {binding,capability_revision,authorization}=client.context;
         return JSON.stringify([binding.device_id,binding.boot_id,binding.connection_generation,
@@ -275,7 +223,12 @@
     }
     async function read(item,replacement=null){
         const client=replacement||item.client;
-        await client.read();
+        await client.read({useConfirmedSettings:!!item.awaitingReadback&&!replacement});
+        // Cancel uses a fresh client, so it cannot see the previous save receipt.
+        if(replacement&&item.awaitingReadback&&client.current.revision!==item.awaitingReadback&&
+            client.current.revision===item.client.current.revision){
+            throw Object.assign(Error('connection_changed'),{code:'connection_changed'});
+        }
         if(!replacement&&client.dirty&&protectedSettings(client.draft)!==protectedSettings(client.current.saved)){
             client.pause();
             throw Object.assign(Error('revision_conflict'),{code:'revision_conflict'});
@@ -286,18 +239,17 @@
             client.pause();
             throw Object.assign(Error('revision_conflict'),{code:'revision_conflict'});
         }
-        let status=null;
-        try{status=await client.status();}
+        // Keep the target binding check before unlocking a retained draft.
+        if(!item.awaitingReadback)try{await client.status();}
         catch(error){if(error.code==='connection_changed'){client.pause();throw error;}}
         if(selected!==item||item.requestEpoch!==epoch||!available.has(client.device))return;
         item.awaitingReadback=false;
-        if(replacement){item.client=client;item.changed=false;}
+        if(replacement){item.client=client;item.changed=false;item.review=false;}
         if(item.valid&&!client.operation&&!client.dirty)item.changed=false;
         if(item.valid)item.baseline=editScope(client);
         if(!item.changed)build(item);
         item.savedAdvanced=client.current.saved.scheduling.solar.enabled;
-        observe(item,status);
-        tell(item,client.operation?unconfirmed:!item.valid&&!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or discard changes.':
+        tell(item,client.operation?unconfirmed:!item.valid&&!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or select Cancel to reload saved settings.':
             item.changed||client.dirty?'Your unsaved changes are still here.':'');
     }
     root.SchedulingEditor=Object.freeze({
@@ -312,16 +264,16 @@
         },
         get state(){return selected?{device:selected.client.device,pending:!!selected.client.operation,paused:selected.client.paused,changed:selected.changed}:null;},
         retainedTargets({remoteOnly=false}={}){return [...entries.values()].filter(i=>(!remoteOnly||!i.local)&&(i.changed||i.client.dirty||i.client.operation)).map(i=>copy(i.target));},
-        targetsChanged(targets){available=new Set(targets.map(t=>t.device_id));if(selected&&!available.has(selected.client.device)){selected.client.pause();tell(selected,'This Pi is unavailable. Reconnect and select Refresh to resume editing.');}render();},
+        targetsChanged(targets){available=new Set(targets.map(t=>t.device_id));if(selected&&!available.has(selected.client.device)){selected.client.pause();tell(selected,'This Pi is unavailable. Reconnect and reopen Scheduling to resume editing.');}render();},
         leave(){++epoch;if(selected)selected.client.pause();selected=null;},
         async select(target,local=false){
             const generation=++epoch;if(selected)selected.client.pause();let item=entries.get(target.device_id);
             if(!item){if(entries.size>=64){
-                selected=null;node('fields').replaceChildren();node('identity').textContent=target.name+' · '+target.device_id+' · unavailable';node('summary').replaceChildren(el('dt','','Selected target status'),el('dd','','Unknown; this target has no editor context.'));
-                for(const key of ['hold','review-values','preview-result'])node(key).textContent='';node('observation').replaceChildren();
+                selected=null;node('fields').replaceChildren();
+                node('review-values').textContent='';
                 node('feedback').textContent='Scheduling draft limit reached for this page. All 64 target entries are retained. Return to a retained target to resolve or copy needed drafts before reloading. No settings were sent.';render();return;
             }item={target:copy(target),client:root.PiTargetClient.create({device:target.device_id,local,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'}),panel:el('div'),local,busy:false,changed:false,valid:false,periods:[]};entries.set(target.device_id,item);}
-            selected=item;node('fields').replaceChildren(item.panel);node('identity').textContent=target.name+' · '+target.device_id+' · '+(local?'local Pi':'paired TLS');node('feedback').textContent=item.feedback||'Loading schedule…';node('preview-result').textContent='';node('observation').replaceChildren();node('summary').replaceChildren();node('hold').textContent='';node('review-values').textContent='';item.review=false;render();
+            selected=item;node('fields').replaceChildren(item.panel);node('feedback').textContent=item.feedback||'Loading schedule…';node('review-values').textContent='';item.review=false;render();
             if(!available.has(target.device_id)){item.requestEpoch=generation;item.client.pause();tell(item,'This Pi is unavailable. Its scheduling draft and earlier request are retained read-only. Selection does not reconnect or send settings.');render();return;}
             await run(read);if(generation!==epoch)item.client.pause();
         }
@@ -332,7 +284,7 @@
         try{await read(item);}
         catch(error){
             if(error.code==='revision_conflict')throw error;
-            tell(item,'The Pi rejected the schedule. Your draft is retained. Select Refresh to resume editing.');
+            tell(item,'The Pi rejected the schedule. Your draft is retained. Reopen Scheduling to resume editing.');
             return;
         }
         tell(item,'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.');
@@ -353,13 +305,22 @@
         // The receipt confirms the write even if the following read fails.
         item.savedAdvanced=item.inputs.solar.checked;
         item.changed=false;
-        item.awaitingReadback=true;
-        await read(item);
+        item.awaitingReadback=result.revision;
+        // Retry only the read, never the write. A committed receipt remains
+        // authoritative even when the controller is briefly unavailable.
+        for(let attempt=0;attempt<3;++attempt){
+            if(selected!==item||item.requestEpoch!==epoch||!available.has(item.client.device))return;
+            try{await read(item);break;}
+            catch(error){
+                if(attempt===2||!(error instanceof TypeError)&&!['transport_unavailable','management_busy','connection_changed'].includes(error.code))throw error;
+                tell(item,'Schedule saved. Loading station settings…');
+                await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+            }
+        }
         if(!item.client.dirty)tell(item,'Schedule saved.');
     }
     function init(){if(!node('fields'))return;
         root.addEventListener('wsprry-host-status', render);
-        node('read').addEventListener('click',()=>void run(read));
         node('save').addEventListener('click',()=>void run(async item=>{
             if(!item.valid)throw Error('Correct the schedule before saving.');
             // Mirror the station grid in the existing wire field only on explicit save.
@@ -378,11 +339,15 @@
         node('check').addEventListener('click',()=>void run(async item=>{
             await handleSaveResult(item,await item.client.check(),true);
         }));
-        node('preview').addEventListener('click',()=>{if(selected?.valid)node('preview-result').textContent=summary(selected.client.draft);});
-        node('discard').addEventListener('click',()=>void run(async item=>{
-            if((item.changed||item.client.dirty)&&!root.confirm('Discard your changes and reload the saved schedule?'))return;
+        node('cancel').addEventListener('click',()=>void run(async item=>{
+            if(item.client.operation||!available.has(item.client.device))return;
             const replacement=root.PiTargetClient.create({device:item.target.device_id,local:item.local,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'});
-            await read(item,replacement);
+            try{await read(item,replacement);}
+            catch(error){
+                if(item.awaitingReadback)throw error;
+                if(error.code==='connection_changed'||error.code==='target_context_unavailable')item.client.pause();
+                tell(item,'Could not reload the saved settings. Your entries are unchanged. Reconnect and try Cancel again.');
+            }
         }));
         node('read-review').addEventListener('click',()=>void run(async item=>{
             const requestEpoch=epoch,value=await item.client.readRecovery();
