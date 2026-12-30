@@ -419,6 +419,9 @@ class SourceIdentityTests(unittest.TestCase):
             self.assertEqual(job['env']['WSPRRYPI_DISABLE_HARDWARE_ACCESS'], '1')
             self.assertEqual(job['if'], semantics['if'])
         semantics_goals, native_goals = make_goals(semantics), make_goals(native)
+        self.assertEqual({name: count for name, job in jobs.items()
+                          if (count := make_goals(job)['build-dependency-regression-test'])},
+                         {'non-hardware-validation': 1})
         for required in ('management-output-reservation-test', 'fleet-operations-test',
                          'host-configuration-http-test', 'native-execution-core-test',
                          'native-output-authority-test', 'test-tone-request-test'):
@@ -532,7 +535,21 @@ class SourceIdentityTests(unittest.TestCase):
                          ['pico_usb_settings_test.js', 'pico_usb_control_pair_test.js',
                           'pico_management_usb_pair_test.js', 'fleet_operations_pair_test.js'])
         self.assertEqual(len(commands[-1]), 6, 'Fleet USB must launch without network credentials')
-        for step in (driver, build, pair):
+        usb = jobs[usb_name]['steps']
+        dependencies = usb_steps['Install USB browser test dependencies']
+        self.assertEqual(dependencies['working-directory'], 'WsprryPi-UI')
+        self.assertIn('npm ci --ignore-scripts', dependencies['run'].splitlines())
+        si = usb_steps['Exercise Si5351 settings through the USB pair']
+        self.assertEqual(si['env']['CHROME_BIN'], '/usr/bin/google-chrome')
+        self.assertEqual(si['env']['WSPRRYPI_DISABLE_HARDWARE_ACCESS'], '1')
+        self.assertEqual(shlex.split(si['run']), [
+            'node', 'WsprryPi-UI/tests/si5351_ui_integration_test.js',
+            'src/build/management-network/pico_usb_control_client',
+            'src/build/usb-reference/pico-host/usb_management_driver'])
+        for prerequisite in (dependencies, driver, build):
+            self.assertLess(usb.index(prerequisite), usb.index(si))
+        self.assertLess(usb.index(si), usb.index(usb_steps['Verify immutable Pico source after the complete recipe']))
+        for step in (driver, build, pair, dependencies, si):
             self.assertNotIn('if', step)
             self.assertFalse(step.get('continue-on-error', False))
 
@@ -750,7 +767,15 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(fixture['if'], integration['if'])
         self.assertLess(browser['steps'].index(fixture), browser['steps'].index(integration))
         self.assertNotIn('BUILD_PROFILE=controller', integration['run'])
-        browser_suite = json.loads((ROOT / 'WsprryPi-UI/package.json').read_text())['scripts']['test:browser']
+        scripts = json.loads((ROOT / 'WsprryPi-UI/package.json').read_text())['scripts']
+        browser_suite = scripts['test:browser']
+        firmware = 'pico_firmware_ui_integration_test.js'
+        si = 'si5351_ui_integration_test.js'
+        self.assertEqual(browser_suite.split(' && ').count('node tests/' + firmware), 1)
+        commands = [step.get('run', '') for job in jobs.values() for step in job['steps']]
+        for test, npm_count in ((firmware, 1), (si, 0)):
+            self.assertEqual(sum(command.count(test) for command in scripts.values()), npm_count)
+            self.assertEqual(sum(command.count(test) for command in commands), 1 - npm_count)
         pair_steps = jobs['pico-network-management-pair']['steps']
         for test in ('pico_target_editor_state_browser_test.js', 'scheduling_editor_browser_test.js'):
             self.assertIn(f'node tests/{test}', browser_suite)
@@ -859,12 +884,18 @@ class MakeDispatchTests(unittest.TestCase):
 
     def test_focused_owners_execute_required_leaves_and_forward_failure(self):
         required = {
-            'ci-focused-state-test': 'guarded-mode-change-persistence-test band-gpio-default-convergence-test band-gpio-rotation-test selector-shutdown-cleanup-test monitor-file-regression-test gpio-line-resolver-test non-wspr-repeat-policy-test',
-            'ci-network-policy-test': 'support-request-guard-test privileged-network-policy-test backend-http-guard-test websocket-upgrade-guard-test privileged-network-transaction-test privileged-network-runtime-test privileged-network-admin-test',
-            'ci-support-lifecycle-test': 'support-bundle-result-validator-test support-bundle-runtime-test support-bundle-download-file-test support-bundle-checksum-file-test support-bundle-archive-digest-test support-bundle-download-preparation-test support-bundle-job-directory-remover-test support-bundle-startup-cleanup-test',
+            'ci-focused-state-test': 'guarded-mode-change-persistence-test band-gpio-default-convergence-test band-gpio-rotation-test selector-shutdown-cleanup-test monitor-file-regression-test gpio-line-resolver-test non-wspr-repeat-policy-test machine-power-control-test qualification-gpio-test-mode-test',
+            'ci-network-policy-test': 'support-request-guard-test privileged-network-policy-test backend-http-guard-test websocket-upgrade-guard-test privileged-network-transaction-test privileged-network-runtime-test privileged-network-admin-test apache-privileged-network-policy-test privileged-network-runtime-wiring-test',
+            'ci-support-lifecycle-test': 'support-bundle-result-validator-test support-bundle-runtime-test support-bundle-download-file-test support-bundle-checksum-file-test support-bundle-archive-digest-test support-bundle-download-preparation-test support-bundle-job-directory-remover-test support-bundle-startup-cleanup-test support-bundle-collector-executor-test support-bundle-web-server-wiring-test',
         }
         source = (ROOT / 'src/Makefile').read_text()
         phony = '\n'.join(line for line in source.splitlines() if line.startswith('.PHONY:'))
+        direct = collections.Counter()
+        for job in yaml.safe_load(WORKFLOW.read_text())['jobs'].values():
+            direct.update(make_goals(job))
+        for children in required.values():
+            for child in children.split():
+                self.assertEqual(direct[child], 0, child + ' already runs through its focused suite')
         for owner, children in required.items():
             expected = children.split()
             for failed in (None, *expected):

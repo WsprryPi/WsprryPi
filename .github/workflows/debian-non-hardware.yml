@@ -549,6 +549,12 @@ jobs:
           pkg-config --cflags --libs openssl
           pkg-config --modversion sqlite3
           pkg-config --cflags --libs sqlite3
+      - name: Install USB browser test dependencies
+        working-directory: WsprryPi-UI
+        run: |
+          php --version
+          /usr/bin/google-chrome --version
+          npm ci --ignore-scripts
       - name: Require immutable Pico selection
         env:
           PICO_SHA: ${{ needs.change_scope.outputs.pico_sha }}
@@ -587,6 +593,12 @@ jobs:
           WSPRRYPI_GPIO_DRIVE_REQUIRED=1 node WsprryPi-UI/tests/pico_usb_control_pair_test.js src/build/management-network/pico_usb_control_client src/build/usb-reference/pico-host/usb_management_driver
           WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 node WsprryPi-UI/tests/pico_management_usb_pair_test.js src/build/bin/pico_management_usb_pair_client src/build/usb-reference/pico-host/usb_management_driver
           WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 node WsprryPi-UI/tests/fleet_operations_pair_test.js src/build/bin/fleet_operations_driver usb "$PWD/src/build/usb-reference/pico-host/usb_management_driver"
+
+      - name: Exercise Si5351 settings through the USB pair
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          WSPRRYPI_DISABLE_HARDWARE_ACCESS: '1'
+        run: node WsprryPi-UI/tests/si5351_ui_integration_test.js src/build/management-network/pico_usb_control_client src/build/usb-reference/pico-host/usb_management_driver
 
       - name: Verify immutable Pico source after the complete recipe
         env:
@@ -763,6 +775,7 @@ jobs:
           make backend-capabilities-make-regression-test SUDO=
           make build-metadata-regression-test build-metadata-make-regression-test SUDO=
           make debug SUDO=
+          make build-dependency-regression-test SUDO=
 
       - name: Run parent semantics and cleanup lifecycle tests
         id: traced-semantics
