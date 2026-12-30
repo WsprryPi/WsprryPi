@@ -578,9 +578,9 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertLess(pair['steps'].index(runtime), pair['steps'].index(recipes['Install UI development dependencies']))
         for suite, names in (
                 ('interop', ('Build the production Pi Fleet driver',
+                             'Replay signed History vectors from the selected Pico',
                              'Prebuild paired network test fixtures',
                              'Parent TLS, shared API and actual Pico interoperability',
-                             'Current shared Setup through the actual Pi and Pico handlers',
                              'Render network and recovery controls with production readbacks')),
                 ('browser', ('Shipped Pico controls through actual public and encrypted HTTP handlers',
                              'Prove edited Pico source selection and genuine build failures',
@@ -589,7 +589,22 @@ class SourceIdentityTests(unittest.TestCase):
                 self.assertEqual(recipes[name]['if'], f"matrix.suite == '{suite}'")
                 self.assertFalse(recipes[name].get('continue-on-error', False))
         producer = recipes['Parent TLS, shared API and actual Pico interoperability']
-        self.assertIn('make pico-control-interop-test ', producer['run'])
+        commands = '\n'.join(step.get('run', '') for step in pair['steps'])
+        history = recipes['Replay signed History vectors from the selected Pico']
+        self.assertEqual(history['working-directory'], 'src')
+        self.assertEqual(history['run'].splitlines(), [
+            'python3 build/network-reference/pico/engineering/protocol/fixtures/history_rf_correction.py > "$RUNNER_TEMP/history-rf.json"',
+            'make build/bin/history_udp_test SUDO=',
+            'build/bin/history_udp_test "$RUNNER_TEMP/history-rf.json"'])
+        self.assertNotIn('history-udp-test', commands)
+        self.assertEqual(commands.count('build/bin/history_udp_test'), 2)
+        self.assertEqual(make_goals(pair)['pico-control-interop-test'], 1)
+        self.assertIn('make pico-control-interop-test PICO_CONTROL_BROWSER=1 CHROME_BIN=/usr/bin/google-chrome ', producer['run'])
+        self.assertNotIn('pico_controller_http_pair_test.js', commands)
+        self.assertNotIn('pico-controller-http-pair-test', commands)
+        makefile = (ROOT / 'src/Makefile').read_text()
+        self.assertEqual(rule(makefile, 'pico-control-interop-test').count('pico-controller-http-pair-test'), 1)
+        self.assertEqual(makefile.count('pico_controller_http_pair_test.js'), 1)
         fleet_driver = recipes['Build the production Pi Fleet driver']
         self.assertIn('fleet-operations-driver-build BACKENDS=simulated ANCILLARY_GPIO=0', fleet_driver['run'])
         self.assertLess(pair['steps'].index(fleet_driver), pair['steps'].index(producer))
@@ -608,6 +623,35 @@ class SourceIdentityTests(unittest.TestCase):
         for script in ('pico_network_ui_integration_test.js', 'pico_management_recovery_ui_integration_test.js'):
             self.assertIn(script, readbacks['run'])
             self.assertNotIn(script, recipes['Render logging, USB, and Fleet controls with mocked responses']['run'])
+
+    def test_controller_http_pair_dispatch(self):
+        source = (ROOT / 'src/Makefile').read_text()
+        start = source.index('.PHONY: pico-controller-http-pair-test')
+        recipe = source[start:source.index('\npico-https-management-interop-test:', start)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'Makefile').write_text(
+                'BIN_DIR := bin\nMANAGEMENT_NETWORK_BUILD_DIR := network\n' + recipe +
+                '\nbin/pico_controller_pair_fixture bin/shared_setup_main_fixture:\n\t@echo build $@\n')
+            node = root / 'node'
+            node.write_text('#!/bin/sh\necho "node $*"\necho "fixture=$WSPRRYPI_SHARED_SETUP_MAIN_FIXTURE"\n')
+            node.chmod(0o755)
+            for browser in (False, True):
+                args = ['make', '-s', '--no-print-directory', 'pico-controller-http-pair-test']
+                if browser:
+                    args.append('PICO_CONTROL_BROWSER=1')
+                result = run(args, root, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                             WSPRRYPI_SHARED_SETUP_MAIN_FIXTURE='', MAKEFLAGS='')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertIn('build bin/pico_controller_pair_fixture', lines)
+                self.assertEqual('build bin/shared_setup_main_fixture' in lines, browser)
+                fixture = str(root.resolve() / 'bin/shared_setup_main_fixture') if browser else ''
+                self.assertIn('fixture=' + fixture, lines)
+                flags = ' --browser --shared-browser' if browser else ''
+                self.assertEqual([line for line in lines if line.startswith('node ')], [
+                    f'node ../WsprryPi-UI/tests/pico_controller_http_pair_test.js {root.resolve()}/network '
+                    f'{root.resolve()}/bin/pico_controller_pair_fixture{flags}'])
 
     def test_release_and_component_matrices_wait_for_build_regressions_without_requiring_a_pass(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']

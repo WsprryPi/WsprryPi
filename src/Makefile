@@ -2672,8 +2672,18 @@ pico-control-interop-test: pico-control-client-build pico-management-config-test
 	$(Q)node tests/network/consumer_browser_interop.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))" "$(abspath $(PICO_SOURCE))"
 	$(Q)$(MAKE) --no-print-directory $(BIN_DIR)/pico_management_pair_client BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
 	$(Q)node ../WsprryPi-UI/tests/pico_management_transport_pair_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))" "$(abspath $(BIN_DIR)/pico_management_pair_client)"
-	$(Q)$(MAKE) --no-print-directory $(BIN_DIR)/pico_controller_pair_fixture BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-	$(Q)node ../WsprryPi-UI/tests/pico_controller_http_pair_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))" "$(abspath $(BIN_DIR)/pico_controller_pair_fixture)"
+	$(Q)$(MAKE) --no-print-directory pico-controller-http-pair-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+
+# Standalone interop remains browser-free. CI extends the same HTTP run with both browser scenarios.
+.PHONY: pico-controller-http-pair-test
+ifeq ($(PICO_CONTROL_BROWSER),1)
+pico-controller-http-pair-test: $(BIN_DIR)/shared_setup_main_fixture
+pico-controller-http-pair-test: export WSPRRYPI_SHARED_SETUP_MAIN_FIXTURE := $(abspath $(BIN_DIR)/shared_setup_main_fixture)
+pico-controller-http-pair-test: browser_args := --browser --shared-browser
+endif
+pico-controller-http-pair-test: $(BIN_DIR)/pico_controller_pair_fixture
+	$(Q)node ../WsprryPi-UI/tests/pico_controller_http_pair_test.js "$(abspath $(MANAGEMENT_NETWORK_BUILD_DIR))" "$(abspath $(BIN_DIR)/pico_controller_pair_fixture)" $(browser_args)
+
 pico-https-management-interop-test: management-tls-build pico-management-http-test pico-management-loopback-test
 	$(Q)cmake -S tests/network -B "$(MANAGEMENT_NETWORK_BUILD_DIR)" -DPICO_SOURCE="$(abspath $(PICO_SOURCE))" -DMBEDTLS_SOURCE="$(abspath $(MBEDTLS_SOURCE))"
 	$(Q)cmake --build "$(MANAGEMENT_NETWORK_BUILD_DIR)" -j 4

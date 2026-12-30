@@ -415,7 +415,7 @@ jobs:
         working-directory: src
         run: |
           python3 build/network-reference/pico/engineering/protocol/fixtures/history_rf_correction.py > "$RUNNER_TEMP/history-rf.json"
-          make history-udp-test SUDO=
+          make build/bin/history_udp_test SUDO=
           build/bin/history_udp_test "$RUNNER_TEMP/history-rf.json"
       - name: Prebuild paired network test fixtures
         if: matrix.suite == 'interop'
@@ -426,7 +426,7 @@ jobs:
         working-directory: src
         run: |
           make pico-https-management-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
-          make pico-control-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
+          make pico-control-interop-test PICO_CONTROL_BROWSER=1 CHROME_BIN=/usr/bin/google-chrome SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
           node ../WsprryPi-UI/tests/fleet_operations_pair_test.js build/bin/fleet_operations_driver network "$PWD/build/management-network/pico_tls_server" "$PWD/build/management-network/credentials-v3"
       - name: Shipped Pico controls through actual public and encrypted HTTP handlers
         if: matrix.suite == 'browser'
@@ -443,13 +443,6 @@ jobs:
           node src/build/network-reference/pico/tests/consumer_recovery_browser.mjs src/build/network-reference/pico-browser/consumer_bootstrap_driver
           node src/build/network-reference/pico/tests/organization_routes.test.mjs src/build/network-reference/pico-browser/consumer_bootstrap_driver src/build/network-reference/pico-browser/generated/web_assets.cpp
           node src/build/network-reference/pico/tests/organization_browser_integration.mjs src/build/network-reference/pico-browser/consumer_bootstrap_driver
-      - name: Current shared Setup through the actual Pi and Pico handlers
-        if: matrix.suite == 'interop'
-        env:
-          CHROME_BIN: /usr/bin/google-chrome
-        run: |
-          make -C src -j2 build/bin/shared_setup_main_fixture BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
-          WSPRRYPI_SHARED_SETUP_MAIN_FIXTURE="$PWD/src/build/bin/shared_setup_main_fixture" node WsprryPi-UI/tests/pico_controller_http_pair_test.js "$PWD/src/build/management-network" "$PWD/src/build/bin/pico_controller_pair_fixture" --browser --shared-browser
       - name: Prove edited Pico source selection and genuine build failures
         if: matrix.suite == 'browser'
         run: python3 -B scripts/tests/pico_source_selection_test.py src/build/network-reference/pico src/build/network-reference/mbedtls

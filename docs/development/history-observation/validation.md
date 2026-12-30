@@ -13,8 +13,10 @@ python3 -B scripts/ci/selected_source.py verify "$PICO_SHA" src/build/network-re
 python3 -B scripts/generate_control_contract.py --source src/build/network-reference/pico --check
 make -C src -j2 management-network-unit-build management-tls-probe-build SUDO=
 make -C src pico-https-management-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
-make -C src pico-control-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
+make -C src pico-control-interop-test PICO_CONTROL_BROWSER=1 SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
 ```
+
+Set `CHROME_BIN` to the local Chrome executable if needed. With `PICO_CONTROL_BROWSER=1`, the controller HTTP test runs the target editor and shared Setup browser scenarios in the same session. Omit the flag for standalone HTTP checks without Chrome.
 
 The separate Pi-only network recipe builds its own native runtime fixtures.
 

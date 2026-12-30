@@ -161,9 +161,17 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     failA:async()=>{a.stdin.write('FAIL\n');assert.equal(await lineA(),'ACK');},
     repairA:async()=>{a.stdin.write('RELOAD_STORE\n');assert.equal(await lineA(),'ACK');},dumpA:()=>dump(a,lineA)});
    afterA=await dump(a,lineA);afterB=await dump(b,lineB);
-   for(const id of ['a','b']){const reopened=await call(target(id)+'management','GET',undefined,{'X-WsprryPi-Profile-ID':profiles[id]});assert.equal(reopened.status,200);headers[id]['X-WsprryPi-Target-Context']=reopened.context;}
   }
   if(process.argv.includes('--shared-browser')) {await require('./shared_setup_browser_test.js')({credentials:temporary,dumpA:()=>dump(a,lineA),dumpB:()=>dump(b,lineB),activeA:async()=>{a.stdin.write('ACTIVE_JOB\n');assert.equal(await lineA(),'ACK');},jobA:async()=>{a.stdin.write('JOB_STATE\n');return await lineA();},endA:async()=>{a.stdin.write('END_ACTIVE_JOB\n');assert.equal(await lineA(),'ACK');},rebootA:async()=>{const old=a;const ended=new Promise(resolve=>old.once('exit',resolve));old.kill('SIGTERM');await ended;a=spawn(path.join(build,'pico_tls_server'),['7','a','settings','18443'],{stdio:['pipe','pipe','inherit']});lineA=lines(a);assert.match(await lineA(),/^READY 18443/);}});afterA=await dump(a,lineA);afterB=await dump(b,lineB);}
+  // Shared Setup reboots A. Establish valid contexts before testing profile invalidation.
+  if(process.argv.includes('--browser')||process.argv.includes('--shared-browser')){
+   for(const id of ['a','b']){
+    const reopened=await call(target(id)+'management','GET',undefined,{'X-WsprryPi-Profile-ID':profiles[id]});
+    assert.equal(reopened.status,200);
+    headers[id]['X-WsprryPi-Target-Context']=reopened.context;
+   }
+  }
+  assert.equal((await call(target('a')+'configuration','GET',undefined,headers.a)).status,200);
   const badContext=await call(target('a')+'configuration','GET',undefined,headers.b);assert.equal(badContext.status,409);
   const catalog=await call('/api/control/v1/host/devices');assert.equal((await call('/api/control/v1/host/devices','POST',{operation:'rename',id:profiles.a,name:'Renamed A'},{'If-Match':catalog.etag})).status,200);
   assert.equal((await call(target('a')+'configuration','GET',undefined,headers.a)).status,409);
