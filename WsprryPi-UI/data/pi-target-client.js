@@ -43,7 +43,16 @@
             if(operation.receipt&&value.request_digest!==operation.receipt.request_digest)throw failure('invalid_response');
         }
         function releasePending(){pending=suspended;suspended=null;}
-        async function dispatch(resource,method,body) {
+        async function verifySolarTarget(){
+            const next=(await api.targetRequest(device,'context')).data;
+            checkContext(next);
+            if(!equal(scope(context),scope(next)))throw failure('connection_changed');
+            if(next.configuration_revision!==saved.revision)throw failure('revision_conflict');
+            for(const name of ['pi-config','pi-scheduling']){
+                if(!next.capabilities.some(cap=>cap.resource===name&&cap.write))throw failure('unsupported_resource');
+            }
+        }
+        async function dispatch(resource,method,body,guard) {
             const independentStop=resource==='stop'&&pending&&pending.resource!=='stop'&&!suspended;
             if(busy||pending&&!independentStop)throw failure('operation_pending');
             if(!control.validControllerDocument(body,body.schema))throw failure('candidate_invalid');
@@ -52,12 +61,28 @@
             const operation={resource,method,body:clone(body),edit,receipt:null,state:'pending',id:body.operation_id};
             if(independentStop)suspended=pending;
             pending=operation;busy=true;stopRead=null;
+            let sent=!guard;
             try {
-                const result=await api.targetRequest(device,resource,{method,body});checkReceipt(result.data,operation);
+                if(guard&&new TextEncoder().encode(JSON.stringify(body)).length>32768)
+                    throw failure('payload_too_large');
+                const beforeSend=guard?()=>{
+                    if(!guard())throw failure('save_cancelled');
+                    sent=true;
+                }:undefined;
+                const result=await api.targetRequest(device,resource,{
+                    method,body,verifyTarget:guard?verifySolarTarget:undefined,beforeSend
+                });
+                checkReceipt(result.data,operation);
                 operation.receipt=clone(result.data);operation.state=result.data.state;
                 if(['committed','rejected'].includes(result.data.state)){confirmed=result.data.state==='committed'?clone(operation):null;releasePending();paused=true;}
                 return clone(result.data);
             } catch(error) {
+                if(!sent&&pending===operation){
+                    releasePending();
+                    draft=clone(saved.saved);
+                    if(['connection_changed','revision_conflict','unsupported_resource','target_context_unavailable'].includes(error.code))paused=true;
+                    throw error;
+                }
                 // A closed explicit client-side/pre-dispatch refusal can release
                 // this new attempt. Transport/server/shape failures cannot.
                 // fetch may hide a PUT retry after an accepted reply was
@@ -111,9 +136,9 @@
                 if(!control.validControllerDocument({...intent('target-save'),candidate:next},'target-save'))throw failure('candidate_invalid');
                 draft=next;++edit;
             },
-            save() {
+            save(guard) {
                 if(!capability('pi-config')?.write)throw failure('unsupported_resource');
-                return dispatch('settings','PUT',{...intent('target-save'),candidate:clone(draft)});
+                return dispatch('settings','PUT',{...intent('target-save'),candidate:clone(draft)},guard);
             },
             async status() {
                 const value=(await api.targetRequest(device,'status')).data;

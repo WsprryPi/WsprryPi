@@ -194,7 +194,7 @@
             },
             // Current native-target resources only. Closed routes and families
             // share the same bounded parser and protected browser session.
-            async targetRequest(device,resource,{method='GET',body=null} = {}) {
+            async targetRequest(device,resource,{method='GET',body=null,verifyTarget,beforeSend} = {}) {
                 if(!/^[0-9a-f]{32}$/.test(device)) throw new RecoveryError('target_mismatch');
                 const read = {context:'target-context',settings:'target-settings',status:'target-status',migration:'target-migration-read'};
                 const operation = /^operations\/[0-9a-f]{32}$/.test(resource);
@@ -209,6 +209,10 @@
                     token=''; // Read a fresh protected lease after automatic key/session retirement.
                     headers['X-WsprryPi-CSRF']=await session();if(!review)headers['If-Match']='"'+body.expected_revision+'"';
                 }
+                // Solar rechecks its target after acquiring the lease. The
+                // final editor guard must remain synchronous next to fetch.
+                if(verifyTarget)await verifyTarget();
+                if(beforeSend)beforeSend();
                 const response=await request(base+'/targets/'+device+'/'+resource,{method,headers,...(write?{body:JSON.stringify(body)}:{})});
                 try {return {data:await document(response,review?'target-operation-reviewed':write?'target-operation':family),status:response.status,etag:response.headers.get('ETag'),readbackRevision:response.headers.get('X-WsprryPi-Readback-Revision')};}
                 catch(error) {

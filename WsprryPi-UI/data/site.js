@@ -1733,6 +1733,7 @@ function populateConfig(callback = null) {
     const requestHostEpoch = window.ControllerMode?.verificationEpoch;
     const requestIdentityEpoch = legacyDriveIdentityEpoch;
     const requestedRevision = window.DeviceCatalogUi?.hostRevision;
+    const solarRefresh = window.SchedulingEditor?.hostRefresh;
     let refreshIdentity = false;
 
     function hostCanApplyResponse() {
@@ -1783,7 +1784,10 @@ function populateConfig(callback = null) {
                     if (typeof callback === "function") callback();
                     return;
                 }
-                window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+                const tag = xhr?.getResponseHeader?.("ETag");
+                if (solarRefresh !== window.SchedulingEditor?.hostRefresh) return;
+                if (solarRefresh && !tag) throw new Error("Missing station settings revision after Solar save.");
+                window.DeviceCatalogUi?.setHostRevision(tag);
 
                 const operation = getConfigSection(configJson, "Operation");
                 const gpio = getConfigSection(configJson, "GPIO");
@@ -2241,6 +2245,7 @@ function populateConfig(callback = null) {
                     if (typeof restorePersistedConfigDraft === "function") {
                         restorePersistedConfigDraft();
                     }
+                    if (solarRefresh) window.SchedulingEditor.hostRefreshed(solarRefresh);
                     window.SetupTargets?.localLoaded?.();
                     if (typeof syncOutputChoices === "function") syncOutputChoices();
                     window.ConfigurationRecovery?.checkDriver?.();
@@ -2339,7 +2344,7 @@ function populateConfig(callback = null) {
             populateConfigRunning = false;
             const replacedRead = window.ControllerMode?.transmitter &&
                 requestHostEpoch !== window.ControllerMode.verificationEpoch;
-            if (replacedRead || (refreshIdentity && websocketCurrentlyConnected)) populateConfig(callback);
+            if ((window.SchedulingEditor?.hostRefresh && solarRefresh !== window.SchedulingEditor.hostRefresh) || replacedRead || (refreshIdentity && websocketCurrentlyConnected)) populateConfig(callback);
         });
 }
 

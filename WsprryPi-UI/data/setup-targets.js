@@ -104,7 +104,8 @@
         const state = pi ? root.PiTargetEditors?.state : root.PicoTargetEditors?.state;
         node('setup-device').disabled = hostBlocked || recovery || locked || !root.DeviceCatalogUi?.catalogReady && !managedPis.length && !managedProfiles.length;
         node('wsprform').hidden = !showLocal || (!localReady && !initial) || scheduling || insights;
-        node('wsprform').inert = !showLocal || (!initial && (!localReady || recovery || locked));
+        const solarOwnsLocal = root.SetupTargets.solarOwnsLocal;
+        node('wsprform').inert = !showLocal || !!solarOwnsLocal || (!initial && (!localReady || recovery || locked));
         node('setup-pico-workspace').hidden = !pico || sharedTab || recovery;
         node('setup-pico-workspace').inert = hostBlocked || locked || recovery;
         if(node('setup-pi-workspace')){node('setup-pi-workspace').hidden=!pi||scheduling||sharedTab||recovery;node('setup-pi-workspace').inert=hostBlocked||locked||recovery;}
@@ -146,7 +147,7 @@
                 : 'Settings are unavailable until this Pico is authenticated. Open Device I/O to check its connection. Paired Pis are available from the Device selector.';
         } else if(pi) {
             detail.textContent=(current?.name||'Paired Pi')+' · '+(current?.device_id||'unavailable');
-            status.textContent=loading?'Reading the selected Pi. No settings or output change was requested.':state?.pending?'A request on this Pi is unconfirmed. Check its receipt or review current settings.':state?.paused?'Draft retained. Read saved settings before another change.':'Connected through pairing. Edits require an explicit Save on this Pi.';
+            status.textContent=loading?'Reading the selected Pi. No settings or output change was requested.':state?.pending?'A request on this Pi is unconfirmed. Check its receipt or review current settings.':state?.paused?'Draft retained. Read saved settings before another change.':scheduling?'Connected through pairing.':root.SchedulingEditor?.ownsSettings?.(current?.device_id)?'Return to Solar to finish or discard your schedule changes.':'Connected through pairing. Edits require an explicit Save on this Pi.';
         } else if (choice.startsWith('nearby:')) {
             detail.textContent = 'Nearby device · identity and management permission unverified';
             status.textContent = 'Identify and add this device in Fleet before managing settings. Selection does not enroll it.';
@@ -155,6 +156,8 @@
             status.textContent = conflict ? '' : staleForm ? 'You can edit this draft. Review and save your changes when this Pi reconnects.'
                 : hostBlocked || recovery && !initial ? ''
                 : root.ControllerMode?.active ? 'Select a saved Pico or a paired Pi to manage it. Use Fleet to add a Pico.'
+                : root.SchedulingEditor?.hostRefresh && !scheduling ? 'Refreshing station settings after the Solar save. Reload Setup if editing stays unavailable.'
+                : solarOwnsLocal && !scheduling ? 'Return to Solar to finish or discard your schedule changes.'
                 : localDraft ? 'Local draft retained. Review it and choose Save retained local draft to resume saving.'
                 : !initial && !localReady ? 'Reading this Pi’s saved settings. Editing remains unavailable until they load.' : '';
         }
@@ -166,6 +169,7 @@
             schedulePanel.hidden=!scheduling||!(showLocal||pi)||fleet||recovery;
             schedulePanel.classList.toggle('active',!schedulePanel.hidden);schedulePanel.classList.toggle('show',!schedulePanel.hidden);
             schedulePanel.inert=locked||recovery;
+            if(locked||recovery||hostBlocked)root.SchedulingEditor?.hold?.();
             const target=showLocal?local:pi?current:null,key=!recovery&&!schedulePanel.hidden&&target?(showLocal?'local:':'pi:')+target.device_id:null;
             if(key!==schedulingKey){schedulingKey=key;root.SchedulingEditor?.leave?.();
                 if(key){if(showLocal)retainLocal();void root.SchedulingEditor?.select?.(target,showLocal);}
@@ -284,6 +288,7 @@
         get selectionEpoch() {return sequence;},
         invalidateLocal() {localReady = false;render();},
         get localSelected() {return choice === 'local' && (!root.ControllerMode || root.ControllerMode.transmitter);},
+        get solarOwnsLocal() {return !!(root.SchedulingEditor?.hostRefresh || (local && root.SchedulingEditor?.ownsSettings?.(local.device_id)));},
         get localWritable() {return localReady && this.localSelected && !localDraft && !root.ConfigurationRecovery?.active && !root.PicoFirmwareSafety?.locked;},
         get retainingLocalDraft() {return localDraft;},
         get managingPi() {return choice.startsWith('pi:');},

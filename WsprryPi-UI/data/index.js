@@ -375,7 +375,7 @@ function bindConfigNavigationGuard() {
     }, true);
 
     window.addEventListener("beforeunload", (event) => {
-        if (!hasUnsavedLocalConfigChanges()) {
+        if (!hasUnsavedLocalConfigChanges() && !window.SchedulingEditor?.unsaved) {
             return;
         }
 
@@ -1016,6 +1016,7 @@ function patchTransmitControl() {
 }
 
 function stopTransmission(options = {}) {
+    window.SchedulingEditor?.interrupt?.();
     if (window.SetupTargets && !window.SetupTargets.localWritable) return false;
     if (window.ControllerMode?.active) return false;
     const $stop = $("#stop_transmit");
@@ -4682,6 +4683,7 @@ function retryLocalConfigSave() {
 }
 
 function flushAutosave() {
+    if (window.SetupTargets?.solarOwnsLocal) return;
     if (window.LocalBandSelector?.saving) {
         window.LocalBandSelector.deferFormSave();
         return;

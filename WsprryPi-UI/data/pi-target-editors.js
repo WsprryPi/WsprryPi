@@ -20,7 +20,7 @@
         const item=selected,client=item?.client,locked=root.ConfigurationRecovery?.active||root.PicoFirmwareSafety?.locked;
         const writable=!!client&&!client.paused&&!client.busy&&!item.busy&&!locked&&available.has(item.target.device_id);
         const invalid=!!item?.panel.querySelector('[aria-invalid="true"]');
-        node('save').disabled=!writable||!client.dirty||invalid||!client.context?.capabilities.some(cap=>cap.resource==='pi-config'&&cap.write);
+        node('save').disabled=!writable||root.SchedulingEditor?.ownsSettings?.(client.device)||!client.dirty||invalid||!client.context?.capabilities.some(cap=>cap.resource==='pi-config'&&cap.write);
         node('refresh').disabled=!client||client.busy||item.busy||locked;
         node('check').hidden=!client?.operation;node('check').disabled=!client||client.busy||item.busy||locked;
         node('discard').hidden=!client?.dirty&&!invalid;node('discard').disabled=!client||client.busy||item.busy||!!client.operation||locked;
@@ -120,12 +120,26 @@
         const item=selected;if(!item||item.busy)return;item.busy=true;render();
         try{await action(item);}
         catch(error){if(selected===item)tell(({revision_conflict:'Saved settings or the connection changed. Your draft is retained. Review it before discarding or reconnecting.',connection_changed:'The connection changed. Your draft is retained; read saved settings before another change.',candidate_invalid:'Settings were refused. Your draft is retained.',operation_unknown:'No matching receipt is available. Review current settings before another change.'})[error.code]||'The request is not confirmed. Your draft is retained. Check the earlier request or read saved settings.');}
-        finally{item.busy=false;if(selected===item)render();}
+        finally{
+            item.busy=false;
+            // A Solar commit can supersede a settings GET already in flight.
+            // Finish the old request before refreshing the same clean editor.
+            if(item.refreshAfterSolar){
+                item.refreshAfterSolar=false;
+                item.client.pause();
+                if(selected===item&&available.has(item.client.device)&&!root.ConfigurationRecovery?.active&&
+                   !root.PicoFirmwareSafety?.locked&&!root.ControllerMode?.blocked&&!item.client.operation){
+                    void run(refresh);
+                }
+            }
+            if(selected===item)render();
+        }
     }
     async function refresh(item){
         const invalid=!!item.panel.querySelector('[aria-invalid="true"]'),previous=item.client.context,revision=item.client.current?.revision;
         const scope=value=>value?JSON.stringify({binding:value.binding,capability_revision:value.capability_revision,pair:value.authorization?.pair_id,generation:value.authorization?.authorization_generation}):null;
         const settings=await item.client.read();item.output=null;item.review=null;
+        if(item.refreshAfterSolar)return;
         if(selected===item)root.SchedulingEditor?.pairedRead?.(item.target.device_id,settings.saved.scheduling.solar.enabled);
         if(invalid&&previous&&(scope(previous)!==scope(item.client.context)||revision!==item.client.current?.revision)){
             item.client.pause();throw Object.assign(Error('revision_conflict'),{code:'revision_conflict'});
@@ -133,8 +147,23 @@
         if(selected===item){if(!invalid)build(item);tell(invalid?'Your invalid entries are retained. Correct them before saving.':item.client.dirty?'Saved settings read. Your unsaved draft is retained.':'Saved settings read. Changes require Save.');}
     }
     root.PiTargetEditors=Object.freeze({
+        ownsSettings(device){
+            const item=entries.get(device);
+            return !!(item&&(item.client.dirty||item.client.operation||item.panel.querySelector('[aria-invalid="true"]')));
+        },
+        solarCommitted(device){
+            const item=entries.get(device);
+            if(!item||this.ownsSettings(device))return;
+            item.client.pause();
+            if(item.busy)item.refreshAfterSolar=true;
+            else if(item===selected)void run(refresh);
+        },
         get state(){return selected?{device:selected.target.device_id,paused:selected.client.paused,pending:!!selected.client.operation}:null;},
-        showTab(index){if(!selected)return;frequencyAccess(selected);const sections=[['WSPR','CW'],['GPIO','Calibration','Si5351','Band GPIO'],['Operation']][index]||[];for(const group of selected.panel.children)group.hidden=!sections.includes(group.dataset.piSection);},
+        showTab(index){if(!selected)return;
+            const reserved=!!root.SchedulingEditor?.ownsSettings?.(selected.client.device);
+            node('fields').inert=reserved;
+            if(reserved)node('save').disabled=true;
+            frequencyAccess(selected);const sections=[['WSPR','CW'],['GPIO','Calibration','Si5351','Band GPIO'],['Operation']][index]||[];for(const group of selected.panel.children)group.hidden=!sections.includes(group.dataset.piSection);},
         retainedTargets(){return [...entries.values()].filter(item=>item.client.dirty||item.client.operation||item.panel.querySelector('[aria-invalid="true"]')).map(item=>structuredClone(item.target));},
         leave(){++sequence;if(selected)selected.client.pause();selected=null;render();},
         targetsChanged(targets){available=new Set(targets.map(target=>target.device_id));if(selected&&!available.has(selected.target.device_id)){selected.client.pause();tell('This paired Pi is unavailable. Its draft is retained.');}render();},
@@ -152,7 +181,7 @@
     });
     function init(){
         if(!node('save'))return;
-        node('save').addEventListener('click',()=>void run(async item=>{const result=await item.client.save();if(selected!==item)return;tell(result.state==='committed'?'Settings save confirmed. Read saved settings to continue.':result.state==='rejected'?'Settings were refused. Your draft is retained.':'Settings save is unconfirmed. Check the earlier request.');item.output=null;}));
+        node('save').addEventListener('click',()=>void run(async item=>{if(root.SchedulingEditor?.ownsSettings?.(item.client.device))return;const result=await item.client.save();if(selected!==item)return;tell(result.state==='committed'?'Settings save confirmed. Read saved settings to continue.':result.state==='rejected'?'Settings were refused. Your draft is retained.':'Settings save is unconfirmed. Check the earlier request.');item.output=null;}));
         node('refresh').addEventListener('click',()=>void run(refresh));
         node('check').addEventListener('click',()=>void run(async item=>{const result=await item.client.check();if(selected===item)tell(result.state==='committed'?'Earlier request confirmed. Read saved settings to continue.':result.state==='rejected'?'Earlier request was refused. Your draft is retained.':'Earlier request remains unconfirmed. Read current settings for review.');}));
         node('discard').addEventListener('click',()=>{node('discard-confirmation').hidden=false;node('discard-no').focus();});
@@ -163,7 +192,7 @@
             for(const [key,value]of rows)container.append(element('dt','',key),element('dd','',String(value)));tell('Current saved values are shown for review. The earlier result remains unknown.');}));
         node('confirm-review').addEventListener('click',()=>void run(async item=>{const result=await item.client.review();item.review=null;if(selected===item){node('review-values').replaceChildren();tell(result.state==='earlier_terminal'?'Earlier request reviewed. This draft has not been sent. Read saved settings before continuing.':'Review confirmed. The earlier result remains unknown. Read saved settings before continuing.');}}));
         node('read-output').addEventListener('click',()=>void run(async item=>{const value=await item.client.readStop();if(selected!==item)return;item.output=value;item.outputAt=Date.now();node('output').textContent='Observed output: '+value.phase+'. Effective Transmit: '+(value.transmit_effective?'On':'Off')+'.';}));
-        node('stop').addEventListener('click',()=>void run(async item=>{if(!item.output||Date.now()-item.outputAt>30000)throw Error('output_changed');const value=await item.client.stop(item.output);item.output=null;if(selected===item){const message=value.state==='committed'?(item.client.operation?'Stop was accepted. The earlier request is still unconfirmed. Read current output to verify inactivity.':'Stop was accepted. Read current output to verify inactivity.'):'Stop is unconfirmed. Check the earlier request.';node('output').textContent=message;tell(message);}}));
+        node('stop').addEventListener('click',()=>void run(async item=>{if(!item.output||Date.now()-item.outputAt>30000)throw Error('output_changed');root.SchedulingEditor?.interrupt?.(item.client.device);const value=await item.client.stop(item.output);item.output=null;if(selected===item){const message=value.state==='committed'?(item.client.operation?'Stop was accepted. The earlier request is still unconfirmed. Read current output to verify inactivity.':'Stop was accepted. Read current output to verify inactivity.'):'Stop is unconfirmed. Check the earlier request.';node('output').textContent=message;tell(message);}}));
         render();
     }
     if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',init);else init();

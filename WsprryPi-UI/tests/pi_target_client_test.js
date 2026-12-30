@@ -31,6 +31,43 @@ async function main(){
         if(mode==='retried-refusal')return response({contract:control.contract,schema:'target-error',error:{code:refusal,retryable:false}},409);
         return response(receipt);
     };
+    // A session denial precedes the settings fetch. No unresolved write or
+    // provisional client changes may survive in this case.
+    const scheduleCap={...control.controllerPiDescriptors['pi-scheduling'],resource:'pi-scheduling',
+        read:true,write:true,activation:'next_occurrence',maximum_bytes:32768};
+    context.capabilities.push(scheduleCap);
+    for(const denySession of [true,false]){
+        const guarded=create({device,crypto,fetch:(url,options)=>{
+            if(denySession&&url.endsWith('/management-session'))throw Error('session denied');
+            return fetch(url,options);
+        }});
+        await guarded.read();
+        const solar=guarded.draft.scheduling.solar;
+        solar.enabled=!solar.enabled;
+        guarded.setSolar(solar);
+        let guards=0;
+        await assert.rejects(guarded.save(()=>{++guards;return false;}),denySession?/session denied/:{code:'save_cancelled'});
+        assert.equal(guards,denySession?0:1);
+        assert.equal(guarded.operation,null);
+        assert.equal(guarded.dirty,false);
+        assert.equal(guarded.busy,false);
+        assert(!calls.some(c=>c.options.method==='PUT'));
+    }
+    for(const code of ['revision_conflict','unsupported_resource','connection_changed']){
+        const before=structuredClone(context);
+        const guarded=create({device,fetch,crypto});
+        await guarded.read();
+        guarded.setSolar({...guarded.draft.scheduling.solar,enabled:true});
+        if(code==='revision_conflict')context.configuration_revision='7'.repeat(64);
+        if(code==='unsupported_resource')context.capabilities.pop();
+        if(code==='connection_changed')context.binding.boot_id='f'.repeat(32);
+        await assert.rejects(guarded.save(()=>true),{code});
+        assert(guarded.paused&&!guarded.operation&&!guarded.dirty);
+        assert(!calls.some(c=>c.options.method==='PUT'));
+        context=before;
+    }
+    context.capabilities.pop();
+    calls.length=0;
     const client=create({device,fetch,crypto});await client.read();assert(!client.paused);
     const originalSchedule=client.draft.scheduling;
     client.set('CW','Message','REMOTE PI DRAFT');assert(client.dirty);

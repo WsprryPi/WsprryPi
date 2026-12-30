@@ -307,6 +307,7 @@
         },CONFIG_AUTOSAVE_DELAY_MS);
     }
     async function save(explicit) {
+        if (!recoveryEditor && window.SetupTargets?.solarOwnsLocal) return;
         if (explicit !== expanderSelected()) return;
         if (!saved || !eligible() || pending || blocked || selectorConflict) return;
         if (!recoveryEditor && (configAutosaveInFlight || configAutosaveTimer)) {
@@ -453,6 +454,7 @@
     field("retry").addEventListener("click",() => save(false));
     window.LocalBandSelector = {
         get saving() { return pending; },
+        get unsaved() { return !!(pending || timer || circuitDirty || retry || selectorConflict || methodChanged()); },
         deferFormSave() { formDeferred = true; },
         formSaved(tag) { formTag = tag; },
         async openOutputRecovery(panel) {
