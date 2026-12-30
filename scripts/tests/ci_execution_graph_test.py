@@ -313,7 +313,11 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(full['if'], '${{ ' + scope + ' }}')
         self.assertEqual(make_goals({'steps': [after_portable]})['recovery-integration-after-portable-test'], 1)
         self.assertEqual(make_goals({'steps': [full]})['recovery-integration-test'], 1)
-        self.assertEqual(recovery['Qualify pairing and controller roles without hardware']['if'], '${{ inputs.macos_runtime_only != true }}')
+        pairing = recovery['Qualify pairing and controller roles without hardware']
+        self.assertEqual(pairing['if'], '${{ inputs.macos_runtime_only != true }}')
+        self.assertEqual(make_goals({'steps': [pairing]}), {'pairing-provider-test': 1})
+        for script in ('pairing_support_redaction_test.py', 'copy_exe_notice_test.py'):
+            self.assertIn('python3 scripts/tests/' + script, pairing['run'].splitlines())
         # Portable semantics already runs both local-transmitter recurrence tests.
         # Do not rerun their precision-dependent launches in a later step.
         self.assertNotIn('native-recurrence-test', make_goals(job) + make_goals(management))
@@ -442,6 +446,8 @@ class SourceIdentityTests(unittest.TestCase):
                       rule(makefile, 'semantics-test-full'))
         macos_goals = make_goals(jobs['macos-simulated-profile'])
         self.assertEqual(macos_goals['semantics-test-portable'], 1)
+        # Portable semantics already runs both Pi pairing groups.
+        self.assertEqual([goal for goal in macos_goals if goal.startswith('pi-pair-')], [])
         self.assertEqual(macos_goals['native-recurrence-test'], 0)
         self.assertEqual(make_goals(jobs['pico-network-management-pair'])['pico-management-tls-test'], 0)
         management_goals = make_goals(jobs['macos-native-management'])

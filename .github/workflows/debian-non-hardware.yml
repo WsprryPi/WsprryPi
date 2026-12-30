@@ -295,7 +295,7 @@ jobs:
       - name: Qualify pairing and controller roles without hardware
         if: ${{ inputs.macos_runtime_only != true }}
         run: |
-          make -C src pairing-provider-test pi-pair-contract-test pi-pair-crypto-test pi-pair-tls-test pi-pair-machine-service-test pi-pair-runtime-test pi-pair-local-http-test pi-pair-service-lifetime-test pi-pair-outgoing-rotation-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+          make -C src pairing-provider-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
           python3 scripts/tests/pairing_support_redaction_test.py
           python3 scripts/tests/copy_exe_notice_test.py
 
