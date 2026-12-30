@@ -46,6 +46,7 @@ async function cases(carrier, failure="storage") {
       assert.equal(calls.at(-1).result.status,200);
     }
     const load=async()=>{await b.click('pico-member-load');const r=calls.at(-1).result;assert.equal(r.status,200,JSON.stringify(r));return r;};
+    if(failure==="solar"){await require("./solar_pair_cases.js")(call);return;}
     await require('./udp_logging_pair_cases.js')(call);
     let loaded=await load(); if(failure==="storage")fs.writeFileSync(path.join(build,`resources-loaded-${carrier}.json`),JSON.stringify(loaded.body)); const initial=await control('dump');
     assert.equal(loaded.body.profile_owned_station,false);
@@ -284,4 +285,4 @@ async function cases(carrier, failure="storage") {
     console.log(`${carrier}: UI, protected routes, production runtime/coordinator, actual Pico/journal, preview, saved/active, stale context, profile/encoder, STOP/cursors, dropped reply and storage failure passed`);
   } catch(error){primary=error;} finally {await finishChildren({failure:primary,children:[client,server]});}
 }
-(async()=>{for(const carrier of ['engineering_mtls','consumer_station','consumer_ap']){await cases(carrier);await cases(carrier,'disable');await cases(carrier,'blank');}})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{for(const carrier of ['engineering_mtls','consumer_station','consumer_ap']){await cases(carrier,'solar');await cases(carrier);await cases(carrier,'disable');await cases(carrier,'blank');}})().catch(e=>{console.error(e);process.exitCode=1;});

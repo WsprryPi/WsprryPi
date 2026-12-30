@@ -146,41 +146,80 @@ async function main() {
         // Actual shared editor and Pi wrapper produce the current protected
         // resource request; the paired suite separately exercises its real carrier.
         await evaluate(`(() => {
-            const previous=window.fetch;window.__graySettings=WsprryGrayLine.defaults();window.__grayRevision=1;window.__grayWrites=[];
+            const previous=window.fetch;window.__graySettings={enabled:false,day:true,night:true,ordinary_gps:false,windows:WsprryGrayLine.defaults(),lists:{basic:'20m',day:'',night:'',morning:'',evening:''}};window.__draft=null;window.__grayRevision=1;window.__grayWrites=[];
             window.fetch=async(url,options={})=>{
-                if(!String(url).endsWith('/member/gray-line'))return previous(url,options);
+                if(!String(url).endsWith('/member/solar'))return previous(url,options);
                 if(options.method==='PUT') {
                     const body=JSON.parse(options.body);window.__grayWrites.push({body,revision:options.headers['If-Match']});
+                    if(window.__delaySolar)await new Promise(resolve=>{window.__delaySolar=false;window.__releaseSolar=resolve;});
                     // Production C++ serializes object keys in sorted order.
                     const sorted=value=>Array.isArray(value)?value.map(sorted):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,sorted(value[key])])):value;
-                    window.__graySettings=sorted(body.settings);window.__grayRevision++;
+                    if(body.edit.action==='stage')window.__draft=sorted(body.edit.settings);else{window.__graySettings=window.__draft;window.__draft=null;}window.__grayRevision++;
                 }
-                return {ok:true,status:200,headers:{get:()=> '"gray-'+window.__grayRevision+'"'},json:async()=>({contract:'Wsprry-Control/1',schema:'gray-line',
-                    target:{scope:'member',device_id:'a'.repeat(32),boot_id:'b'.repeat(32)},saved:window.__graySettings,storage_healthy:true,runtime:{selection:'ordinary',prolonged_window:false}})};
+                return {ok:true,status:200,headers:{get:()=> '"gray-'+window.__grayRevision+'"'},json:async()=>({contract:'Wsprry-Control/1',schema:'solar',
+                    target:{scope:'member',device_id:'a'.repeat(32),boot_id:'b'.repeat(32)},applied:window.__graySettings,draft:window.__draft,storage_healthy:true,selection:window.__graySettings.windows.morning.enabled?'basic':'unconfigured'})};
             };
             PicoManagement.setAvailability(true,true);document.getElementById('pico-management').open=true;
             document.querySelector('#pico-gray-line-controls [data-action="read"]').click();
         })()`);
-        await waitFor(async()=>await evaluate(`!document.querySelector('#pico-gray-line-controls [data-gray="morning.enabled"]').matches(':disabled')`),'gray-line readback');
-        await evaluate(`(()=>{const input=document.querySelector('#pico-gray-line-controls [data-gray="morning.enabled"]');input.checked=true;input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#pico-gray-line-controls [data-action="save"]').click();})()`);
-        await waitFor(async()=>await evaluate(`window.__grayWrites.length===1 && document.querySelector('#pico-gray-line-controls [role="status"]').textContent.includes('saved for future')`),'gray-line save');
-        const grayWrite=await evaluate('window.__grayWrites[0]');
-        assert.equal(grayWrite.body.contract,'Wsprry-Control/1');assert.equal(grayWrite.body.schema,'gray-line');
-        assert.deepEqual(grayWrite.body.target,{scope:'member',device_id:'a'.repeat(32),boot_id:'b'.repeat(32)});
-        assert.equal(grayWrite.body.settings.morning.enabled,true);assert.equal(grayWrite.revision,'"gray-1"');
-        for(const [name,width,height] of [['desktop',1440,1100],['mobile',390,844]]) {
-            await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name==='mobile'});
-            for(const theme of ['light','dark']) {
-                await evaluate(`applyThemePreference('${theme}');document.getElementById('pico-management').open=true;document.getElementById('pico-gray-line-controls').scrollIntoView({block:'start',behavior:'instant'})`);
-                await client.settleRendering();
-                assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
-                const clip=await evaluate(`(()=>{const r=document.getElementById('pico-gray-line-controls').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:Math.ceil(r.height),scale:1}})()`);
-                assert(clip.height>200);
-                const shot=await client.send('Page.captureScreenshot',{format:'png',clip,captureBeyondViewport:true});
-                fs.writeFileSync(path.join(output,`gray-line-${name}-${theme}.png`),Buffer.from(shot.data,'base64'));
+        await waitFor(async()=>await evaluate(`!document.querySelector('#pico-gray-line-controls [data-solar="morning"]').matches(':disabled')`),'gray-line readback');
+        const migrate = `document.querySelector('#pico-gray-line-controls [data-action="migrate"]')`;
+        assert.equal(await evaluate(migrate+'.hidden'),false);
+        async function captureSolar(prefix) {
+            for(const [name,width,height] of [['desktop',1440,1100],['mobile',390,844]]) {
+                await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name==='mobile'});
+                for(const theme of ['light','dark']) {
+                    await evaluate(`applyThemePreference('${theme}');document.getElementById('pico-management').open=true;document.getElementById('pico-gray-line-controls').scrollIntoView({block:'start',behavior:'instant'})`);
+                    await client.settleRendering();
+                    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
+                    const clip=await evaluate(`(()=>{const r=document.getElementById('pico-gray-line-controls').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:Math.ceil(r.height),scale:1}})()`);
+                    assert(clip.height>200);
+                    const shot=await client.send('Page.captureScreenshot',{format:'png',clip,captureBeyondViewport:true});
+                    fs.writeFileSync(path.join(output,`${prefix}-${name}-${theme}.png`),Buffer.from(shot.data,'base64'));
+                }
             }
         }
-        console.log('Shipped gray-line editor: target/revision/contract producer, confirmed save, desktop/mobile and both themes passed');
+        await captureSolar('solar-migration');
+        await evaluate(migrate+'.click()');
+        await waitFor(()=>evaluate(`window.__grayWrites.length===1 && !document.querySelector('#pico-gray-line-controls [data-action="save"]').disabled`),'unchanged legacy settings staged');
+        assert.equal(await evaluate('window.__grayWrites[0].body.edit.action'),'stage');
+        assert.deepEqual(await evaluate('window.__draft'),await evaluate('window.__graySettings'));
+        assert.equal(await evaluate(migrate+'.hidden'),true);
+        await evaluate(`(()=>{const input=document.querySelector('#pico-gray-line-controls [data-solar="morning"]');input.checked=true;input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#pico-gray-line-controls [data-action="save"]').click();})()`);
+        await waitFor(async()=>await evaluate(`window.__grayWrites.length===2 && document.querySelector('#pico-gray-line-controls [role="status"]').textContent.includes('Draft saved')`),'gray-line save');
+        const grayWrite=await evaluate('window.__grayWrites[1]');
+        assert.equal(grayWrite.body.contract,'Wsprry-Control/1');assert.equal(grayWrite.body.schema,'solar');
+        assert.deepEqual(grayWrite.body.target,{scope:'member',device_id:'a'.repeat(32),boot_id:'b'.repeat(32)});
+        assert.equal(grayWrite.body.edit.settings.windows.morning.enabled,true);assert.equal(grayWrite.revision,'"gray-2"');
+        assert.equal(grayWrite.body.edit.action,'stage');
+        assert.equal(await evaluate('window.__graySettings.windows.morning.enabled'),false);
+        await evaluate(`document.querySelector('#pico-gray-line-controls [data-action="save"]').click()`);
+        await waitFor(()=>evaluate('window.__grayWrites.length===3 && window.__graySettings.windows.morning.enabled'),'explicit Solar Apply');
+        await captureSolar('gray-line');
+        await evaluate(`(()=>{
+            window.__editSolar=value=>{
+                const field=document.querySelector('#pico-gray-line-controls [data-solar="dayList"]');
+                field.value=value;
+                for(const event of ['input','change'])field.dispatchEvent(new Event(event,{bubbles:true}));
+            };
+            window.__delaySolar=true;
+            const original=window.setTimeout;
+            window.setTimeout=(fn,ms,...args)=>{
+                if(ms===800){window.__stageSolar=fn;return 0;}
+                return original(fn,ms,...args);
+            };
+            __editSolar('40m');
+        })()`);
+        assert.equal(await evaluate('window.__grayWrites.length'),3);
+        await evaluate('window.__stageSolar()');
+        await waitFor(()=>evaluate('!!window.__releaseSolar'),'first draft awaiting acknowledgement');
+        await evaluate("window.__editSolar('40m 0 20m');window.__stageSolar();");
+        assert.equal(await evaluate('window.__grayWrites.length'),4);
+        await evaluate('window.__releaseSolar()');
+        await waitFor(()=>evaluate('window.__grayWrites.length===5 && window.__draft.lists.day==="40m 0 20m"'),'newer entries staged on confirmed revision');
+        assert.equal(await evaluate('window.__grayWrites[4].revision'),'"gray-5"');
+        assert.equal(await evaluate('window.__graySettings.lists.day'),'');
+        console.log('Shipped Solar editor: target/revision/contract producer, confirmed save, desktop/mobile and both themes passed');
         fs.writeFileSync(path.join(output,"checks.json"),JSON.stringify(findings,null,2)+"\n");
         console.log("Rendered USB no-network, progress, logging conflict, public configuration isolation, and gray-line editor at desktop/mobile in light/dark passed");
         console.log(output);

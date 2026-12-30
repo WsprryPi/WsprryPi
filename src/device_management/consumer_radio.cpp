@@ -586,7 +586,8 @@ PicoHttpResponse ConsumerRadioClient::request_once(const std::string &resource,
   }
   if (!pi_management_route(resource,method) && !pi_consumer_session_route(resource,method))
     return error(404,"not_found");
-  const auto body_limit = resource == "config/update" || resource.starts_with("progress/") || resource == "pins/validate" ? 2048U :
+  const auto body_limit = resource == "solar" ? control_request_limit(resource) :
+      resource == "config/update" || resource.starts_with("progress/") || resource == "pins/validate" ? 2048U :
       resource == "station" || resource == "hardware" ? 1024U : 1800U;
   if (body.size() > body_limit || revision.size() > 80)
     return error(413, "body_too_large");

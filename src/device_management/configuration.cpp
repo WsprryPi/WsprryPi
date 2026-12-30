@@ -17,6 +17,43 @@ using Json = nlohmann::json;
 PicoHttpResponse filter_selector_request(const PicoManagementExchange &, const std::string &,
     const std::string &, const std::string &, const std::string &, const std::string &,
     const std::string &, const std::string &);
+// Validate Solar list tokens before opening a write on either carrier.
+// The Pico additionally checks the configured RF policy for each positive dial.
+bool solar_token(std::string token) {
+  for (char &c : token)
+    if (c>='A' && c<='Z') c += 'a'-'A';
+  static const std::set<std::string> bands{
+      "lf","mf","2200m","630m","160m","80m","60m","60m:legacy","60m:wrc15",
+      "40m","30m","20m","17m","15m","12m","10m","6m","4m","2m"};
+  if (bands.count(token)) return true;
+  unsigned scale=0;
+  if (token.size()>=2 && token.compare(token.size()-2,2,"hz")==0) {
+    token.resize(token.size()-2);
+    if (token.empty()) return false;
+    switch (token.back()) {
+      case 'k': scale=3; break;
+      case 'm': scale=6; break;
+      case 'g': scale=9; break;
+    }
+    if (scale) token.pop_back();
+  }
+  bool point=false, digit=false;
+  std::uint64_t hz=0;
+  for (char c : token) {
+    if (!point && c=='.') { point=true; continue; }
+    if (c<'0' || c>'9') return false;
+    digit=true;
+    if (point && !scale) {
+      if (c!='0') return false;
+      continue;
+    }
+    if (point) --scale;
+    hz=hz*10+(c-'0');
+    if (hz>159998496) return false;
+  }
+  for (unsigned i=0;i<scale;++i) hz*=10;
+  return digit && (!hz || (hz>=6503 && hz<=159998496));
+}
 bool plan_shape(const Json &p);
 bool plan_valid(const Json &p);
 bool station_valid(const Json &j, bool extended);
@@ -461,7 +498,7 @@ bool pico_management_capabilities_valid(const nlohmann::json &document,const std
         !valid_management_descriptor(caps["management_carriers"],carrier) ||
         !caps.contains("application_resources")) return false;
     for (const auto name : {"application_resources","configuration_updates","saved_progress",
-         "gpio_drive","amplifier_timing","filter_selector","si5351","gps","gray_line","field_access","schedule_stop"})
+         "gpio_drive","amplifier_timing","filter_selector","si5351","gps","gray_line","solar","field_access","schedule_stop"})
       if (caps.contains(name) && !supported_descriptor(caps[name],name)) return false;
     return true;
   } catch (...) {return false;}
@@ -1379,12 +1416,36 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
     }catch(const Rejected &error){return {error.status,Json{{"error",{{"code",error.code}}},{"mutation_attempted",attempted}}.dump(),{}};}
     catch(...){return {502,Json{{"error",{{"code",attempted?"management_outcome_unknown":"invalid_remote_resource"}}},{"mutation_attempted",attempted}}.dump(),{}};}
   }
-  if (resource == "gray-line") {
+  if (resource == "gray-line" || resource == "solar") {
+    const bool solar = resource == "solar";
+    static const auto definitions = Json::parse(pico_management_response_definitions());
+    const auto valid_solar = [&](const Json& value, bool applied) {
+      if (!valid_closed_contract_document(value,definitions.at("solar-settings"),definitions) ||
+          !gray_line_contract::settings(value.at("windows"))) return false;
+      for (const auto* name : {"morning","evening"})
+        if (!value["windows"][name]["wspr_dial_frequency_hz"].is_null()) return false;
+      for (const auto& [name,list] : value.at("lists").items()) {
+        if (list.is_null()) {
+          if (name!="basic" || !applied) return false;
+          continue;
+        }
+        if (!list.is_string()) return false;
+        const auto& text = list.get_ref<const std::string&>();
+        std::size_t count=0;
+        for (auto pos=text.find_first_not_of(" ,\t");pos!=std::string::npos;) {
+          const auto end=text.find_first_of(" ,\t",pos);
+          if (++count>32 || !solar_token(text.substr(pos,end-pos))) return false;
+          pos=text.find_first_not_of(" ,\t",text.find_first_of(" ,\t",pos));
+        }
+        if (!count && (name=="basic" || text.find(',')!=std::string::npos)) return false;
+      }
+      return true;
+    };
     bool attempted=false;
     try {
       require((method=="GET" && body.empty()) || method=="PUT", "not_found",404);
       require(identity(device) && identity(boot),"member_identity_unavailable",409);
-      require(body.size()<=2048,"body_too_large",413);
+      require(body.size()<=(solar?12288U:2048U),"body_too_large",413);
       const Json target{{"scope","member"},{"device_id",device},{"boot_id",boot}};
       Json input;
       if(method=="PUT") {
@@ -1392,16 +1453,29 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
         try { input=control_document(body); }
         catch(const Rejected&) {throw;}
         catch(...) {throw Rejected{400,"invalid_json"};}
-        require(fields(input,{"schema","target","settings"}) && input["schema"]=="gray-line" &&
+        if (solar) {
+          require(valid_closed_contract_document(input,definitions.at("solar-update"),definitions) &&
+              input["target"]==target && valid_solar(input["edit"]["settings"],false),"invalid_solar",400);
+        } else require(fields(input,{"schema","target","settings"}) && input["schema"]=="gray-line" &&
           input["target"]==target && gray_line_contract::settings(input["settings"]),"invalid_gray_line",400);
       }
       const auto cr=exchange("capabilities","GET",{},{});success(cr);const auto caps=parsed(cr,true);
-      require(caps.contains("gray_line") && supported_descriptor(caps["gray_line"],"gray_line"),"unsupported_gray_line_capabilities",409);
+      if(solar) require(caps.contains("solar") && supported_descriptor(caps["solar"],"solar"),"unsupported_solar_capabilities",409);
+      else require(caps.contains("gray_line") && supported_descriptor(caps["gray_line"],"gray_line"),"unsupported_gray_line_capabilities",409);
       require(caps.contains("management_carriers") && valid_management_descriptor(caps["management_carriers"],carrier),"unsupported_management_contract",409);
       const auto mr=exchange("management","GET",{},{});success(mr);
       require(valid_management_contract(strict_browser_json(mr.body),carrier,device,boot,generation),"unsupported_management_contract",409);
       const auto checked=[&](const PicoHttpResponse& result) {
         success(result);const auto value=parsed(result);
+        if (solar) {
+          require(valid_closed_contract_document(strict_browser_json(result.body),definitions.at("solar"),definitions) &&
+              value["target"]==target && etag(result.etag) &&
+              (value["applied"].is_null() || valid_solar(value["applied"],true)) &&
+              (value["draft"].is_null() || valid_solar(value["draft"],false)) &&
+              (value["storage_healthy"]==true || (value["draft"].is_null() && value["applied"].is_null())),
+              "invalid_remote_resource");
+          return result;
+        }
         require(fields(value,{"schema","target","saved","storage_healthy","runtime"}) &&
           value["schema"]=="gray-line" && value["target"]==target && etag(result.etag) &&
           value["storage_healthy"].is_boolean() && (value["saved"].is_null() || gray_line_contract::settings(value["saved"])) &&
@@ -1416,7 +1490,10 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
       const auto before=read();
       if(method=="GET") return before;
       require(before.etag==revision,"revision_conflict",412);
-      require(parsed(before)["storage_healthy"]==true && !parsed(before)["saved"].is_null(),"not_configured",409);
+      require(parsed(before)["storage_healthy"]==true && !parsed(before)[solar?"applied":"saved"].is_null(),"not_configured",409);
+      const bool applying = solar && input["edit"]["action"]=="apply";
+      if(solar && !applying && parsed(before)["draft"]==input["edit"]["settings"]) return before;
+      if(applying) require(parsed(before)["draft"]==input["edit"]["settings"],"solar_review_required",409);
       const auto sr=exchange("status","GET",{},{});success(sr);const auto job=parsed(sr).at("job");
       require(job.at("boot_id")==boot && job.at("output_active")==false && job.at("owner_id").is_null() &&
         (job.at("state")=="empty" || job.at("state")=="complete" || job.at("state")=="aborted" || job.at("state")=="missed"),"remote_busy_or_output_unresolved",409);
@@ -1425,8 +1502,12 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
       if (auto refusal=commit_refusal(reply)) return *refusal;
       const auto result=checked(reply);
       const auto confirmed=read();
+      const auto field = solar ? (applying?"applied":"draft") : "saved";
+      const auto& expected = solar ? input["edit"]["settings"] : input["settings"];
       require(result.etag==confirmed.etag && result.etag!=revision && parsed(result)["target"]==target &&
-        parsed(result)["saved"]==input["settings"] && parsed(confirmed)["saved"]==input["settings"],"management_outcome_unknown");
+        parsed(result)[field]==expected && parsed(confirmed)[field]==expected &&
+        (!solar || (applying ? parsed(confirmed)["draft"].is_null() :
+                              parsed(confirmed)["applied"]==parsed(before)["applied"])),"management_outcome_unknown");
       return result;
     } catch(const Rejected& e) {return {e.status,Json{{"error",{{"code",e.code}}},{"mutation_attempted",attempted}}.dump(),{}};}
       catch(...) {return {502,Json{{"error",{{"code",attempted ? "management_outcome_unknown" : "invalid_remote_resource"}}},{"mutation_attempted",attempted}}.dump(),{}};}
@@ -1674,7 +1755,7 @@ bool pico_management_response_valid(const std::string &resource,const std::strin
         else if(resource=="amplifier-timing")rule=definitions["amplifier-timing-resource"];
         else if(resource=="filter-selector")rule=definitions["filter-selector-resource"];
         else if(resource=="schedules/stop")rule=definitions["schedule-stop-read"];
-        else if(resource=="gps"||resource=="si5351"||resource=="gray-line"||resource=="udp-logging/capabilities"||resource=="udp-logging/test/capabilities"){
+        else if(resource=="gps"||resource=="si5351"||resource=="gray-line"||resource=="solar"||resource=="udp-logging/capabilities"||resource=="udp-logging/test/capabilities"){
             const auto family=resource=="udp-logging/capabilities"?"udp-logging-capabilities":resource=="udp-logging/test/capabilities"?"udp-logging-test-capabilities":resource;
             rule=definitions[family];
         }else if(resource=="udp-logging")rule=definitions["udp-logging"]["oneOf"][0];

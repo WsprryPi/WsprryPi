@@ -31,7 +31,8 @@
         "consumer/setup/api/owner/v1/public-status",
         "amplifier-timing",
         "si5351",
-        "gray-line"
+        "gray-line",
+        "solar"
     ],
     "oneOf": [
         {
@@ -438,6 +439,12 @@
         },
         {
             "$ref": "#/$defs/saved-settings-workspace-error"
+        },
+        {
+            "$ref": "#/$defs/solar"
+        },
+        {
+            "$ref": "#/$defs/solar-update"
         }
     ],
     "$defs": {
@@ -5310,7 +5317,8 @@
                 "max_body_bytes",
                 "si5351",
                 "gps",
-                "gray_line"
+                "gray_line",
+                "solar"
             ],
             "properties": {
                 "contract": {
@@ -6753,6 +6761,20 @@
                             }
                         }
                     ]
+                },
+                "solar": {
+                    "const": {
+                        "schema": "solar",
+                        "read": "/api/control/v1/solar",
+                        "write": "/api/control/v1/solar",
+                        "method": "PUT",
+                        "activation": "explicit_apply",
+                        "entries_per_list": 32,
+                        "maximum_record_bytes": 2047,
+                        "rotation": "ram",
+                        "dial_units": "Hz",
+                        "autosave_ms": 800
+                    }
                 }
             },
             "title": "Control/1 capabilities"
@@ -7379,8 +7401,8 @@
                     "properties": {
                         "GET": {
                             "type": "array",
-                            "minItems": 34,
-                            "maxItems": 34,
+                            "minItems": 35,
+                            "maxItems": 35,
                             "uniqueItems": true,
                             "items": {
                                 "enum": [
@@ -7417,14 +7439,15 @@
                                     "gps",
                                     "gray-line",
                                     "schedules/stop",
-                                    "test-tone/status"
+                                    "test-tone/status",
+                                    "solar"
                                 ]
                             }
                         },
                         "PUT": {
                             "type": "array",
-                            "minItems": 17,
-                            "maxItems": 17,
+                            "minItems": 18,
+                            "maxItems": 18,
                             "uniqueItems": true,
                             "items": {
                                 "enum": [
@@ -7444,7 +7467,8 @@
                                     "message-schedule",
                                     "logging",
                                     "consumer/field",
-                                    "gray-line"
+                                    "gray-line",
+                                    "solar"
                                 ]
                             }
                         },
@@ -11396,7 +11420,8 @@
                         "pico-message",
                         "pico-gray-line",
                         "stop",
-                        "migration"
+                        "migration",
+                        "pico-solar"
                     ]
                 },
                 "schema_id": {
@@ -11493,6 +11518,16 @@
                         },
                         "schema_id": {
                             "const": "urn:wsprry:control:1:migration"
+                        }
+                    }
+                },
+                {
+                    "properties": {
+                        "resource": {
+                            "const": "pico-solar"
+                        },
+                        "schema_id": {
+                            "const": "urn:wsprry:control:1:pico-solar"
                         }
                     }
                 }
@@ -14715,7 +14750,8 @@
                 "udp-logging/test",
                 "udp-logging/test/capabilities",
                 "wifi",
-                "status"
+                "status",
+                "solar"
             ]
         },
         "pair-gateway-binding": {
@@ -17789,6 +17825,222 @@
                     }
                 }
             }
+        },
+        "solar-settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "enabled",
+                "day",
+                "night",
+                "ordinary_gps",
+                "windows",
+                "lists"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "day": {
+                    "type": "boolean"
+                },
+                "night": {
+                    "type": "boolean"
+                },
+                "ordinary_gps": {
+                    "type": "boolean"
+                },
+                "windows": {
+                    "$ref": "#/$defs/gray-line-settings"
+                },
+                "lists": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "basic",
+                        "day",
+                        "night",
+                        "morning",
+                        "evening"
+                    ],
+                    "properties": {
+                        "basic": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "maxLength": 512,
+                                    "pattern": "^[a-zA-Z0-9.,: \\t]*$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "day": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[a-zA-Z0-9.,: \\t]*$"
+                        },
+                        "night": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[a-zA-Z0-9.,: \\t]*$"
+                        },
+                        "morning": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[a-zA-Z0-9.,: \\t]*$"
+                        },
+                        "evening": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[a-zA-Z0-9.,: \\t]*$"
+                        }
+                    }
+                }
+            }
+        },
+        "solar": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "contract",
+                "schema",
+                "target",
+                "applied",
+                "draft",
+                "storage_healthy",
+                "selection"
+            ],
+            "properties": {
+                "contract": {
+                    "const": "Wsprry-Control/1"
+                },
+                "schema": {
+                    "const": "solar"
+                },
+                "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "scope",
+                        "device_id",
+                        "boot_id"
+                    ],
+                    "properties": {
+                        "scope": {
+                            "const": "member"
+                        },
+                        "device_id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "boot_id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{32}$"
+                        }
+                    }
+                },
+                "applied": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/solar-settings"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "draft": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/solar-settings"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "storage_healthy": {
+                    "type": "boolean"
+                },
+                "selection": {
+                    "enum": [
+                        "basic",
+                        "morning",
+                        "evening",
+                        "day",
+                        "night",
+                        "basic_skip",
+                        "day_skip",
+                        "night_skip",
+                        "morning_skip",
+                        "evening_skip",
+                        "waiting_for_time",
+                        "waiting_for_location",
+                        "day_disabled",
+                        "night_disabled",
+                        "missing_dial",
+                        "frequency_refused",
+                        "unconfigured"
+                    ]
+                }
+            }
+        },
+        "solar-update": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "schema",
+                "target",
+                "edit"
+            ],
+            "properties": {
+                "schema": {
+                    "const": "solar"
+                },
+                "target": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "scope",
+                        "device_id",
+                        "boot_id"
+                    ],
+                    "properties": {
+                        "scope": {
+                            "const": "member"
+                        },
+                        "device_id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "boot_id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{32}$"
+                        }
+                    }
+                },
+                "edit": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "action",
+                        "settings"
+                    ],
+                    "properties": {
+                        "action": {
+                            "enum": [
+                                "stage",
+                                "apply"
+                            ]
+                        },
+                        "settings": {
+                            "$ref": "#/$defs/solar-settings"
+                        }
+                    }
+                }
+            }
         }
     },
     "management_routes": {
@@ -17826,7 +18078,8 @@
             "gps",
             "gray-line",
             "schedules/stop",
-            "test-tone/status"
+            "test-tone/status",
+            "solar"
         ],
         "PUT": [
             "network",
@@ -17845,7 +18098,8 @@
             "message-schedule",
             "logging",
             "consumer/field",
-            "gray-line"
+            "gray-line",
+            "solar"
         ],
         "POST": [
             "config/update",
@@ -17892,7 +18146,8 @@
         "schedules/stop": 512,
         "test-tone/review": 768,
         "test-tone/start": 768,
-        "test-tone/stop": 768
+        "test-tone/stop": 768,
+        "solar": 12288
     },
     "resource_descriptors": {
         "gpio_drive": {
@@ -18374,6 +18629,18 @@
                     "verification": "register_readback"
                 }
             }
+        },
+        "solar": {
+            "schema": "solar",
+            "read": "/api/control/v1/solar",
+            "write": "/api/control/v1/solar",
+            "method": "PUT",
+            "activation": "explicit_apply",
+            "entries_per_list": 32,
+            "maximum_record_bytes": 2047,
+            "rotation": "ram",
+            "dial_units": "Hz",
+            "autosave_ms": 800
         }
     },
     "descriptor_runtime_fields": {
@@ -18508,7 +18775,8 @@
                 "si5351",
                 "gps",
                 "gray-line",
-                "schedules/stop"
+                "schedules/stop",
+                "solar"
             ],
             "PUT": [
                 "udp-logging",
@@ -18519,7 +18787,8 @@
                 "gpio-drive",
                 "amplifier-timing",
                 "filter-selector",
-                "gray-line"
+                "gray-line",
+                "solar"
             ],
             "POST": [
                 "udp-logging/test",
@@ -18580,7 +18849,8 @@
                 "logging",
                 "network",
                 "schedules/stop",
-                "status"
+                "status",
+                "solar"
             ],
             "PUT": [
                 "station",
@@ -18594,7 +18864,8 @@
                 "wifi",
                 "hostname",
                 "logging",
-                "network"
+                "network",
+                "solar"
             ],
             "POST": [
                 "management",
@@ -18727,7 +18998,8 @@
             "udp-logging/test": "udp-logging",
             "wifi": "wifi",
             "network": "network",
-            "schedules/stop": "schedules/stop"
+            "schedules/stop": "schedules/stop",
+            "solar": "solar"
         },
         "host_routes": {
             "GET": [

@@ -190,6 +190,7 @@
             const entry=active;
             if(!entry || entry.paused || !entry.handle?.state.connected || entry.nativeStopBusy || !readOnly && entry.nativeStopUnknown)return;
             const epoch=entry.epoch;
+            if(!readOnly) entry.management.cancelSolar?.();
             entry.nativeStopBusy=true;entry.nativeStopMessage=readOnly?'Reading native stop status…':'Stopping native schedules…';stopControls();
             try {
                 const before=await entry.handle.request('schedules/stop');
@@ -251,9 +252,9 @@
             const feedback = find('pico-network-feedback'),explanation = feedback.nextElementSibling;
             network.append(networkTitle,find('pico-network-load'),find('pico-network-disable'),feedback,explanation);io.append(network);
             scheduling.append(find('pico-gray-line-controls').parentElement,find('pico-combined-settings'));
-            const limits=host.document.createElement('p');limits.className='form-text';limits.textContent='WSPR recurrence and keyed-message recurrence are separate. The WSPR control below changes only WSPR. Stop native schedules disables both schedules and confirms inactive, unowned output. Keyed-message enable/pause state and editing are unavailable through this verified adapter; use the Pico’s own controls. Independent Pi day/night frequency profiles are unavailable; no controller sunrise writes are performed.';scheduling.prepend(limits);
+            const limits=host.document.createElement('p');limits.className='form-text';limits.textContent='WSPR recurrence and keyed-message recurrence are separate. The WSPR control below changes only WSPR. Stop native schedules disables both schedules and confirms inactive, unowned output. Keyed-message enable/pause state and editing are unavailable through this verified adapter; use the Pico’s own controls.';scheduling.prepend(limits);
             signal.append(member);
-            const unavailable = host.document.createElement('p');unavailable.className = 'form-text';unavailable.textContent = 'Pi CW profiles are unavailable on this Pico. Its station controls retain their separate save and apply actions. WSPR recurrence and gray-line controls are in Scheduling.';signal.prepend(unavailable);
+            const unavailable = host.document.createElement('p');unavailable.className = 'form-text';unavailable.textContent = 'Pi CW profiles are unavailable on this Pico. Its station controls retain their separate save and apply actions. WSPR recurrence and Solar Scheduling are in Solar.';signal.prepend(unavailable);
             const panes = host.document.createElement('div');panes.className = 'tab-content';panes.append(signal,scheduling,transmitter,io);
             panel.append(common,panes);
         }

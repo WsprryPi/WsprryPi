@@ -656,10 +656,14 @@
         const result={...value}; delete result.contract; return result;
     }
     const grayLineEditor = root.WsprryGrayLine?.mount(byId('pico-gray-line-controls'), {bootstrap:true,
+        onPolicy:active=>{
+            for(const key of ['beacon-controls','beacon-saved','beacon-save','beacon-feedback'])
+                if(member(key)) member(key).hidden=active;
+        },
         exchange:async(method,body,revision)=>{
-            const r=await root.fetch((root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1')+'/member/gray-line',{
+            const r=await root.fetch((root.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1')+'/member/solar',{
                 method,cache:'no-store',signal:AbortSignal.timeout(20000),...(body?{headers:{'Content-Type':'application/json','X-WsprryPico-Request':'1','If-Match':revision},body:JSON.stringify({...body,contract:'Wsprry-Control/1'})}:{})});
-            const data=await r.json();if(!r.ok)throw Error('Gray-line settings were refused or unconfirmed. Read saved settings and verify the selected Pico.');
+            const data=await r.json();if(!r.ok)throw Error('Solar settings were refused or unconfirmed. Read saved settings and verify the selected Pico.');
             return {data:controlValue(data),revision:r.headers.get('ETag')||''};
         },afterSave:()=>{configRevision='';resources=null;render();}
     });
@@ -700,7 +704,7 @@
         },afterSave:()=>invalidateEditors()
     }) : null;
     let driveSelection = "";
-    root.PicoManagement = { invalidate:invalidateEditors, setAvailability(value, selectable = value) {
+    root.PicoManagement = { cancelSolar:()=>grayLineEditor?.cancel?.(), invalidate:invalidateEditors, setAvailability(value, selectable = value) {
         const selectedDrive = root.DeviceCatalogUi?.read?.() || {};
         const key = JSON.stringify(['Transport','Endpoint','USB Serial','Device ID','Hostname','TCP Port'].map(k=>selectedDrive[k]));
         if (driveSelection && key !== driveSelection) { invalidateEditors(); progressLoaded = false; }

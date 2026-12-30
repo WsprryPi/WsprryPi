@@ -30,107 +30,239 @@
       ['morning','evening'].every(name=>Object.keys(a[name]).every(key=>a[name][key]===b[name][key]));
   }
   let sequence=0;
-  function mount(container,{exchange,expectedTarget=()=>null,bootstrap=false,run=fn=>fn(),afterSave=()=>{},onError=()=>{}}) {
-    if(!container)return null;
-    const id=`gray-line-${++sequence}`;
-    container.innerHTML=`<fieldset><legend>Gray-line scheduling</legend><p id="${id}-help">Pico standalone scheduling only. Morning and evening override day/night selection within their solar windows. Missing required time or location holds new occurrences. Blank frequencies use the existing saved values; saving does not enable the main schedule.</p><div class="fields"><label>Schedule location<select data-gray="location" aria-describedby="${id}-help"><option value="manual">Saved locator center</option><option value="gps">Fresh GPS position</option></select></label></div>${['morning','evening'].map(name=>`<fieldset><legend>${name==='morning'?'Morning (rising Sun)':'Evening (descending Sun)'}</legend><label class="${bootstrap?'form-check d-flex align-items-center gap-2':'check'}"><input data-gray="${name}.enabled" type="checkbox"> Enable ${name} gray-line period</label><div class="fields">${[['lower_mdeg','Lower elevation (degrees)'],['upper_mdeg','Upper elevation (degrees)'],['wspr_dial_frequency_hz','WSPR dial (whole Hz, optional)'],['message_frequency_nhz','Keyed-message Mark (Hz, optional)']].map(([key,label])=>`<label>${label}<input data-gray="${name}.${key}" type="text" inputmode="${key==='wspr_dial_frequency_hz'?'numeric':'decimal'}" aria-describedby="${id}-help ${id}-status"></label>`).join('')}</div></fieldset>`).join('')}</fieldset><p id="${id}-status" role="status" aria-live="polite">Read saved gray-line settings to begin.</p><div class="buttons"><button type="button" data-action="read">Read saved gray-line settings</button><button type="button" data-action="save">Save gray-line settings</button><button type="button" data-action="discard">Discard gray-line entries</button><button type="button" data-action="adopt" hidden>Use entries for this Pico</button></div>`;
-    const fieldset=container.querySelector('fieldset'),status=container.querySelector('[role="status"]');
-    const inputs=[...container.querySelectorAll('[data-gray]')];
-    const button=name=>container.querySelector(`[data-action="${name}"]`);
-    for(const b of container.querySelectorAll('[data-action]'))b.id=`${id}-${b.dataset.action}`;
-    let readable=false,writable=false,busy=false,observed=null,revision='',dirty=false,review=false,draftTarget='',epoch=0;
-    const identity=v=>v.target.device_id+':'+v.target.boot_id;
-    function fill(settings) {
-      for(const input of inputs) {
-        const parts=input.dataset.gray.split('.'), value=parts.length===1?settings.location:settings[parts[0]][parts[1]];
-        if(input.type==='checkbox')input.checked=value;
-        else if(parts[1]==='lower_mdeg'||parts[1]==='upper_mdeg')input.value=String(value/1000);
-        else if(parts[1]==='message_frequency_nhz') input.value=value===null?'':`${BigInt(value)/1000000000n}.${String(BigInt(value)%1000000000n).padStart(9,'0')}`.replace(/\.?0+$/,'');
-        else input.value=value===null?'':String(value);
-      }
-    }
-    function draft() {
-      const value=defaults();
-      const signed=/^-?(0|[1-9][0-9]*)(\.[0-9]{1,3})?$/;
-      for(const input of inputs) {
-        const [name,key]=input.dataset.gray.split('.');
-        if(!key){value.location=input.value;continue;}
-        let parsed;
-        if(key==='enabled')parsed=input.checked;
-        else if(key==='lower_mdeg'||key==='upper_mdeg') {
-          if(!signed.test(input.value))throw Error('Enter elevation between −90 and +90 degrees, with up to three decimal places.');
-          parsed=Math.round(Number(input.value)*1000);
-        } else if(key==='wspr_dial_frequency_hz') {
-          if(input.value!=='' && !/^[1-9][0-9]*$/.test(input.value))throw Error('Enter a whole-Hz WSPR dial, or leave it blank.');
-          parsed=input.value===''?null:Number(input.value);
-        } else {
-          if(input.value==='')parsed=null;
-          else {
-            if(!/^(0|[1-9][0-9]*)(\.[0-9]{1,9})?$/.test(input.value))throw Error('Enter a positive Mark frequency in Hz with up to nine decimal places, or leave it blank.');
-            const [whole,fraction='']=input.value.split('.');parsed=String(BigInt(whole)*1000000000n+BigInt(fraction.padEnd(9,'0')));
-          }
-        }
-        value[name][key]=parsed;
-      }
-      if(!valid(value))throw Error('Each lower elevation must be less than its upper elevation. Check the frequency limits and positive Mark frequency.');
-      return value;
-    }
-    function render() {
-      fieldset.disabled=!readable||busy||!observed?.saved||!revision;
-      button('read').disabled=!readable||busy;
-      let validation='';try{draft();}catch(e){validation=e.message;}
-      button('save').disabled=fieldset.disabled||!writable||!dirty||review||Boolean(validation);
-      button('discard').disabled=busy||!observed?.saved;
-      button('adopt').hidden=!review;button('adopt').disabled=busy||!observed?.saved||!revision;
-      for(const input of inputs)input.setAttribute('aria-invalid',String(dirty&&Boolean(validation)));
-      if(dirty&&validation)status.textContent=validation;
-    }
-    async function read() {
-      if(!readable||busy)return;
-      const ticket=++epoch;busy=true;revision='';render();
-      try {
-        const r=await exchange('GET');
-        if(ticket!==epoch)return;
-        if(!r.revision||!readback(r.data,expectedTarget())||r.data.storage_healthy!==true)throw Error('Gray-line settings are unavailable or belong to another Pico. Check station setup and read again.');
-        observed=r.data;revision=r.revision;
-        if(!dirty){fill(observed.saved || defaults());draftTarget=identity(observed);}
-        review=dirty && draftTarget!==identity(observed);
-        if(observed.saved===null){
-          status.textContent='No standalone station configuration is applied. Apply the standalone station settings before editing gray-line settings.'+(dirty?' Your entries are preserved.':'');
-          return;
-        }
-        status.textContent=`Current solar selection: ${observed.runtime.selection.replaceAll('_',' ')}.${observed.runtime.prolonged_window?' The daily solar range stays inside this window.':''} ${dirty?'Your entries are preserved. ':''}${review?'Review this Pico, then choose Use entries for this Pico.':''}`;
-      }catch(e){if(ticket===epoch){status.textContent=e.message;onError(e);}}
-      finally{busy=false;render();}
-    }
-    async function save() {
-      if(button('save').disabled)return;
-      const expected=draft(),target=observed.target,match=revision,ticket=++epoch;
-      busy=true;revision='';render();
-      try {
-        const r=await exchange('PUT',{schema:'gray-line',target,settings:expected},match);
-        if(ticket!==epoch)return;
-        if(!r.revision||r.revision===match||!readback(r.data,target)||!sameSettings(r.data.saved,expected))throw Error('Saved gray-line settings were not confirmed.');
-        observed=r.data;revision=r.revision;dirty=review=false;draftTarget=identity(observed);fill(observed.saved);
-        status.textContent='Gray-line settings saved for future standalone occurrences. Schedule enablement is unchanged.';
-        await afterSave();
-      }catch(e){if(ticket===epoch){status.textContent=e.message+' Read saved settings before another save; your entries are preserved.';onError(e);}}
-      finally{busy=false;render();}
-    }
-    container.addEventListener('input',e=>{if(e.target.matches('[data-gray]')){dirty=true;if(observed&&!review)draftTarget=identity(observed);status.textContent=review?'Review this Pico before saving your entries.':'Your gray-line entries are not saved.';render();}});
-    button('read').onclick=()=>run(read);button('save').onclick=()=>run(save);
-    button('discard').onclick=()=>{if(!button('discard').disabled){fill(observed.saved);dirty=review=false;draftTarget=identity(observed);status.textContent='Entries restored from saved settings.';render();}};
-    button('adopt').onclick=()=>{if(!button('adopt').disabled){review=false;draftTarget=identity(observed);render();}};
-    if(bootstrap) {
-      for(const field of inputs)field.classList.add(field.type==='checkbox'?'form-check-input':field.tagName==='SELECT'?'form-select':'form-control');
-      for(const check of container.querySelectorAll('input[type=checkbox]'))check.classList.add('m-0','flex-shrink-0');
-      for(const grid of container.querySelectorAll('.fields')){grid.classList.add('row','g-3');for(const label of grid.children)label.classList.add('col-md-6');}
-      container.querySelector('.buttons').classList.add('d-flex','flex-wrap','gap-2');
-      for(const b of container.querySelectorAll('button'))b.classList.add('btn',b.dataset.action==='save'?'btn-primary':'btn-outline-secondary');
-    }
-    fill(defaults());render();
-    return {read,load:read,invalidate(){++epoch;revision='';readable=writable=false;status.textContent='Read gray-line settings again after reconnecting. Your entries are preserved.';render();},setAvailability(canRead,canWrite){if(readable&&!canRead){++epoch;revision='';}readable=canRead;writable=canWrite;render();}};
+  const periods=['day','night','morning','evening'];
+  const owners=['basic',...periods];
+  function frequencies(text) {
+    if(typeof text!=='string'||text.length>512||/[\r\n]/.test(text))return false;
+    if(!text.trim())return true;
+    const tokens=text.split(/[ ,\t]+/).filter(Boolean);
+    return tokens.length>0 && tokens.length<=32 && tokens.every(t=>{
+      if(/^(?:lf|mf|(?:2200|630|160|80|60|40|30|20|17|15|12|10|6|4|2)m|60m:(?:legacy|wrc15))$/i.test(t))return true;
+      const parts=/^(\d*\.?\d*)([kmg]?hz)?$/i.exec(t);
+      if(!parts||!/[0-9]/.test(parts[1]))return false;
+      const scale=({hz:0,khz:3,mhz:6,ghz:9})[(parts[2]||'hz').toLowerCase()];
+      const [whole,frac='']=parts[1].split('.');
+      if(/[1-9]/.test(frac.slice(scale)))return false;
+      const hz=Number(whole+frac.slice(0,scale).padEnd(scale,'0'));
+      return hz===0||hz>=6503&&hz<=159998496;
+    });
   }
-  const api={defaults,valid,readback,mount};root.WsprryGrayLine=api;
+  function solarSettings(s,applied=false){
+    return keys(s,'enabled,day,night,ordinary_gps,windows,lists')&&
+      ['enabled','day','night','ordinary_gps'].every(k=>typeof s[k]==='boolean')&&
+      valid(s.windows)&&['morning','evening'].every(k=>s.windows[k].wspr_dial_frequency_hz===null)&&
+      keys(s.lists,'basic,day,night,morning,evening')&&owners.every(k=>
+        k==='basic'&&applied&&s.lists[k]===null||frequencies(s.lists[k])&&(k!=='basic'||!!s.lists[k].trim()));
+  }
+  function same(a,b) {
+    if(a===b)return true;
+    if(!a||!b)return false;
+    return ['enabled','day','night','ordinary_gps'].every(k=>a[k]===b[k])&&
+      owners.every(k=>a.lists[k]===b.lists[k])&&sameSettings(a.windows,b.windows);
+  }
+  function mountSolar(container,{exchange,expectedTarget=()=>null,bootstrap=false,onPolicy=()=>{},run=fn=>fn(),afterSave=()=>{}}) {
+    if(!container)return null;
+    const id='solar-'+(++sequence);
+    const check=(key,label)=>`<label class="${bootstrap?'d-flex align-items-center gap-2':'check'}"><input data-solar="${key}" type="checkbox"> ${label}</label>`;
+    const field=(key,label)=>`<label>${label}<input type="text" data-solar="${key}" autocomplete="off" aria-describedby="${id}-help ${id}-status"></label>`;
+    const source=(key,label)=>`<label>${label}<select data-solar="${key}"><option value="manual">Station grid</option><option value="gps">Fresh GPS position</option></select></label>`;
+    container.innerHTML=`<fieldset><legend>Solar Scheduling</legend>
+      <p id="${id}-help">Each list holds up to 32 bands or dial frequencies in 512 characters, including spaces and commas. For example, 20m 40m 0 30m or 14095600, 14.0956MHz. Each 0 skips one WSPR start. Rotation restarts after reboot.</p>
+      ${field('basic','Basic WSPR frequencies')}
+      <p>Leaving Basic blank saves 0. A blank period uses Basic and shares its rotation.</p>
+      ${check('enabled','Enable Solar scheduling')}
+      <p data-current></p><p data-summary></p>
+      <div class="fields">${source('ordinary','Day and Night location')}${source('location','Gray line location')}</div>
+      <p>Enabled gray line windows take priority. Disabled windows use Day or Night. These periods also govern keyed messages, which keep their own frequencies and timing.</p>
+      ${periods.map((name,i)=>`<fieldset><legend>${['Day','Night','Morning Gray Line','Evening Gray Line'][i]}</legend>
+      ${check(name,'Enable '+name)}<div class="fields">${field(name+'List','WSPR frequencies')}
+      ${i<2?'':field(name+'Mark','Keyed-message Mark (Hz, blank to inherit)')+field(name+'Lower','Lower angle (°)')+field(name+'Upper','Upper angle (°)')}</div><p data-inherit="${name}"></p></fieldset>`).join('')}
+      </fieldset><p>Changes save as a draft. Apply to use them for future occurrences. This does not enable either schedule. Applying replaces the single dial and beacon policy. Check inherited frequencies before applying.</p>
+      <p id="${id}-status" role="status" aria-live="polite">Read Solar settings to begin.</p><div class="buttons">
+      <button type="button" data-action="read">Read Solar settings</button><button type="button" data-action="migrate" hidden>Save current settings as draft</button><button type="button" data-action="save">Apply saved draft</button>
+      <button type="button" data-action="discard">Discard local edits</button><button type="button" data-action="adopt" hidden>Review and save my edits</button></div>`;
+    const q=selector=>container.querySelector(selector), input=k=>q('[data-solar="'+k+'"]'), button=k=>q('[data-action="'+k+'"]');
+    const status=q('[role=status]'), fields=q('fieldset');
+    if(bootstrap){
+      for(const e of container.querySelectorAll('[data-solar]'))e.classList.add(e.type==='checkbox'?'form-check-input':e.tagName==='SELECT'?'form-select':'form-control');
+      for(const e of container.querySelectorAll('.fields')){e.classList.add('row','g-3');for(const l of e.children)l.classList.add('col-md-6');}
+      for(const e of container.querySelectorAll('fieldset'))e.classList.add('mb-3');
+      q('.buttons').classList.add('d-flex','gap-2','flex-wrap');
+      for(const e of container.querySelectorAll('button'))e.classList.add('btn',e===button('save')?'btn-primary':'btn-outline-secondary');
+    }
+    for(const e of container.querySelectorAll('button'))e.id=id+'-'+e.dataset.action;
+    let staging=false,edits=0,pending=false;
+    let readable=false,writable=false,busy=false,dirty=false,conflict=false,epoch=0,timer,observed,revision='',basicEdited=false;
+    const identity=t=>t.device_id+'/'+t.boot_id;
+    function fill(s){
+      for(const e of container.querySelectorAll('[aria-invalid]'))e.removeAttribute('aria-invalid');
+      basicEdited=false;
+      input('basic').value=s.lists.basic??'';
+      input('enabled').checked=s.enabled;
+      input('ordinary').value=s.ordinary_gps?'gps':'manual';
+      input('location').value=s.windows.location;
+      for(const name of periods){
+        const p=s.windows[name];
+        input(name).checked=p?p.enabled:s[name];
+        input(name+'List').value=s.lists[name];
+        if(!p)continue;
+        input(name+'Lower').value=String(p.lower_mdeg/1000);
+        input(name+'Upper').value=String(p.upper_mdeg/1000);
+        const n=p.message_frequency_nhz;
+        input(name+'Mark').value=n===null?'':String(BigInt(n)/1000000000n)+('.'+String(BigInt(n)%1000000000n).padStart(9,'0')).replace(/\.?0+$/,'');
+      }
+    }
+    function draft(){
+      const lists={basic:input('basic').value};
+      if(!lists.basic.trim()){
+        if(!basicEdited&&observed?.applied?.lists.basic===null&&!observed.draft)throw Error('Enter Basic frequencies or enter 0 to skip.');
+        lists.basic='0';
+      }
+      const windows=defaults();windows.location=input('location').value;
+      for(const name of periods){
+        lists[name]=input(name+'List').value;
+        const p=windows[name];if(!p)continue;
+        p.enabled=input(name).checked;
+        for(const k of ['Lower','Upper']){
+          const text=input(name+k).value;
+          if(!/^-?\d+(\.\d{1,3})?$/.test(text))throw Error('Enter each angle with up to three decimal places.');
+          p[k.toLowerCase()+'_mdeg']=Math.round(Number(text)*1000);
+        }
+        const text=input(name+'Mark').value;
+        if(text){
+          if(!/^\d{1,11}(\.\d{1,9})?$/.test(text))throw Error('Enter a positive Mark frequency in Hz.');
+          const [whole,frac='']=text.split('.');
+          p.message_frequency_nhz=String(BigInt(whole)*1000000000n+BigInt(frac.padEnd(9,'0')));
+        }
+      }
+      const s={enabled:input('enabled').checked,day:input('day').checked,night:input('night').checked,ordinary_gps:input('ordinary').value==='gps',windows,lists};
+      if(!solarSettings(s))throw Error('Check each list (32 entries and 512 characters maximum), positive Mark values, and angle limits. Each lower angle must be below its upper angle within −90° to 90°.');
+      return s;
+    }
+    const reasons=new Map([
+      ['unconfigured','Review the existing dial and beacon settings before applying Solar.'],
+      ['waiting_for_time','Waiting for a reliable clock.'],
+      ['waiting_for_location','Waiting for the required grid or a fresh GPS position.'],
+      ['day_disabled','Day is disabled. Both schedules are held.'],
+      ['night_disabled','Night is disabled. Both schedules are held.'],
+      ['missing_dial','WSPR needs a Basic frequency list.'],
+      ['frequency_refused','The current WSPR dial is outside the allowed range.']
+    ]);
+    function current(){
+      if(!observed?.applied||!revision)return '';
+      const key=observed.selection;
+      if(reasons.has(key))return reasons.get(key);
+      const name=key.split('_')[0],label=name[0].toUpperCase()+name.slice(1);
+      const inherited=name!=='basic'&&!observed.applied.lists[name].trim();
+      return 'At last read, '+label+(inherited?' used Basic':' used its own list')+
+        (key.endsWith('_skip')?'. The selected entry skips WSPR.':'.');
+    }
+    function render(){
+      q('[data-current]').textContent=current();
+      fields.disabled=!readable||!observed?.applied||!revision||(busy&&!staging);
+      button('read').disabled=!readable||busy;
+      button('migrate').hidden=observed?.selection!=='unconfigured'||!observed?.applied?.lists.basic||!!observed.draft||dirty;
+      button('migrate').disabled=busy||fields.disabled||!writable||conflict||button('migrate').hidden;
+      button('save').disabled=busy||fields.disabled||!writable||dirty||!observed?.draft||conflict;
+      button('discard').disabled=busy||!observed?.applied;
+      button('adopt').hidden=!conflict;button('adopt').disabled=busy||!revision||!writable;
+      const basic=input('basic').value||(observed?.applied?.lists.basic===null&&!basicEdited?'not configured':'0');
+      q('[data-summary]').textContent=!observed?.applied?'':!input('enabled').checked?'Solar off. WSPR uses Basic. Both schedules can start outside Solar periods.':periods.some(n=>input(n).checked)?'Solar on. Only enabled periods allow scheduled starts.':'All periods are off. WSPR and keyed messages will be held.';
+      for(const name of periods)q('[data-inherit="'+name+'"]').textContent=input(name+'List').value.trim()?'':basic.length>50?'Uses the Basic list.':'Uses Basic ('+basic+').';
+    }
+    function verify(r,target){
+      const v=r.data;
+      if(!r.revision||!keys(v,'schema,target,applied,draft,selection,storage_healthy')||v.schema!=='solar'||v.storage_healthy!==true||
+         !keys(v.target,'scope,device_id,boot_id')||v.target.scope!=='member'||!/^([a-f0-9]{32})\/([a-f0-9]{32})$/.test(identity(v.target))||
+         target&&identity(v.target)!==identity(target)||v.applied!==null&&!solarSettings(v.applied,true)||v.draft!==null&&!solarSettings(v.draft)||
+         (!reasons.has(v.selection)&&!owners.some(k=>v.selection===k||v.selection===k+'_skip')))throw Error('Solar settings could not be verified for this Pico.');
+      return v;
+    }
+    function cancel(){
+      clearTimeout(timer);++epoch;pending=staging=busy=false;revision='';conflict=dirty;
+      status.textContent='Read Solar settings again. Local edits are preserved.';render();
+    }
+    async function read(){
+      if(!readable||busy)return;
+      clearTimeout(timer);const ticket=++epoch;busy=true;render();
+      try{
+        const r=await exchange('GET');if(ticket!==epoch)return;
+        const v=verify(r,expectedTarget());
+        if(dirty&&observed&&identity(observed.target)!==identity(v.target)){
+          revision='';status.textContent='Return to the original Pico or discard local edits before reading this Pico.';return;
+        }
+        // A new configuration revision can retire the staged record. Keep
+        // the old entries available for explicit review on this same boot.
+        if(!dirty&&observed?.draft&&identity(observed.target)===identity(v.target)&&
+           !same(observed.draft,v.draft)&&!same(observed.draft,v.applied))dirty=true;
+        observed=v;revision=r.revision;conflict=dirty;
+        onPolicy(!!v.applied&&v.selection!=='unconfigured');
+        if(!dirty&&v.applied)fill(v.draft||v.applied);
+        if(!v.applied)conflict=false;
+        status.textContent=!v.applied?'No standalone station configuration is applied. Apply station settings before editing Solar.'+(dirty?' Your entries are preserved.':''):dirty?'Your entries are preserved. Review them before saving.':v.draft?'Draft saved. Apply it to change scheduling.':'Showing applied settings.';
+      }catch(e){if(ticket===epoch){revision='';status.textContent=e.message;}}
+      finally{if(ticket===epoch){busy=false;render();}}
+    }
+    async function write(action,migrate=false){
+      if(!revision||!writable||busy||conflict||!observed?.applied)return;
+      const ticket=++epoch,target=observed.target,submitted=edits;
+      try{
+        const settings=draft();
+        if(migrate&&(button('migrate').disabled||!same(settings,observed.applied)))return;
+        if(!migrate&&action==='stage'&&same(settings,observed.draft||observed.applied)){dirty=false;status.textContent='No settings changed.';return;}
+        if(action==='apply'&&(!same(settings,observed.draft)||dirty))return;
+        staging=action==='stage';busy=true;render();status.textContent=action==='apply'?'Applying…':'Saving draft…';
+        const r=await exchange('PUT',{schema:'solar',target,edit:{action,settings}},revision);
+        if(ticket!==epoch)return;
+        verify(r,target);
+        const check=await exchange('GET');if(ticket!==epoch)return;
+        const v=verify(check,target);
+        if(check.revision!==r.revision||!same(settings,action==='apply'?v.applied:v.draft)||
+            (action==='apply'?v.draft!==null:!same(v.applied,observed.applied)))throw Error('Settings changed during confirmation.');
+        observed=v;revision=check.revision;
+        onPolicy(v.selection!=='unconfigured');
+        if(submitted!==edits)return;
+        dirty=false;
+        fill(v.draft||v.applied);
+        status.textContent=action==='apply'?'Applied for future occurrences.':'Draft saved. Apply to use these settings.';
+        await afterSave();
+      }catch(e){if(ticket===epoch){revision='';conflict=dirty;status.textContent=e.message+' Read Solar settings to reconcile before retrying.';}}
+      finally{
+        if(ticket===epoch){
+          staging=busy=false;render();
+          if(pending){pending=false;timer=setTimeout(()=>stage(ticket),0);}
+        }
+      }
+    }
+    function stage(ticket){
+      if(ticket!==epoch||!dirty||!container.isConnected)return;
+      if(staging){pending=true;return;}
+      void run(()=>write('stage'));
+    }
+    let last='';
+    function edited(e){
+      if(!e.target.dataset.solar||fields.disabled)return;
+      if(e.target===input('basic'))basicEdited=true;
+      const key=JSON.stringify([...container.querySelectorAll('[data-solar]')].map(i=>i.type==='checkbox'?i.checked:i.value));
+      if(dirty&&key===last)return;
+      last=key;++edits;pending=false;dirty=true;clearTimeout(timer);render();
+      try{draft();for(const i of container.querySelectorAll('[aria-invalid]'))i.removeAttribute('aria-invalid');}catch(err){e.target.setAttribute('aria-invalid','true');status.textContent=err.message;return;}
+      if(!writable||conflict){status.textContent='Local edits preserved. Read and review before saving.';return;}
+      status.textContent='Waiting to save draft…';
+      const ticket=epoch;
+      timer=setTimeout(()=>stage(ticket),800);
+    }
+    container.addEventListener('input',edited);container.addEventListener('change',edited);
+    button('migrate').onclick=()=>run(()=>write('stage',true));
+    button('read').onclick=()=>run(read);button('save').onclick=()=>run(()=>write('apply'));
+    button('discard').onclick=()=>{clearTimeout(timer);dirty=conflict=false;fill(observed.draft||observed.applied);status.textContent='Local edits discarded.';render();};
+    button('adopt').onclick=()=>{conflict=false;void run(()=>write('stage'));};
+    const tab=container.ownerDocument.getElementById('scheduling-tab');
+    tab?.addEventListener('hide.bs.tab',()=>{if(dirty)cancel();});
+    container.closest('details')?.addEventListener('toggle',e=>{if(!e.target.open&&dirty)cancel();});
+    render();
+    return {load:read,read,invalidate(){readable=writable=false;cancel();},cancel,setAvailability(r,w){if(readable&&!r||writable&&!w&&dirty&&!busy)cancel();readable=r;writable=w;render();}};
+  }
+  const api={defaults,valid,readback,frequencies,solarSettings,mount:mountSolar};root.WsprryGrayLine=api;
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

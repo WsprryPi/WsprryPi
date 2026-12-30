@@ -138,7 +138,7 @@ module.exports=async function exercise({backendOrigin,socketPort,profiles,failA,
   const mutationsBeforeReview=requests.filter(item=>item.method!=='GET').length;
   await run(`document.getElementById('pico-target-retained').open=true;document.querySelector('[data-retained-device="${'a'.repeat(32)}"]').open=true;`);
   await waitFor(()=>run("document.getElementById('pico-target-retained-list').textContent.includes('K5ABC')"),'inspect old-generation draft');
-  assert.equal(await run("[...document.querySelectorAll('#pico-target-retained-list dt')].some(n=>n.textContent==='Schedule Location')"),true,'Retained labels exclude selector option contents');
+  assert.equal(await run("[...document.querySelectorAll('#pico-target-retained-list dt')].some(n=>n.textContent==='Day and Night Location')"),true,'Retained labels exclude selector option contents');
   assert(!await run("document.getElementById('pico-target-retained-list').textContent.includes('do-not-display-retained-password')"),'Read-only draft inspection must not reveal passwords');
   assert.equal(requests.filter(item=>item.method!=='GET').length,mutationsBeforeReview,'Viewing an old draft cannot connect or save');
   for(const theme of ['light','dark'])for(const width of [1440,390]){

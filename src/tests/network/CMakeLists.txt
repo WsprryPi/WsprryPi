@@ -138,6 +138,9 @@ set(core
     encoding/wspr_plan.cpp
     standalone/dry_run_engine.cpp
     standalone/config.cpp
+    standalone/solar.cpp
+    standalone/solar_record.cpp
+    standalone/solar_document.cpp
     standalone/frequency_policy_engine.cpp
     standalone/storage.cpp
     standalone/progress.cpp
