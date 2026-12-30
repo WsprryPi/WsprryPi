@@ -91,8 +91,11 @@ int main(){try{
     refuses([&]{(void)parse_pi_pair_peers(std::string(1048577,' '),self);});
     wrong=index;wrong["schema"]="pi-management-peers/2";check(!valid_pi_pair_peers(wrong,self));
     wrong=index;wrong["outgoing_keys"]=Json::array();check(!valid_pi_pair_peers(wrong,self));
-    char pattern[]="/tmp/pi-pair-peers-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary);const std::string root=temporary,ns=root+"/selected",selection=root+"/selection.json";
-    struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{root};check(!mkdir(ns.c_str(),0700));
+    char pattern[]="/tmp/pi-pair-peers-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary);
+    struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{temporary};
+    // Resolve macOS's /tmp alias before private-record reads check every ancestor.
+    const std::string root=std::filesystem::canonical(temporary).string(),ns=root+"/selected",selection=root+"/selection.json";
+    check(!mkdir(ns.c_str(),0700));
     const Json catalog{{"schema","pi-management-pairs/1"},{"self_id",self},{"authorization_generation","0"},{"active",nullptr},{"retired",Json::array()}};
     const auto empty_operations=pi_pair_operations(self,Json::array()).document,empty_peers=empty_pi_pair_peers(self);
     const Json initialization{{"kind","first"},{"operation_id",id(9001)},{"installation_id",id(9002)},{"source","controller-establishment"}};
