@@ -1,3 +1,3 @@
 # Pi scheduling
 
-The Pi saves its schedule. **Transmit** controls whether it runs. Save a schedule change in Setup and use the Operation page to enable or disable transmissions.
+Schedule changes in **Setup → Solar** save automatically. Use **Transmit** on the **Operation** page to enable or disable transmissions.
