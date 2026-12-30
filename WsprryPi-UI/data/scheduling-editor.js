@@ -144,7 +144,7 @@
             const inside=el('fieldset','schedule-period-fields mt-3');group.append(inside);const values={name,original,toggle,fields:inside,heading};
             if(gray){inside.append(el('p','form-text mb-2 schedule-wide','Choose the sun’s angle above the horizon. Negative angles are below the horizon. The period includes the lower limit and ends at the upper limit.'));values.lower=row(inside,'Sun’s Lower Angle (°)','text',String(original.lower_mdeg/1000));values.upper=row(inside,'Sun’s Upper Angle (°)','text',String(original.upper_mdeg/1000));}
             if(wspr){
-                values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'',wsprFrequencyHint);
+                values.wspr=row(inside,'WSPR Frequencies','text',original.wspr_override?.Frequency||'',solarWsprFrequencyHint);
                 values.wspr.parentElement.classList.add('schedule-wide');
             }else{
                 const hint={QRSS:'Set the QRSS carrier frequency.',FSKCW:'Set the space frequency. Signal Setup supplies the shift.',DFCW:'Set the dot frequency. Signal Setup supplies the shift.'};

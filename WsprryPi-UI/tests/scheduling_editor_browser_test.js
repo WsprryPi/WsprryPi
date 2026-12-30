@@ -145,6 +145,10 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
    const wspr=mode==='WSPR';
    assert.equal(await run("document.getElementById('schedule-signal-mode').innerText"),'Signal Setup mode: '+mode);
    assert.equal(await run("document.getElementById('schedule-periods').innerText.includes('All periods use Frequency Profile, Random Offset, and Planning Mode from Signal Setup.')"),wspr);
+   if(wspr)assert.deepEqual(await run(`[...document.querySelectorAll('#schedule-periods label')]
+     .filter(l=>l.textContent==='WSPR Frequencies')
+     .map(l=>l.parentElement.querySelector('.form-text').textContent.split('. ')[0])`),
+     Array(4).fill('Leave blank to use the Basic frequency list'));
    const labels=await run("[...document.querySelectorAll('#schedule-periods label')].map(l=>l.textContent)");
    for(const [label,count] of [['WSPR Frequencies',wspr?4:0],['WSPR Frequency Profile',0],['CW Base Frequency (Hz)',wspr?0:4],['Sun’s Lower Angle (°)',2]])
     assert.equal(labels.filter(v=>v===label).length,count,mode+' '+label);
@@ -198,7 +202,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   settings.saved.scheduling.solar.enabled=false;
   settings.revision=context.configuration_revision='4'.repeat(64);
   await run("document.getElementById('pi-target-refresh').click()");
-  await waitFor(()=>run("[...document.querySelectorAll('[data-pi-section=WSPR] label')].some(label=>label.textContent==='Frequency' && !label.control.disabled && !label.parentElement.textContent.includes('Solar scheduling'))"),'Fresh paired read supersedes cached scheduling mode');
+  await waitFor(()=>run("[...document.querySelectorAll('[data-pi-section=WSPR] label')].some(label=>label.textContent==='Frequency' && !label.control.disabled && label.parentElement.textContent.includes('Leave blank to save 0 and skip every Basic slot.'))"),'Fresh paired read supersedes cached scheduling mode');
   const pairedFrequency=value=>run(`(()=>{const f=[...document.querySelectorAll('[data-pi-section=WSPR] label')].find(l=>l.textContent==='Frequency').control;f.value=${JSON.stringify(value)};f.dispatchEvent(new Event('input',{bubbles:true}));return f.getAttribute('aria-invalid')})()`);
   assert.equal(await pairedFrequency(''),'false');
   assert.equal(await pairedFrequency('8m@5H'),'true');
@@ -404,7 +408,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   previous.scheduling.solar.enabled=false;
   assert.deepEqual(settings.saved,previous,'Switching to Basic preserves the station settings and all period values');
   beforeLocal=writeCount();
-  assert(await run("!document.getElementById('frequencies-hint').textContent.includes('Solar scheduling') && document.getElementById('frequencies-hint').textContent.includes('20m')"));
+  assert(await run("document.getElementById('frequencies-hint').textContent.includes('Leave blank to save 0 and skip every Basic slot.') && document.getElementById('frequencies-hint').textContent.includes('20m')"));
   assert.deepEqual(await localFrequency(''),[true,false,'','0']);
   assert.deepEqual(await localFrequency('   '),[true,false,'   ','0']);
   assert.equal((await localFrequency('invalid'))[0],false);

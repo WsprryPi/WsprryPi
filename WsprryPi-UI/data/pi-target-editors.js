@@ -13,7 +13,7 @@
         const invalid=input.getAttribute('aria-invalid')==='true';
         input.classList.toggle('is-invalid',invalid);
         message.classList.toggle('text-danger-emphasis',invalid);
-        if(!invalid)message.textContent=solarEnabled?root.SchedulingEditor.solarHint:wsprFrequencyHint;
+        if(!invalid)message.textContent=solarEnabled?root.SchedulingEditor.solarHint:basicWsprFrequencyHint;
     }
     function render(){
         if(!node('save'))return;
@@ -89,7 +89,7 @@
                 const error=frequency&&wsprFrequencyError(next,config.Operation['Transmit Backend'],
                     config.WSPR['Band Preferences'],config.GPIO['Use Direct PPS Calibration']);
                 if(!error)onChange(next);
-                message.textContent=error||(frequency?wsprFrequencyHint:'Unsaved edit.');
+                message.textContent=error||(frequency?basicWsprFrequencyHint:'Unsaved edit.');
                 input.setAttribute('aria-invalid',String(!!error));
             }catch(_){message.textContent='This value is not supported. Correct it before saving.';input.setAttribute('aria-invalid','true');}
             item.output=null;render();
@@ -97,7 +97,7 @@
         input.addEventListener(input.tagName==='SELECT'?'change':'input',update);
         if(key==='Frequency'&&parent.closest('[data-pi-section="WSPR"]')){
             item.frequency={input,message,update};
-            message.textContent=wsprFrequencyHint;
+            message.textContent=basicWsprFrequencyHint;
         }
         row.append(label,input,message);parent.append(row);
     }
