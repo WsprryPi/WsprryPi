@@ -5,7 +5,7 @@ APT selects the candidate for the subscribed channel. The testing release is `v4
 - Bookworm — `4.0.0~rc.3-1+bookworm.1`
 - Trixie — `4.0.0~rc.3-1+trixie.1`
 
-**Stop if RP1 is managed by an earlier installation or ownership is uncertain.** This includes RC.2.7 nodes with both the managed driver and APT admission hooks. Do not upgrade either package, remove hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. Ask the maintainer to establish a supported retirement procedure first.
+**Stop if RP1 is managed by an earlier installation or ownership is uncertain.** This includes RC.2.7 nodes with both the managed driver and APT admission hooks. Do not upgrade either package, remove hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. A managed retirement procedure exists, but it has not been qualified for existing production stations. Contact the maintainer before attempting migration.
 
 Use Raspberry Pi OS Bookworm or Trixie on armhf or arm64. If silence is required, turn off **Transmit enabled** on the intended node before maintenance. Allow active work to finish and save changes. Services may restart and saved schedules may resume during ordinary APT upgrades.
 

@@ -49,6 +49,14 @@ python3 -B scripts/generate_control_contract.py --source ../WsprryPico --check -
 - Follow the [RP1 dependency order](#rp1-dependency-order). Require the [drive-selection record](../docs/rp1-provider-acceptance.md) for GPIO4 and GPIO20 at 2, 4, 8, and 12 mA in the UI, CLI, and provider. Verify the provider tag and package digest and recheck the Pi commit and tree after the final freeze.
 - Resolve the [#429](https://github.com/WsprryPi/WsprryPi/issues/429) handoff in #412. Verify that correction guidance explains internal chipset defaults, additional manual or Chrony correction, and how to avoid double application. Cite fixes and validation for provider-rejection exception containment and the eight-second finite-TONE failure. Two-second checks alone are insufficient. Track any remaining defect and resolve its release impact.
 
+#### ▧ Qualify managed RP1 retirement for existing production stations
+
+Keep the production stop warning until the full transition passes review. The [earlier cleanup](../docs/development/orchestration-simplification.md#2-activate-driver-upgrades-at-reboot) followed a reconciliation failure. Successful hook removal or standalone driver upgrades alone do not qualify this transition.
+
+- Under separate hardware authorization, preserve the original station and use a disposable copy of a healthy RC.2.7 revision 7 installation with WsprryPi-managed RP1 `2.0.6-1`. Verify successful reconciliation, disabled transmission, idle output, installed ownership tools, package provenance, and recoverable settings and receipts.
+- Follow the [managed exit procedure](https://github.com/WsprryPi/RP1-GPCLK-DKMS/blob/v3.0.0/docs/maintenance.md#managed-exit) using the original installed enrollment tool and retained client. Verify route and lease release, no unintended service restarts, and removal of the old provider, hooks, and ownership records. Record each checkpoint.
+- Install standalone RP1 `3.0.0-1` and the current WsprryPi candidate. Verify retained settings and service policy, reboot, and confirm driver readiness, independent package ownership, and disabled transmission. Exercise interrupted retirement and recovery on separate copies. Record exact revisions, logs, and recovery outcomes in the [release evidence](Release-Evidence.md) before approving production guidance.
+
 ### 5. ⏳ Finalize the stable manual and release notes
 
 - ▧ The documentation maintainer must complete the Pico documentation cleanup. Review [`docs/Install/pico.md`](https://github.com/WsprryPi/WsprryPi-Docs/blob/devel/docs/Install/pico.md), connection and USB-update instructions in `docs/User_Interface/Setup/Transmitter/index.md`, and linked setup pages. Replace prerelease pairings, candidate hashes, and image workarounds with verified stable firmware and Pi installation links. Preserve historical manuals, provenance, recovery procedures, and compatibility safeguards.
