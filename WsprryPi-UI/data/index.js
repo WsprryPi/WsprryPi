@@ -4273,7 +4273,7 @@ function buildConfigPayload(options = {}) {
         gridsquare = persistedStationIdentity.gridsquare;
     }
     let dbm = parseInt($("#dbm").val());
-    let frequencies = String($("#frequencies").val() || "").trim();
+    const frequencies = basicWsprFrequency(String($("#frequencies").val() || "").trim(), mode);
     let useoffset = parseBool($("#useoffset").is(":checked"));
     const validWsprDbmValues = new Set([0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60]);
     if (!validWsprDbmValues.has(dbm)) {
@@ -5006,9 +5006,13 @@ function wsprFrequencyError(raw, backend, preferences, directPps = false) {
     return "";
 }
 
+function basicWsprFrequency(value, mode, solar = window.SchedulingEditor?.localSolarEnabled?.()) {
+    return mode === "WSPR" && !value.trim() && solar ? "0" : value;
+}
+
 function validateFrequencies() {
     const fld = document.getElementById("frequencies");
-    const error = wsprFrequencyError(fld.value, transmitBackendForPersistence(), currentWsprBandPreferences,
+    const error = wsprFrequencyError(basicWsprFrequency(fld.value, selectedConfigMode()), transmitBackendForPersistence(), currentWsprBandPreferences,
         document.getElementById("use_direct_pps_calibration")?.checked);
     fld.setCustomValidity(error);
     const feedback = document.getElementById("frequencies-error");

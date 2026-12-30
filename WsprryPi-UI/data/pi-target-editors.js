@@ -9,18 +9,11 @@
     function frequencyAccess(item){
         if(!item?.frequency)return;
         const {input,message}=item.frequency;
-        const advanced=root.SchedulingEditor?.advancedFor?.(item.target.device_id)??item.client.current?.saved.scheduling.solar.enabled;
-        input.disabled=!item.writable||advanced;
-        const invalid=!advanced&&input.getAttribute('aria-invalid')==='true';
+        const solarEnabled=root.SchedulingEditor?.solarFor?.(item.target.device_id)??item.client.current?.saved.scheduling.solar.enabled;
+        const invalid=input.getAttribute('aria-invalid')==='true';
         input.classList.toggle('is-invalid',invalid);
         message.classList.toggle('text-danger-emphasis',invalid);
-        if(advanced&&message.dataset.previous===undefined){
-            message.dataset.previous=message.textContent;
-            message.textContent=root.SchedulingEditor.advancedHint;
-        }else if(!advanced&&message.dataset.previous!==undefined){
-            message.textContent=message.dataset.previous;
-            delete message.dataset.previous;
-        }
+        if(!invalid)message.textContent=solarEnabled?root.SchedulingEditor.solarHint:wsprFrequencyHint;
     }
     function render(){
         if(!node('save'))return;
@@ -38,7 +31,6 @@
         node('read-output').disabled=!observable;
         node('stop').disabled=!observable||!item.output||Date.now()-item.outputAt>=30000||!client.stopAvailable||client.operation?.resource==='stop';
         for(const input of item?.panel.querySelectorAll('input,select,textarea')||[])input.disabled=!writable||input.dataset.piOptionalDisabled==='1';
-        if(item)item.writable=writable;
         frequencyAccess(item);
         node('fields').setAttribute('aria-busy',String(!!item?.busy||!!client?.busy));root.SetupTargets?.editorChanged?.();
     }
@@ -91,8 +83,10 @@
             const frequency=item.frequency?.input===input;
             try{
                 if(input.type==='number'&&(!input.value||!input.checkValidity()))throw Error('invalid');
-                const next=values?values[Number(input.value)]:input.type==='number'?Number(input.value):Array.isArray(value)?input.value.trim().split(/\s+/).filter(Boolean):input.value;
-                const config=frequency?item.client.draft.configuration:null;
+                let next=values?values[Number(input.value)]:input.type==='number'?Number(input.value):Array.isArray(value)?input.value.trim().split(/\s+/).filter(Boolean):input.value;
+                const draft=frequency?item.client.draft:null;
+                const config=draft?.configuration;
+                if(frequency)next=basicWsprFrequency(next,config.Operation.Mode,draft.scheduling.solar.enabled);
                 const error=frequency&&wsprFrequencyError(next,config.Operation['Transmit Backend'],
                     config.WSPR['Band Preferences'],config.GPIO['Use Direct PPS Calibration']);
                 if(!error)onChange(next);

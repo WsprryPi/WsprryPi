@@ -5,22 +5,19 @@
     let selected=null,available=new Set(),serial=0,epoch=0;
     const el=(tag,classes,text)=>{const n=root.document.createElement(tag);if(classes)n.className=classes;if(text!==undefined)n.textContent=text;return n;};
     function tell(item,text){if(item.requestEpoch!==epoch)return;item.feedback=text;if(selected===item){node('feedback').textContent=text;}}
-    const advancedHint='Advanced Scheduling is enabled. Manage frequencies in Setup → Scheduling. Periods without their own list use these frequencies.';
-    let localKey='',localRead=0;
-    function showLocalMode(advanced){
+    const solarHint='Solar scheduling is enabled. Periods without frequencies use this Basic list. Leave it blank to save 0 and skip those periods.';
+    let localKey='',localRead=0,localSolar=false;
+    function showLocalMode(solarEnabled){
         const field=root.document.getElementById('frequencies'),hint=root.document.getElementById('frequencies-hint');
         if(!field||!hint||root.ConfigurationRecovery?.active)return;
-        if(advanced){
-            if(!field.dataset.scheduleLock){
-                field.dataset.scheduleLock=field.disabled?'disabled':'enabled';
-                hint.dataset.basicText=hint.textContent;
-            }
-            field.disabled=true;
-            hint.textContent=advancedHint;
-        }else if(field.dataset.scheduleLock){
-            field.disabled=field.dataset.scheduleLock==='disabled';
+        localSolar=!!solarEnabled;
+        field.required=!localSolar;
+        if(solarEnabled){
+            hint.dataset.basicText??=hint.textContent;
+            hint.textContent=solarHint;
+        }else if(hint.dataset.basicText!==undefined){
             hint.textContent=hint.dataset.basicText;
-            delete field.dataset.scheduleLock;delete hint.dataset.basicText;
+            delete hint.dataset.basicText;
         }
     }
     // Signal Setup can open before Scheduling. Read only verified local settings
@@ -29,10 +26,11 @@
         const key=target&&[target.device_id,target.connection_generation,target.profile_generation,root.ControllerMode?.verificationEpoch].join('/');
         if(root.ConfigurationRecovery?.active||(!refresh&&key===localKey))return;
         localKey=key;const request=++localRead;
+        showLocalMode(false);
         if(!target||root.ControllerMode?.blocked)return;
         const verification=root.ControllerMode?.verificationEpoch;
         const item=entries.get(target.device_id);
-        if(item?.local&&item.inputs&&item.changed){showLocalMode(item.inputs.solar.checked);return;}
+        if(item?.local&&item.inputs&&item.changed){showLocalMode(item.savedSolar);return;}
         try{
             const client=root.PiTargetClient.create({device:target.device_id,local:true,base:root.WSPRRYPI_PATHS?.sharedApiPath||'/api/control/v1'});
             const settings=await client.read();
@@ -76,18 +74,20 @@
         const connected=exists&&!c.paused&&!c.busy&&!item.busy&&available.has(c.device)&&!locked;
         const capable=connected&&c.context?.capabilities.some(v=>v.resource==='pi-scheduling'&&v.write);
         node('fields').inert=!connected;
-        const advanced=!!item?.inputs?.solar.checked;
+        const solarEnabled=!!item?.inputs?.solar.checked;
         const dirty=!!(item?.changed||c?.dirty);
         const pending=!!c?.operation;
         if(item?.fields){
             item.fields.disabled=!capable;
             item.modeLegend.textContent=(c.paused&&dirty?'Draft mode · ':'Signal Setup mode: ')+item.mode;
-            item.solarFields.hidden=!advanced;
-            item.solarFields.disabled=!advanced;
-            item.basic.hidden=advanced;
+            item.solarFields.hidden=!solarEnabled;
+            item.solarFields.disabled=!solarEnabled;
+            item.basic.hidden=solarEnabled;
+            item.basicLabel.classList.toggle('fw-bold',!solarEnabled);
+            item.inputs.solar.labels[0].classList.toggle('fw-normal',!solarEnabled);
             item.warning.textContent=item.periods.some(period=>period.toggle.checked)?'':
                 'All periods are off. Turn on at least one period to allow transmissions.';
-            item.inputs.solar.setAttribute('aria-describedby',advanced?'schedule-description':'schedule-basic');
+            item.inputs.solar.setAttribute('aria-describedby',solarEnabled?'schedule-description':'schedule-basic');
             for(const period of item.periods){
                 // Let the operator repair a retained error without enabling transmissions.
                 const invalid=!!period.fields.querySelector('[aria-invalid=true]');
@@ -97,11 +97,11 @@
                 period.fields.hidden=period.fields.disabled;
                 period.heading.textContent=periodNames[period.name]+': '+(period.toggle.checked?'Enabled':'Disabled');
             }
-            if(item.local&&item.requestEpoch===epoch){++localRead;showLocalMode(advanced);}
+            if(item.local&&item.requestEpoch===epoch){++localRead;showLocalMode(item.savedSolar);}
         }
         if(item?.fields&&c.paused&&!dirty&&!pending)item.basic.hidden=true;
-        node('actions').hidden=!exists||(!advanced&&!dirty&&!pending&&!!item?.fields&&!c.paused);
-        node('save').hidden=!advanced&&!dirty;
+        node('actions').hidden=!exists||(!solarEnabled&&!dirty&&!pending&&!!item?.fields&&!c.paused);
+        node('save').hidden=!solarEnabled&&!dirty;
         node('cancel').disabled=!exists||pending||c.busy||item.busy||locked||!available.has(c.device);
         node('save').disabled=!!root.ControllerMode?.blocked||!capable||!item.valid||!c.dirty||!c.context.capabilities.some(v=>v.resource==='pi-config'&&v.write);
         node('check').hidden=!c?.operation;node('check').disabled=!exists||c.busy||item?.busy||locked;
@@ -114,10 +114,16 @@
         item.baseline=editScope(item.client);
         item.panel.replaceChildren();item.inputs={};item.periods=[];
         const fields=el('fieldset');item.fields=fields;item.panel.append(fields);
-        item.inputs.solar=row(fields,'Advanced Scheduling','checkbox',draft.scheduling.solar.enabled);
+        item.inputs.solar=row(fields,'Solar','checkbox',draft.scheduling.solar.enabled);
+        const toggle=item.inputs.solar.parentElement;
+        toggle.classList.add('mb-0');
+        const modes=el('div','d-flex align-items-center gap-2');
+        fields.prepend(modes);
+        item.basicLabel=el('span','form-check-label','Basic');
+        modes.append(item.basicLabel,toggle);
         const mode=draft.configuration.Operation.Mode;item.mode=mode;
         const wspr=mode==='WSPR';
-        item.basic=el('p','form-text mt-2 mb-0',wspr?'Manage Basic Scheduling in Setup → Signal Setup → WSPR Transmission Plan. The station uses each frequency in order, then repeats the list.':'Manage '+mode+' frequencies and timing in Signal Setup.');
+        item.basic=el('p','form-text mt-2 mb-0',wspr?'Edit Basic frequencies in Setup → Signal Setup → WSPR Transmission Plan. The station uses each frequency in order, then repeats the list.':'Manage '+mode+' frequencies and timing in Signal Setup.');
         item.basic.id='schedule-basic';fields.append(item.basic);
         const solarFields=el('fieldset','mt-3');item.solarFields=solarFields;fields.append(solarFields);
         solarFields.id='schedule-periods';
@@ -194,7 +200,7 @@
     function update(item){
         if(selected!==item||item.busy||item.client.paused)return;item.changed=true;item.review=false;
         try{item.client.setSolar(parse(item));item.valid=true;item.changed=item.client.dirty;tell(item,item.changed?'Choose Save schedule to apply your changes.':'');}
-        catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or select Cancel to reload saved settings.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
+        catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Solar back on to correct the highlighted entries, or select Cancel to reload saved settings.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
         item.panel.setAttribute('aria-invalid',String(!item.valid));render();
     }
     const unconfirmed='Select Check save status to see whether the Pi saved your changes.';
@@ -250,19 +256,22 @@
         if(item.valid&&!client.operation&&!client.dirty)item.changed=false;
         if(item.valid)item.baseline=editScope(client);
         if(!item.changed)build(item);
-        item.savedAdvanced=client.current.saved.scheduling.solar.enabled;
-        tell(item,client.operation?unconfirmed:!item.valid&&!item.inputs.solar.checked?'Turn Advanced Scheduling back on to correct the highlighted entries, or select Cancel to reload saved settings.':
+        item.savedSolar=client.current.saved.scheduling.solar.enabled;
+        tell(item,client.operation?unconfirmed:!item.valid&&!item.inputs.solar.checked?'Turn Solar back on to correct the highlighted entries, or select Cancel to reload saved settings.':
             item.changed||client.dirty?'Your unsaved changes are still here.':'');
     }
     root.SchedulingEditor=Object.freeze({
-        localMode,advancedHint,
-        pairedRead(device,advanced){
-            const item=entries.get(device);
-            if(item&&!item.local)item.savedAdvanced=advanced;
+        localMode,solarHint,
+        localSolarEnabled(){
+            return localSolar&&!root.ConfigurationRecovery?.active&&!root.ControllerMode?.blocked;
         },
-        advancedFor(device){
+        pairedRead(device,solarEnabled){
             const item=entries.get(device);
-            return item?.changed?item.inputs.solar.checked:item?.savedAdvanced;
+            if(item&&!item.local)item.savedSolar=solarEnabled;
+        },
+        solarFor(device){
+            const item=entries.get(device);
+            return item?.savedSolar;
         },
         get state(){return selected?{device:selected.client.device,pending:!!selected.client.operation,paused:selected.client.paused,changed:selected.changed}:null;},
         retainedTargets({remoteOnly=false}={}){return [...entries.values()].filter(i=>(!remoteOnly||!i.local)&&(i.changed||i.client.dirty||i.client.operation)).map(i=>copy(i.target));},
@@ -305,7 +314,7 @@
             return;
         }
         // The receipt confirms the write even if the following read fails.
-        item.savedAdvanced=item.inputs.solar.checked;
+        item.savedSolar=item.inputs.solar.checked;
         item.changed=false;
         item.awaitingReadback=result.revision;
         // Retry only the read, never the write. A committed receipt remains
