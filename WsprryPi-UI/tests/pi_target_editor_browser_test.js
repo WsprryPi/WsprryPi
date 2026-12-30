@@ -15,7 +15,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
  context.target.device_id=device;context.binding.device_id=device;context.target.name='Workshop Pi';context.capabilities[0].write=true;context.capabilities[0].activation='next_occurrence';Object.assign(context.capabilities[0],control.controllerPiDescriptors['pi-config']);
  assert(control.validControllerDocument({contract,schema:'targets',targets:[context.target]},'targets'));
  assert(control.validControllerDocument(context,'target-context'));
- settings.saved.scheduling.solar.enabled=true;
+ settings.saved.scheduling.solar.enabled=process.argv.includes('--solar');
  settings.binding=structuredClone(context.binding);settings.capability_revision=context.capability_revision;settings.revision=context.configuration_revision;
  try{
   php=spawnFixtureChild('php',['-S',`127.0.0.1:${port}`,'-t','data','tests/browser_fixture_router.php'],{cwd:ui});await waitForSpawn(php);await waitForPhp(php,`http://127.0.0.1:${port}/index.php?page=config`,'Pi editor templates');

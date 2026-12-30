@@ -84,9 +84,8 @@
             try{
                 if(input.type==='number'&&(!input.value||!input.checkValidity()))throw Error('invalid');
                 let next=values?values[Number(input.value)]:input.type==='number'?Number(input.value):Array.isArray(value)?input.value.trim().split(/\s+/).filter(Boolean):input.value;
-                const draft=frequency?item.client.draft:null;
-                const config=draft?.configuration;
-                if(frequency)next=basicWsprFrequency(next,config.Operation.Mode,draft.scheduling.solar.enabled);
+                const config=frequency?item.client.draft.configuration:null;
+                if(frequency)next=basicWsprFrequency(next,config.Operation.Mode);
                 const error=frequency&&wsprFrequencyError(next,config.Operation['Transmit Backend'],
                     config.WSPR['Band Preferences'],config.GPIO['Use Direct PPS Calibration']);
                 if(!error)onChange(next);

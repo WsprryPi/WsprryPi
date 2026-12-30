@@ -788,6 +788,8 @@ async function main() {
                     expected["Band GPIO"]["20m"] = {...expected["Band GPIO"]["20m"],Enabled:true,GPIO:17};
                     await run("document.getElementById('radio-tab').click();document.getElementById('wspr_mode').click()");
                     expected.Operation.Mode = "WSPR";
+                    await run("const frequenciesInput=document.getElementById('frequencies'); frequenciesInput.value=''; frequenciesInput.dispatchEvent(new Event('input',{bubbles:true}))");
+                    expected.WSPR.Frequency = "0";
                 }
                 await run("const c=document.getElementById('callsign'); c.value='K1ABC'; c.dispatchEvent(new Event('input',{bubbles:true})); scheduleAutosave(); flushAutosave()");
                 expected.WSPR["Call Sign"] = "K1ABC";

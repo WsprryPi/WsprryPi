@@ -6,12 +6,10 @@
     const el=(tag,classes,text)=>{const n=root.document.createElement(tag);if(classes)n.className=classes;if(text!==undefined)n.textContent=text;return n;};
     function tell(item,text){if(item.requestEpoch!==epoch)return;item.feedback=text;if(selected===item){node('feedback').textContent=text;}}
     const solarHint='Solar scheduling is enabled. Periods without frequencies use this Basic list. Leave it blank to save 0 and skip those periods.';
-    let localKey='',localRead=0,localSolar=false;
+    let localKey='',localRead=0;
     function showLocalMode(solarEnabled){
         const field=root.document.getElementById('frequencies'),hint=root.document.getElementById('frequencies-hint');
         if(!field||!hint||root.ConfigurationRecovery?.active)return;
-        localSolar=!!solarEnabled;
-        field.required=!localSolar;
         if(solarEnabled){
             hint.dataset.basicText??=hint.textContent;
             hint.textContent=solarHint;
@@ -262,9 +260,6 @@
     }
     root.SchedulingEditor=Object.freeze({
         localMode,solarHint,
-        localSolarEnabled(){
-            return localSolar&&!root.ConfigurationRecovery?.active&&!root.ControllerMode?.blocked;
-        },
         pairedRead(device,solarEnabled){
             const item=entries.get(device);
             if(item&&!item.local)item.savedSolar=solarEnabled;

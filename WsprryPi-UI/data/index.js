@@ -4975,7 +4975,7 @@ function validateWsprFrequencyToken(token) {
     return validateWsprFrequencyBaseToken(baseToken);
 }
 
-const wsprFrequencyHint = "Use bands (20m), dial frequencies (14095600 or 14.0956MHz), or 0 to skip. Separate entries with spaces or commas. For native filter GPIO, use 20m@5H (active high), 20m@5L or 20m@5 (active low).";
+const wsprFrequencyHint = "Leave blank to save 0 and skip every Basic slot. Use bands (20m), dial frequencies (14095600 or 14.0956MHz), or 0 to skip. Separate entries with spaces or commas. For native filter GPIO, use 20m@5H (active high), 20m@5L or 20m@5 (active low).";
 
 function wsprFrequencyError(raw, backend, preferences, directPps = false) {
     const tokens = splitWsprFrequencyTokens(raw);
@@ -5006,8 +5006,8 @@ function wsprFrequencyError(raw, backend, preferences, directPps = false) {
     return "";
 }
 
-function basicWsprFrequency(value, mode, solar = window.SchedulingEditor?.localSolarEnabled?.()) {
-    return mode === "WSPR" && !value.trim() && solar ? "0" : value;
+function basicWsprFrequency(value, mode) {
+    return mode === "WSPR" && !value.trim() ? "0" : value;
 }
 
 function validateFrequencies() {

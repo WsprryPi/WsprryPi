@@ -729,6 +729,11 @@ async function browserTest() {
     ok(field("configSaveStatusDetail").hidden, "invalid frequency must not open the top box");
     setValue("frequencies", "14097100"); clock.tick(800);
     equal(patches.length, 1, "corrected frequency must save");
+    field("wspr_mode").checked = true;
+    setValue("frequencies", ""); clock.tick(800);
+    equal(patches.length, 2, "clearing Basic frequencies must autosave");
+    equal(JSON.parse(patches[1].options.data).WSPR.Frequency, "0", "blank Basic list skips every slot");
+    equal(field("frequencies").value, "", "autosave preserves the blank input while editing");
     validatePage = focusedValidatePage;
 
     reset();

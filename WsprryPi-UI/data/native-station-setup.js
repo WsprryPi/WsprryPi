@@ -277,7 +277,10 @@
         else if (field.id === "qrss_frequency") value = parseFrequencyWithOptionalUnits(value);
         else if (binding.numeric) value = value.trim() === "" ? NaN : Number(value);
         if (["callsign","gridsquare"].includes(field.id)) setIdentityValidity(field);
-        if (field.id === "frequencies") validateFrequencies();
+        if (field.id === "frequencies") {
+            validateFrequencies();
+            value = basicWsprFrequency(value, client.draft.Operation.Mode);
+        }
         if (field.id === "qrss_message") field.setCustomValidity(cwMessageOrdinaryValidation(value).message);
         if (field.id === "gpio_manual_ppm" && isSubnormalPpm(value)) throw Error("Enter zero or a measured Fallback PPM value.");
         if (field.id === "qrss_frequency") validateCwBaseFrequency();
