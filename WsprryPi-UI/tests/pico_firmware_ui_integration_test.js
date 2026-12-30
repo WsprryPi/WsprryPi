@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Hardware-free rendered Pico network workflow with mocked HTTP responses.
+// Hardware-free rendered Pico firmware maintenance guard with synthetic host status.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -133,105 +133,66 @@ async function main() {
         const page=await waitFor(async()=>(await getJson(`http://127.0.0.1:${debugPort}/json`)).find(p=>p.type==="page"),"Chrome",60000);
         client=new CdpClient(page.webSocketDebuggerUrl);await client.open();await client.send("Page.enable");
         const evaluate=async expression=>{const result=await client.send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);return result.result.value;};
-        await waitFor(async()=>await evaluate('document.readyState==="complete" && !!window.DeviceCatalogUi && !!window.PicoFirmware'),"firmware scripts");
-        await evaluate(`(() => {
-            configAutosaveSuspended=true;clearPendingPopulateConfigRetry();clearWebSocketReconnectTimer();
-            backendCurrentlyConnected=true;websocketCurrentlyConnected=true;syncConnectionAlert();clearBackendStatus('runtime');clearConfigLoadFailureState();
-            window.__snapshot={selected:true,transport:'usb',ready:true,management_available:true,host_utc_valid:true,phase:'idle',session_phase:'ready',now_ms:'10000',status_observed_ms:'9000',remote:{output_active:false},owns:false,identity:{device_id:'c'.repeat(32),boot_id:'b'.repeat(32)}};
-            window.__base={serial:'1545B6EFBF78028C',device_id:'c'.repeat(32),installed_version:'0.1.0-ci.39084514130.1',selection_id:'fixture-selection',running:false,maintenance:false};
-            window.__fw={...__base};window.__requests=[];
-            window.fetch=async(url,options={})=>{
-                if(String(url).endsWith('/member/firmware')) {
-                    if(options.method==='POST')window.__requests.push(JSON.parse(options.body));
-                    return {ok:true,status:200,headers:{get:()=>''},json:async()=>window.__fw};
-                }
-                const value=String(url).endsWith('/api/control/v1/status')?window.__snapshot:
-                    String(url).endsWith('/host/devices')?{scope:'wsprrypi-device-catalog/1',profiles:[],active_id:null}:
-                    String(url).endsWith('/host/discovery')?{available:false,candidates:[],reason:'fixture'}:{};
-                return {ok:true,status:200,headers:{get:()=>''},json:async()=>value===window.__snapshot ? {host:{...value,firmware_maintenance:window.__fw.maintenance===true}} : value};
-            };
-            DeviceCatalogUi.populate({Transport:'usb',Endpoint:'/dev/serial/by-id/pico-if02','USB Serial':'1545B6EFBF78028C','USB Vendor ID':51966,'USB Product ID':16402,'Device ID':'c'.repeat(32)});
-            DeviceCatalogUi.select(true);bootstrap.Tab.getOrCreateInstance(document.getElementById('fleet-tab')).show();
+        await waitFor(async () => evaluate(`
+            document.readyState === "complete" && window.ControllerMode?.transmitter &&
+            window.PicoFirmwareSafety?.locked === false
+        `), "initial transmitter status");
 
-            PicoFirmware.setAvailability(true);document.getElementById('pico-firmware').open=true;
-            window.confirm=()=>true;
+        // Exercise the shipped guard through its own host status poll. The
+        // standalone member updater is not mounted on the configuration page.
+        const banner = "document.getElementById('pico-firmware-safety')";
+        assert.equal(await evaluate(banner + ".hidden"), true);
+        await evaluate(`(() => {
+            const original = window.fetch.bind(window);
+            window.fixtureStatus = true;
+            window.failedReads = 0;
+            window.fetch = async (url, options) => {
+                const response = await original(url, options);
+                if (new URL(url, location.href).pathname !== "/api/control/v1/status") return response;
+                if (window.fixtureStatus === null) {
+                    window.failedReads++;
+                    return new Response(null, {status: 503});
+                }
+                const status = await response.json();
+                status.host.firmware_maintenance = window.fixtureStatus;
+                return Response.json(status);
+            };
         })()`);
-        await waitFor(async()=>await evaluate("getComputedStyle(document.getElementById('fleet-pane')).opacity==='1'"),"Fleet tab transition");
-        assert.equal(await evaluate("document.getElementById('pico-firmware-branch').value"),"main");
-        assert.equal(await evaluate("document.getElementById('pico-firmware-source').value"),"");
-        assert.equal(await evaluate("document.getElementById('pico-firmware-version').value"),"");
-        assert.equal(await evaluate("document.getElementById('pico-firmware-version-field').hidden"),true);
-        await evaluate(`document.getElementById('pico-firmware-read').click()`);
-        await waitFor(async()=>await evaluate("document.getElementById('pico-firmware-read-status').textContent.includes('Status read at')"),"firmware status read");
-        assert.equal(await evaluate("document.getElementById('pico-firmware-plan').disabled"),true);
-        for (const [name,width,height] of [["desktop",1440,1100],["mobile",390,844]]) {
-            await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:name==="mobile"});
-            for (const theme of ["light","dark"]) {
-                await evaluate(`(async()=>{applyThemePreference('${theme}');await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));document.getElementById('pico-firmware').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-110);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()`);
-                await waitFor(async()=>await evaluate("(()=>{const r=document.getElementById('pico-firmware-source').getBoundingClientRect();return r.top>110 && r.bottom<innerHeight-40;})()"),"firmware source visible in capture");
-                assert.equal(await evaluate("document.getElementById('pico-firmware-source').value"),"");
-                assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,`${name}/${theme} firmware default fits`);
-                const shot=await client.send("Page.captureScreenshot",{format:"png"});
-                fs.writeFileSync(path.join(output,`default-${name}-${theme}.png`),Buffer.from(shot.data,"base64"));
+        await waitFor(async () => evaluate(`PicoFirmwareSafety.locked && !${banner}.hidden`), "maintenance hold");
+        assert.match(await evaluate(banner + ".textContent"), /Pico firmware maintenance is active/);
+        // Simulate another renderer re-enabling a protected setting.
+        await evaluate("document.getElementById('callsign').disabled = false");
+        await waitFor(async () => evaluate("document.getElementById('callsign').disabled"), "protected setting");
+        await evaluate("window.fixtureStatus = null");
+        await waitFor(async () => evaluate("window.failedReads > 0"), "unavailable status");
+
+        const findings = [];
+        for (const [name, width, height] of [["desktop", 1440, 1100], ["mobile", 390, 844]]) {
+            await client.send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: name === "mobile"});
+            for (const theme of ["light", "dark"]) {
+                await evaluate(`(async () => {
+                    applyThemePreference('${theme}');
+                    await document.fonts.ready;
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                })()`);
+                const state = await evaluate(`(() => {
+                    const rect = ${banner}.getBoundingClientRect();
+                    return {
+                        held: PicoFirmwareSafety.locked && document.getElementById('callsign').disabled,
+                        visible: rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight,
+                        fits: document.documentElement.scrollWidth <= innerWidth
+                    };
+                })()`);
+                assert.deepEqual(state, {held: true, visible: true, fits: true}, name + "/" + theme);
+                findings.push({name, theme, ...state});
+                const shot = await client.send("Page.captureScreenshot", {format: "png"});
+                fs.writeFileSync(path.join(output, name + "-" + theme + "-maintenance.png"), Buffer.from(shot.data, "base64"));
             }
         }
-        await evaluate("document.getElementById('pico-firmware-source').value='version';document.getElementById('pico-firmware-source').dispatchEvent(new Event('change'))");
-        assert.equal(await evaluate("document.getElementById('pico-firmware-plan').disabled"),true);
-        assert.equal(await evaluate("window.__requests.length"),0);
-        for (const version of ["v1.0.0-rc.3", "1.0.0-rc.3"]) {
-            await evaluate(`document.getElementById('pico-firmware-version').value=${JSON.stringify(version)};document.getElementById('pico-firmware-version').dispatchEvent(new Event('change'));document.getElementById('pico-firmware-plan').click()`);
-            await waitFor(async()=>await evaluate("!document.getElementById('pico-firmware-plan').disabled"),"version normalization");
-            assert.equal(await evaluate("window.__requests.at(-1).version"),"1.0.0-rc.3");
-            assert.equal(await evaluate("document.getElementById('pico-firmware-version').value"),"1.0.0-rc.3");
-        }
-        const states={
-            checked:{operation:'plan',plan_id:'fixture-plan',result:{ok:true,branch:'main',version:'1.0.0-rc.3',source:'b4e966797cf016f6b8ed873dbe638522fc4d81c7',workflow:{run_id:43598991515,attempt:1}}},
-            pending:{operation:'upgrade',running:true,maintenance:true,result:null},
-            bootstrap_pending:{operation:'plan',running:true,result:null},
-            bootstrap_unavailable:{operation:'plan',result:{ok:false,recovery_required:false,error:'No verified compatible Pico USB installer is available in recent devel CI runs; retry after compatible software verification completes'}},
-            refusal:{operation:'plan',result:{ok:false,error:'No verified main CI download is available.'}},
-            failure:{operation:'upgrade',maintenance:true,recovery_plan_id:'fixture-plan',recovery_version:'0.1.0-ci.40000000000.1',result:{ok:false,error:'Saved semantic state differs after reboot; keep member in maintenance'}},
-            reconnect:{operation:'recover',maintenance:true,recovery_plan_id:'fixture-plan',recovery_version:'0.1.0-ci.40000000000.1',result:{ok:false,error:'Firmware verified; Pi reconnection remains unconfirmed.'}},
-            success:{operation:'upgrade',result:{ok:true,version:'0.1.0-ci.40000000000.1'}},
-            erase_ready:{result:null},
-            erase_waiting:{operation:'erase',maintenance:true,recovery_operation:'erase',manual_bootsel_required:true,recovery_plan_id:'erase-plan',result:{ok:true,operation:'erase',stage:'awaiting_bootsel'}},
-            erase_running:{operation:'recover',running:true,maintenance:true,recovery_operation:'erase',result:null},
-            erase_failure:{operation:'recover',maintenance:true,recovery_operation:'erase',recovery_plan_id:'erase-plan',result:{ok:false,operation:'erase',error:'Full flash comparison failed'}},
-            erased:{operation:'recover',result:{ok:true,operation:'erase',erase_verified:true,erased_bytes:4194304}}
-        };
-        const findings=[];
-        for(const [name,width,height] of [["desktop",1440,1100],["mobile",390,844]]) {
-            await client.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:name==="mobile"});
-            for(const theme of ["light","dark"]) for(const [state,value] of Object.entries(states)) {
-                await evaluate(`applyThemePreference('${theme}');window.__fw={...window.__base,...${JSON.stringify(value)}};document.getElementById('pico-firmware-read').click()`);
-                await waitFor(async()=>await evaluate("document.getElementById('pico-firmware-read').disabled===false"),`${name}/${theme}/${state} firmware status read`);
-                await waitFor(async()=>await evaluate("PicoFirmwareSafety.locked===(__fw.maintenance===true || __fw.running===true && __fw.operation!=='plan')"),"host maintenance observation");
-                await evaluate("document.getElementById('pico-firmware-erase').closest('details').open=true");
-                await evaluate("document.getElementById('pico-firmware').scrollIntoView({block:'start',behavior:'instant'});window.scrollBy(0,-110)");
-                await new Promise(resolve=>setTimeout(resolve,100));
-                const observed=await evaluate(`(() => {const b=document.getElementById('pico-firmware-upgrade'),r=b.getBoundingClientRect();return {overflow:document.documentElement.scrollWidth>innerWidth,installDisabled:b.disabled,recoverHidden:document.getElementById('pico-firmware-recover').hidden,buttonHeight:r.height,text:document.getElementById('pico-firmware-feedback').textContent};})()`);
-                if(observed.buttonHeight<36) {
-                    const diagnostic=await evaluate(`(() => {let e=document.getElementById('pico-firmware-upgrade');const a=[];for(;e;e=e.parentElement)a.push({id:e.id,tag:e.tagName,hidden:e.hidden,open:e.open,display:getComputedStyle(e).display});return a;})()`);
-                    const shot=await client.send("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(output,"fixture-failure.png"),Buffer.from(shot.data,"base64"));
-                    throw Error(`${name}/${theme}/${state}: hidden firmware control: ${JSON.stringify(diagnostic)}`);
-                }
-                assert(!observed.overflow,`${name}/${theme}/${state} horizontal overflow`);assert(observed.buttonHeight>=36);
-                assert.equal(observed.installDisabled,state!=="checked",`${name}/${theme}/${state} installation gate`);assert.equal(observed.recoverHidden,!value.maintenance);
-                if(state==="checked") {
-                    assert.match(observed.text,/Checked 1\.0\.0-rc\.3/);
-                    assert.match(observed.text,/b4e966797cf016f6b8ed873dbe638522fc4d81c7/);
-                    assert.match(observed.text,/43598991515\/1/);
-                }
-                findings.push({name,theme,state,...observed});
-                const shot=await client.send("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(output,`${name}-${theme}-${state}.png`),Buffer.from(shot.data,"base64"));
-                if(name==="mobile" && ["erase_waiting","erased","bootstrap_pending","bootstrap_unavailable"].includes(state)) {
-                    await evaluate("document.getElementById('pico-firmware-feedback').scrollIntoView({block:'center',behavior:'instant'})");
-                    const detail=await client.send("Page.captureScreenshot",{format:"png"});fs.writeFileSync(path.join(output,`${name}-${theme}-${state}-detail.png`),Buffer.from(detail.data,"base64"));
-                }
-            }
-        }
-        fs.writeFileSync(path.join(output,"checks.json"),JSON.stringify(findings,null,2)+"\n");
-        console.log("Actual firmware UI rendered at desktop/mobile light/dark, including full erase preparation, BOOTSEL, verification, failure and blank completion; no overflow; buttons and recovery gates passed");console.log(output);
+        await evaluate("window.fixtureStatus = false");
+        await waitFor(async () => evaluate(`!PicoFirmwareSafety.locked && ${banner}.hidden`), "host maintenance release");
+        fs.writeFileSync(path.join(output, "checks.json"), JSON.stringify(findings, null, 2) + "\n");
+        console.log("Firmware maintenance hold, failed status read, recovery and desktop/mobile light/dark layouts passed");
     } finally {
         if(client)client.close();if(chrome)await stopIsolatedProcess(chrome);if(php)await stopChild(php);
         fs.rmSync(profileDir,{recursive:true,force:true});
