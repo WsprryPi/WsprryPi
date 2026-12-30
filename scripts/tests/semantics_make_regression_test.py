@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -27,7 +28,27 @@ def combined(result: subprocess.CompletedProcess[str]) -> str:
     return result.stdout + result.stderr
 
 
+def check_pairing_coverage() -> None:
+    source = (SRC / "Makefile").read_text().replace("\\\n", " ")
+    core = "pi-pair-semantics-test"
+    serial = "pi-pair-integration-test"
+    targets = set(re.findall(r"^(pi-pair-[\w-]+-test):", source, re.M)) - {core, serial}
+    assert len(targets) >= 26
+    groups = {}
+    for name in (core, serial):
+        rule = source.split(f"\n{name}:", 1)[1].split("\n\n", 1)[0]
+        groups[name] = re.findall(r"pi-pair-[\w-]+-test", rule)
+        if name == serial:
+            assert "$(MAKE)" in rule and "-j1" in rule
+    assert sorted(groups[core] + groups[serial]) == sorted(targets)
+    for profile in ("semantics-test-full", "semantics-test-portable-profile"):
+        rules = re.findall(r"^[\w -]*\b" + profile + r"\b[\w -]*:.*(?:\n\t.*)*", source, re.M)
+        calls = re.findall(r"pi-pair-[\w-]+-test", "\n".join(rules))
+        assert sorted(calls) == sorted(groups), (profile, calls)
+
+
 def main() -> int:
+    check_pairing_coverage()
     help_result = run("help", expect=0)
     assert (
         "semantics-test          Run the full Linux semantics suite "

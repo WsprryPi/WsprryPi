@@ -20,6 +20,13 @@ make semantics-test-portable SUDO=
 
 This selects simulated-only coverage with ancillary GPIO disabled. It excludes tests requiring physical backend capabilities. Do not retry a known broken macOS C++ toolchain without explicit repair or local-build authorization. Use an identified Linux environment for affected C++ validation when needed.
 
+Both semantics profiles run the Pi pairing tests. The core checks run with the other prerequisites. The integration checks run serially after those prerequisites finish because they exercise loopback connections, process lifecycles, and timeouts. To run just the pairing checks on a portable host, run these commands in order from `src`:
+
+```sh
+make pi-pair-semantics-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+make pi-pair-integration-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO=
+```
+
 Read the [simulation contract](../simulated-backend.md) before exercising the application without hardware. The [Debian CI workflow](../../.github/workflows/debian-non-hardware.yml) defines the canonical unprivileged suite. Use [container builds](../container-builds.md) and the [station package checks](station-package-build.md) for artifact production. Building an executable does not qualify installation or RF.
 
 On its selected branches, the non-hardware workflow starts with a lightweight change-classification job. It inspects the complete Git diff rather than GitHub's bounded path-filter list. Only ordinary documentation skips the full jobs: the root `README.md`, prose under `docs/` or `release_tools/`, and images/PDFs under `docs/`. Other paths, including Markdown in source or test directories, require full validation. The exact policy lives in `scripts/ci/change_scope.py`.
