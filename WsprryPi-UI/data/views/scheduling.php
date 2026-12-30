@@ -1,7 +1,7 @@
 <?php // SPDX-License-Identifier: MIT ?>
 <section id="setup-scheduling" class="mt-3" hidden role="tabpanel" tabindex="0" aria-labelledby="scheduling-tab" data-manual-save>
     <fieldset class="config-panel">
-        <legend>Schedule type</legend>
+        <legend>Solar Scheduling</legend>
         <div id="schedule-fields"></div>
         <p id="schedule-feedback" role="status" aria-live="polite" class="form-text mb-0">Select a Pi to view its schedule.</p>
         <div id="schedule-actions" class="d-flex flex-wrap gap-2">

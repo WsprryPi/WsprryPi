@@ -52,7 +52,7 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             Signal Setup
                         </button>
                     </li>
-                    <li class="nav-item" role="presentation"><button class="nav-link" id="scheduling-tab" data-bs-toggle="tab" data-bs-target="#setup-scheduling" type="button" role="tab" aria-controls="setup-scheduling" aria-selected="false">Scheduling</button></li>
+                    <li class="nav-item" role="presentation"><button class="nav-link" id="scheduling-tab" data-bs-toggle="tab" data-bs-target="#setup-scheduling" type="button" role="tab" aria-controls="setup-scheduling" aria-selected="false">Solar</button></li>
                     <li class="nav-item" role="presentation">
                         <button
                             class="nav-link"

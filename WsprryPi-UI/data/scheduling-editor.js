@@ -81,8 +81,6 @@
             item.solarFields.hidden=!solarEnabled;
             item.solarFields.disabled=!solarEnabled;
             item.basic.hidden=solarEnabled;
-            item.basicLabel.classList.toggle('fw-bold',!solarEnabled);
-            item.inputs.solar.labels[0].classList.toggle('fw-normal',!solarEnabled);
             item.warning.textContent=item.periods.some(period=>period.toggle.checked)?'':
                 'All periods are off. Turn on at least one period to allow transmissions.';
             item.inputs.solar.setAttribute('aria-describedby',solarEnabled?'schedule-description':'schedule-basic');
@@ -112,13 +110,7 @@
         item.baseline=editScope(item.client);
         item.panel.replaceChildren();item.inputs={};item.periods=[];
         const fields=el('fieldset');item.fields=fields;item.panel.append(fields);
-        item.inputs.solar=row(fields,'Solar','checkbox',draft.scheduling.solar.enabled);
-        const toggle=item.inputs.solar.parentElement;
-        toggle.classList.add('mb-0');
-        const modes=el('div','d-flex align-items-center gap-2');
-        fields.prepend(modes);
-        item.basicLabel=el('span','form-check-label','Basic');
-        modes.append(item.basicLabel,toggle);
+        item.inputs.solar=row(fields,'Enable Solar scheduling','checkbox',draft.scheduling.solar.enabled);
         const mode=draft.configuration.Operation.Mode;item.mode=mode;
         const wspr=mode==='WSPR';
         item.basic=el('p','form-text mt-2 mb-0',wspr?'Edit Basic frequencies in Setup → Signal Setup → WSPR Transmission Plan. The station uses each frequency in order, then repeats the list.':'Manage '+mode+' frequencies and timing in Signal Setup.');
@@ -198,7 +190,7 @@
     function update(item){
         if(selected!==item||item.busy||item.client.paused)return;item.changed=true;item.review=false;
         try{item.client.setSolar(parse(item));item.valid=true;item.changed=item.client.dirty;tell(item,item.changed?'Choose Save schedule to apply your changes.':'');}
-        catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Solar back on to correct the highlighted entries, or select Cancel to reload saved settings.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
+        catch(error){item.valid=false;tell(item,!item.inputs.solar.checked?'Turn Solar scheduling back on to correct the highlighted entries, or select Cancel to reload saved settings.':error.message&&error.code===undefined?error.message:'Correct the scheduling values before saving. Disabled periods are validated too.');}
         item.panel.setAttribute('aria-invalid',String(!item.valid));render();
     }
     const unconfirmed='Select Check save status to see whether the Pi saved your changes.';
@@ -208,10 +200,10 @@
                 if(error.code==='revision_conflict'){
                     item.awaitingReadback=false;
                     tell(item,'Schedule saved, but the station settings changed again. Review your draft before discarding it.');
-                }else tell(item,'Schedule saved. Could not reload station settings. Reconnect and reopen Scheduling.');
+                }else tell(item,'Schedule saved. Could not reload station settings. Reconnect and reopen Solar.');
                 return;
             }
-            tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Try again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and reopen Scheduling before editing.',revision_conflict:'Saved values changed. Your draft is retained. Select Cancel to replace it with saved settings.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||(item.client.operation?unconfirmed:'Could not load station settings. Check the connection and reopen Scheduling.'));}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
+            tell(item,({capacity:'The device is busy. Your draft and earlier request are retained. Try again.',management_busy:'A request is still finishing. Keep this draft and check again.',candidate_invalid:'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.',unsupported_resource:'This Pi cannot save schedules right now. Your changes are still here.',target_context_unavailable:'Reconnect to the Pi and reopen Solar before editing.',revision_conflict:'Saved values changed. Your draft is retained. Select Cancel to replace it with saved settings.',authority_pending:'The Pi is checking its saved configuration. Your draft is retained.',connection_changed:'Connection changed. Your draft is retained. Reconnect the selected device.'})[error.code]||(item.client.operation?unconfirmed:'Could not load station settings. Check the connection and reopen Solar.'));}finally{item.busy=false;if(requestEpoch!==epoch||!available.has(item.client.device))item.client.pause();if(selected===item)render();}}
     function editScope(client){
         const {binding,capability_revision,authorization}=client.context;
         return JSON.stringify([binding.device_id,binding.boot_id,binding.connection_generation,
@@ -255,7 +247,7 @@
         if(item.valid)item.baseline=editScope(client);
         if(!item.changed)build(item);
         item.savedSolar=client.current.saved.scheduling.solar.enabled;
-        tell(item,client.operation?unconfirmed:!item.valid&&!item.inputs.solar.checked?'Turn Solar back on to correct the highlighted entries, or select Cancel to reload saved settings.':
+        tell(item,client.operation?unconfirmed:!item.valid&&!item.inputs.solar.checked?'Turn Solar scheduling back on to correct the highlighted entries, or select Cancel to reload saved settings.':
             item.changed||client.dirty?'Your unsaved changes are still here.':'');
     }
     root.SchedulingEditor=Object.freeze({
@@ -270,7 +262,7 @@
         },
         get state(){return selected?{device:selected.client.device,pending:!!selected.client.operation,paused:selected.client.paused,changed:selected.changed}:null;},
         retainedTargets({remoteOnly=false}={}){return [...entries.values()].filter(i=>(!remoteOnly||!i.local)&&(i.changed||i.client.dirty||i.client.operation)).map(i=>copy(i.target));},
-        targetsChanged(targets){available=new Set(targets.map(t=>t.device_id));if(selected&&!available.has(selected.client.device)){selected.client.pause();tell(selected,'This Pi is unavailable. Reconnect and reopen Scheduling to resume editing.');}render();},
+        targetsChanged(targets){available=new Set(targets.map(t=>t.device_id));if(selected&&!available.has(selected.client.device)){selected.client.pause();tell(selected,'This Pi is unavailable. Reconnect and reopen Solar to resume editing.');}render();},
         leave(){++epoch;if(selected)selected.client.pause();selected=null;},
         async select(target,local=false){
             const generation=++epoch;if(selected)selected.client.pause();let item=entries.get(target.device_id);
@@ -290,7 +282,7 @@
         try{await read(item);}
         catch(error){
             if(error.code==='revision_conflict')throw error;
-            tell(item,'The Pi rejected the schedule. Your draft is retained. Reopen Scheduling to resume editing.');
+            tell(item,'The Pi rejected the schedule. Your draft is retained. Reopen Solar to resume editing.');
             return;
         }
         tell(item,'The Pi rejected the schedule. Your changes are still here. Check the station log for the reason.');

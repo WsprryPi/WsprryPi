@@ -118,6 +118,7 @@
             const tab = node(tabs[i]);if (!tab) continue;
             const pane = pi ? (i===1?'setup-scheduling':'setup-pi-workspace') : pico ? picoPanes[i] : localPanes[i];
             tab.setAttribute('data-bs-target','#'+pane);tab.setAttribute('aria-controls',pane);
+            if (tab.id === 'scheduling-tab') tab.textContent = pico ? 'Scheduling' : 'Solar';
             const deferred = initial && tab.id === 'scheduling-tab';
             const unavailable = deferred || (hostBlocked && !staleForm) || (recovery && !initial) || !(showLocal || pi || pico && state?.profile === current?.id);
             tab.closest('li').hidden = deferred || !showLocal && !pi && !pico;
