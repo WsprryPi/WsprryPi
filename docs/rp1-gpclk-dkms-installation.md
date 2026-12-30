@@ -1,5 +1,7 @@
 # Optional RP1 driver
 
+**Stop if WsprryPi manages your RP1 driver or ownership is uncertain.** Do not upgrade either package, remove admission hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. A managed retirement procedure exists, but it has not been qualified for existing production stations. Contact the maintainer before attempting migration.
+
 Install [RP1-GPCLK-DKMS](https://github.com/WsprryPi/RP1-GPCLK-DKMS) separately when using the RP1 clock on a supported Raspberry Pi. Follow the driver's package and reboot instructions. Other backends need no driver. Station installation, upgrades, and removal leave driver administration to its owner.
 
 ## Published releases

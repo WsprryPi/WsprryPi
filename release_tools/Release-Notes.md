@@ -2,7 +2,9 @@
 
 ## Install or update
 
-Follow [Install or update](https://pidocs.wsprrypi.net/devel/Install/index.html) for the current Raspberry Pi OS release. If WsprryPi manages RP1 or ownership is uncertain, stop before upgrading either package.
+Follow [Install or update](https://pidocs.wsprrypi.net/devel/Install/index.html) for the current Raspberry Pi OS release.
+
+**Stop if WsprryPi manages your RP1 driver or ownership is uncertain.** Do not upgrade either package, remove admission hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. A managed retirement procedure exists, but it has not been qualified for existing production stations. Contact the maintainer before attempting migration.
 
 **Draft.** Operator highlights since [v3.2.1](https://github.com/WsprryPi/WsprryPi/releases/tag/v3.2.1). Supporting sources and validation are recorded in the [release evidence](Release-Evidence.md).
 

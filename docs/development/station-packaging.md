@@ -4,7 +4,9 @@ The [station installer](../../scripts/install.sh) uses a [signed APT repository]
 
 ## Installation and conversion
 
-**Stop before any package operation on managed or uncertain RP1 installations.** Preserve the old driver, client, receipts, and enrollment helper. Upgrading the driver alone can remove the node. Replacing the client first can strand the driver. The old owner must complete retirement before conversion. A passive package alone does not establish managed ownership. Do not remove records to make the checks pass.
+**Stop before any package operation on managed or uncertain RP1 installations.** Do not upgrade either package, remove admission hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. A managed retirement procedure exists, but it has not been qualified for existing production stations. Contact the maintainer before attempting migration.
+
+Preserve the original enrollment helper. Upgrading the driver alone can remove the node. Replacing the client first can strand the driver. The old owner must complete retirement before conversion. A passive package alone does not establish managed ownership. Do not remove records to make the checks pass.
 
 Use the station bootstrap as root. The default full profile includes the web service. Select `--full`, `--core-only` (alias `--no-web`), or `--repository-only` for enrollment alone. Station package setup performs any necessary script conversion. Read the conversion consequences below before running it. Use `--no-rp1` to omit automatic driver setup on a new station.
 
