@@ -37,7 +37,7 @@ If interrupted, keep output off, retain recovery files, and inspect APT and serv
 
 ## Changes in RC.3
 
-- Advanced Scheduling uses the station grid locator, the saved signal mode, and the station WSPR frequency profile. Morning and evening Gray Line periods have separate labels.
+- Solar Scheduling uses the station grid locator, the saved signal mode, and the station WSPR frequency profile. Morning and evening Gray Line periods have separate labels.
 - Setup shows RP1 driver status before GPIO pin selection. For Si5351, use the discovery retry after connecting a device. Station packages now load the I²C device interface on installation and at boot.
 - Band selection saves automatically. Apply I²C changes explicitly. Amplifier controls are under Pi Controls.
 - Update checks use signed local APT indexes. Run `sudo apt update` to refresh them.

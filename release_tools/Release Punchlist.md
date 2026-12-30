@@ -93,7 +93,7 @@ Keep the production stop warning until the full transition passes review. The [e
 Track these separately unless explicitly added to v4.0.0 scope.
 
 - Insights Forwarder packaging and automatic Insights installation remain deferred.
-- [Signed desktop distribution and notarization](https://github.com/WsprryPi/WsprryPi/issues/486), [optional dashboard HTTPS](https://github.com/WsprryPi/WsprryPi/issues/476), and [advanced scheduling research](https://github.com/WsprryPi/WsprryPi/issues/333).
+- [Signed desktop distribution and notarization](https://github.com/WsprryPi/WsprryPi/issues/486), [optional dashboard HTTPS](https://github.com/WsprryPi/WsprryPi/issues/476), and [Solar Scheduling research](https://github.com/WsprryPi/WsprryPi/issues/333).
 - Documentation enhancements beyond accuracy and safe upgrade guidance, including expanded developer material, accessibility instructions, scheduler diagrams, and additional examples.
 - Monitor the packaged ALSA rule and Linux power-LED device-link warnings separately. Neither affected RC.2.6 GPIO4 readiness.
 
