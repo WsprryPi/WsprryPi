@@ -427,6 +427,7 @@ jobs:
         run: |
           make pico-https-management-interop-test SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
           make pico-control-interop-test PICO_CONTROL_BROWSER=1 CHROME_BIN=/usr/bin/google-chrome SUDO= PICO_SOURCE=build/network-reference/pico MBEDTLS_SOURCE=build/network-reference/mbedtls
+          build/management-network/pi_solar_geometry_pair
           node ../WsprryPi-UI/tests/fleet_operations_pair_test.js build/bin/fleet_operations_driver network "$PWD/build/management-network/pico_tls_server" "$PWD/build/management-network/credentials-v3"
       - name: Shipped Pico controls through actual public and encrypted HTTP handlers
         if: matrix.suite == 'browser'
@@ -922,7 +923,8 @@ jobs:
     defaults: *linux-validation-defaults
     steps:
       - *install-linux-validation-dependencies
-      - name: Install Chromium
+      - &install-debian-chromium
+        name: Install Chromium
         shell: bash
         run: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends chromium
       - *checkout-linux-source
@@ -930,7 +932,8 @@ jobs:
       - *trust-linux-checkout-owner
       - *select-linux-build-budget
 
-      - name: Install UI development dependencies
+      - &install-debian-ui-dependencies
+        name: Install UI development dependencies
         working-directory: WsprryPi-UI
         run: npm ci --ignore-scripts
 
@@ -950,6 +953,7 @@ jobs:
         if: matrix.suite == 'production'
         working-directory: WsprryPi-UI
         run: |
+          node tests/pairing_actual_browser_test.js "$PWD/../src/build/bin/pi_pair_browser_fixture"
           make -C ../src paired-insights-browser-test SUDO=
           make -C ../src -j1 recovery-maintenance-browser-test recovery-maintenance-controller-browser-test SUDO=
           make -C ../src controller-only-test pico-management-target-test SUDO=
@@ -983,7 +987,7 @@ jobs:
       - name: Run native execution and management contracts
         working-directory: src
         run: |
-          make pico-cdc-transport-test host-configuration-http-test SUDO=
+          make pico-cdc-transport-test host-configuration-http-test history-retention-admission-test SUDO=
           make native-execution-core-test native-output-authority-test native-authority-journal-test \
             native-output-quiesce-test pi-device-identity-test native-output-admission-test \
             native-config-transaction-test fleet-operations-test SUDO=
@@ -1019,4 +1023,13 @@ jobs:
         working-directory: src
         run: |
           make pi-managed-catalog-main-test unsupported-backend-config-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= \
+            OBJ_DIR_DEBUG=build/managed-catalog-main-objects BIN_DIR=build/managed-catalog-main-bin
+
+      - *install-debian-chromium
+      - *install-debian-ui-dependencies
+      - name: Verify independent scheduling after browser and controller shutdown
+        timeout-minutes: 10
+        working-directory: src
+        run: |
+          make scheduling-autonomy-test BACKENDS=simulated ANCILLARY_GPIO=0 SUDO= \
             OBJ_DIR_DEBUG=build/managed-catalog-main-objects BIN_DIR=build/managed-catalog-main-bin

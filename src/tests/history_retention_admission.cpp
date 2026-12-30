@@ -31,7 +31,8 @@ int main() {
     Route route{1,{192,0,2,1},{192,0,2,2},15514};
     Candidate current{sample->pico,sample->pi,sample->assignment,std::string(32,'e'),1,key,route,"field","Fixture"};
     std::int64_t elapsed = 0;
-    Receipts store(folder,current.pi,std::string(32,'f'),Receipts::Open::Initialize,
+    // SQLite refuses symlink ancestors, including the macOS /tmp alias.
+    Receipts store(std::filesystem::canonical(folder).string(),current.pi,std::string(32,'f'),Receipts::Open::Initialize,
                    Receipts::Retention{[&] { return Receipts::ClockSample{"fixture",1700000000+elapsed,elapsed,true}; },
                                        30720});
     assert(store.prepare(current) && store.activate(current,sample->boot,sample->generation));

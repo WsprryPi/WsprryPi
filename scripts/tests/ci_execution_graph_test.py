@@ -624,6 +624,38 @@ class SourceIdentityTests(unittest.TestCase):
             self.assertIn(script, readbacks['run'])
             self.assertNotIn(script, recipes['Render logging, USB, and Fleet controls with mocked responses']['run'])
 
+    def test_scheduling_and_history_coverage(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
+        source = (ROOT / 'src/Makefile').read_text()
+        shared = rule(source, 'semantics-test-full semantics-test-portable-profile')
+        self.assertEqual(shared.split().count('local-browser-principal-test'), 1)
+        for target, owner in (('history-retention-admission-test', 'linux-native-contracts'),
+                              ('scheduling-autonomy-test', 'linux-simulated-management')):
+            self.assertEqual({name: count for name, job in jobs.items()
+                              if (count := make_goals(job)[target])}, {owner: 1})
+            step = next(s for s in jobs[owner]['steps'] if target in s.get('run', ''))
+            self.assertNotIn('if', step)
+            self.assertFalse(step.get('continue-on-error', False))
+            self.assertEqual(step['working-directory'], 'src')
+        simulated = jobs['linux-simulated-management']['steps']
+        autonomy = next(s for s in simulated if 'scheduling-autonomy-test' in s.get('run', ''))
+        self.assertIn('BACKENDS=simulated ANCILLARY_GPIO=0', autonomy['run'])
+        self.assertGreaterEqual(autonomy['timeout-minutes'], 5)
+        setup = simulated[:simulated.index(autonomy)]
+        self.assertTrue(any('install -y --no-install-recommends chromium' in s.get('run', '') for s in setup))
+        self.assertTrue(any(s.get('working-directory') == 'WsprryPi-UI' and
+                            s.get('run') == 'npm ci --ignore-scripts' for s in setup))
+
+        network = jobs['pico-network-management-pair']
+        geometry = 'build/management-network/pi_solar_geometry_pair'
+        steps = [s for s in network['steps'] if geometry in s.get('run', '')]
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]['if'], "matrix.suite == 'interop'")
+        commands = steps[0]['run'].splitlines()
+        self.assertEqual(commands.count(geometry), 1)
+        self.assertLess(next(i for i, line in enumerate(commands) if 'make pico-control-interop-test ' in line
+                             and 'PICO_SOURCE=build/network-reference/pico' in line), commands.index(geometry))
+
     def test_controller_http_pair_dispatch(self):
         source = (ROOT / 'src/Makefile').read_text()
         start = source.index('.PHONY: pico-controller-http-pair-test')
@@ -700,6 +732,11 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(ui['run'].splitlines(), ['npm test', 'npm run test:browser'])
         integration = steps['Run production browser integration regressions']
         self.assertEqual(integration['if'], "matrix.suite == 'production'")
+        # The two Insights modes return before the native pairing and Solar checks.
+        self.assertIn('node tests/pairing_actual_browser_test.js "$PWD/../src/build/bin/pi_pair_browser_fixture"',
+                      integration['run'].splitlines())
+        self.assertEqual(sum(s.get('run', '').count('pairing_actual_browser_test.js')
+                             for s in browser['steps']), 1)
         isolated = steps['Run the isolated controller browser integration']
         self.assertEqual(isolated['if'], "matrix.suite == 'isolated-controller'")
         self.assertIn('BUILD_PROFILE=controller', isolated['run'].splitlines()[0])
