@@ -49,8 +49,10 @@ int main(int argc,char **argv){try{
         PiPairHistory owner(argv[2],self);Approval approval(argv[4],'c');const int point=std::stoi(argv[3]);
         approval.recover(owner,[&](auto stage){if(static_cast<int>(stage)==point)_exit(73);});return 3;
     }
-    char pattern[]="/tmp/pi-pair-recovery-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary);const std::string root=temporary;
-    struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{root};
+    char pattern[]="/tmp/pi-pair-recovery-XXXXXX";const auto temporary=mkdtemp(pattern);check(temporary);
+    struct Remove{std::string path;~Remove(){std::filesystem::remove_all(path);}} remove{temporary};
+    // Resolve macOS's /tmp alias before private-record reads check every ancestor.
+    const std::string root=std::filesystem::canonical(temporary).string();
     const auto path=root+"/pairing";
     {
         PiPairHistory owner(path,self);check(!owner.available()&&!std::filesystem::exists(path));
