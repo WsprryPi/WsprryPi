@@ -330,6 +330,13 @@ async function main() {
         await run("void LocalOutput.enable()");
         holdRuntime = false;
         await until("operationSnapshotLoaded && document.getElementById('operationCurrentState').textContent === 'Transmit paused'", "config retry restores Operation");
+        const operationControls = "Array.from(document.querySelectorAll('#transmit,#stop_transmit,input[name=operation_reboot_behavior]'),field=>field.disabled)";
+        const beforeMaintenance = await run(operationControls);
+        assert(beforeMaintenance.includes(false) && beforeMaintenance.includes(true));
+        await run("PicoFirmwareSafety.begin();syncStopButtonState();syncTransmitAvailabilityUi();setRebootBehaviorUiDisabled(false)");
+        assert((await run(operationControls)).every(Boolean));
+        await run("PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})");
+        assert.deepEqual(await run(operationControls),beforeMaintenance,"Recover current Operation permissions without enabling idle Stop");
         const operationReads = count("GET", "/config");
         const history = "document.getElementById('operationLastObservation')";
         // Isolate the HTTP transport to observe fallback dispatch across a complete

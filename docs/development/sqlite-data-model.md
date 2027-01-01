@@ -6,6 +6,8 @@ WsprryPi keeps application state and native/Pico History in separate SQLite file
 
 `metadata` stores three values shared by the whole database: the installation identity, role, and current revision. Each `records` row holds one serialized payload keyed by its kind, such as configuration or catalog. The store writes its matching `record_versions` row in the same transaction and verifies that the record revision is positive and at most the database revision. [Storage contract](sqlite-storage-contract.md#sqlite-primitive-contract) · [State store implementation](../../src/application_storage/sqlite_state_store.cpp)
 
+The Pi configuration payload can include private `cw_profiles` data. `Last` identifies the modulation represented by the ordinary `CW` section, including while WSPR is selected. The two other modulation names each hold an independent CW settings object. Older payloads without the private object use their existing CW settings to initialize the profiles on the first switch. Profiles share the configuration row and revision.
+
 <!-- BEGIN state.sqlite3 -->
 
 ```mermaid

@@ -59,7 +59,10 @@ template<class Transfer,class Disconnect> Json session_request(Transfer &io,Loca
     require(envelope.dump().size()<=((channel==LocalChannel::Browser||channel==LocalChannel::Http||channel==LocalChannel::Recovery)?maximum:32768));
     try{
         send_frame(io,envelope,std::chrono::steady_clock::now()+std::chrono::seconds(5));
-        const auto response=receive_frame(io,std::chrono::steady_clock::now()+std::chrono::seconds(5),channel==LocalChannel::Control?32768:maximum);
+        // Managed requests can take 24 seconds. Leave room for the reply inside the browser's 30-second deadline.
+        const auto budget=channel==LocalChannel::Http&&request.operation==LocalOperation::HttpDispatch
+            ?std::chrono::seconds(27):std::chrono::seconds(5);
+        const auto response=receive_frame(io,std::chrono::steady_clock::now()+budget,channel==LocalChannel::Control?32768:maximum);
         require(fields(response,{"protocol","boot","connection","sequence","result"})&&response["protocol"]==std::string(protocol)&&
             response["boot"]==greeting["boot"]&&response["connection"]==greeting["connection"]&&response["sequence"]==sequence);
         const auto &result=response["result"];

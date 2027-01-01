@@ -98,7 +98,9 @@ async function main() {
         await waitFor(()=>evaluate('!firstSelectorRead'),"first read pending");
         assert.equal(await evaluate('sel("chip").disabled && sel("save").disabled'),true);
         assert(await evaluate('document.getElementById("native-band-table").hidden && sel("amp").hidden'));
-        await evaluate('releaseRead()');
+        await evaluate('PicoFirmwareSafety.begin();releaseRead()');
+        assert(await evaluate('sel("route").matches(":disabled") && sel("save").matches(":disabled")'));
+        await evaluate('PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})');
         await waitFor(()=>evaluate('sel("route").value==="i2c"'),"selector loaded");
         await evaluate(`
             window.changeSelector=(key,value)=>{
@@ -118,7 +120,11 @@ async function main() {
         await evaluate('changeSelector("mode","simple");changeSelector("mode","binary")');
         assert(await evaluate('!sel("unassigned").checked && document.querySelector("[data-bit]:checked").dataset.bit==="2"'));
         assert.equal(await evaluate("selectorPosts.length"),0);
-        assert.equal(await evaluate('sel("save").matches(":disabled")'),false);
+        await evaluate('PicoFirmwareSafety.begin();sel("save").click()');
+        assert(await evaluate('sel("save").matches(":disabled") && selectorPosts.length===0'));
+        await evaluate('PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})');
+        await waitFor(()=>evaluate('!sel("save").matches(":disabled")'),"selector draft editable after maintenance");
+        assert(await evaluate('document.querySelector("[data-bit]:checked").dataset.bit==="2" && selectorPosts.length===0'));
         await evaluate('sel("save").click()');
         await waitFor(()=>evaluate('sel("feedback").textContent.includes("changed elsewhere")'),"stale revision feedback");
         assert.equal(await evaluate('selectorPosts[0].band_selector.binary["20m"]'),4);

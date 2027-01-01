@@ -50,7 +50,14 @@ PersistentConfiguration unpack(const Json &document, StateRole expected) {
     require(document.at("schema") == "local-settings/1", Code::Unsupported);
     require(document.at("role") == std::string(role_name(expected)));
     validate_configuration(document.at("configuration"), expected);
-    const auto &settings = document.at("private");
+    auto settings = document.at("private");
+    PrivateConfiguration private_settings;
+    if (expected == StateRole::Pi && settings.contains("cw_profiles")) {
+        const auto &profiles = settings.at("cw_profiles");
+        validate_cw_profiles(profiles);
+        private_settings.cw_profiles = profiles;
+        settings.erase("cw_profiles");
+    }
     const bool has_selector = settings.contains("band_selector");
     require(expected == StateRole::Pi
         ? (has_selector
@@ -59,7 +66,6 @@ PersistentConfiguration unpack(const Json &document, StateRole expected) {
         : fields(settings, {"debug_logging", "network_safety"}));
     require(settings.at("debug_logging").is_boolean() &&
         (settings.at("network_safety") == "enforced" || settings.at("network_safety") == "insecure-disabled"));
-    PrivateConfiguration private_settings;
     private_settings.debug_logging = settings.at("debug_logging").get<bool>();
     private_settings.network_safety = settings.at("network_safety") == "enforced"
         ? SavedNetworkSafety::Enforced : SavedNetworkSafety::InsecureDisabled;
@@ -88,6 +94,18 @@ PersistentConfiguration unpack(const Json &document, StateRole expected) {
 }
 }
 
+void validate_cw_profiles(const Json &profiles) {
+    require(profiles.is_object() && profiles.size() == 3 && profiles.contains("Last"));
+    const auto &last = profiles.at("Last");
+    require(last == "QRSS" || last == "FSKCW" || last == "DFCW");
+    const auto &rules = definitions();
+    for (const auto *mode : {"QRSS", "FSKCW", "DFCW"}) {
+        if (last == mode) continue;
+        require(profiles.contains(mode) && valid_closed_contract_document(
+            profiles.at(mode), rules.at("pi-config").at("properties").at("CW"), rules));
+    }
+}
+
 std::string encode_persistent_configuration(const Json &source, const PrivateConfiguration &settings, StateRole role) {
     try {
         require(source.is_object());
@@ -109,12 +127,14 @@ std::string encode_persistent_configuration(const Json &source, const PrivateCon
             const auto &operation = source.at("Operation");
             configuration["Operation"] = {{"Web Port", operation.at("Web Port")}, {"Socket Port", operation.at("Socket Port")}};
             require(!settings.allow_unqualified_frequency && !settings.allow_non_amateur_frequency&&
-                !settings.startup_loop_tx&&settings.startup_tx_iterations==0&&!settings.band_selector);
+                !settings.startup_loop_tx&&settings.startup_tx_iterations==0&&!settings.band_selector&&!settings.cw_profiles);
         }
         require(settings.network_safety == SavedNetworkSafety::Enforced || settings.network_safety == SavedNetworkSafety::InsecureDisabled);
         Json private_settings{{"debug_logging", settings.debug_logging}, {"network_safety",
             settings.network_safety == SavedNetworkSafety::Enforced ? "enforced" : "insecure-disabled"}};
         if (role == StateRole::Pi) {
+            if (source.contains("CW Profiles")) private_settings["cw_profiles"] = source.at("CW Profiles");
+            else if (settings.cw_profiles) private_settings["cw_profiles"] = *settings.cw_profiles;
             if (settings.band_selector) private_settings["band_selector"] = *settings.band_selector;
             private_settings["allow_unqualified_frequency"] = settings.allow_unqualified_frequency;
             private_settings["allow_non_amateur_frequency"] = settings.allow_non_amateur_frequency;

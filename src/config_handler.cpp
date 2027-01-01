@@ -26,6 +26,7 @@
  * SOFTWARE.
  */
 
+#include "firmware_mutation.hpp"
 #include "pi_board_guard.hpp"
 #include "pi_output_control.hpp"
 #include "local_output/runtime.hpp"
@@ -1577,6 +1578,30 @@ namespace
         return true;
     }
 
+    std::string profile_mode(std::string mode)
+    {
+        mode = config_handler_serialization::config_serialization_trim(mode);
+        std::transform(mode.begin(), mode.end(), mode.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        return mode;
+    }
+
+    // The editable CW section belongs to Last. Restore the destination
+    // before merging any explicit web edits for the newly selected mode.
+    void restore_cw_profile(nlohmann::json &source, const std::string &requested)
+    {
+        if (requested != "QRSS" && requested != "FSKCW" && requested != "DFCW")
+            return;
+        auto &profiles = source.at("CW Profiles");
+        const auto last = profiles.at("Last").get<std::string>();
+        if (requested == last)
+            return;
+        profiles[last] = source.at("CW");
+        source["CW"] = profiles.at(requested);
+        profiles.erase(requested);
+        profiles["Last"] = requested;
+    }
+
     void ini_to_json_impl(
         const std::string &filename,
         const std::map<std::string, std::unordered_map<std::string, std::string>> &ini_data,
@@ -1607,6 +1632,15 @@ namespace
 
             // Canonical persistent sections only. Unknown sections, including
             // pre-2.x legacy sections, are not imported or treated as fallbacks.
+            if (section == "CW Profiles")
+            {
+                if (key_values.size() != 1 || !key_values.count("Records"))
+                    throw std::runtime_error("Invalid CW profile storage.");
+                const auto profiles = nlohmann::json::parse(key_values.at("Records"));
+                wsprrypi::validate_cw_profiles(profiles);
+                target["CW Profiles"] = profiles;
+                continue;
+            }
             if (section != "Meta" &&
                 section != "Operation" &&
                 section != "GPIO" &&
@@ -1681,6 +1715,8 @@ namespace
                     "Operation.Amp Pin") >= 0;
         }
         target.merge_patch(patch);
+        if (ini_data.count("CW Profiles"))
+            restore_cw_profile(target, profile_mode(target.at("Operation").at("Mode").get<std::string>()));
     }
 
     void validate_selector_input(const std::optional<nlohmann::json> &profile,
@@ -1717,6 +1753,11 @@ namespace
             init_config_json_impl(candidate_json);
             for(const auto &[section,value]:saved.configuration.items())
                 candidate_json[section]=value;
+            if (saved.private_settings.cw_profiles)
+            {
+                candidate_json["CW Profiles"] = *saved.private_settings.cw_profiles;
+                restore_cw_profile(candidate_json, profile_mode(candidate_json.at("Operation").at("Mode").get<std::string>()));
+            }
             candidate_json["Meta"]["Use INI"]=true; // Internal persisted-source marker; no file projection.
             candidate_json["Meta"]["INI Filename"]=filename;
             candidate_json["Meta"]["debug_logging"]=saved.private_settings.debug_logging;
@@ -2081,7 +2122,7 @@ wsprrypi::IniMigrationConfiguration wsprrypi::decode_ini_migration_configuration
             }
         }
     }
-    const std::set<std::string> supported_sections{"Operation","GPIO","Calibration","Si5351","WSPR","CW","Band GPIO","Experimental"};
+    const std::set<std::string> supported_sections{"Operation","GPIO","Calibration","Si5351","WSPR","CW","CW Profiles","Band GPIO","Experimental"};
     std::size_t ignored=0;
     for(const auto &[field,value]:values){
         (void)value;
@@ -2091,7 +2132,7 @@ wsprrypi::IniMigrationConfiguration wsprrypi::decode_ini_migration_configuration
         if(role==StateRole::Controller)
             supported=supported||(section=="Operation"&&(key=="Web Port"||key=="Socket Port"));
         else{
-            supported=supported||(section=="Band Selector"&&key=="Profile")||(section=="Meta"&&(key=="Loop TX"||key=="TX Iterations"))||
+            supported=supported||(section=="CW Profiles"&&key=="Records")||(section=="Band Selector"&&key=="Profile")||(section=="Meta"&&(key=="Loop TX"||key=="TX Iterations"))||
                 (supported_sections.contains(section)&&known.contains(section)&&known.at(section).contains(key))||
                 (section=="GPIO"&&key=="Use NTP");
             if(section=="Band GPIO"&&key.ends_with(" Active High"))
@@ -2114,7 +2155,7 @@ wsprrypi::IniMigrationConfiguration wsprrypi::decode_ini_migration_configuration
         result.internal={{"Operation",{{"Web Port",port("Web Port",31415)},{"Socket Port",port("Socket Port",31416)}}}};
     }else{
         std::map<std::string,std::unordered_map<std::string,std::string>> data;
-        const std::set<std::string> sections{"Meta","Operation","GPIO","Calibration","Si5351","WSPR","CW","Band GPIO","Experimental"};
+        const std::set<std::string> sections{"Meta","Operation","GPIO","Calibration","Si5351","WSPR","CW","CW Profiles","Band GPIO","Experimental"};
         for(const auto &[field,value]:values)if(sections.contains(field.first))data[field.first][field.second]=value;
         init_config_json_impl(result.internal);
         (void)migrate_legacy_gpio_keys(data,result.warnings);
@@ -2223,6 +2264,12 @@ build_persistent_ini_data(const nlohmann::json &source)
             continue;
         }
 
+        if (section_name == "CW Profiles")
+        {
+            wsprrypi::validate_cw_profiles(section.value());
+            new_data[section_name]["Records"] = section.value().dump();
+            continue;
+        }
         if (section_name != "Operation" &&
             section_name != "Meta" &&
             section_name != "GPIO" &&
@@ -2670,11 +2717,28 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
     // Check retired sections on the input, before merge-patch can erase a null.
     config_handler_serialization::validate_configuration_sections(j);
     config_handler_deserialization::validate_drive_settings_patch(j);
-    nlohmann::json candidate_public_json =
-        config_handler_serialization::public_config_from_internal_json(jConfig);
+    nlohmann::json candidate_json = jConfig;
+    const auto previous = profile_mode(jConfig.at("Operation").at("Mode").get<std::string>());
+    const auto requested = profile_mode(j.value("Operation", nlohmann::json::object()).value("Mode", previous));
+    if (requested != previous && (requested == "WSPR" || requested == "QRSS" ||
+                                  requested == "FSKCW" || requested == "DFCW"))
+    {
+        // CW remains the editable projection of the last modulation. Only the
+        // two inactive records live in the private settings owner.
+        auto &profiles = candidate_json["CW Profiles"];
+        if (profiles.is_null())
+        {
+            const auto seed = previous == "FSKCW" || previous == "DFCW" ? previous : "QRSS";
+            profiles = {{"Last", seed}};
+            for (const auto *name : {"QRSS", "FSKCW", "DFCW"})
+                if (seed != name) profiles[name] = jConfig.at("CW");
+        }
+        restore_cw_profile(candidate_json, requested);
+    }
+    auto candidate_public_json =
+        config_handler_serialization::public_config_from_internal_json(candidate_json);
     candidate_public_json.merge_patch(j);
 
-    nlohmann::json candidate_json = jConfig;
     config_handler_serialization::apply_public_config_to_internal_json(
         candidate_public_json, candidate_json);
 
@@ -2779,9 +2843,11 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
         if (config_revision_locked() != initial_revision)
             throw std::runtime_error("revision_conflict");
 
-        if (candidate_config.mode == ModeType::QRSS ||
+        const bool incomplete_disabled_cw = !candidate_config.transmit &&
+            candidate_json.at("CW").at("Message") == "";
+        if (!incomplete_disabled_cw && (candidate_config.mode == ModeType::QRSS ||
             candidate_config.mode == ModeType::FSKCW ||
-            candidate_config.mode == ModeType::DFCW)
+            candidate_config.mode == ModeType::DFCW))
         {
             std::chrono::nanoseconds message_duration{};
             if (!compute_non_wspr_message_duration(
@@ -2847,7 +2913,14 @@ static std::string patch_all_from_web_revision_impl(const nlohmann::json &j, con
 
     // Validation may release the locks. Recheck the scheduler and the live
     // package grant under both locks immediately before owner persistence.
+#ifdef WSPRRYPI_FIRMWARE_RESUME_FIXTURE
+    extern void pause_before_resume_recheck();
+    if (maintenance_check) pause_before_resume_recheck();
+#endif
     if (maintenance_check) maintenance_check();
+
+    const wsprrypi::FirmwareMutation mutation(runtime_firmware_busy);
+    wsprrypi::FirmwareMutation::check();
 
     // Publish the candidate only after persistence succeeds.
     const bool managed_enable = interactive && candidate_config.use_ini && bool(config_interactive_enable_owner);
@@ -3159,6 +3232,8 @@ std::string persist_owned_network_safety_setting(const std::string &expected_rev
         wsprrypi::SavedNetworkSafety::Enforced;
     const auto after=wsprrypi::encode_persistent_configuration(settings.configuration,settings.private_settings,settings.role);
     const auto candidate=prepare_ini_after_image(config.ini_filename,after);
+    const wsprrypi::FirmwareMutation mutation(runtime_firmware_busy);
+    wsprrypi::FirmwareMutation::check();
     config_private_coordinator(candidate.normalized_json,*saved.bytes,after);
     const auto committed=database->record(wsprrypi::StateRecord::Configuration);
     if(committed.bytes!=after||!committed.record_revision||
@@ -3247,6 +3322,8 @@ std::string persist_owned_band_selector(const nlohmann::json &request)
         (previous_profile && previous_profile->at("route") == "i2c");
     if (!ptt_bound && ptt != previous_ptt)
         throw std::invalid_argument("Use Pi Controls to change Amp Control on the native or manual route.");
+    const wsprrypi::FirmwareMutation mutation(runtime_firmware_busy);
+    wsprrypi::FirmwareMutation::check();
     config_selector_coordinator(candidate.normalized_json, *record.bytes, after);
     const auto committed = db->record(StateRecord::Configuration);
     if (committed.bytes != after || !committed.record_revision)
@@ -3281,6 +3358,8 @@ std::string persist_owned_advanced_settings(const std::string &expected,const nl
     catch(...){throw LocalCommandRefused(LocalRefusal::InvalidRequest);}
     if(current_test_tone_status().owned)throw LocalCommandRefused(LocalRefusal::Busy);
     const bool active=!pi_managed_host_held();
+    const wsprrypi::FirmwareMutation mutation(runtime_firmware_busy);
+    wsprrypi::FirmwareMutation::check();
     config_advanced_coordinator(prepared.normalized_json,*record.bytes,after);
     const auto committed=database->record(StateRecord::Configuration);
     if(committed.bytes!=after||!committed.record_revision)throw std::runtime_error("Advanced settings decision was not confirmed");
@@ -3348,9 +3427,11 @@ bool persist_owned_transmit_disabled(const ConfigPersistenceCoordinator &reserve
 
 void repair_from_web(bool attempt_repair)
 {
+    const wsprrypi::FirmwareMutation mutation(runtime_firmware_busy);
     std::lock_guard tone_transaction(test_tone_lifecycle_mutex());
     const std::string filename = config.ini_filename;
 
+    wsprrypi::FirmwareMutation::check();
     if (config_stock_coordinator)
     {
         persist_stock_configuration(attempt_repair);

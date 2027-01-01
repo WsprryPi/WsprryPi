@@ -445,6 +445,18 @@
         },
         {
             "$ref": "#/$defs/solar-update"
+        },
+        {
+            "$ref": "#/$defs/message-schedule-read"
+        },
+        {
+            "$ref": "#/$defs/message-schedule-update"
+        },
+        {
+            "$ref": "#/$defs/message-schedule-draft"
+        },
+        {
+            "$ref": "#/$defs/signal-select"
         }
     ],
     "$defs": {
@@ -5715,8 +5727,8 @@
                         "schema",
                         "path",
                         "pause",
-                        "min_period_s",
-                        "max_period_s",
+                        "min_repeat_minutes",
+                        "max_repeat_minutes",
                         "max_storage_bytes",
                         "preparation_lead_ns"
                     ],
@@ -5730,11 +5742,11 @@
                         "pause": {
                             "const": "/api/control/v1/message-schedule/pause"
                         },
-                        "min_period_s": {
-                            "const": 60
+                        "min_repeat_minutes": {
+                            "const": 1
                         },
-                        "max_period_s": {
-                            "const": 86400
+                        "max_repeat_minutes": {
+                            "const": 307445734
                         },
                         "max_storage_bytes": {
                             "const": 1984
@@ -6769,6 +6781,7 @@
                         "write": "/api/control/v1/solar",
                         "method": "PUT",
                         "activation": "explicit_apply",
+                        "restore_unconfigured": true,
                         "entries_per_list": 32,
                         "maximum_record_bytes": 2047,
                         "rotation": "ram",
@@ -9887,6 +9900,25 @@
                                 "storage_unavailable",
                                 "recovery_required",
                                 "transport_unavailable",
+                                "migration_required",
+                                "consumer_login_required",
+                                "consumer_session_unconfirmed",
+                                "consumer_recovery_unsupported",
+                                "consumer_recovery_discovery_unconfirmed",
+                                "management_busy",
+                                "management_deadline_or_cancelled",
+                                "radio_session_capacity",
+                                "radio_session_busy",
+                                "radio_login_pending",
+                                "radio_login_rate_limited",
+                                "radio_recovery_pending",
+                                "radio_recovery_rate_limited",
+                                "consumer_authentication_or_connection_failed",
+                                "consumer_retirement_unconfirmed",
+                                "consumer_recovery_context_changed",
+                                "management_context_already_connected",
+                                "management_negotiation_failed",
+                                "unsupported_management_contract",
                                 "operation_unknown"
                             ]
                         },
@@ -15174,7 +15206,10 @@
                     "$ref": "#/$defs/application/$defs/target"
                 },
                 "stop": {
-                    "const": true
+                    "enum": [
+                        true,
+                        "after_current"
+                    ]
                 }
             }
         },
@@ -15201,6 +15236,9 @@
                 "target": {
                     "$ref": "#/$defs/application/$defs/target"
                 },
+                "disable_pending": {
+                    "const": true
+                },
                 "wspr_enabled": {
                     "type": "boolean"
                 },
@@ -15226,6 +15264,9 @@
             },
             "then": {
                 "properties": {
+                    "disable_pending": {
+                        "const": false
+                    },
                     "wspr_enabled": {
                         "const": false
                     },
@@ -17835,7 +17876,9 @@
                 "night",
                 "ordinary_gps",
                 "windows",
-                "lists"
+                "lists",
+                "day_message_nhz",
+                "night_message_nhz"
             ],
             "properties": {
                 "enabled": {
@@ -17897,6 +17940,30 @@
                             "pattern": "^[a-zA-Z0-9.,: \\t]*$"
                         }
                     }
+                },
+                "day_message_nhz": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,19}$",
+                            "maxLength": 20
+                        }
+                    ]
+                },
+                "night_message_nhz": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,19}$",
+                            "maxLength": 20
+                        }
+                    ]
                 }
             }
         },
@@ -18032,11 +18099,506 @@
                         "action": {
                             "enum": [
                                 "stage",
-                                "apply"
+                                "apply",
+                                "restore_unconfigured"
                             ]
                         },
                         "settings": {
                             "$ref": "#/$defs/solar-settings"
+                        }
+                    }
+                }
+            }
+        },
+        "cw-recurrence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "enabled",
+                "start_minute",
+                "start_second",
+                "repeat_minutes",
+                "message"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "start_minute": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 59
+                },
+                "start_second": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 59
+                },
+                "repeat_minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 307445734
+                },
+                "message": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "mode",
+                        "message",
+                        "frequency_nhz",
+                        "space_frequency_nhz",
+                        "timing",
+                        "repeat_count",
+                        "repeat_gap_ns",
+                        "allow_frequency_adjustment"
+                    ],
+                    "properties": {
+                        "mode": {
+                            "enum": [
+                                "qrss",
+                                "fskcw",
+                                "dfcw"
+                            ]
+                        },
+                        "message": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32,
+                            "pattern": "^[A-Za-z0-9 /?.,+=-]+$"
+                        },
+                        "frequency_nhz": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]{0,19}$",
+                            "maxLength": 20
+                        },
+                        "space_frequency_nhz": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]{0,19})$",
+                            "maxLength": 20
+                        },
+                        "timing": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "dot_ns",
+                                "dash_ns",
+                                "intra_gap_ns",
+                                "character_gap_ns",
+                                "word_gap_ns"
+                            ],
+                            "properties": {
+                                "dot_ns": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,19}$",
+                                    "maxLength": 20
+                                },
+                                "dash_ns": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,19}$",
+                                    "maxLength": 20
+                                },
+                                "intra_gap_ns": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,19}$",
+                                    "maxLength": 20
+                                },
+                                "character_gap_ns": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,19}$",
+                                    "maxLength": 20
+                                },
+                                "word_gap_ns": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,19}$",
+                                    "maxLength": 20
+                                }
+                            }
+                        },
+                        "repeat_count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 512
+                        },
+                        "repeat_gap_ns": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]{0,19})$",
+                            "maxLength": 20
+                        },
+                        "allow_frequency_adjustment": {
+                            "type": "boolean"
+                        }
+                    }
+                }
+            }
+        },
+        "message-schedule-update": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "contract",
+                "schema",
+                "target",
+                "schedule"
+            ],
+            "properties": {
+                "contract": {
+                    "const": "Wsprry-Control/1"
+                },
+                "schema": {
+                    "const": "message-schedule"
+                },
+                "target": {
+                    "$ref": "#/$defs/application/$defs/target"
+                },
+                "schedule": {
+                    "$ref": "#/$defs/cw-recurrence"
+                }
+            }
+        },
+        "message-schedule-read": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "contract",
+                "schema",
+                "target",
+                "writable",
+                "preparation_lead_ns",
+                "saved",
+                "state",
+                "pause_pending",
+                "next_start_utc_ns",
+                "last_start_utc_ns",
+                "last_job_id",
+                "last_result",
+                "last_error",
+                "profiles",
+                "drafts",
+                "selection"
+            ],
+            "properties": {
+                "contract": {
+                    "const": "Wsprry-Control/1"
+                },
+                "schema": {
+                    "const": "message-schedule"
+                },
+                "target": {
+                    "$ref": "#/$defs/application/$defs/target"
+                },
+                "preparation_lead_ns": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,19})$",
+                    "maxLength": 20
+                },
+                "writable": {
+                    "type": "boolean"
+                },
+                "saved": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/cw-recurrence"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "state": {
+                    "$ref": "#/$defs/message-schedule-state"
+                },
+                "pause_pending": {
+                    "type": "boolean"
+                },
+                "next_start_utc_ns": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]{0,19})$",
+                            "maxLength": 20
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "last_start_utc_ns": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]{0,19})$",
+                            "maxLength": 20
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "last_job_id": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{32}$"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "last_result": {
+                    "anyOf": [
+                        {
+                            "enum": [
+                                "complete",
+                                "aborted",
+                                "failed",
+                                "missed"
+                            ]
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "last_error": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                            ],
+                            "properties": {
+                                "code": {
+                                    "enum": [
+                                        "INVALID_FRAME",
+                                        "INVALID_MESSAGE",
+                                        "UNSUPPORTED_VERSION",
+                                        "HELLO_REQUIRED",
+                                        "UNKNOWN_OPERATION",
+                                        "AUTHENTICATION_REQUIRED",
+                                        "SESSION_REPLACED",
+                                        "BUSY",
+                                        "NOT_OWNER",
+                                        "LEASE_EXPIRED",
+                                        "REQUEST_ID_REUSE",
+                                        "INVALID_STATE",
+                                        "JOB_NOT_FOUND",
+                                        "JOB_ID_CONFLICT",
+                                        "JOB_LIMIT_EXCEEDED",
+                                        "UNSUPPORTED_PROFILE",
+                                        "UNSUPPORTED_MODE",
+                                        "FREQUENCY_REJECTED",
+                                        "ARM_CONFLICT",
+                                        "CLOCK_UNSYNCHRONIZED",
+                                        "CLOCK_UNCERTAIN",
+                                        "LEAP_UNSAFE",
+                                        "ARM_TOO_LATE",
+                                        "ARM_TOO_FAR",
+                                        "MISSED_START",
+                                        "OUTPUT_STATE_UNKNOWN",
+                                        "DEVICE_FAULT",
+                                        "INTERNAL_ERROR"
+                                    ]
+                                },
+                                "message": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                },
+                                "retryable": {
+                                    "type": "boolean"
+                                },
+                                "detail": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "stage": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "profiles": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "qrss",
+                        "fskcw",
+                        "dfcw"
+                    ],
+                    "properties": {
+                        "qrss": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/$defs/cw-recurrence"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "fskcw": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/$defs/cw-recurrence"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "dfcw": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/$defs/cw-recurrence"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        }
+                    }
+                },
+                "drafts": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "qrss",
+                        "fskcw",
+                        "dfcw"
+                    ],
+                    "properties": {
+                        "qrss": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/$defs/cw-recurrence"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "fskcw": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/$defs/cw-recurrence"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        },
+                        "dfcw": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/$defs/cw-recurrence"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ]
+                        }
+                    }
+                },
+                "selection": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "mode",
+                        "enabled",
+                        "wspr_applied"
+                    ],
+                    "properties": {
+                        "mode": {
+                            "enum": [
+                                "wspr",
+                                "qrss",
+                                "fskcw",
+                                "dfcw"
+                            ]
+                        },
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "wspr_applied": {
+                            "type": "boolean"
+                        }
+                    }
+                }
+            }
+        },
+        "message-schedule-draft": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "contract",
+                "schema",
+                "target",
+                "draft"
+            ],
+            "properties": {
+                "contract": {
+                    "const": "Wsprry-Control/1"
+                },
+                "schema": {
+                    "const": "message-schedule"
+                },
+                "target": {
+                    "$ref": "#/$defs/application/$defs/target"
+                },
+                "draft": {
+                    "$ref": "#/$defs/cw-recurrence"
+                }
+            }
+        },
+        "signal-select": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "contract",
+                "schema",
+                "target",
+                "select"
+            ],
+            "properties": {
+                "contract": {
+                    "const": "Wsprry-Control/1"
+                },
+                "schema": {
+                    "const": "message-schedule"
+                },
+                "target": {
+                    "$ref": "#/$defs/application/$defs/target"
+                },
+                "select": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "mode",
+                        "stop"
+                    ],
+                    "properties": {
+                        "mode": {
+                            "enum": [
+                                "wspr",
+                                "qrss",
+                                "fskcw",
+                                "dfcw"
+                            ]
+                        },
+                        "stop": {
+                            "type": "boolean"
                         }
                     }
                 }
@@ -18267,8 +18829,8 @@
             "schema": "message-schedule",
             "path": "/api/control/v1/message-schedule",
             "pause": "/api/control/v1/message-schedule/pause",
-            "min_period_s": 60,
-            "max_period_s": 86400,
+            "min_repeat_minutes": 1,
+            "max_repeat_minutes": 307445734,
             "max_storage_bytes": 1984
         },
         "saved_progress": {
@@ -18636,6 +19198,7 @@
             "write": "/api/control/v1/solar",
             "method": "PUT",
             "activation": "explicit_apply",
+            "restore_unconfigured": true,
             "entries_per_list": 32,
             "maximum_record_bytes": 2047,
             "rotation": "ram",
@@ -18776,7 +19339,8 @@
                 "gps",
                 "gray-line",
                 "schedules/stop",
-                "solar"
+                "solar",
+                "message-schedule"
             ],
             "PUT": [
                 "udp-logging",
@@ -18788,7 +19352,8 @@
                 "amplifier-timing",
                 "filter-selector",
                 "gray-line",
-                "solar"
+                "solar",
+                "message-schedule"
             ],
             "POST": [
                 "udp-logging/test",
@@ -18850,7 +19415,8 @@
                 "network",
                 "schedules/stop",
                 "status",
-                "solar"
+                "solar",
+                "message-schedule"
             ],
             "PUT": [
                 "station",
@@ -18865,7 +19431,8 @@
                 "hostname",
                 "logging",
                 "network",
-                "solar"
+                "solar",
+                "message-schedule"
             ],
             "POST": [
                 "management",
@@ -18999,7 +19566,8 @@
             "wifi": "wifi",
             "network": "network",
             "schedules/stop": "schedules/stop",
-            "solar": "solar"
+            "solar": "solar",
+            "message-schedule": "message-schedule"
         },
         "host_routes": {
             "GET": [

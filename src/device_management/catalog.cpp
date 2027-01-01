@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Lee Bussy
+#include "firmware_mutation.hpp"
 #include "catalog.hpp"
 #include "device_connection_json.hpp"
 #include <openssl/sha.h>
@@ -396,6 +397,7 @@ std::pair<nlohmann::json, std::string> DeviceCatalog::mutate(
     for (std::size_t j = i + 1; j < profiles.size(); ++j)
       if (management_profile_settings_json(parse(profiles[i]).settings) == management_profile_settings_json(parse(profiles[j]).settings))
         throw std::runtime_error("An identical endpoint is already saved");
+  FirmwareMutation::check();
   save(value);
   return {public_catalog(value), device_catalog_revision(value)};
 }

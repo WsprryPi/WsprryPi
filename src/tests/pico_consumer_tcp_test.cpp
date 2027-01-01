@@ -2,6 +2,7 @@
 #include "device_management/plain_tcp.hpp"
 #include "device_connection_json.hpp"
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -31,6 +32,7 @@ int main() {
     now += PlainTcpStream::resolve_timeout_ms;
     stream.poll_open();
     CHECK(!stream.opening() && stream.observation().state == "failed");
+    CHECK(std::string_view(stream.open_stage()) == "resolve_timeout" && !stream.socket_error());
     fake->result = std::vector<std::string>{"192.0.2.1"};
     CHECK(stream.begin_open("pico.local", 48123)); stream.poll_open();
     CHECK(stream.observation().diagnostic.find("loopback") != std::string::npos);
@@ -44,14 +46,30 @@ int main() {
     CHECK(bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
     socklen_t size = sizeof(address);
     CHECK(getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size) == 0);
-    CHECK(listen(listener, 1) == 0);
     fake->result = std::vector<std::string>{"127.0.0.1"};
+    // Darwin can leave connects to a bound but non-listening port pending.
+    // Release a separate ephemeral port to exercise ECONNREFUSED.
+    const int unused = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(unused >= 0);
+    auto closed = address;
+    closed.sin_port = 0;
+    CHECK(bind(unused, reinterpret_cast<sockaddr *>(&closed), sizeof(closed)) == 0);
+    CHECK(getsockname(unused, reinterpret_cast<sockaddr *>(&closed), &size) == 0);
+    CHECK(::close(unused) == 0);
+    CHECK(stream.begin_open("127.0.0.1", ntohs(closed.sin_port)));
+    for (unsigned i = 0; i < 100 && stream.opening(); ++i) {
+      stream.poll_open();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(stream.observation().state == "failed" && stream.socket_error() == ECONNREFUSED);
+    CHECK(std::string_view(stream.open_stage()) == "connect");
+    CHECK(listen(listener, 1) == 0);
     CHECK(stream.begin_open("127.0.0.1", ntohs(address.sin_port)));
     for (unsigned i = 0; i < 100 && !stream.ready(); ++i) {
       stream.poll_open();
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK(stream.ready());
+    CHECK(stream.ready() && !stream.socket_error());
     const int client = accept(listener, nullptr, nullptr);
     CHECK(client >= 0);
     const std::array<std::uint8_t, 4> request{'W', 'T', 'P', 'F'};

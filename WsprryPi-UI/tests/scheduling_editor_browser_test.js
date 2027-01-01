@@ -12,6 +12,7 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
  let php,proxy,browser,client,profile,failure,advertised=true,localMode=false,failSecond=false,reconnect=false,holdReview=false,heldReview=false,releaseReview,lost=false,rejectSave=false,failReadback=false,receipt=null;
  let holdSession=false,releaseSession,holdPut=false,releasePut;
  const puts=[];
+ const mutations=[];
  const calls=[],receipts=new Map(),context=sample('paired Pi context'),settings=sample('Pi closed target-settings');
  context.capabilities.push({...control.controllerPiDescriptors['pi-scheduling'],resource:'pi-scheduling',read:true,write:true,activation:'next_occurrence',maximum_bytes:32768});
  context.capabilities.push({...control.controllerPiDescriptors.stop,resource:'stop',read:false,write:true,activation:'immediate',maximum_bytes:32768});
@@ -33,6 +34,8 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   php=spawnFixtureChild('php',['-S',`127.0.0.1:${port}`,'-t','data','tests/browser_fixture_router.php'],{cwd:ui});await waitForSpawn(php);await waitForPhp(php,`http://127.0.0.1:${port}/index.php?page=config`,'Pi editor templates');
   proxy=http.createServer(async(request,response)=>{
    const route=new URL(request.url,'http://fixture').pathname;
+   if(['PUT','POST','DELETE','PATCH'].includes(request.method) && !route.endsWith('/management-session'))
+    mutations.push([request.method,route]);
    const reply=(body,status=200,headers={})=>{response.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store',...headers});response.end(JSON.stringify(body));};
    if(route==='/api/control/v1/targets'){reply({contract,schema:'targets',targets:advertised?inventory:[]});return;}
    if(route.endsWith('/host/readiness')){const value=sample('P209 native recovery readiness');value.device_id=localMode?device:host;value.role=localMode?'transmitter':'controller-only';value.state='ready';value.recovery_editable=false;reply(value);return;}
@@ -116,6 +119,17 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await waitFor(()=>run("!document.getElementById('setup-device').disabled"),'unlocked Device');
   await run("document.getElementById('setup-device').value='pi:'+'a'.repeat(32);document.getElementById('setup-device').dispatchEvent(new Event('change'))");
   await waitFor(()=>run("!document.getElementById('setup-pi-workspace').hidden&&PiTargetEditors.state&&!PiTargetEditors.state.paused&&document.querySelector('#pi-target-fields label')"),'native Pi saved editor');
+  // The paired read can settle after the firmware hold has captured busy controls.
+  assert(await run(`(() => {
+    document.getElementById('pi-target-refresh').click();
+    PicoFirmwareSafety.begin();
+    return document.getElementById('pi-target-fields').getAttribute('aria-busy')==='true';
+  })()`));
+  await waitFor(()=>run("document.getElementById('pi-target-fields').getAttribute('aria-busy')==='false'"),'paired refresh during maintenance');
+  assert(await run("PicoFirmwareSafety.locked && document.getElementById('pi-target-refresh').disabled"));
+  await run("PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})");
+  assert.deepEqual(await run("['refresh','save','read-output'].map(id=>document.getElementById('pi-target-'+id).disabled)"),
+    [false,true,false],'Recompute paired access after release without enabling a clean save');
   assert.equal(calls.filter(call=>call.method!=='GET').length,0,'Selection and reads never save');
   await run("document.getElementById('scheduling-tab').click()");
   await waitFor(()=>run("window.SchedulingEditor?.state&&!SchedulingEditor.state.paused&&document.querySelector('#schedule-fields fieldset')&&!document.getElementById('setup-scheduling').hidden"),'Scheduling read');
@@ -224,6 +238,13 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
    await run("document.getElementById('scheduling-tab').click()");
   };
   assert(await run('canSave()'));
+  await run("PicoFirmwareSafety.begin();tickSolar(1000)");
+  assert.equal(writeCount(),0,'Maintenance stops queued Solar autosave');
+  assert(await run("PicoFirmwareSafety.locked && document.getElementById('schedule-cancel').disabled"));
+  await run("PicoFirmwareSafety.observeFirmware({running:false,maintenance:false});tickSolar(1000)");
+  assert(await run("!document.getElementById('schedule-cancel').disabled && !document.getElementById('schedule-resume').hidden"),
+    'A retained schedule can be discarded or explicitly resumed after maintenance');
+  assert.equal(writeCount(),0,'Release alone cannot save the retained schedule');
   reconnect=true;
   await run("document.getElementById('schedule-cancel').click()");
   await waitFor(()=>run("SchedulingEditor.state.paused && !canSave() && document.getElementById('schedule-feedback').innerText.includes('Could not reload')"),'Cancel detects a changed connection and pauses the original draft');
@@ -425,6 +446,30 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   await client.send('Page.navigate',{url:`http://127.0.0.1:${proxy.address().port}/index.php?page=config`});
   await waitFor(()=>run("document.readyState==='complete'&&window.ControllerMode?.transmitter&&window.SetupTargets?.localSelected&&!document.getElementById('scheduling-tab').disabled"),'verified local host with Scheduling available');
   await waitFor(()=>run("!document.getElementById('frequencies').disabled && document.getElementById('frequencies-hint').textContent.includes('Solar scheduling')"),'Saved schedule identifies Solar before opening Scheduling');
+  const writesBeforeDraft=mutations.length;
+  const originalMode=await run('currentConfigModeSelection');
+  const draftMode=originalMode==='DFCW'?'QRSS':'DFCW';
+  await run(`document.getElementById('modeChangeGuardModal').addEventListener('shown.bs.modal',()=>window.draftVisible=true);
+    document.getElementById('modeChangeGuardModal').addEventListener('hidden.bs.modal',()=>window.draftVisible=false);
+    showModeChangeGuardModal({draftMode:'${draftMode}',title:'Review',message:'',onConfirm(){throw Error('Unexpected apply')}})`);
+  const modalOpen="window.draftVisible===true";
+  await waitFor(()=>run(modalOpen),'local draft opens');
+  await run("setModeChangeGuardActionBusy(true);PicoFirmwareSafety.begin();setModeChangeGuardActionBusy(false)");
+  assert(await run("PicoFirmwareSafety.locked && document.getElementById('modeChangeGuardCancelBtn').disabled"));
+  await run("PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})");
+  assert.equal(await run("document.getElementById('modeChangeGuardCancelBtn').disabled"),false,
+    'Native mode dialog must recover when its busy state clears during maintenance');
+  await run("document.getElementById('modeDraftEditor').open=true; document.querySelector('#modeDraftFields input').value='TEST A'; document.getElementById('modeDraftKeep').click()");
+  await waitFor(()=>run("window.draftVisible===false"),'kept draft closes');
+  await run(`window.dispatchEvent(new Event('wsprry-host-status')); requestConfigModeChange('${draftMode}')`);
+  await waitFor(()=>run(modalOpen),'review retained draft');
+  assert.equal(await run("document.querySelector('#modeDraftFields input').value"),'TEST A');
+  await captureState('retained-mode-draft','#modeDraftFields',[1440,390]);
+  await run("document.querySelector('#modeDraftFields input').value='DISCARD'; document.getElementById('modeChangeGuardCancelBtn').click()");
+  await waitFor(()=>run("!document.body.classList.contains('modal-open') && !pendingModeChange"),'draft cancellation');
+  assert.equal(await run(`localModeDrafts.get('${draftMode}').Message`),'TEST A');
+  assert.equal(await run('currentConfigModeSelection'),originalMode);
+  assert.deepEqual(mutations.slice(writesBeforeDraft),[],'focus, keep, refresh and cancel must not write settings');
   await run("document.getElementById('scheduling-tab').click()");
   await waitFor(()=>run("SchedulingEditor.state?.device==='"+device+"'&&!SchedulingEditor.state.paused&&!!document.querySelector('#schedule-fields fieldset')"),'local Scheduling same controls');
   assert(await run("!document.getElementById('frequencies').disabled && document.getElementById('frequencies-hint').textContent.includes('Solar scheduling')"));
@@ -443,6 +488,11 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   assert.equal(await run("document.querySelector('#schedule-fields details input[type=text]').value"),'14097001.12345678');
   const writesBeforeOffline=writeCount(),beforeOffline=structuredClone(settings);
   await field('Sun’s Lower Angle (°)','-5.25');
+  await run('PicoFirmwareSafety.begin();tickSolar(1000)');
+  assert(await run("PicoFirmwareSafety.locked && document.getElementById('schedule-cancel').disabled"));
+  await run('PicoFirmwareSafety.observeFirmware({running:false,maintenance:false});tickSolar(1000)');
+  assert(await run("SchedulingEditor.state.changed && !document.getElementById('schedule-resume').hidden"));
+  assert.equal(writeCount(),writesBeforeOffline,'Native Solar retains pending edits without resubmission');
   failReadback=true;
   await advanceOrResume();
   await waitFor(()=>run("SchedulingEditor.state.paused && !SchedulingEditor.state.pending && document.getElementById('schedule-feedback').innerText.includes('Could not reload station settings') && !document.getElementById('schedule-retry').disabled"),'Confirmed save with unavailable settings');

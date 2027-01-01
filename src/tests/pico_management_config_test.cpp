@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "device_management/configuration.hpp"
 #include "device_management/browser_api.hpp"
 #include "device_management/consumer_radio.hpp"
@@ -119,6 +120,48 @@ struct Member {
     return pico_configuration_request([&](auto p, auto m, auto b, auto e) { return exchange(p,m,b,e); }, device, boot, "POST", body, etag);
   }
 };
+void signal_selection_checks() {
+  auto caps = canonical_caps();
+  caps["message_schedule"] = Json::parse(control_descriptor("message_schedule"));
+  caps["message_schedule"]["preparation_lead_ns"] = "2000000000";
+  const auto profile = Json::parse(R"({"enabled":false,"start_minute":1,"start_second":5,"repeat_minutes":10,
+    "message":{"mode":"qrss","message":"E","frequency_nhz":"10140000000000000","space_frequency_nhz":"0",
+    "timing":{"dot_ns":"1000000000","dash_ns":"3000000000","intra_gap_ns":"1000000000",
+    "character_gap_ns":"3000000000","word_gap_ns":"7000000000"},"repeat_count":1,"repeat_gap_ns":"0",
+    "allow_frequency_adjustment":true}})");
+  const Json before{{"schema","message-schedule"},{"target",target},{"writable",true},{"saved",profile},
+      {"preparation_lead_ns","2000000000"},{"state","paused"},{"pause_pending",false},{"next_start_utc_ns",nullptr},{"last_start_utc_ns",nullptr},
+      {"last_job_id",nullptr},{"last_result",nullptr},{"last_error",nullptr},
+      {"selection",{{"mode","qrss"},{"enabled",false},{"wspr_applied",true}}},
+      {"profiles",{{"qrss",profile},{"fskcw",nullptr},{"dfcw",nullptr}}},
+      {"drafts",{{"qrss",nullptr},{"fskcw",nullptr},{"dfcw",nullptr}}}};
+  const auto request = document({{"schema","message-schedule"},{"target",target},
+                                 {"select",{{"mode","wspr"},{"stop",false}}}});
+  for (const auto failure : {"none","readiness","last_cw","lead"}) {
+    for (const auto phase : {"PUT","GET"}) {
+      unsigned writes = 0;
+      auto exchange = [&](auto path, auto method, auto, auto) -> PicoHttpResponse {
+        if (path == "capabilities") return {200,document(caps),{}};
+        CHECK(path == "message-schedule");
+        if (method == "PUT") ++writes;
+        auto reply = before;
+        if (writes) {
+          reply["selection"]["mode"] = "wspr";
+          if (method == phase) {
+            if (std::string(failure) == "readiness") reply["selection"]["wspr_applied"] = false;
+            if (std::string(failure) == "lead") reply["preparation_lead_ns"] = "1";
+            if (std::string(failure) == "last_cw") reply["saved"] = nullptr;
+          }
+        }
+        return {200,document(reply),writes ? "\"r2\"" : "\"r1\""};
+      };
+      auto result = pico_resource_request(exchange,device,boot,"message-schedule","PUT",request,"\"r1\"");
+      CHECK(writes == 1);
+      if (std::string(failure) == "none") CHECK(result.status == 200);
+      else CHECK(result.status == 502 && result.body.find("management_outcome_unknown") != std::string::npos);
+    }
+  }
+}
 void test_tone_capability_checks() {
   const auto base=Json::parse(control_descriptor("test_tone"));
   for (const auto &[engine, minimum] : {std::pair{"pio-dma-gp2",1}, {"si5351",10}}) {
@@ -647,7 +690,8 @@ void progress_checks() {
 struct HttpInput : byte_stream::ByteStream {
   std::string input;
   explicit HttpInput(std::string raw) : input(std::move(raw)) {}
-  byte_stream::IoResult write(std::span<const std::uint8_t> b) override { return {byte_stream::IoState::Progress,b.size()}; }
+  unsigned writes{};
+  byte_stream::IoResult write(std::span<const std::uint8_t> b) override { ++writes;return {byte_stream::IoState::Progress,b.size()}; }
   byte_stream::IoResult read(std::span<std::uint8_t> b) override {
     const auto count=std::min(b.size(),input.size());
     std::copy_n(input.begin(),count,b.begin()); input.erase(0,count);
@@ -801,7 +845,12 @@ void http_boundaries() {
   }
   HttpInput valid("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}");
   std::uint64_t tick=0;
+  {
+    wsprrypi::FirmwareMutation late(+[]() noexcept{return true;});
+    CHECK(json_http_exchange(valid,[&]{return ++tick;},"POST /",100,true).status==409);
+    CHECK(valid.writes==0);
+  }
   CHECK(json_http_exchange(valid,[&]{return ++tick;},"",100,true).status==200);
 }
 } // namespace
-int main() { try { checks(); test_tone_capability_checks(); configuration_limit_checks(); advertised_policy_checks(); gps_resource_binding_checks(); config_pin_omission_checks(); sibling_document_checks(); progress_polarity_checks(); progress_checks(); usb_management_contract(); management_descriptor_matrix(); http_boundaries(); } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; } }
+int main() { try { checks(); signal_selection_checks(); test_tone_capability_checks(); configuration_limit_checks(); advertised_policy_checks(); gps_resource_binding_checks(); config_pin_omission_checks(); sibling_document_checks(); progress_polarity_checks(); progress_checks(); usb_management_contract(); management_descriptor_matrix(); http_boundaries(); } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; } }

@@ -2,9 +2,11 @@
 """Production main/loop recovery with explicit simulation and private fixtures."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import configparser
 import copy
 import errno
+import hashlib
 import json
 import os
 import socket
@@ -114,6 +116,69 @@ def check_interactive_enable(executable, ledger, port, record, context):
     print("PASS: managed interactive enable commits its revision and the running daemon serves version and diagnostic reads")
 
 
+def check_firmware_resume(executable, ledger, pid, enabled, idle, records, trace, barrier):
+    # Only use fresh, disposable mounts in the isolated Linux software fixture.
+    # Never create, replace, or remove an installed station's handback or hold.
+    package = Path("/var/lib/wsprrypi-apt")
+    installer = Path("/var/lib/wsprrypi")
+    mounts = {line.split()[1]: line.split()[2] for line in Path("/proc/self/mounts").read_text().splitlines()}
+    if (not __debug__ or not Path("/.dockerenv").exists() or os.geteuid() != 0 or
+            any(mounts.get(str(root)) != "tmpfs" or any(root.iterdir()) for root in (package, installer))):
+        raise RuntimeError("Resume test requires empty dedicated Docker tmpfs mounts for both private state roots")
+    grant = {key: idle[key] for key in ("process", "configuration", "settings", "recurrence")}
+    grant["pid"] = pid
+    transaction = {"packageSchedule": True, "phase": "held", "restoring": True,
+                   "targets": {"wsprrypi-core": "test"}, "configured": ["wsprrypi-core"],
+                   "unpacked": ["wsprrypi-core"], "suspended": idle, "resumeSchedule": grant,
+                   "station": {"schedule": enabled, "transmit": True, "route": enabled["route"]}}
+    path = package / "handback" / "transaction.json"
+    path.parent.mkdir(mode=0o700)
+    data = json.dumps(transaction).encode()
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as output:
+        output.write(data)
+    command = [executable, str(ledger), "--resume-scheduling", hashlib.sha256(data).hexdigest()]
+    pending = installer / "pico-usb-control" / "pending.json"
+    pending.parent.mkdir(mode=0o700)
+    pending.touch(mode=0o600, exist_ok=False)
+    before = records()
+    def events():
+        return json.loads(trace.read_bytes())["events"] if trace.exists() else []
+    offset = len(events())
+    def check_busy(refused):
+        assert refused.returncode == 2 and json.loads(refused.stderr)["error"] == "busy", refused
+        assert scheduling_intent(executable, ledger) == idle and records() == before
+        assert not any(e["kind"] == "execution_start" or e.get("rf_on") for e in events()[offset:])
+        assert path.read_bytes() == data and pending.exists()
+        pending.unlink()
+
+    check_busy(subprocess.run(command, capture_output=True, text=True, timeout=10))
+
+    def resume_after_validation(start_hold):
+        assert not pending.exists()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(subprocess.run, command, capture_output=True, text=True, timeout=10)
+            # The owner holds both locks here. Do not issue another control request.
+            assert barrier.recv(1) == b"R", "Resume did not reach the final grant check"
+            assert records() == before and not result.done()
+            if start_hold:
+                pending.touch(mode=0o600, exist_ok=False)
+            barrier.sendall(b"C")
+            return result.result()
+
+    check_busy(resume_after_validation(True))
+    print("PASS: firmware maintenance after admission refused resume at the final grant check without publication or execution")
+    resumed = resume_after_validation(False)
+    assert resumed.returncode == 0 and json.loads(resumed.stdout) == {"scheduled": True}, resumed
+    after = scheduling_intent(executable, ledger)
+    assert after["effective"] and after["transmit"] and after["process"] == idle["process"], after
+    assert int(after["generation"]) == int(idle["generation"]) + 1
+    assert json.loads(records()["managed-settings"])["configuration"]["Operation"]["Transmit"] is True
+    replay = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    assert replay.returncode == 2 and json.loads(replay.stderr)["error"] == "revision_conflict", replay
+    assert scheduling_intent(executable, ledger) == after
+    print("PASS: Linux firmware hold refused resume without publication or execution, then admitted the identical grant exactly once")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", required=True)
@@ -121,9 +186,19 @@ def main():
     parser.add_argument("--initialization", action="store_true")
     parser.add_argument("--policy-upgrade", action="store_true")
     parser.add_argument("--unsupported-backend", action="store_true")
+    parser.add_argument("--firmware-resume", action="store_true",
+                        help="Packaged Linux simulated fixture in a disposable container with private tmpfs mounts")
     args = parser.parse_args()
+    if args.firmware_resume and (args.initialization or args.network_safety_off or args.policy_upgrade or args.unsupported_backend):
+        parser.error("--firmware-resume requires the normal managed startup scenario")
     executable = str(Path(args.fixture).resolve())
-    with backend_admission(executable), tempfile.TemporaryDirectory(prefix="pi-managed-main-") as temporary:
+    with backend_admission(executable), tempfile.TemporaryDirectory(prefix="pi-managed-main-") as temporary, ExitStack() as sockets:
+        child_socket = None
+        if args.firmware_resume:
+            barrier, child_socket = socket.socketpair()
+            sockets.enter_context(barrier)
+            sockets.enter_context(child_socket)
+            barrier.settimeout(5)
         root = Path(temporary)
         ini = root / "native.ini"
         ledger = root / "revocation-v1"
@@ -447,7 +522,7 @@ def main():
                     for attempt in range(2):
                         process.terminate()
                         assert process.wait(timeout=10) == 0
-                        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                        process = subprocess.Popen(command, stdin=child_socket, stdout=log, stderr=subprocess.STDOUT,
                                                    env=dict(env, WSPRRYPI_UPGRADE_IDLE="1"))
                         deadline = time.monotonic() + 15
                         while True:
@@ -468,6 +543,9 @@ def main():
                         assert idle["suppressedFrom"] == (None if attempt else enabled["generation"]), (enabled, idle)
                         assert int(idle["generation"]) == int(enabled["generation"]) + 1, (enabled, idle)
                         if not attempt:
+                            if args.firmware_resume:
+                                check_firmware_resume(executable, ledger, process.pid, enabled, idle, records, trace, barrier)
+                                break
                             witness = idle
                         else:
                             assert all(idle[key] == witness[key] for key in ("configuration", "settings", "recurrence")), (witness, idle)

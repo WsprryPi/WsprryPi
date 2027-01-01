@@ -143,6 +143,7 @@ set(core
     standalone/solar_document.cpp
     standalone/frequency_policy_engine.cpp
     standalone/storage.cpp
+    standalone/signal_journal.cpp
     standalone/progress.cpp
     standalone/scheduler.cpp
     rf/calibration.cpp

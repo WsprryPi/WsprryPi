@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "fleet_store.hpp"
 #include "fleet_limits.hpp"
 #include "fleet_schedule.hpp"
@@ -174,7 +175,7 @@ std::pair<nlohmann::json,std::string> FleetStore::update(const std::string& revi
     std::lock_guard lock(mutex_); load();
     if (!revision.empty() && revision != device_catalog_revision(data_)) throw std::runtime_error("revision_conflict");
     auto candidate = data_; mutation(candidate); validate(candidate,self_id_);
-    if(candidate != data_) {save(candidate); data_=std::move(candidate);}
+    if(candidate != data_) {FirmwareMutation::check();save(candidate); data_=std::move(candidate);}
     return {data_,device_catalog_revision(data_)};
 }
 void FleetStore::revoke(const std::string& id,const std::string& generation) {

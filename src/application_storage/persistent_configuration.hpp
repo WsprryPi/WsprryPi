@@ -16,8 +16,10 @@ struct PrivateConfiguration {
     bool startup_loop_tx{};
     int startup_tx_iterations{};
     std::optional<nlohmann::json> band_selector{};
+    std::optional<nlohmann::json> cw_profiles{};
     bool operator==(const PrivateConfiguration &) const = default;
 };
+void validate_cw_profiles(const nlohmann::json &profiles);
 struct PersistentConfiguration {
     StateRole role;
     nlohmann::json configuration;

@@ -147,6 +147,7 @@
         if(selected===item){if(!invalid)build(item);tell(invalid?'Your invalid entries are retained. Correct them before saving.':item.client.dirty?'Saved settings read. Your unsaved draft is retained.':'Saved settings read. Changes require Save.');}
     }
     root.PiTargetEditors=Object.freeze({
+        refreshControls:render,
         ownsSettings(device){
             const item=entries.get(device);
             return !!(item&&(item.client.dirty||item.client.operation||item.panel.querySelector('[aria-invalid="true"]')));

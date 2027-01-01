@@ -3,6 +3,7 @@
  * @brief Registers configuration HTTP routes.
  */
 
+#include "firmware_mutation.hpp"
 #include "web_server_routes.hpp"
 
 #include "httplib.hpp"
@@ -102,7 +103,7 @@ void register_config(
             }
         } catch (const std::exception &error) {
             const std::string message = error.what();
-            response.status = message == "revision_conflict" ? 412 : (message == "output_busy" || message == "Disable transmissions to edit band selection.") ? 409 : 400;
+            response.status = message == "revision_conflict" ? 412 : (message == "pico_firmware_maintenance" || message == "output_busy" || message == "Disable transmissions to edit band selection.") ? 409 : 400;
             response.set_content(nlohmann::json{{"message",message == "output_busy" ? "Wait for local output and cleanup to finish." : message}}.dump(),"application/json");
         }
     };
@@ -124,6 +125,9 @@ void register_config(
                     const auto revision = patch_all_from_web_revision(nlohmann::json::parse(request.body), request.get_header_value("If-Match"));
                     response.set_header("ETag", revision);
                     response.set_content("Ok", "text/plain");
+                } catch (const wsprrypi::FirmwareMaintenance &) {
+                    response.status = 409;
+                    response.set_content(R"({"error":"pico_firmware_maintenance"})", "application/json");
                 } catch (const std::exception &error) {
                     const bool conflict = std::string(error.what()) == "revision_conflict";
                     response.status = conflict ? 412 : 400;

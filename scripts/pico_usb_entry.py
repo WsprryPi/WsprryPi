@@ -55,6 +55,12 @@ def invoke(manifest,payload,arguments):
                   'installer_contract':1,'installer_source':manifest['source'],'ok':False,
                   'recovery_required':False,
                   'error':'The retained Pico installer cannot check settings compatibility. Update the shared installer and check the image again.'}
+    if arguments[0] == 'recover-update' and not all(callable(getattr(module, name, None)) for name in
+                                                   ('recover_update_checkpoint', 'private_migration_progress')):
+        return 2,{'schema':'wsprrypico-usb-result/1','installer_version':manifest['installer_version'],
+                  'installer_contract':1,'installer_source':manifest['source'],'ok':False,
+                  'recovery_required':True,
+                  'error':'Recover and Update needs a newer shared installer. Check the correction again.'}
     if arguments[0] == 'erase' and not callable(getattr(module,'erase_transaction',None)):
         return 2,{'schema':'wsprrypico-usb-result/1','installer_version':manifest['installer_version'],
                   'installer_contract':1,'installer_source':manifest['source'],'ok':False,'operation':'erase',
@@ -76,9 +82,10 @@ def invoke(manifest,payload,arguments):
 
 def run(arguments,distribution,store,cache=CACHE,state=STATE):
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument('operation',choices=('plan','upgrade','recover','discover','erase'))
+    parser.add_argument('operation',choices=('plan','upgrade','recover','recover-update','discover','erase'))
     parser.add_argument('--output',type=Path)
     parser.add_argument('--bundle',type=Path)
+    parser.add_argument('--local-bundle',type=Path)
     parser.add_argument('--transaction',type=Path)
     parser.add_argument('--state-dir',type=Path,default=state)
     args,_ = parser.parse_known_args(arguments)
@@ -88,12 +95,16 @@ def run(arguments,distribution,store,cache=CACHE,state=STATE):
     if args.operation != 'recover':
         cache.mkdir(parents=True,exist_ok=True,mode=0o700)
     with distribution.lock(store.root,owner=store.owner):
-        pending = 0 if args.operation == 'recover' else store.prune(cache,state,retain_history=args.operation=='erase')
+        pending = 0 if args.operation == 'recover' else store.prune(cache,state,retain_history=args.operation in ('erase','recover-update'))
         update = None
         if args.operation == 'recover':
             if args.transaction is None:
                 raise ValueError('Recovery requires its retained transaction')
-            manifest,payload = store.recovery(args.transaction.absolute(),state)
+            original = args.transaction.absolute()
+            link = original.parent.parent / ('.successor-' + original.parent.name + '.json')
+            if link.exists() or link.is_symlink():
+                raise ValueError('Use the linked correction transaction to continue recovery')
+            manifest,payload = store.recovery(original,state)
         else:
             if args.operation == 'plan':
                 if args.output is None or args.output.parent != cache:
@@ -101,8 +112,18 @@ def run(arguments,distribution,store,cache=CACHE,state=STATE):
                 selected = store.refresh()
                 identity,update = selected['identity'],selected['update']
                 store.bind(args.output.name,identity)
-            elif args.operation in ('upgrade','erase'):
-                if args.operation == 'upgrade':
+            elif args.operation in ('upgrade','recover-update','erase'):
+                if args.operation == 'recover-update':
+                    if not args.transaction:
+                        raise ValueError('Recover and Update requires the original private transaction')
+                    # Validate original ownership, but execute the independently
+                    # checked correction with its own frozen installer.
+                    store.recovery(args.transaction.absolute(),state)
+                    if args.local_bundle is not None:
+                        if args.bundle is not None:
+                            raise ValueError('Select only one checked correction')
+                        args.bundle = args.local_bundle
+                if args.operation in ('upgrade','recover-update'):
                     if args.bundle is None or args.bundle.parent != cache:
                         raise ValueError('Installation requires its checked firmware bundle')
                     identity = store.planned(args.bundle.name)
@@ -139,7 +160,7 @@ def run(arguments,distribution,store,cache=CACHE,state=STATE):
             return code,result
         finally:
             if args.operation != 'recover':
-                store.prune(cache,state,retain_history=args.operation=='erase')
+                store.prune(cache,state,retain_history=args.operation in ('erase','recover-update'))
 
 
 def main():
@@ -156,6 +177,6 @@ if __name__ == '__main__':
     except Exception as error:
         print(json.dumps({'schema':'wsprrypico-usb-result/1','installer_contract':1,
                           'installer_version':'adapter','ok':False,'error':str(error),
-                          'recovery_required':len(sys.argv)>1 and sys.argv[1] in ('upgrade','recover','erase'),
+                          'recovery_required':len(sys.argv)>1 and sys.argv[1] in ('upgrade','recover','recover-update','erase'),
                           **getattr(error,'details',{})}))
         sys.exit(2)

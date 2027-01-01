@@ -131,6 +131,32 @@ int main() {
     completed["target"]={{"scope","member"},{"device_id",std::string(32,'c')},{"boot_id",std::string(32,'b')}};
     pico_usb_record_result(pending,completed,false);CHECK(pending.at("verified")==true && pending.at("manual_bootsel_required")==false);
     pico_usb_remove_hold(marker);
+    auto correction=reviewed;
+    correction["operation"]="recover-update";
+    correction["uf2_sha256"]=std::string(64,'a');
+    auto checkpoint=waiting;
+    checkpoint["stage"]="correction_awaiting_bootsel";
+    checkpoint["recover_update"]=true;
+    checkpoint["uf2_sha256"]=correction.at("uf2_sha256");
+    pico_usb_record_result(correction,checkpoint,true);
+    CHECK(!pico_usb_reconnect_allowed(checkpoint,true));
+    auto held=checkpoint;
+    held["stage"]="application_verified_maintenance_held";
+    held["manual_bootsel_required"]=false;
+    held["target"]=completed.at("target");
+    held["correction_boot"]=held.at("target").at("boot_id");
+    pico_usb_record_result(correction,held,false);
+    CHECK(!correction.at("verified") && !pico_usb_reconnect_allowed(held,false));
+    held["stage"]="complete";
+    CHECK(!pico_usb_reconnect_allowed(held,false));
+    held["recovery_required"]=false;
+    for(const auto* field:{"correction_boot","uf2_sha256","transaction","target","recover_update"}) {
+      auto invalid=held;invalid.erase(field);refused=false;
+      try {pico_usb_record_result(correction,invalid,false);} catch(...) {refused=true;}
+      CHECK(refused && !correction.at("verified"));
+    }
+    pico_usb_record_result(correction,held,false);
+    CHECK(correction.at("verified") && pico_usb_reconnect_allowed(held,false));
     const nlohmann::json erase_reviewed={{"operation","erase"},{"serial",reviewed.at("serial")}};
     const nlohmann::json erase_waiting={{"ok",true},{"operation","erase"},{"serial",reviewed.at("serial")},
         {"stage","awaiting_bootsel"},{"manual_bootsel_required",true},{"recovery_required",true},{"transaction","/private/erase/transaction.json"}};

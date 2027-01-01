@@ -3,6 +3,7 @@
  * @brief Registers transmission-control HTTP routes.
  */
 
+#include "firmware_mutation.hpp"
 #include "pi_board_guard.hpp"
 #include "web_server_routes.hpp"
 
@@ -258,6 +259,7 @@ void register_control(
         [] { return nlohmann::json::parse(runtime_json()); },
         runtime_management);
     const auto shared = [pairing=std::move(pairing),snapshot=std::move(snapshot)](const httplib::Request &request, httplib::Response &response) {
+        const wsprrypi::FirmwareMutation mutation_scope(request.method=="GET"?nullptr:runtime_firmware_busy);
         const auto browser_request = wsprrypi::browser_http_request(request);
         if (!browser_request) {
             response.status = 400;
@@ -434,6 +436,8 @@ void register_control(
                     auto [config, revision] = get_public_config_snapshot();
                     result = {200, nlohmann::json{{"config", config}, {"scope", "wsprrypi-host-config/1"}}.dump(), revision};
                 } else result = {404, R"({"error":{"code":"not_found"}})", {}};
+            } catch (const wsprrypi::FirmwareMaintenance &) {
+                result = {409, R"({"error":{"code":"pico_firmware_maintenance"}})", {}};
             } catch (const std::exception &error) {
                 const bool conflict = std::string(error.what()) == "revision_conflict";
                 result = {conflict ? 412U : 400U,

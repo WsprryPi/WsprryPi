@@ -17,10 +17,39 @@
 
 namespace wsprrypi {
 inline bool pico_usb_reconnect_allowed(const nlohmann::json& result,bool preparing) {
-  return result.value("ok",false) ? result.value("stage","")=="complete" :
+  return result.value("ok",false) ? result.value("stage","")=="complete" && !result.value("recovery_required",false) :
       preparing && !result.value("recovery_required",true);
 }
 inline void pico_usb_record_result(nlohmann::json& expected,const nlohmann::json& result,bool preparing) {
+  const bool correction=expected.value("operation","")=="recover-update";
+  const auto stage=result.value("stage","");
+  const bool held=stage=="application_verified_maintenance_held";
+  const bool checkpoint=stage=="correction_awaiting_bootsel";
+  if(result.value("ok",false) && (correction || result.value("recover_update",false))) {
+    const auto hash=expected.value("uf2_sha256","");
+    if(!correction || !result.value("recover_update",false) || hash.size()!=64 ||
+       hash.find_first_not_of("0123456789abcdef")!=std::string::npos || result.value("uf2_sha256","")!=hash ||
+       (!checkpoint && !held && stage!="complete") || result.at("recovery_required")!=(checkpoint || held) ||
+       result.at("manual_bootsel_required")!=checkpoint || result.at("transaction").get<std::string>().empty() ||
+       result.at("serial")!=expected.at("serial") || result.at("source")!=expected.at("source") ||
+       result.at("version")!=expected.at("version"))
+      throw std::runtime_error("The correction does not match the reviewed Pico image.");
+    if(!checkpoint) {
+      const auto& target=result.at("target");
+      const auto boot=target.at("boot_id").get<std::string>();
+      if(target.at("scope")!="member" || target.at("device_id")!=expected.at("device_id") ||
+         boot.size()!=32 || boot.find_first_not_of("0123456789abcdef")!=std::string::npos ||
+         result.at("correction_boot")!=boot || (expected.contains("correction_boot") && expected.at("correction_boot")!=boot))
+        throw std::runtime_error("The corrected Pico boot changed.");
+      expected["correction_boot"]=boot;
+    }
+    if(checkpoint || held) {
+      expected["transaction"]=result.at("transaction");
+      expected["manual_bootsel_required"]=checkpoint;
+      expected["verified"]=false;
+      return;
+    }
+  }
   if(result.contains("transaction")) expected["transaction"]=result.at("transaction");
   if(result.contains("manual_bootsel_required")) expected["manual_bootsel_required"]=result.at("manual_bootsel_required");
   if(expected.value("operation","")=="erase") {

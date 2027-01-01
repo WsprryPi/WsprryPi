@@ -43,6 +43,15 @@ function lines(child) {
         assert.equal(stale.status,412);assert.deepEqual(await dump(),before);
         assert.equal((await call({resource:'configuration',method:'GET'})).status,200);
         const savedRequest={resource:'configuration',method:'POST',body:JSON.stringify(settings),revision:first.etag};
+        savedRequest.operation_id=crypto.randomBytes(16).toString('hex');
+        const held=await call({...savedRequest,firmware_hold:true});
+        assert.equal(held.status,409);assert.equal(held.body.error.code,'authority_pending');
+        assert.equal(held.mutations,first.mutations);assert.deepEqual(await dump(),before);
+        const late=await call({...savedRequest,hold_at_publication:true});
+        assert.equal(late.status,409);assert.equal(late.body.error.code,'authority_pending');
+        assert.equal(late.mutations,first.mutations);assert.deepEqual(await dump(),before);
+        assert.equal((await call({control:'receipt',operation_id:savedRequest.operation_id})).status,404);
+        await call({resource:'configuration',method:'GET'});
         const saved=await call(savedRequest);
         assert.equal(saved.status,200,JSON.stringify(saved));
         const repeated=await call(savedRequest);assert.equal(repeated.status,200);assert.equal(repeated.mutations,saved.mutations);assert.deepEqual(repeated.body,saved.body);
@@ -67,7 +76,14 @@ function lines(child) {
         const unrelated=await call({resource:'application',method:'GET'});assert.equal(unrelated.status,200);
         const wrongReview=await call({control:'reconcile',operation_id:lostRequest.operation_id,readback_revision:unrelated.readback_revision});assert.equal(wrongReview.status,409);
         const fresh=await call({resource:'configuration',method:'GET'});assert.equal(fresh.body.config.station.callsign,'K2ABC');
-        const reviewed=await call({control:'reconcile',operation_id:lostRequest.operation_id,readback_revision:fresh.readback_revision});
+        const review={control:'reconcile',operation_id:lostRequest.operation_id,readback_revision:fresh.readback_revision};
+        const denied=await call({...review,firmware_hold:true});
+        assert.equal(denied.status,409);assert.equal(denied.body.error.code,'authority_pending');
+        const lateReview=await call({...review,hold_at_publication:true});
+        assert.equal(lateReview.status,409);assert.equal(lateReview.body.error.code,'authority_pending');
+        assert.equal(lateReview.mutations,lost.mutations);
+        review.readback_revision=(await call({resource:'configuration',method:'GET'})).readback_revision;
+        const reviewed=await call(review);
         assert.equal(reviewed.status,200);assert.equal(reviewed.body.state,'unknown');assert.equal(reviewed.mutations,lost.mutations);
         assert.notEqual(reviewed.context,fresh.context,'Review always retires the previous editor context');
         const delayed=await call({resource:'configuration',method:'POST',context:fresh.context,body:JSON.stringify({...settings,config:{station:{callsign:'Delayed-after-review'}}}),revision:fresh.etag});
@@ -95,6 +111,55 @@ function lines(child) {
         assert.equal(capacitySave.status,200);assert.notEqual(capacitySave.context,capacityRead.context);
         const expiredRequest=await call({...savedRequest,context:capacityRead.context});
         assert.equal(expiredRequest.status,409);assert.equal(expiredRequest.mutations,capacitySave.mutations);
+        let cwRead=await call({resource:'message-schedule',method:'GET'});
+        assert.equal(cwRead.status,200,JSON.stringify(cwRead));
+        const cw={enabled:false,start_minute:1,start_second:5,repeat_minutes:10,message:{
+         mode:'qrss',message:'E',frequency_nhz:'10140000000000000',space_frequency_nhz:'0',
+         timing:{dot_ns:'1000000000',dash_ns:'3000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'},
+         repeat_count:1,repeat_gap_ns:'0',allow_frequency_adjustment:true}};
+        const writeCw=(schedule,key="schedule")=>call({resource:'message-schedule',method:'PUT',revision:cwRead.etag,
+         body:JSON.stringify({contract:'Wsprry-Control/1',
+         schema:'message-schedule',target:cwRead.body.target,[key]:schedule})});
+        assert.equal((await writeCw({...cw,start_second:60})).status,400);
+        assert.equal((await call({resource:'message-schedule',method:'GET'})).etag,cwRead.etag);
+        const draftCw=await writeCw(cw,'draft');
+        assert.equal(draftCw.status,200,JSON.stringify(draftCw));
+        assert.deepEqual(draftCw.body.drafts.qrss,cw);
+        assert.deepEqual(draftCw.body.saved,cwRead.body.saved);
+        assert.deepEqual(draftCw.body.profiles,cwRead.body.profiles);
+        const latestCw=await call({resource:'message-schedule',method:'GET'});
+        assert.equal(latestCw.etag,draftCw.etag);
+        const conflictCw=await writeCw(cw);
+        assert.equal(conflictCw.status,412,JSON.stringify(conflictCw));
+        assert.equal(conflictCw.body.error.code,'revision_conflict');
+        cwRead=await call({resource:'message-schedule',method:'GET'});
+        assert.deepEqual(cwRead.body,latestCw.body);
+        const appliedCw=await writeCw(cw);
+        assert.equal(appliedCw.status,200,JSON.stringify(appliedCw));
+        assert.deepEqual(appliedCw.body.saved,cw);
+        assert.deepEqual(appliedCw.body.profiles,{qrss:cw,fskcw:null,dfcw:null});
+        assert.equal(appliedCw.body.selection.mode,'qrss');
+        cwRead=await call({resource:'message-schedule',method:'GET'});
+        const enabledCw=await writeCw({...cw,enabled:true});
+        assert.equal(enabledCw.status,200,JSON.stringify(enabledCw));
+        cwRead=await call({resource:'message-schedule',method:'GET'});
+        const lockedRevision=cwRead.etag;
+        assert.equal((await writeCw({...cw,start_second:9},'draft')).status,409);
+        cwRead=await call({resource:'message-schedule',method:'GET'});
+        assert.equal(cwRead.etag,lockedRevision);
+        assert.equal(cwRead.body.selection.enabled,true);
+        assert.equal((await writeCw({mode:'qrss',stop:false},'select')).status,409);
+        cwRead=await call({resource:'message-schedule',method:'GET'});
+        assert.equal(cwRead.body.selection.enabled,true);
+        const selectedCw=await writeCw({mode:'qrss',stop:true},'select');
+        assert.equal(selectedCw.status,200,JSON.stringify(selectedCw));
+        assert.equal(selectedCw.body.selection.enabled,false);
+        assert.deepEqual(selectedCw.body.saved,cw);
+        const readSignal=async()=>cwRead=await call({resource:'message-schedule',method:'GET'});
+        await require('./signal_profile_pair_cases')(readSignal,async (body,key)=>{
+            await readSignal();
+            return writeCw(body,key);
+        },cw);
         const beforeStorageFault=await call({resource:'configuration',method:'GET'});
         client.stdin.write(JSON.stringify({control:'fail_receipt_storage'})+'\n');assert.deepEqual(JSON.parse(await clientLine()),{});
         const faultRequest={resource:'configuration',method:'POST',body:JSON.stringify({...settings,config:{station:{callsign:'W5AW'}}}),revision:beforeStorageFault.etag};

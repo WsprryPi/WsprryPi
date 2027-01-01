@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "../privileged_network_admin.hpp"
 #include "../privileged_network_runtime.hpp"
 
@@ -59,6 +60,13 @@ int main() {
     const auto before_apply = admin.status();
     assert(before_apply.configured_known && before_apply.active_known);
     assert(before_apply.setting_was_valid && !before_apply.setting_was_missing);
+    {
+        wsprrypi::FirmwareMutation late(+[]() noexcept{return true;});
+        assert(!admin.apply("insecure-disabled").applied());
+        assert(calls.size()==1 && read_text_file(ini.string())==original &&
+               read_text_file(policy.string())=="old-policy\n");
+        calls.clear();
+    }
     const auto applied = admin.apply("insecure-disabled");
     assert(applied.applied());
     assert(applied.status_text() == "NETWORK SAFETY OFF");
@@ -82,6 +90,8 @@ int main() {
     set_active_privileged_network_mode(PrivilegedNetworkMode::enforced);
     std::vector<bool> outcomes{true, false, true};
     std::vector<std::vector<std::string>> rollback_calls;
+    static thread_local bool during_reload=false;
+    wsprrypi::FirmwareMutation mutation(+[]() noexcept{return during_reload;});
     PrivilegedNetworkAdmin rollback_admin(
         {ini.string(), policy.string(), "/mock/apache2ctl", "/mock/systemctl"},
         [&](const std::vector<std::string> &arguments) {
@@ -89,9 +99,16 @@ int main() {
             assert(!outcomes.empty());
             const bool result = outcomes.front();
             outcomes.erase(outcomes.begin());
+            if (!result) during_reload=true;
             return result;
-        });
+        }, {read_text_file, [](const auto &path,const auto &,const auto &contents){
+            wsprrypi::FirmwareMutation::check();
+            write_file(path,contents);
+            return true;
+        }});
     const auto rolled_back = rollback_admin.apply("insecure-disabled");
+    assert(wsprrypi::FirmwareMutation::blocked());
+    during_reload=false;
     assert(rolled_back.status ==
            PrivilegedNetworkTransactionStatus::reload_failed_rolled_back);
     assert(read_text_file(ini.string()) == std::optional<std::string>(original));

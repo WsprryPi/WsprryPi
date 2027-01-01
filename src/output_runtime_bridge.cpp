@@ -4,6 +4,7 @@
 #include "managed_output.hpp"
 #include "device_management/management_identity.hpp"
 #include "pico_usb_runtime_ownership.hpp"
+#include <atomic>
 #include <mutex>
 #include <thread>
 #include <stdexcept>
@@ -47,7 +48,10 @@ std::string management_configuration_error(){
   std::lock_guard lock(operation_mutex);
   return managed_gate&&managed_gate->thread!=std::this_thread::get_id()?"management_busy":"";
 }
-bool runtime_firmware_busy() noexcept{return wsprrypi::pico_usb_any_update_blocked();}
+namespace wsprrypi::testing { std::atomic<unsigned> firmware_holds{0}; }
+bool runtime_firmware_busy() noexcept{
+    return wsprrypi::testing::firmware_holds.load()!=0 || wsprrypi::pico_usb_any_update_blocked();
+}
 std::string runtime_json(){return nlohmann::json{{"selected",false},{"firmware_maintenance",runtime_firmware_busy()}}.dump();}
 wsprrypi::PicoHttpResponse runtime_management(const std::string &,const std::string &,const std::string &,const std::string &,const std::string &){
   return {409,R"({"error":{"code":"member_not_selected"}})",{}};

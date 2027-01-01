@@ -29,9 +29,12 @@ async function grayLineCases(request) {
   }
   const saved=await write({});assert.equal(saved.status,200,JSON.stringify(saved));
   assert.deepEqual(saved.body.saved,settings);assert.notEqual(saved.etag,before.etag);
-  const stale=await write({});assert.equal(stale.status,409,JSON.stringify(stale));
-  assert.equal(stale.body.error.code,'member_read_required');assert.deepEqual(stale.exchanges,[]);
+  const stale=await write({});assert.equal(stale.status,428,JSON.stringify(stale));
+  assert.equal(stale.body.error.code,'revision_required');assert.deepEqual(stale.exchanges,[]);
   const afterStale=await read();assert.deepEqual(afterStale.body.saved,settings);
+  const conflict=await write({});
+  assert.equal(conflict.status,412);assert.equal(conflict.body.error.code,'revision_conflict');
+  assert.deepEqual(conflict.exchanges,[]);
   const restored=await write({settings:gray.defaults()},afterStale.etag);
   assert.equal(restored.status,200,JSON.stringify(restored));assert.deepEqual(restored.body.saved,gray.defaults());
   console.log('Gray-line production source-pair cases passed');

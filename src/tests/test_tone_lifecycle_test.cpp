@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "scheduling.hpp"
 #include "scheduling_internal.hpp"
 #include "recurrence_admission.hpp"
@@ -202,7 +203,17 @@ void restoration_failure_and_stop_fence() {
 }
 void events_reload_and_failure() {
     for (const auto mode : {ModeType::WSPR, ModeType::QRSS, ModeType::FSKCW, ModeType::DFCW}) {
-        setup(mode); const auto started = start_test_tone(request()); assert(started.started);
+        setup(mode);
+        const std::string last = mode == ModeType::FSKCW ? "FSKCW" : mode == ModeType::DFCW ? "DFCW" : "QRSS";
+        jConfig["CW Profiles"]={{"Last",last}};
+        for (const std::string name : {"QRSS","FSKCW","DFCW"}) {
+            if (name == last) continue;
+            jConfig["CW Profiles"][name]=jConfig.at("CW");
+            jConfig["CW Profiles"][name]["Message"]=name+" STORED";
+        }
+        json_to_ini();
+        const auto bank=jConfig.at("CW Profiles");
+        const auto started = start_test_tone(request()); assert(started.started);
         assert(started.lifecycle.state == "starting");
         assert(set_config(true)); assert(ini_reload_pending.load());
         assert(config.mode == ModeType::TONE);
@@ -214,6 +225,7 @@ void events_reload_and_failure() {
         reconcile_test_tone_runtime();
         assert(!current_test_tone_status().owned && current_test_tone_status().state == "completed");
         assert(config.mode == mode && !ini_reload_pending.load());
+        assert(!config.transmit && jConfig.at("CW Profiles")==bank);
         const auto watchdog = end_test_tone(started.lifecycle.generation);
         assert(watchdog.stopped && !watchdog.restoration_failed && !watchdog.tone_was_active);
         assert(watchdog.lifecycle.state == "completed");
@@ -313,7 +325,28 @@ public:
             assert(replies[0].at("client_request_id") == "blocked-start" &&
                    replies[1].at("client_request_id") == "blocked-end");
             assert(!current_test_tone_status().owned && !config.transmit);
+            for(const auto *command:{"stop","bounded_tone"}){
+                replies.clear();
+                ordered.handleMessage(nlohmann::json{{"command",command}}.dump());
+                assert(replies.size()==1 && replies.front().at("error")=="pico_firmware_maintenance");
+            }
             maintenance = false;
+            {
+                wsprrypi::FirmwareMutation late(+[]() noexcept{return true;});
+                const auto denied=start_test_tone(request());
+                assert(!denied.started && !current_test_tone_status().owned && !config.transmit);
+            }
+            {
+                static thread_local bool late_hold=false;
+                wsprrypi::FirmwareMutation late(+[]() noexcept{return late_hold;});
+                set_test_tone_lifecycle_hook_for_test([](std::string_view point){
+                    if(point=="before_start_async")late_hold=true;
+                });
+                const auto denied=start_test_tone(request());
+                set_test_tone_lifecycle_hook_for_test({});
+                assert(late_hold && !denied.started && !current_test_tone_status().owned && !config.transmit);
+                late_hold=false;
+            }
             replies.clear();
             Gate reply;
             ordered.reply_ready_for_test_ = [&](const std::string &payload) {

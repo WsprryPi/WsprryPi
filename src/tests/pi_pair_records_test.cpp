@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "device_management/pi_pair_records.hpp"
 #include "device_management/pi_management_journal.hpp"
 #include "device_management/pi_pair_catalog_store.hpp"
@@ -149,6 +150,11 @@ int main(int argc,char **argv){try{
         PiPairCatalogStore store(store_root,id('a'));
         refuses([&]{PiPairCatalogStore duplicate(store_root,id('a'));});
         const auto before=store.snapshot();auto next=original;next["active"]["current"]["connections"]="1";
+        {
+            wsprrypi::FirmwareMutation late(+[]() noexcept{return true;});
+            refuses([&]{store.publish(before,next);});
+            check(store.snapshot().catalog.bytes==before.catalog.bytes);
+        }
         store.publish(before,next);check(parse_pi_pair_catalog(store.snapshot().catalog.bytes,id('a'))==next);
         refuses([&]{store.publish(before,original);});check(parse_pi_pair_catalog(store.snapshot().catalog.bytes,id('a'))==next);
         auto invalid=next;invalid["active"]["code"]="2345ABCD";

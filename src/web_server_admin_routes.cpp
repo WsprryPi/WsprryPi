@@ -3,6 +3,7 @@
  * @brief Registers privileged network administration endpoints.
  */
 
+#include "firmware_mutation.hpp"
 #include "web_server_routes.hpp"
 
 #include "httplib.hpp"
@@ -30,6 +31,7 @@ void register_privileged_admin(
         [&privileged_network_admin](
             const httplib::Request &request, httplib::Response &response)
         {
+            const wsprrypi::FirmwareMutation mutation(runtime_firmware_busy);
             write_route_response(
                 response,
                 apply_network_safety(

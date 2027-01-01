@@ -199,6 +199,18 @@ bool decimal(const Json &j) {
       std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }) &&
       (s.size() < 20 || s <= "18446744073709551615");
 }
+// Called only after the closed recurrence schema has validated every field.
+bool valid_cw_schedule(const Json &schedule) {
+  const auto& message = schedule.at("message");
+  for (const auto& value : message.at("timing")) if (!decimal(value) || value == "0") return false;
+  for (const auto key : {"frequency_nhz","space_frequency_nhz","repeat_gap_ns"})
+    if (!decimal(message.at(key))) return false;
+  if (message.at("message").get_ref<const std::string&>().find_first_not_of(' ') == std::string::npos ||
+      (message.at("repeat_count") > 1 && message.at("repeat_gap_ns") == "0")) return false;
+  const auto mark = std::stoull(message.at("frequency_nhz").get<std::string>());
+  const auto space = std::stoull(message.at("space_frequency_nhz").get<std::string>());
+  return mark && (message.at("mode") == "qrss" || (message.at("mode") == "dfcw" ? mark < space : space && mark > space));
+}
 bool si_runtime(const Json &v) {
   if (!fields(v,{"transmit","reference_output","communication","engineering_enabled","inhibited",
         "epoch","enable_command_completed_ns","disable_command_completed_ns","reference_measurement","measurement_error","clock_reference_state","clock_reference_observed_raw_ns","clock_reference_age_ns"}) ||
@@ -1380,6 +1392,149 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
     }catch(const Rejected &error){return {error.status,Json{{"error",{{"code",error.code}}}}.dump(),{}};}
     catch(...){return {502,Json{{"error",{{"code","invalid_remote_resource"}}}}.dump(),{}};}
   }
+  if (resource == "message-schedule") {
+    bool attempted = false;
+    try {
+      require(identity(device) && identity(boot), "member_identity_unavailable", 409);
+      require((method == "GET" && body.empty()) || method == "PUT", "not_found", 404);
+      require(body.size() <= 2048, "body_too_large", 413);
+      static const auto definitions = Json::parse(pico_management_response_definitions());
+      const Json target{{"scope","member"},{"device_id",device},{"boot_id",boot}};
+      Json input;
+      if (method == "PUT") {
+        input = strict_browser_json(body,16);
+        if (input.contains("select")) {
+          require(valid_closed_contract_document(input,definitions.at("signal-select"),definitions),
+                  "invalid_selection",400);
+        } else {
+        const bool draft = input.contains("draft");
+        require(valid_closed_contract_document(input,definitions.at(draft ? "message-schedule-draft" : "message-schedule-update"),definitions) &&
+                valid_cw_schedule(input.at(draft ? "draft" : "schedule")) &&
+                (!draft || input.at("draft").at("enabled") == false), "invalid_message_schedule", 400);
+        }
+        require(input.at("target") == target, "target_mismatch", 409);
+        require(etag(revision), "revision_required", 428);
+      }
+      const auto descriptor = exchange("capabilities","GET",{},{});
+      success(descriptor);
+      const auto caps = parsed(descriptor,true);
+      require(caps.contains("message_schedule") && supported_descriptor(caps.at("message_schedule"),"message_schedule") &&
+              decimal(caps.at("message_schedule").at("preparation_lead_ns")), "unsupported_resource", 409);
+      if (caps.contains("management_carriers"))
+        require(valid_management_descriptor(caps.at("management_carriers"),carrier),"unsupported_management_carrier",409);
+      const auto checked = [&](const PicoHttpResponse& response) {
+        success(response);
+        const auto value = strict_browser_json(response.body,16);
+        require(etag(response.etag) && valid_closed_contract_document(value,definitions.at("message-schedule-read"),definitions) &&
+                value.at("preparation_lead_ns") == caps.at("message_schedule").at("preparation_lead_ns") &&
+                value.at("target") == target && (value.at("saved").is_null() || valid_cw_schedule(value.at("saved"))),
+                attempted ? "management_outcome_unknown" : "invalid_remote_resource");
+        const auto& selection = value.at("selection");
+        const auto& saved = value.at("saved");
+        require(selection.at("mode") == "wspr" ?
+                ((saved.is_null() || saved.at("enabled") == false) &&
+                 (selection.at("enabled") == false || selection.at("wspr_applied") == true)) :
+                (saved.is_object() && saved.at("message").at("mode") == selection.at("mode") &&
+                 saved.at("enabled") == selection.at("enabled")), "invalid_remote_resource");
+        for (auto group : {"profiles","drafts"})
+        for (const auto& [mode, profile] : value.at(group).items()) {
+          require(profile.is_null() || (valid_cw_schedule(profile) && profile.at("enabled") == false &&
+                  profile.at("message").at("mode") == mode), "invalid_remote_resource");
+        }
+        if (!value.at("saved").is_null()) {
+          auto applied = value.at("saved");
+          applied["enabled"] = false;
+          require(value.at("profiles").at(applied.at("message").at("mode").get<std::string>()) == applied,
+                  "invalid_remote_resource");
+        }
+        return value;
+      };
+      const auto before = exchange(resource,"GET",{},{});
+      const auto prior = checked(before);
+      if (method == "GET") return before;
+      require(before.etag == revision, "revision_conflict", 412);
+      require(prior.at("pause_pending") == false && prior.at("state") != "recovery_required",
+              "schedule_not_writable",409);
+      const auto& current = prior.at("selection");
+      if (input.contains("select")) {
+        const auto mode = input.at("select").at("mode").get<std::string>();
+        require(input.at("select").at("stop") == current.at("enabled") &&
+                (current.at("enabled") == true || prior.at("writable") == true) &&
+                (mode == "wspr" ? current.at("wspr_applied") == true : prior.at("profiles").at(mode).is_object()),
+                "selection_unavailable",409);
+        attempted = true;
+        const auto result = exchange(resource,method,body,revision);
+        const auto selected = checked(result);
+        const auto confirmed = exchange(resource,"GET",{},{});
+        const auto observed = checked(confirmed);
+        auto expected_selection = current;
+        expected_selection["mode"] = mode;
+        expected_selection["enabled"] = false;
+        // WSPR retains the last CW modulation, including after a guarded stop.
+        auto expected_saved = mode == "wspr" ? prior.at("saved") : prior.at("profiles").at(mode);
+        if (expected_saved.is_object()) expected_saved["enabled"] = false;
+        for (const auto* read : {&selected,&observed})
+          require(read->at("selection") == expected_selection && read->at("saved") == expected_saved &&
+                  read->at("profiles") == prior.at("profiles") && read->at("drafts") == prior.at("drafts"),
+                  "management_outcome_unknown");
+        require(result.etag == confirmed.etag,"management_outcome_unknown");
+        return confirmed;
+      }
+      require(prior.at("writable") == true, "schedule_not_writable",409);
+      if (input.contains("draft")) {
+        auto expected = prior.at("drafts");
+        const auto& draft = input.at("draft");
+        require(current.at("enabled") == false || current.at("mode") != draft.at("message").at("mode"),
+                "disable_before_editing",409);
+        expected[draft.at("message").at("mode").get<std::string>()] = draft;
+        attempted = true;
+        const auto result = exchange(resource,method,body,revision);
+        const auto saved = checked(result);
+        const auto confirmed = exchange(resource,"GET",{},{});
+        const auto observed = checked(confirmed);
+        for (const auto* read : {&saved,&observed})
+          require(read->at("drafts") == expected && read->at("profiles") == prior.at("profiles") &&
+                  read->at("selection") == current && read->at("saved") == prior.at("saved"),"management_outcome_unknown");
+        require(confirmed.etag == result.etag,"management_outcome_unknown");
+        return confirmed;
+      }
+      require(current.at("enabled") == false,"disable_before_editing",409);
+      const auto& requested = input.at("schedule");
+      if (requested.at("enabled") == true) {
+        auto applied = requested;
+        applied["enabled"] = false;
+        require(current.at("mode") == applied.at("message").at("mode") &&
+                prior.at("saved") == applied, "apply_before_enabling",409);
+      } else if (prior.at("saved").is_object()) {
+        require(prior.at("saved").at("enabled") == false,"disable_before_editing",409);
+      }
+      attempted = true;
+      const auto result = exchange(resource,method,body,revision);
+      const auto mode = requested.at("message").at("mode").get<std::string>();
+      auto profiles = prior.at("profiles");
+      auto drafts = prior.at("drafts");
+      profiles[mode] = requested;
+      profiles[mode]["enabled"] = false;
+      if (requested.at("enabled") == false) drafts[mode] = nullptr;
+      auto selection = current;
+      selection["mode"] = mode;
+      selection["enabled"] = requested.at("enabled");
+      const auto verify = [&](const Json& read) {
+        require(read.at("saved") == requested && read.at("selection") == selection &&
+                read.at("profiles") == profiles && read.at("drafts") == drafts,
+                "management_outcome_unknown");
+      };
+      verify(checked(result));
+      const auto confirmed = exchange(resource,"GET",{},{});
+      verify(checked(confirmed));
+      require(result.etag == confirmed.etag,"management_outcome_unknown");
+      return confirmed;
+    } catch (const Rejected &e) {
+      return {e.status,Json{{"error",{{"code",e.code}}},{"mutation_attempted",attempted}}.dump(),{}};
+    } catch (...) {
+      return {502,Json{{"error",{{"code",attempted ? "management_outcome_unknown" : "invalid_remote_resource"}}},{"mutation_attempted",attempted}}.dump(),{}};
+    }
+  }
   if (resource == "schedules/stop") {
     bool attempted=false;
     try {
@@ -1388,9 +1543,11 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
       require(body.size()<=512,"body_too_large",413);
       static const auto definitions=Json::parse(pico_management_response_definitions());
       const Json target{{"scope","member"},{"device_id",device},{"boot_id",boot}};
+      bool finish=false;
       if(method=="POST") {
         const auto input=strict_browser_json(body,16);
         require(valid_closed_contract_document(input,definitions["schedule-stop-request"],definitions),"invalid_schedule_stop",400);
+        finish=input.at("stop")=="after_current";
         require(input["target"]==target,"target_mismatch",409);
         require(etag(revision),"revision_required",428);
       }
@@ -1411,7 +1568,8 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
       const auto result=exchange(resource,"POST",body,revision);success(result);
       const auto confirmed=read();
       require(result.etag==confirmed.etag&&strict_browser_json(result.body)==strict_browser_json(confirmed.body)&&
-          strict_browser_json(confirmed.body)["stopped"]==true,"management_outcome_unknown");
+          (strict_browser_json(confirmed.body)["stopped"]==true ||
+           (finish && strict_browser_json(confirmed.body).value("disable_pending",false))),"management_outcome_unknown");
       return result;
     }catch(const Rejected &error){return {error.status,Json{{"error",{{"code",error.code}}},{"mutation_attempted",attempted}}.dump(),{}};}
     catch(...){return {502,Json{{"error",{{"code",attempted?"management_outcome_unknown":"invalid_remote_resource"}}},{"mutation_attempted",attempted}}.dump(),{}};}
@@ -1422,6 +1580,8 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
     const auto valid_solar = [&](const Json& value, bool applied) {
       if (!valid_closed_contract_document(value,definitions.at("solar-settings"),definitions) ||
           !gray_line_contract::settings(value.at("windows"))) return false;
+      for (const auto* key : {"day_message_nhz","night_message_nhz"})
+        if (!value[key].is_null() && !decimal(value[key])) return false;
       for (const auto* name : {"morning","evening"})
         if (!value["windows"][name]["wspr_dial_frequency_hz"].is_null()) return false;
       for (const auto& [name,list] : value.at("lists").items()) {
@@ -1491,7 +1651,8 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
       if(method=="GET") return before;
       require(before.etag==revision,"revision_conflict",412);
       require(parsed(before)["storage_healthy"]==true && !parsed(before)[solar?"applied":"saved"].is_null(),"not_configured",409);
-      const bool applying = solar && input["edit"]["action"]=="apply";
+      const bool restoring = solar && input["edit"]["action"]=="restore_unconfigured";
+      const bool applying = solar && (restoring || input["edit"]["action"]=="apply");
       if(solar && !applying && parsed(before)["draft"]==input["edit"]["settings"]) return before;
       if(applying) require(parsed(before)["draft"]==input["edit"]["settings"],"solar_review_required",409);
       const auto sr=exchange("status","GET",{},{});success(sr);const auto job=parsed(sr).at("job");
@@ -1506,6 +1667,7 @@ PicoHttpResponse pico_resource_request(const PicoManagementExchange &exchange,
       const auto& expected = solar ? input["edit"]["settings"] : input["settings"];
       require(result.etag==confirmed.etag && result.etag!=revision && parsed(result)["target"]==target &&
         parsed(result)[field]==expected && parsed(confirmed)[field]==expected &&
+        (!restoring || (parsed(result)["selection"]=="unconfigured" && parsed(confirmed)["selection"]=="unconfigured")) &&
         (!solar || (applying ? parsed(confirmed)["draft"].is_null() :
                               parsed(confirmed)["applied"]==parsed(before)["applied"])),"management_outcome_unknown");
       return result;
@@ -1754,6 +1916,7 @@ bool pico_management_response_valid(const std::string &resource,const std::strin
         else if(resource=="gpio-drive")rule=definitions["gpio-drive"]["$defs"]["read"];
         else if(resource=="amplifier-timing")rule=definitions["amplifier-timing-resource"];
         else if(resource=="filter-selector")rule=definitions["filter-selector-resource"];
+        else if(resource=="message-schedule")rule=definitions.at("message-schedule-read");
         else if(resource=="schedules/stop")rule=definitions["schedule-stop-read"];
         else if(resource=="gps"||resource=="si5351"||resource=="gray-line"||resource=="solar"||resource=="udp-logging/capabilities"||resource=="udp-logging/test/capabilities"){
             const auto family=resource=="udp-logging/capabilities"?"udp-logging-capabilities":resource=="udp-logging/test/capabilities"?"udp-logging-test-capabilities":resource;

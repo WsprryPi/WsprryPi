@@ -248,7 +248,15 @@ PicoTargetReply PicoTargetController::handle_impl(const BrowserRequest &request,
                 const bool established=context.empty()&&entry->enrolled.load();
                 const bool verified=established&&entry->context->refresh();
                 reply.context=entry->context->id();
-                if(established&&!verified)return failure(409,"connection_changed");
+                if(established&&!verified) {
+                    // A dead Wi-Fi login cannot refresh itself. Retire its
+                    // context once so a new editor can authenticate explicitly.
+                    if(paired || entry->profile.settings.transport!="network_plain" ||
+                       entry->context->management_state()["connected"]!=false ||
+                       entry->context->disconnect().status!=200)return failure(409,"connection_changed");
+                    entry->enrolled.store(false);
+                    reply.context=entry->context->id();
+                }
                 reply.response=metadata(verified);return reply;
             }
             auto &password=action["password"];

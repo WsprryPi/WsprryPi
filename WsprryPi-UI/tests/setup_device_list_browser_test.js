@@ -73,7 +73,7 @@ const h = require('./browser_harness.js');
         await catalog(saved, observations);
         list = await options();
         assert.deepEqual(list.map(option => option.value), ['local',...saved.map(item => 'known:'+item.id)]);
-        assert.match(list[1].text, /Network \(unencrypted\)/);
+        assert.match(list[1].text, /Consumer Wi-Fi/);
         assert.match(list[2].text, /USB/);
         assert.match(list[3].text, /Network \(TLS\)/);
         await catalog(saved, [network,usb,{...network,id:'other',target:'other.local'}]);

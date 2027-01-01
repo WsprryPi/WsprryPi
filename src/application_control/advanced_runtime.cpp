@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
+#include "output_runtime_bridge.hpp"
 #include "advanced_runtime.hpp"
 #ifdef WSPRRYPI_PACKAGED
 #include "migration_packages.hpp"
@@ -183,7 +185,7 @@ static void check_schedule_grant(const std::shared_ptr<SqliteStateStore> &databa
             grant.at("recurrence")==state.record_revisions.at(StateRecord::RecurrenceAuthority),
             LocalRefusal::RevisionConflict);
     require(pi_managed_host_selected() && editing(database)=="ready" && !restore_maintenance_active() &&
-            config.use_ini && !config.transmit &&
+            !runtime_firmware_busy() && config.use_ini && !config.transmit &&
             ((package && original.at("backend")!="rp1-gpclk") ||
              (config.transmit_backend==TransmitBackendKind::RP1_GPCLK &&
             ((config.gpio_tx_pin==4 && idle.at("route")=="gpio4") ||
@@ -259,6 +261,7 @@ Json backend_local_request(std::shared_ptr<SqliteStateStore> database,LocalPeer 
     if(request.operation==LocalOperation::ScheduleResume){
         require(database->role()==StateRole::Pi && fields(request.arguments,{"handback"}) &&
                 request.arguments.at("handback").is_string());
+        require(!runtime_firmware_busy(),LocalRefusal::Busy);
         resume_maintenance_schedule([&]{check_schedule_grant(database,request.arguments.at("handback"));});
         return {{"scheduled",true}};
     }
@@ -298,10 +301,13 @@ Json backend_local_request(std::shared_ptr<SqliteStateStore> database,LocalPeer 
     }
     if(request.operation==LocalOperation::SettingsRead){require(request.arguments.empty());return advanced_settings_view(database);}
     require(request.operation==LocalOperation::SettingsWrite&&fields(request.arguments,{"expected_revision","changes"})&&revision(request.arguments["expected_revision"]));
-    require(!restore_maintenance_active(),LocalRefusal::Busy);
+    require(!restore_maintenance_active() && !runtime_firmware_busy(),LocalRefusal::Busy);
     const auto expected=request.arguments["expected_revision"].get<std::string>();
-    if(database->role()==StateRole::Controller)persist_controller_advanced_settings(expected,request.arguments["changes"]);
-    else persist_owned_advanced_settings(expected,request.arguments["changes"]);
+    const FirmwareMutation mutation(runtime_firmware_busy);
+    try {
+        if(database->role()==StateRole::Controller)persist_controller_advanced_settings(expected,request.arguments["changes"]);
+        else persist_owned_advanced_settings(expected,request.arguments["changes"]);
+    }catch(const FirmwareMaintenance &){throw LocalCommandRefused(LocalRefusal::Busy);}
     return advanced_settings_view(database);
 }
 }

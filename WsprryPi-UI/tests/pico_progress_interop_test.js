@@ -13,7 +13,7 @@ function channel(child) {
     });
 }
 
-async function scenario(carrier) {
+async function scenario(carrier,migrated=false) {
     let server,client,primary;
     try {
         const consumer=carrier!=="engineering_mtls";
@@ -22,7 +22,7 @@ async function scenario(carrier) {
             server=spawn(path.join(build,"pico_tls_server"),["0","a","settings"],{stdio:["pipe","pipe","inherit"]});
             serverLine=channel(server);assert.match(await serverLine(),/^READY /);
             client=spawn(path.join(build,"pico_management_config_client"),[path.join(build,"credentials-v3")],{stdio:["pipe","pipe","inherit"]});
-        } else client=spawn(path.join(build,"consumer_interop"),["--stdio",carrier==="consumer_ap"?"ap":"station"],{stdio:["pipe","pipe","inherit"]});
+        } else client=spawn(path.join(build,"consumer_interop"),["--stdio",(carrier==="consumer_ap"?"ap":"station")+(migrated?"-migrated":"")],{stdio:["pipe","pipe","inherit"]});
         const next=channel(client),calls=[];
         if(consumer)assert.match(await next(),/^READY /);
         const command=async value=>{client.stdin.write(JSON.stringify(value)+"\n");return JSON.parse(await next());};
@@ -40,6 +40,11 @@ async function scenario(carrier) {
             await b.click("pico-management-connect");assert.equal(calls.at(-1).status,200,JSON.stringify(calls.at(-1)));
         }
         const initial=await dump();
+        if(migrated) {
+            assert.equal(initial.config.station.callsign,"");
+            assert.equal(initial.config.enabled,false);
+            assert.deepEqual(initial.config.schedules,[]);
+        }
         // Preserve the established API's non-station units while the new UI
         // edits station only. Pins normalize their omitted default polarity.
         const originalProgress=await command({method:"GET",path:"/api/control/v1/member/progress",body:""});
@@ -79,9 +84,17 @@ async function scenario(carrier) {
         assert.deepEqual(calls.at(-1).body.config.station,{callsign:"K1ABC",locator:"EM18",power_dbm:0});
         assert.match(b.element("pico-usb-progress-state").textContent,/station progress applied/);
         const applied=await dump();assert.equal(applied.config.station.callsign,"K1ABC");
+        if(migrated) {
+            assert.equal(applied.config.enabled,false);
+            assert.equal(applied.prepares,initial.prepares);
+            assert.deepEqual(applied.config.station,{callsign:"K1ABC",locator:"EM18",power_dbm:0});
+        }
         assert.deepEqual(applied.config.wifi,initial.config.wifi);assert.deepEqual(applied.config.pins,initial.config.pins);
         assert.deepEqual(applied.config.schedules,initial.config.schedules);
-        console.log(`${carrier}: genuine UI partial/null/zero/invalid field persistence, unchanged applied configuration and explicit application/profile authority passed`);
+        console.log(`${carrier}${migrated?" migrated":""}: genuine UI partial/null/zero/invalid field persistence, unchanged applied configuration and explicit application/profile authority passed`);
     } catch(error){primary=error;} finally {await finishChildren({failure:primary,children:[client,server]});}
 }
-(async()=>{for(const carrier of ["engineering_mtls","consumer_station","consumer_ap"])await scenario(carrier);})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{
+    for(const carrier of ["consumer_station","consumer_ap"])await scenario(carrier,true);
+    for(const carrier of ["engineering_mtls","consumer_station","consumer_ap"])await scenario(carrier);
+})().catch(error=>{console.error(error);process.exitCode=1;});

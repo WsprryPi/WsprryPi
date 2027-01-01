@@ -13,6 +13,21 @@
 #include <pthread/qos.h>
 #include <cstdio>
 #endif
+#ifdef WSPRRYPI_FIRMWARE_RESUME_FIXTURE
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+// Only the upgrade-idle child inherits the private socket as stdin. A broken
+// test handshake must abort the write even if the Python process disappears.
+void pause_before_resume_recheck(){
+    pollfd peer{STDIN_FILENO, POLLIN, 0};
+    char ack{};
+    if (::send(peer.fd, "R", 1, MSG_NOSIGNAL) != 1 || ::poll(&peer, 1, 5000) != 1 ||
+        ::recv(peer.fd, &ack, 1, 0) != 1 || ack != 'C')
+        throw std::runtime_error("Missing schedule resume fixture acknowledgement");
+}
+#endif
 int pi_managed_production_main(int,char **);
 int main(int argc,char **argv){
     if(argc<4 && !(argc==3 && std::string_view(argv[2])=="--diagnostic-export"))return 2;

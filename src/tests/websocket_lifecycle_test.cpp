@@ -389,6 +389,18 @@ class WebSocketLifecycleTest {
     }
 public:
     static int run() {
+        for (const auto* command : {"reboot", "shutdown"}) {
+            WebSocketServer power;
+            unsigned checks = 0;
+            power.firmware_maintenance_for_test_ = [&] { return ++checks > 1; };
+            std::string reply;
+            power.reply_ready_for_test_ = [&](const std::string& value) { reply = value; };
+            const bool off = shutdown_flag.load(), restart = reboot_flag.load();
+            power.handleMessage(nlohmann::json{{"command",command}}.dump());
+            const auto body = nlohmann::json::parse(reply);
+            assert(checks == 2 && body.at("error") == "pico_firmware_maintenance");
+            assert(!body.contains("requested") && shutdown_flag.load() == off && reboot_flag.load() == restart);
+        }
         if (!machine_power_control_supported()) {
             WebSocketServer power;
             power.firmware_maintenance_for_test_ = [] { return false; };

@@ -1,3 +1,4 @@
+#include "firmware_hold.hpp"
 #include "../privileged_network_runtime.hpp"
 #include "../web_server.hpp"
 #include "../application_control/backend_services.hpp"
@@ -77,6 +78,22 @@ public:
             assert(observation->get_header_value("Cache-Control") == "no-store");
             auto response = client.Post("/api/control/v1/host/local-output/recover",
                 headers, R"({"confirmed":true})", "application/json");
+            assert(response && response->status == 403);
+            {
+                wsprrypi::testing::FirmwareHold hold;
+                auto held = client.Get("/api/control/v1/status", headers);
+                assert(held && held->status == 200 &&
+                    nlohmann::json::parse(held->body).at("host").at("firmware_maintenance") == true);
+                const auto blocked = [](const auto &result) {
+                    assert(result && result->status == 409);
+                    assert(nlohmann::json::parse(result->body).at("error").at("code") == "pico_firmware_maintenance");
+                };
+                blocked(client.Patch("/config", headers, "{}", "application/json"));
+                blocked(client.Put("/api/control/v1/targets/0123456789abcdef0123456789abcdef/settings", headers, "{}", "application/json"));
+                blocked(client.Post("/api/control/v1/host/local-output/recover", headers, "{}", "application/json"));
+                blocked(client.Post("/api/control/v1/host/udp-logging/test", headers, "{}", "application/json"));
+            }
+            response = client.Post("/api/control/v1/host/local-output/recover", headers, "{}", "application/json");
             assert(response && response->status == 403);
         }
 

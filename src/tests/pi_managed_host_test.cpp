@@ -55,6 +55,9 @@ int main(){
     const auto observe=[&]()->std::optional<PiManagementObservation>{const auto current=authority.management_snapshot(self);return PiManagementObservation{
         self,current.first,current.second,[&]{return authority.begin_configuration();},[&]{authority.end_configuration();}};};
     auto invalid=valid;invalid["CW"]["Fade Shape"]="invalid";
+    invalid["CW Profiles"]={{"Last","QRSS"},{"FSKCW",valid.at("CW")},{"DFCW",valid.at("CW")}};
+    invalid["CW Profiles"]["FSKCW"]["Message"]="RECOVER FSK";
+    invalid["CW Profiles"]["DFCW"]["Message"]="RECOVER DF";
     invalid["Operation"]["Web Port"]=32123;invalid["Operation"]["Socket Port"]=32124;
     put(ini,serialize_config_ini_projection_for_management(invalid));
     {
@@ -101,6 +104,9 @@ int main(){
             "Explicit recovery save persists without activating runtime or output");
         check(host.consume_configuration_signal()&&!host.consume_configuration_signal(),"Accepted recovery signals one saved readback without polling");
         const auto saved_bytes=bytes(ini);
+        check(saved_bytes.find("RECOVER FSK")!=std::string::npos &&
+              saved_bytes.find("RECOVER DF")!=std::string::npos,
+              "Recovery must retain the on-disk inactive profiles even before runtime adoption");
         for(auto *gate:{&test_tone_lifecycle_mutex(),&config_update_mutex()}){
             std::unique_lock held(*gate);
             bool adopted=true;
@@ -114,6 +120,8 @@ int main(){
         check(host.retry_saved_configuration()&&host.state()==PiHostReadiness::Starting&&!pi_management_ready(),
             "One new saved revision automatically passes owning-parser readback while native admission stays closed");
         check(!host.retry_saved_configuration(),"Saved readback is not a poll-write or repeated startup loop");
+        check(jConfig.at("CW Profiles")==invalid.at("CW Profiles")&&!config.transmit,
+              "Recovered inactive profiles survive runtime readback without enablement");
         host.activate([&](const auto &action){check(authority.begin_configuration(),"Native fixture configuration reservation");struct End{PiOutputAuthority &authority;~End(){authority.end_configuration();}} end{authority};action();});
         check(host.state()==PiHostReadiness::Ready&&pi_management_ready()&&host.recovery(request,true).body==response.body,
             "Explicit native activation opens readiness and retains the exact earlier save receipt");

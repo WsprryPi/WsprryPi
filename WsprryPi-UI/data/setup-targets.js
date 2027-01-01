@@ -15,7 +15,7 @@
     let localDraft = false, sequence = 0, lastTab = tabs[0], loading = false, initialized = false, localReady = false;
     function activeTab() {return tabs.find(id => node(id)?.classList.contains('active'));}
     function retainedPis() {return [...(root.PiTargetEditors?.retainedTargets?.()||[]),...(root.SchedulingEditor?.retainedTargets?.({remoteOnly:true})||[])];}
-    const connectionLabel = transport => ({usb:'USB',consumer:'Wi-Fi',network:'Network (TLS)',network_plain:'Network (unencrypted)'})[transport] || 'Connection unavailable';
+    const connectionLabel = transport => ({usb:'USB',consumer:'Wi-Fi',network:'Network (TLS)',network_plain:'Consumer Wi-Fi'})[transport] || 'Connection unavailable';
     const networkHost = host => typeof host === 'string' ? host.toLowerCase().replace(/\.$/,'') : '';
     function endpointKey(settings) {
         if (settings?.Transport === 'usb') return settings['USB Serial'] && settings['USB Vendor ID'] && settings['USB Product ID']
@@ -137,7 +137,7 @@
         if (catalog) catalog.inert = hostBlocked || recovery;
         const detail = node('setup-device-detail'),status = node('setup-device-state');
         if (pico) {
-            detail.textContent = `${current?.name || 'Saved device'} · ${state?.connected ? 'Pico' : 'Pico management not verified'} · ${current?.managed ? 'USB through paired Pi' : connectionLabel(current?.settings?.Transport)} · device ${current?.settings?.['Device ID'] || 'unavailable'}`;
+            detail.textContent = `${current?.name || 'Saved device'} · ${state?.connected ? 'Pico connected' : 'Pico management not verified'} · ${current?.managed ? 'USB through paired Pi' : connectionLabel(current?.settings?.Transport)} · device ${current?.settings?.['Device ID'] || 'unavailable'}`;
             status.textContent = loading ? 'Checking the selected device. No configuration or output change was requested.'
                 : state?.unconfirmed ? 'Unconfirmed change on this Pico. Read and review its saved settings before another change.'
                 : state?.paused ? 'Connection or profile changed. Draft retained; reconnect before editing.'

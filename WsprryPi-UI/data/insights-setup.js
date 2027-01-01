@@ -281,7 +281,9 @@
         busy = false; actions(); node('message').textContent = 'Review the result beside each selected station.';
         node(action).focus();
     }
-    root.InsightsSetup = {inventory,validReading};
+    root.InsightsSetup = {inventory,validReading,refreshControls() {
+        if (node('setup')) actions();
+    }};
     function init() {
         if (!node('setup')) return;
         startAvailability();

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "maintenance_domain.hpp"
 #include "private_json.hpp"
 #include "backup_artifact.hpp"
@@ -59,6 +60,7 @@ void RecoveryMaintenanceDomain::handle(const httplib::Request &request,httplib::
                 else throw LocalCommandRefused(LocalRefusal::InvalidRequest);
             }
         }
+        if(!read && FirmwareMutation::blocked()){error(response,409,"busy");return;}
         const auto result=worker_.request(command);
         if(result["ok"]!=true){const auto code=result["error"].get<std::string>();
             error(response,code=="busy"?409:code=="invalid_request"?400:503,code.c_str());return;}

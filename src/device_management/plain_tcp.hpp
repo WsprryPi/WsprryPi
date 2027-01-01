@@ -20,6 +20,8 @@ public:
   bool opening() const;
   bool ready() const;
   TlsObservation observation() const;
+  int socket_error() const noexcept { return socket_error_.load(); }
+  const char *open_stage() const noexcept { return open_stage_; }
   byte_stream::IoResult read(std::span<std::uint8_t>) override;
   byte_stream::IoResult write(std::span<const std::uint8_t>) override;
   void close() noexcept override;
@@ -34,6 +36,8 @@ private:
   mutable std::mutex mutex_;
   TlsObservation status_;
   native_socket::Handle fd_{native_socket::invalid};
+  std::atomic<int> socket_error_{};
+  const char *open_stage_{"open"};
   unsigned port_{};
   std::uint64_t deadline_{};
   std::vector<std::string> addresses_;

@@ -60,7 +60,8 @@ int main()
     config.grid_square = "EM18";
     config.power_dbm = 20;
     config.frequencies = "20m";
-    config.transmit_backend = TransmitBackendKind::SI5351;
+    config.simulated_backend_override = true;
+    config.transmit_backend = TransmitBackendKind::SIMULATED;
     resolve_backend_specific_config(config);
     config_to_json();
     write_text_file(config.ini_filename, "");
@@ -68,18 +69,22 @@ int main()
     json_to_ini();
 
     const std::string ini_before_guard = read_text_file(config.ini_filename);
+    require(!jConfig.contains("CW Profiles"), "legacy fixture starts without a private bank");
+    const auto legacy_cw = jConfig.at("CW");
     const std::uint64_t generation_before_guard =
         ini_reload_generation.load(std::memory_order_relaxed);
 
     const StopTransmissionResult guard_stop_result =
-        stop_transmission_by_user_request(false);
+        stop_transmission_by_user_request(true);
 
     require(
-        guard_stop_result.transmit_disabled && !guard_stop_result.persisted,
-        "guarded mode-change stop must disable runtime transmit without persisting");
+        guard_stop_result.transmit_disabled && guard_stop_result.persisted,
+        "guarded mode-change stop must disable runtime transmit and persist the disable");
     require(
-        read_text_file(config.ini_filename) == ini_before_guard,
-        "guarded mode-change stop must not rewrite the INI before the final save");
+        read_text_file(config.ini_filename) != ini_before_guard &&
+            iniFile.getData().at("Operation").at("Transmit") == "false" &&
+            iniFile.getData().at("Operation").at("Mode") == "WSPR",
+        "guarded mode-change stop must leave the old mode disabled if the browser disconnects");
     require(
         ini_reload_generation.load(std::memory_order_relaxed) == generation_before_guard,
         "guarded mode-change stop must not publish an extra persistence generation");
@@ -102,6 +107,9 @@ int main()
     });
 
     const std::string ini_after_guard = read_text_file(config.ini_filename);
+    require(jConfig.at("CW Profiles").at("FSKCW") == legacy_cw &&
+                jConfig.at("CW Profiles").at("DFCW") == legacy_cw,
+            "first switch seeds inactive modes before applying explicit QRSS changes");
     require(
         ini_after_guard != ini_before_guard,
         "guarded mode-change final save must persist the updated mode");
@@ -136,6 +144,64 @@ int main()
         transmit_enable_rejected,
         "missing QRSS configuration must still prevent enabling transmit");
 
+    const auto select = [](std::string mode) {
+        patch_all_from_web({{"Operation", {{"Mode", mode}, {"Transmit", false}}}});
+    };
+    for (const auto *mode : {"QRSS", "FSKCW", "DFCW"}) {
+        select(mode);
+        patch_all_from_web({{"CW", {{"Message", mode}, {"Start Minute", int(std::string(mode).size())}}}});
+    }
+    for (const auto *from : {"WSPR", "QRSS", "FSKCW", "DFCW"}) {
+        for (const auto *to : {"WSPR", "QRSS", "FSKCW", "DFCW"}) {
+            if (std::string(from) == to) continue;
+            select(from);
+            select(to);
+            require(!config.transmit, "selection cannot grant permission");
+            if (std::string(to) != "WSPR")
+                require(jConfig["CW"]["Message"] == to &&
+                        jConfig["CW"]["Start Minute"] == std::string(to).size(),
+                        "selection must restore the destination profile");
+        }
+    }
+    select("DFCW");
+    // The managed coordinator receives a full public candidate, including
+    // explicit destination fields. It must retain the previous modulation.
+    auto [replacement, revision] = get_public_config_snapshot();
+    replacement["Operation"]["Mode"] = "QRSS";
+    replacement["CW"]["Message"] = "NEW QRSS";
+    unsigned commits = 0;
+    patch_config_with_persistence_coordinator(replacement, revision,
+        [&](const auto &internal, const auto &persist) {
+            require(internal.at("CW").at("Message") == "NEW QRSS" &&
+                        internal.at("CW Profiles").at("DFCW").at("Message") == "DFCW" &&
+                        internal.at("CW Profiles").at("FSKCW").at("Message") == "FSKCW",
+                    "full replacement edits the destination alone");
+            persist();
+            ++commits;
+        });
+    require(commits == 1 && !config.transmit, "full replacement commits once while disabled");
+    select("DFCW");
+    require(jConfig.at("CW Profiles").at("QRSS").at("Message") == "NEW QRSS",
+            "explicit replacement survives switching back");
+    select("WSPR");
+    require(jConfig["CW Profiles"]["Last"] == "DFCW", "WSPR preserves last CW");
+    const auto prior_profiles = jConfig.at("CW Profiles");
+    ini_to_json(config.ini_filename);
+    require(jConfig.at("CW Profiles") == prior_profiles, "inactive profiles survive INI reload");
+    auto edited = read_text_file(config.ini_filename);
+    const auto mode_line = edited.find("\nMode");
+    const auto value = edited.find("WSPR", mode_line);
+    require(value < edited.find('\n', mode_line + 1), "locate persisted operation mode");
+    edited.replace(value, 4, "FSKCW");
+    write_text_file(config.ini_filename, edited);
+    PreparedConfigCandidate candidate;
+    prepare_ini_config_candidate(config.ini_filename, candidate);
+    require(candidate.valid, "mode-only INI edit must validate: " + candidate.error_reason);
+    const auto &loaded = candidate.normalized_json;
+    require(loaded.at("CW").at("Message") == "FSKCW" &&
+                loaded.at("CW Profiles").at("Last") == "FSKCW" &&
+                loaded.at("CW Profiles").at("DFCW").at("Message") == "DFCW",
+            "mode-only INI edit must restore FSKCW and retain DFCW");
     set_scheduler_execution_suppressed_for_test(false);
     clear_si5351_detection_override_for_test();
     std::filesystem::remove_all(test_root);

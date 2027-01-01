@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "native_calendar_time.hpp"
 /**
  * @file web_socket_commands.cpp
@@ -275,32 +276,38 @@ void WebSocketServer::handleMessage(const std::string &raw_message)
                 std::unique_lock<std::mutex>(test_tone_command_mutex_);
         }
 
-        const bool firmware_busy = firmware_maintenance_for_test_
-            ? firmware_maintenance_for_test_() : runtime_firmware_busy();
-        if (firmware_busy && wsprrypi::pico_usb_command_mutation(cmd))
+        const auto maintenance = [this] {
+            return firmware_maintenance_for_test_ ? firmware_maintenance_for_test_() : runtime_firmware_busy();
+        };
+        const bool firmware_busy = maintenance();
+        const bool power_command = cmd == "shutdown" || cmd == "reboot";
+        const bool power_supported = power_command && !firmware_busy && machine_power_control_supported();
+        const wsprrypi::FirmwareMutation mutation_scope(firmware_maintenance_for_test_ ? nullptr : runtime_firmware_busy);
+        if ((firmware_busy && wsprrypi::pico_usb_command_mutation(cmd)) ||
+            (power_command && maintenance()))
         {
             reply["command"]=cmd;
             reply["status"]="error";
             reply["error"]="pico_firmware_maintenance";
             reply["message"]="Pico firmware maintenance is active. Continue or recover the update before making changes.";
         }
-        else if ((cmd == "shutdown" || cmd == "reboot") && !machine_power_control_supported())
+        else if (power_command && !power_supported)
         {
             reply = {{"command", cmd}, {"status", "error"}, {"error", "unsupported"},
                      {"message", "Machine reboot and power-off are unavailable on this host. WsprryPi remains running."}};
         }
         else if (cmd == "shutdown")
         {
+            shutdown_system();
             llog.logS(INFO, "Received websocket shutdown command.");
             reply["command"] = "shutdown";
-            shutdown_system();
             reply["status"] = "ok"; reply["requested"] = true;
         }
         else if (cmd == "reboot")
         {
+            reboot_system();
             llog.logS(INFO, "Received websocket reboot command.");
             reply["command"] = "reboot";
-            reboot_system();
             reply["status"] = "ok"; reply["requested"] = true;
         }
         else if (cmd == "stop")
@@ -316,9 +323,21 @@ void WebSocketServer::handleMessage(const std::string &raw_message)
             reply["status"] = stop_request_succeeded ? "ok" : "error";
             reply["transmission_active"] = stop_result.transmission_active;
             reply["stop_performed"] = stop_result.stop_performed;
+            reply["output_inactive"] = stop_result.output_inactive;
             reply["transmit_disabled"] = stop_result.transmit_disabled;
             reply["persisted"] = stop_result.persisted;
             reply["persist_transmit"] = persist_transmit;
+            if (stop_result.persisted && stop_result.output_inactive && j.value("mode_guard", false))
+            {
+                // Stop changes the settings ETag. Bind the following mode-only
+                // patch to a fresh, disabled snapshot, never to a stale tag.
+                const auto [saved, revision] = get_public_config_snapshot();
+                if (saved.at("Operation").at("Transmit") == false)
+                {
+                    reply["disabled_revision"] = revision;
+                    reply["disabled_mode"] = saved.at("Operation").at("Mode");
+                }
+            }
             reply["message"] = stop_result.message;
         }
         else if (cmd == "get_tx_state")

@@ -182,7 +182,7 @@
                     candidate?.state === "online" ? "advertised; identity unconfirmed" : "offline";
                 const endpoint = profile.settings?.Transport === "usb" ? profile.settings?.Endpoint :
                     `${profile.settings?.Hostname || "?"}:${profile.settings?.["TCP Port"] || "?"}`;
-                return [`known:${profile.id}`, `${profile.name} · ${profile.settings?.Transport || "?"} · ${state} · ${endpoint} · ${(profile.settings?.["Device ID"] || "unverified").slice(0, 8)}…`];
+                return [`known:${profile.id}`, `${profile.name} · ${({usb:"USB",network:"Engineering HTTPS",network_plain:"Consumer Wi-Fi"})[profile.settings?.Transport] || "?"} · ${state} · ${endpoint} · ${(profile.settings?.["Device ID"] || "unverified").slice(0, 8)}…`];
             }));
             group("Attached USB Picos", (fleetDiscovery?.usb?.candidates || []).map(candidate =>
                 [`nearby:${candidate.id}`, `${candidate.instance} · USB · attached`]));

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "controller_settings.hpp"
 #include "application_control/advanced_settings.hpp"
 #include "application_control/local_transport.hpp"
@@ -25,6 +26,7 @@ std::string ControllerSettings::persist_network_safety(const std::string &expect
     if(proposed.private_settings.network_safety==mode)return expected;
     proposed.private_settings.network_safety=mode;
     const auto bytes=encode_persistent_configuration(proposed.configuration,proposed.private_settings,StateRole::Controller);
+    FirmwareMutation::check();
     const auto committed=database_->commit(before.revision,{{StateRecord::Configuration,bytes}});
     return committed;
 }
@@ -36,7 +38,8 @@ std::string ControllerSettings::persist_advanced(const std::string &expected,con
     const auto previous=decode_persistent_configuration(*before.bytes,StateRole::Controller);
     const auto proposed=apply_advanced_changes(previous,changes);
     if(proposed==previous)return expected;
-    return database_->commit(before.revision,{{StateRecord::Configuration,
-        encode_persistent_configuration(proposed.configuration,proposed.private_settings,StateRole::Controller)}});
+    const auto bytes=encode_persistent_configuration(proposed.configuration,proposed.private_settings,StateRole::Controller);
+    FirmwareMutation::check();
+    return database_->commit(before.revision,{{StateRecord::Configuration,bytes}});
 }
 } // namespace wsprrypi

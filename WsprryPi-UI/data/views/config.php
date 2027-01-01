@@ -1253,6 +1253,12 @@ $bandGpioBands = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '1
                             </div>
                             <div class="modal-body">
                                 <p id="modeChangeGuardModalBody" class="mb-0"></p>
+                                <details id="modeDraftEditor" class="mt-3" data-manual-save hidden>
+                                    <summary class="fw-semibold">Edit only</summary>
+                                    <p class="form-text" id="modeDraftHelp"></p>
+                                    <div id="modeDraftFields" class="row g-2"></div>
+                                    <button type="button" class="btn btn-outline-secondary mt-3" id="modeDraftKeep">Keep local draft</button>
+                                </details>
                             </div>
                             <div class="modal-footer">
                                 <button

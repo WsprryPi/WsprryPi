@@ -72,6 +72,25 @@ int main(int argc,char **argv){
             json_to_ini();
             check(database_configuration_input().settings.configuration["CW"]["Message"]=="SAVED IN DATABASE"&&
                 database_configuration_input().settings.private_settings==policy,"Owner saves to SQLite and preserves private policy");
+            patch_all_from_web({{"Operation", {{"Mode", "FSKCW"}, {"Transmit", false}}},
+                                {"CW", {{"Message", "FSK"}}}});
+            patch_all_from_web({{"Operation", {{"Mode", "DFCW"}, {"Transmit", false}}},
+                                {"CW", {{"Message", "DF"}}}});
+            PreparedConfigCandidate reloaded;
+            prepare_ini_config_candidate(name, reloaded);
+            check(reloaded.valid && reloaded.normalized_json.at("CW Profiles").at("FSKCW").at("Message") == "FSK" &&
+                  reloaded.normalized_json.at("CW").at("Message") == "DF", "SQLite reload preserves both CW profiles");
+            auto edited = database_configuration_input().settings;
+            edited.configuration["Operation"]["Mode"] = "FSKCW";
+            database->commit(database->snapshot().revision, {{StateRecord::Configuration,
+                encode_persistent_configuration(edited.configuration,edited.private_settings,StateRole::Pi)}});
+            const auto stored = database->snapshot().revision;
+            prepare_ini_config_candidate(name,reloaded);
+            check(reloaded.valid && !reloaded.transmit_enabled &&
+                  reloaded.normalized_json.at("CW").at("Message")=="FSK" &&
+                  reloaded.normalized_json.at("CW Profiles").at("Last")=="FSKCW" &&
+                  reloaded.normalized_json.at("CW Profiles").at("DFCW").at("Message")=="DF" &&
+                  database->snapshot().revision==stored,"Mode-only database load restores both records without writing");
             const auto before=get_public_config_snapshot().second;
             auto snapshot=database->snapshot();
             database->commit(snapshot.revision,{{StateRecord::Catalog,"unrelated catalog record"}});

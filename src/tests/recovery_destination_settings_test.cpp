@@ -18,8 +18,13 @@ int main(){try{
     source.configuration["WSPR"]["Call Sign"]="K1ABC";source.configuration["CW"]["Message"]="CQ CQ DE K1ABC";
     source.configuration["CW"]["Fade In Ms"]=7;source.configuration["CW"]["Fade Shape"]="linear";
     source.private_settings={true,SavedNetworkSafety::InsecureDisabled,true,true,true,17};
+    source.private_settings.cw_profiles={{"Last","QRSS"},{"FSKCW",source.configuration.at("CW")},{"DFCW",source.configuration.at("CW")}};
+    source.private_settings.cw_profiles.value()["FSKCW"]["Message"]="FSK SOURCE";
+    source.private_settings.cw_profiles.value()["DFCW"]["Message"]="DF SOURCE";
     const auto before=destination;
     const auto moved=recovery_destination_settings(source,destination,true);
+    check(moved.private_settings.cw_profiles==source.private_settings.cw_profiles &&
+          moved.configuration.at("Operation").at("Mode")==source.configuration.at("Operation").at("Mode"));
     check(moved.configuration["WSPR"]==source.configuration["WSPR"]&&moved.configuration["CW"]==source.configuration["CW"]);
     for(const auto *section:{"GPIO","Calibration","Si5351","Band GPIO"})check(moved.configuration[section]==destination.configuration[section]);
     check(moved.configuration["Operation"]["LED Pin"]==destination.configuration["Operation"]["LED Pin"]&&

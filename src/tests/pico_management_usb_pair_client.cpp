@@ -2,6 +2,7 @@
 // Independent and paired-Pi TLS management -> real context/journal, USB
 // framing/ACK and the explicitly selected software Pico driver. Fault controls
 // exist only on this fixture's stdin; no physical-carrier command exists.
+#include "firmware_mutation.hpp"
 #ifdef _WIN32
 #include "tests/native_windows_peer_stream.hpp"
 #endif
@@ -121,6 +122,12 @@ class Driver final:public byte_stream::ByteStream {
 int main(int argc,char **argv){
  if(argc!=2&&!(argc==3&&std::string_view(argv[2])=="--paired-pi"))return 2;
  try{
+  for (const auto code : {"migration_required","consumer_login_required","consumer_session_unconfirmed","management_busy","radio_session_capacity","radio_login_pending","radio_login_rate_limited","consumer_authentication_or_connection_failed"}) {
+   const auto normalized=normalize_controller_error({409,nlohmann::json{{"error",{{"code",code}}}}.dump(),{}});
+   const auto error=nlohmann::json::parse(normalized.body);
+   if(!valid_controller_document(error,"target-error")||error["error"]["code"]!=code)
+    throw std::runtime_error("Controller masked a Wi-Fi login failure");
+  }
   const bool paired=argc==3;
 #ifdef _WIN32
   Driver driver(argv[1]);
@@ -245,6 +252,8 @@ int main(int argc,char **argv){
   std::cout<<"READY"<<std::endl;std::string line;
   while(std::getline(std::cin,line)){
    const auto command=strict_browser_json(line);operation_cancelled.store(false);PicoHttpResponse result;std::string reply_readback,reply_recovery_operation,reply_recovery_resource,reply_operation;
+   std::optional<FirmwareMutation> late_hold;
+   if(command.value("hold_at_publication",false))late_hold.emplace(+[]() noexcept{return true;});
    if(command.value("control","")=="journal")result={200,PicoManagementJournal(journal,controller,settings.device_id,paired?attached_catalog->management_history_authority({}):PicoManagementHistoryAuthority::isolated()).snapshot().dump(),{}};
    else if(command.value("control","")=="time-owner"){
     utc_qualified=command.value("qualified",false);channel->start_time_refresh();
@@ -252,6 +261,7 @@ int main(int argc,char **argv){
    }
    else if(command.value("control","")=="time-status")result={200,channel->client->observation().dump(),{}};
    else if(command.value("control","")=="operations")result=channel->client->request("/api/control/v1/operations","GET",{},{});
+   else if(command.value("control","")=="signal-readback")result=channel->client->request("/api/control/v1/message-schedule","GET",{},{});
    else if(command.value("control","")=="status")result=channel->client->request("/api/control/v1/status","GET",{},{});
    else if(command.value("control","")=="reconnect-usb"){channel->client->close();driver.restart();result={200,R"({"ok":true})",{}};}
    else if(command.value("control","")=="seed-foreign-receipt"&&paired){
@@ -315,8 +325,10 @@ int main(int argc,char **argv){
     if(result.status==200&&strict_browser_json(result.body).value("schema",std::string{})=="target-operation-reviewed")gateway_binding=strict_browser_json(result.body).at("binding");
    }
    else result=context.request({command.at("method"),"/api/control/v1/targets/"+settings.device_id+"/pico/"+command.at("resource").get<std::string>(),command.value("body",""),command.value("revision",""),true,{}},command.value("context",context.id()),command.value("operation_id",""));
+   // A local journal snapshot aggregates many replies. It is never a browser document.
+   const auto diagnostic = command.value("control","")=="journal" || command.value("control","")=="owner-journal";
    const auto recovery=context.recovery_hint();
-   std::cout<<nlohmann::json{{"status",result.status},{"operation",reply_operation},{"body",strict_browser_json(result.body)},{"etag",result.etag},{"binding",paired?gateway_binding:context.binding()},{"context",paired?gateway_context:context.id()},{"readback_revision",paired?reply_readback:context.readback_revision()},{"recovery_operation",paired?reply_recovery_operation:recovery.first},{"recovery_resource",paired?reply_recovery_resource:recovery.second},{"response_valid",command.value("validate_response",false)?nlohmann::json(pico_management_response_valid(command.at("resource").get<std::string>(),command.value("method",std::string("GET")),result,gateway_binding,command.value("body",std::string{}))):nlohmann::json(nullptr)}}.dump()<<std::endl;
+   std::cout<<nlohmann::json{{"status",result.status},{"operation",reply_operation},{"body",diagnostic?nlohmann::json::parse(result.body):strict_browser_json(result.body)},{"etag",result.etag},{"binding",paired?gateway_binding:context.binding()},{"context",paired?gateway_context:context.id()},{"readback_revision",paired?reply_readback:context.readback_revision()},{"recovery_operation",paired?reply_recovery_operation:recovery.first},{"recovery_resource",paired?reply_recovery_resource:recovery.second},{"response_valid",command.value("validate_response",false)?nlohmann::json(pico_management_response_valid(command.at("resource").get<std::string>(),command.value("method",std::string("GET")),result,gateway_binding,command.value("body",std::string{}))):nlohmann::json(nullptr)}}.dump()<<std::endl;
   }
   if(paired){controller_lifetime->close();lifetime->close();server->stop();controller_lifetime->drain();lifetime->drain();}
  }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

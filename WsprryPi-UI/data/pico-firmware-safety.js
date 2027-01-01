@@ -5,6 +5,14 @@
     let maintenance = null, localPending = false, timer = null, closed = false, polling = false, setupLock;
     let maintenanceEpoch = 0;
     const held = new Map();
+    let observer;
+    function rememberEditorState(records) {
+        for (const {type, target} of records) {
+            if (type === "attributes" && held.has(target)) {
+                held.set(target, target.disabled);
+            }
+        }
+    }
     const safeIds = new Set(["pico-firmware-read", "pico-firmware-recover", "fleet-refresh", "updateCheckToggle", "aboutCheckNow", "updateCheckToggleBtn", "updateCheckNowBtn", "hostRoleRetry"]);
     function allowed(control) {
         if(control.closest('#backupRestore')) {
@@ -48,6 +56,9 @@
     }
     function locked() { return maintenance !== false || localPending; }
     function render() {
+        // A pending editor request can settle during the hold, including in
+        // the same task that releases it, before the observer callback runs.
+        rememberEditorState(observer?.takeRecords?.() || []);
         const active = locked();
         const banner = root.document.getElementById("pico-firmware-safety");
         if (banner) {
@@ -67,6 +78,8 @@
                 if (!held.has(control)) held.set(control, control.disabled);
                 if (!control.disabled) control.disabled = true;
             });
+            // These synchronous disabled writes belong to the guard itself.
+            observer?.takeRecords?.();
         } else if (held.size) {
             for (const [control, disabled] of held) control.disabled = disabled;
             held.clear();
@@ -76,6 +89,13 @@
             root.syncTransmitAvailabilityUi?.();
             root.syncMachinePowerControls?.();
             root.ControllerMode?.render?.();
+            // Owners that include the hold in their own eligibility checks
+            // must recompute it. Restoring their last DOM value alone would
+            // retain a temporary lock after pending work has settled.
+            root.PiTargetEditors?.refreshControls?.();
+            root.SchedulingEditor?.refreshControls?.();
+            root.InsightsSetup?.refreshControls?.();
+            root.refreshOperationControlsAfterMaintenance?.();
         }
         if (setupLock !== active) {setupLock = active;root.SetupTargets?.render?.();}
     }
@@ -117,12 +137,18 @@
     };
     function init() {
         render();
-        // Other UI renderers may re-enable their controls. Reapply the hold
-        // without replacing their saved values or triggering change events.
-        new root.MutationObserver(() => { if (locked()) render(); }).observe(root.document.body,
+        // Keep the editor's latest requested state, then enforce the hold.
+        observer = new root.MutationObserver(records => {
+            if (!locked()) return;
+            rememberEditorState(records || []);
+            render();
+        });
+        observer.observe(root.document.body,
             {subtree:true, childList:true, attributes:true, attributeFilter:["disabled"]});
         for (const type of ["click", "input", "change", "submit"]) root.document.addEventListener(type, event => {
-            const control = event.target.closest?.("button, input, select, textarea");
+            // Submit targets the form, including implicit submission without
+            // a submitter. Apply the exemption to the form's own context.
+            const control = event.target.closest?.(type === "submit" ? "form" : "button, input, select, textarea");
             if (locked() && control && !allowed(control)) {
                 event.preventDefault(); event.stopImmediatePropagation();
             }

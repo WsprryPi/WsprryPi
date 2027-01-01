@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "native_calendar_time.hpp"
 // SPDX-License-Identifier: MIT
 #include "usb_logging.hpp"
@@ -186,6 +187,7 @@ public:
         if (item.at("enabled").get<bool>())
           throw std::runtime_error("journal_unavailable");
 #endif
+      if (FirmwareMutation::blocked()) return {409, R"({"error":{"code":"authority_pending"}})", {}};
       save(input);
       saved_ = std::move(input);
       ++generation_;

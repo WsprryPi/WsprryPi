@@ -495,6 +495,7 @@
     }
     root.SchedulingEditor=Object.freeze({
         localMode,solarHint,
+        refreshControls(){if(selected)render();},
         get hostRefresh(){return hostRefresh;},
         hostRefreshed(token){if(token===hostRefresh)hostRefresh=null;},
         get unsaved(){return [...entries.values()].some(i=>i.changed||i.client.operation||i.awaitingReadback||i.sending);},

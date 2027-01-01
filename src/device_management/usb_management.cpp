@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Lee Bussy
+#include "firmware_mutation.hpp"
 #include "usb_management.hpp"
 #include <atomic>
 #include <limits>
@@ -100,6 +101,10 @@ Json UsbManagementClient::exchange(const Json &request, std::uint64_t deadline,c
           try{return admit();}catch(...){throw AdmissionRefused{};}
         }();
         if(first&&!guard)throw AdmissionRefused{};
+        // Recheck before the first byte, including retries after WouldBlock.
+        // Never strand a partial frame or suppress its delivery ACK.
+        if(writing && !offset && request.at("operation")=="request" && request.at("method")!="GET" &&
+           FirmwareMutation::blocked())throw AdmissionRefused{};
         return writing?stream_.write(bytes.subspan(offset)):stream_.read(bytes.subspan(offset));
       }();
       if (result.state==byte_stream::IoState::WouldBlock) { wait_(1); continue; }

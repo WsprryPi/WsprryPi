@@ -258,12 +258,12 @@ struct Test {
     settings.device_id = device;
 
   }
-  auto client() {
+  auto client(bool logout_on_loss=false) {
     return std::make_unique<pi::ConsumerRadioClient>(
         [this](auto path, auto method, auto body, auto media) {
           return send(path, method, body, media);
         },
-        [this] { return host.now; });
+        [this] { return host.now; },logout_on_loss);
   }
   pi::PicoHttpResponse send(const std::string &path, const std::string &method,
                             std::string body, const std::string &type) {
@@ -321,7 +321,7 @@ struct Test {
     }
     if (drop && path == "/api/consumer/v1/request") {
       drop = false;
-      return {503, R"({"error":{"code":"management_outcome_unknown"}})", {}};
+      return {503, R"({"error":{"code":"management_outcome_unknown"}})", {}, "application/json", pi::HttpLoss::AwaitingReply};
     }
     if (tamper && type == "application/octet-stream" && !output.empty()) {
       output.back() ^= 1;
@@ -350,6 +350,99 @@ struct Test {
     return result;
   }
 };
+void managed_read_loss(bool ap) {
+  Test t;
+  if (ap) {
+    t.authority = "192.168.4.1";
+    t.origin = "http://" + t.authority;
+    t.interface = pico::network::ConsumerInterface::AccessPoint;
+  }
+  unsigned calls = 0, at = 0;
+  bool repeat = false;
+  std::vector<std::string> events;
+  pi::HttpLoss loss = pi::HttpLoss::None;
+  pi::ConsumerRadioClient client(
+      [&](const auto &path, const auto &method, const auto &body, const auto &media) {
+        ++calls;
+        const bool interrupt = calls == at || (repeat && calls == at + 1);
+        if (interrupt && loss == pi::HttpLoss::BeforeSend)
+          return pi::PicoHttpResponse{503, "", {}, "application/json", loss};
+        auto response = t.send(path, method, body, media);
+        if (interrupt) {
+          assert(response.status == 200);
+          pi::PicoHttpResponse interrupted{503, R"({"error":{"code":"radio_response_unavailable","detail":"PRIVATE_VALUE"}})", {}, "application/json", loss};
+          if (loss == pi::HttpLoss::None) interrupted.trace.wire_status = 503;
+          else {
+            interrupted.body.clear();
+            interrupted.trace.stage = "receive_failed";
+            interrupted.trace.socket_error = 104;
+            interrupted.trace.elapsed_ms = 87;
+          }
+          return interrupted;
+        }
+        return response;
+      }, [&] { return t.host.now; }, true, [&](std::string_view line) {
+        assert(line.find("PRIVATE_VALUE") == line.npos && line.find("test-password") == line.npos);
+        assert(line.find(device) == line.npos && line.find(t.authority) == line.npos);
+        events.emplace_back(line);
+      });
+  assert(client.login(device, ap ? "consumer_ap" : "consumer_station", "test-password").status == 200);
+  calls = 0;
+  const auto baseline = t.coordinated(client);
+  const auto count = calls;
+  assert(baseline.status == 200 && count >= 6 && events.empty());
+  bool identity_seen = false;
+  for (auto failure : {pi::HttpLoss::BeforeSend, pi::HttpLoss::AwaitingReply}) {
+    loss = failure;
+    for (at = 1; at <= count; ++at) {
+      calls = 0;
+      events.clear();
+      auto result = t.coordinated(client);
+      assert(events.size()==2 && events[0].find("event=retry")!=std::string::npos &&
+             events[1].find("event=recovered")!=std::string::npos);
+      assert(events[0].substr(0,events[0].find(" event=")) == events[1].substr(0,events[1].find(" event=")));
+      assert(events[1].find("attempt=2")!=std::string::npos);
+      if (failure == pi::HttpLoss::AwaitingReply) {
+        assert(events[0].find("errno=104")!=std::string::npos && events[0].find("elapsed_ms=87")!=std::string::npos);
+        identity_seen |= events[0].find("leg=identity")!=std::string::npos;
+      }
+      assert(result.status == 200 && result.etag == baseline.etag && result.body == baseline.body);
+      assert(client.active() && calls == count + 1 && !t.mutations);
+    }
+  }
+  assert(identity_seen);
+  events.clear();
+  // A real peer refusal with the same status must not cause a second GET.
+  loss = pi::HttpLoss::None;
+  calls = 0;
+  at = 1;
+  assert(client.request("config","GET").status != 200 && !client.active());
+  assert(calls == 2 && !t.mutations); // one read plus logout
+  assert(events.size()==2 && events[0].find("wire=503 peer=radio_response_unavailable")!=std::string::npos &&
+         events[1].find("event=logout_confirmed")!=std::string::npos);
+  events.clear();
+  t.host.now += 1100;
+  at = 0;
+  assert(client.login(device, ap ? "consumer_ap" : "consumer_station", "test-password").status == 200);
+  calls = 0;
+  at = 1;
+  repeat = true;
+  loss = pi::HttpLoss::AwaitingReply;
+  assert(client.request("management","GET").status != 200 && !client.active());
+  assert(calls == 3 && !t.mutations); // two missing replies and a single logout
+  assert(events.size()==3 && events[1].find("event=failed")!=std::string::npos &&
+         events[1].find("attempt=2")!=std::string::npos && events[1].find("transport=receive_failed")!=std::string::npos);
+  events.clear();
+  repeat=false;
+  at=0;
+  t.host.now += 1100;
+  assert(client.login(device, ap ? "consumer_ap" : "consumer_station", "test-password").status == 200);
+  t.tamper=true;
+  assert(client.request("config","GET").status != 200 && !client.active() && !t.mutations);
+  assert(events.size()==2 && events[0].find("phase=authenticate_reply")!=std::string::npos);
+  std::cout << "Managed configuration: recovered each of " << count
+            << " transport interruptions before send and after dispatch without re-login or mutation\n";
+}
 void cases(bool ap) {
   Test t;
   if (ap) {
@@ -1055,8 +1148,19 @@ void type23_profile_cases() {
   }
   std::cout<<"Type 2/3 profile readback through native station/AP crypto and strict resource adapters passed\n";
 }
-void interactive(bool ap,bool configured=true) {
+void interactive(bool ap, bool configured, bool migrated, bool solar) {
+  network_test::FixtureFlash<pico::standalone::flash_layout::signal_size> media;
+  pico::standalone::SignalJournal journal(media);
   Test t(configured);
+  if (migrated) {
+    const auto baseline = t.f.store.config();
+    t.f.store.signal_journal(journal);
+    assert(t.f.store.load());
+    t.runtime.use_signal_station();
+    assert(t.f.store.config() && t.f.store.config()->callsign.empty());
+    // Solar restoration exercises a configured station on the production journal layout.
+    if (solar) assert(baseline && !baseline->enabled && t.f.store.apply_wspr(*baseline));
+  }
   if (ap) { t.authority="192.168.4.1"; t.origin="http://192.168.4.1"; t.interface=pico::network::ConsumerInterface::AccessPoint; }
   NativeManagementFixture owner(t);
   pi::DeviceBrowserApi api([]{return Json{{"selected",false},{"ready",false}};},
@@ -1092,7 +1196,10 @@ void interactive(bool ap,bool configured=true) {
       if (control=="fail_disable") t.f.engine.can_disable=false;
       if (control=="stop") (void)t.f.scheduler.command("STOP");
       if (control=="dump") {
-        pico::standalone::Store reload(t.f.flash); const bool healthy=reload.load();
+        pico::standalone::Store reload(t.f.flash);
+        pico::standalone::SignalJournal cold(media);
+        if (migrated) reload.signal_journal(cold);
+        const bool healthy=reload.load();
         auto config=reload.config();
         if (config) config->password.clear();
         std::cout<<Json{{"healthy",healthy},{"config",config ? Json::parse(pico::standalone::serialize_config(*config)) : Json(nullptr)},
@@ -1256,7 +1363,12 @@ int main(int argc, char **argv) {
     scheduler_frequency_interop(argv[2]);
     return 0;
   }
-  if (argc == 3 && std::string(argv[1])=="--stdio") { interactive(std::string(argv[2]).starts_with("ap"),!std::string(argv[2]).ends_with("-blank")); return 0; }
+  if (argc == 3 && std::string(argv[1])=="--stdio") {
+    const std::string mode(argv[2]);
+    const bool solar = mode.ends_with("-solar");
+    interactive(mode.starts_with("ap"), !mode.ends_with("-blank"), mode.ends_with("-migrated") || solar, solar);
+    return 0;
+  }
   assert(argc == 2);
   std::ifstream vector_file(argv[1]);
   Json vectors;
@@ -1279,6 +1391,8 @@ int main(int argc, char **argv) {
   runtime_recovery_admission_cases();
   recovery_cases();
   session_policy_cases();
+  managed_read_loss(false);
+  managed_read_loss(true);
   cases(false);
   cases(true);
   gray_line_cases();
@@ -1300,7 +1414,7 @@ int main(int argc, char **argv) {
   }
   {
     Test t;
-    auto c = t.client();
+    auto c = t.client(true);
     assert(c->login(device, "consumer_station", "test-password").status == 200);
     t.tamper = true;
     assert(c->request("config", "GET").status != 200 && !c->active() &&
@@ -1338,7 +1452,7 @@ int main(int argc, char **argv) {
   }
   {
     Test t;
-    auto c = t.client();
+    auto c = t.client(true);
     assert(c->login(device, "consumer_station", "test-password").status == 200);
     auto context = t.coordinated(*c);
     auto state = Json::parse(context.body);
@@ -1353,7 +1467,10 @@ int main(int argc, char **argv) {
     const auto before = t.mutations;
     assert(t.coordinated(*c, "POST", edit.dump(), context.etag).status != 200);
     assert(t.mutations == before); // No replay or alternative strategy.
-    t.host.now += pico::network::ConsumerRadioApi::idle_ms + 1;
+    // Best-effort logout releases this client's slot without waiting for expiry.
+    const auto slots=c->recovery(device,"consumer_station",t.authority);
+    assert(slots.status==200 && Json::parse(slots.body).at("sessions").empty());
+    t.host.now += 1000;
     assert(c->login(device, "consumer_station", "test-password").status == 200);
     const auto readback = t.coordinated(*c);
     assert(readback.status == 200 && readback.etag != context.etag);

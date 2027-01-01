@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "support_bundle_http_internal.hpp"
 
 #include "support_bundle_encryption_production.hpp"
@@ -105,6 +106,7 @@ void register_job_mutation_routes(
                 return;
             }
             const auto generation = body["generation"].get<std::uint64_t>();
+            if (runtime_firmware_busy()) { set_private_json(response, 409, {{"error", "pico_firmware_maintenance"}}); return; }
             const bool started = manager.submit(request.matches[1].str(), [intake_provider, generation] {
                 auto policy = intake_provider();
                 return active_intake_authorizes_encryption(policy) && policy.direct_issue_upload &&
@@ -204,6 +206,7 @@ void register_job_mutation_routes(
             }
 
             std::string error;
+            if (runtime_firmware_busy()) { set_error(response, 409, "pico_firmware_maintenance"); return; }
             const auto snapshot = manager.create(
                 {probe_i2c, std::move(private_request)}, error);
             if (!snapshot) {
@@ -235,6 +238,7 @@ void register_job_mutation_routes(
                 set_error(response, 404, "not_found");
                 return;
             }
+            if (runtime_firmware_busy()) { set_error(response, 409, "pico_firmware_maintenance"); return; }
             const auto outcome = manager.finalize_candidate(id);
             switch (outcome.status) {
             case SupportBundleFinalizationStatus::finalized:
@@ -288,6 +292,7 @@ void register_job_mutation_routes(
                     response, 409, {{"error", "intake_not_active"}});
                 return;
             }
+            if (runtime_firmware_busy()) { set_private_json(response, 409, {{"error", "pico_firmware_maintenance"}}); return; }
             const auto outcome = manager.encrypt_candidate(
                 id,
                 std::string(kSupportBundleProductionKeyId),

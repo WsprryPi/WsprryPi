@@ -9,6 +9,7 @@
 #include "WSPR-Transmitter/src/linux_i2c_identity.hpp"
 #endif
 #include "config_handler.hpp"
+#include "application_storage/persistent_configuration.hpp"
 #include "config_handler_serialization.hpp"
 #include "band_lookup.hpp"
 #include "logging.hpp"
@@ -580,6 +581,14 @@ void validate_drive_settings_patch(const nlohmann::json &patch)
 
 void deserialize_json_to_runtime_config(const nlohmann::json &source, ArgParserConfig &target)
 {
+    if (source.contains("CW Profiles"))
+    {
+        wsprrypi::validate_cw_profiles(source.at("CW Profiles"));
+        auto runtime = source;
+        runtime.erase("CW Profiles");
+        deserialize_json_to_runtime_config(runtime, target);
+        return;
+    }
     config_handler_serialization::validate_configuration_sections(source);
 
     default_band_gpio_config(target.band_gpio);

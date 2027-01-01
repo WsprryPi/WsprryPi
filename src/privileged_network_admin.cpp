@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "privileged_network_admin.hpp"
 
 #include "privileged_network_runtime.hpp"
@@ -321,7 +322,7 @@ PrivilegedNetworkTransactionResult PrivilegedNetworkAdmin::apply(
         },
         [&](const std::string &policy) {
             expected_policy = policy;
-            return validate_apache_candidate(policy);
+            return validate_apache_candidate(policy) && !wsprrypi::FirmwareMutation::blocked();
         },
         [&](const PrivilegedNetworkTransactionCandidate &candidate) {
             if(settings_io_.read)
@@ -357,6 +358,7 @@ PrivilegedNetworkTransactionResult PrivilegedNetworkAdmin::apply(
             return true;
         },
         [&](const PrivilegedNetworkTransactionSnapshot &state) {
+            const wsprrypi::FirmwareMutation::Completion restoring;
             if(settings_io_.read)
                 return state.configured_known&&write_setting(state.configured)&&
                     write_text_file_atomically(paths_.apache_policy_file,state.apache_policy);

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Host-only pipe fixture for the production independent settings transport.
 // There is deliberately no selected output here.
+#include "firmware_mutation.hpp"
 #include "device_management/pico_management_context.hpp"
 #include <filesystem>
+#include "firmware_hold.hpp"
 #include <unistd.h>
 #include "device_management/browser_api.hpp"
 #include "output_runtime_bridge.hpp"
@@ -43,6 +45,10 @@ int main(int argc,char **argv) {
         std::string line;
         while(std::getline(std::cin,line)) {
             const auto command=wsprrypi::strict_browser_json(line);
+            std::optional<wsprrypi::testing::FirmwareHold> hold;
+            if(command.value("firmware_hold",false))hold.emplace();
+            std::optional<wsprrypi::FirmwareMutation> late_hold;
+            if(command.value("hold_at_publication",false))late_hold.emplace(+[]() noexcept{return true;});
             if(command.value("control","")=="drop_reply") {drop=true;std::cout<<"{}"<<std::endl;continue;}
             if(command.value("control","")=="fail_receipt_storage") {fail_receipt_storage=true;std::cout<<"{}"<<std::endl;continue;}
             if(command.value("control","")=="repair_receipt_storage") {

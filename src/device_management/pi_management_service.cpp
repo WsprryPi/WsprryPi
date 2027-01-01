@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
+#include "output_runtime_bridge.hpp"
 #include "pi_management_service.hpp"
 #include "insights_station.hpp"
 #include "management_identity.hpp"
@@ -239,10 +241,13 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
     if(!tone.owns_lock())return refuse(409,"capacity");
     std::unique_lock configuration(config_update_mutex(),std::try_to_lock);
     if(!configuration.owns_lock())return refuse(409,"capacity");
+    if(request.method!="GET" && runtime_firmware_busy())return refuse(409,"authority_pending");
     const bool reviewing=request.method=="POST"&&resource.size()==50&&resource.starts_with("operations/")&&resource.ends_with("/review")&&identity(resource.substr(11,32));
     const auto prior_read=readback_;
     readback_.reset();
+    const FirmwareMutation mutation(request.method!="GET"?runtime_firmware_busy:nullptr);
     const auto admit=[&](){
+        FirmwareMutation::check();
         auto guard=authorization.paired?authorization.history->admit_mutation(*authorization.paired):std::optional<PiPairMutationGuard>{};
         if(authorization.paired&&!guard)throw PairedAdmissionHeld();
         return guard;
@@ -551,6 +556,7 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
                     reservation.finish();
                 });
         }catch(const PairedAdmissionHeld &){return refuse(409,"authority_pending");}
+        catch(const FirmwareMaintenance &){return refuse(409,"authority_pending");}
         catch(const ConfigValidationError &){
             llog.logS(WARN,"Settings rejected during ",stage);
             return refuse(400,"candidate_invalid");
@@ -566,6 +572,7 @@ PicoHttpResponse PiLocalManagementService::handle_authorized(const BrowserReques
         if(!receipt)return refuse(503,"recovery_required");
         return document(*receipt,"target-operation",(*receipt)["revision"]);
     }catch(const PairedAdmissionHeld &){return refuse(409,"authority_pending");}
+    catch(const FirmwareMaintenance &){return refuse(409,"authority_pending");}
     catch(const std::exception &error){
         if(std::string(error.what())=="request_id_reuse")return refuse(409,"request_id_reuse");
         return refuse(503,"storage_unavailable");

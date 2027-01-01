@@ -69,6 +69,13 @@ int main(int argc, char **argv) {
   std::signal(SIGPIPE, SIG_IGN);
   network_test::Flash flash;
   wsprrypico::standalone::Store store{flash};
+  network_test::Flash progress_flash;
+  wsprrypico::standalone::Progress progress(progress_flash);
+  if (!progress.load()) return 1;
+  network_test::FixtureFlash<wsprrypico::standalone::flash_layout::signal_size> signal_flash;
+  wsprrypico::standalone::SignalJournal signal(signal_flash);
+  store.signal_journal(signal);
+  store.progress(progress);
   if (!store.load()) return 1;
   if (argc > 3 && std::string(argv[3]) != "blank") {
     auto config = *wsprrypico::standalone::parse_config(network_test::config);
@@ -78,7 +85,7 @@ int main(int argc, char **argv) {
     config.wspr_dial_frequency_hz = 3568600;
     config.pins.rf = 28;
     config.allow_unqualified_frequency = config.allow_non_amateur_frequency = true;
-    if (!store.save(config) || !store.reserve(1'700'000'000'000'000'000ULL)) return 1;
+    if (!store.apply_wspr(config) || !store.reserve(1'700'000'000'000'000'000ULL)) return 1;
   }
   const auto utc_epoch = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::system_clock::now().time_since_epoch()).count());
@@ -99,9 +106,6 @@ int main(int argc, char **argv) {
   api.udp_logging_service(udp_store,udp_sender);
     wsprrypico::logging::Logger udp_logger(device,service.status().boot_id,"pico.local");
     udp_logger.udp_sink(udp_sender);api.logging_service(udp_logger);
-  network_test::Flash progress_flash;
-  wsprrypico::standalone::Progress progress(progress_flash);
-  if (!progress.load()) return 1;
   api.progress_settings(progress);
   // Match the Pico standalone image's active-job connection policy.
   api.set_active_job_connections(true);
@@ -124,9 +128,9 @@ int main(int argc, char **argv) {
     pollfd command{STDIN_FILENO, POLLIN, 0};
     if (argc > 3 && ::poll(&command, 1, 0) > 0 && (command.revents & POLLIN)) {
       std::string input; std::getline(std::cin, input);
-      if (input == "FAIL") { flash.fail = true; std::cout << "ACK" << std::endl; }
-      else if (input == "RESUME") { flash.fail = false; std::cout << "ACK" << std::endl; }
-      else if (input == "RELOAD_STORE") { flash.fail = false; std::cout << (store.load() ? "ACK" : "FAILED") << std::endl; }
+      if (input == "FAIL") { signal_flash.fail = flash.fail = true; std::cout << "ACK" << std::endl; }
+      else if (input == "RESUME") { signal_flash.fail = flash.fail = false; std::cout << "ACK" << std::endl; }
+      else if (input == "RELOAD_STORE") { signal_flash.fail = flash.fail = false; std::cout << (store.load() ? "ACK" : "FAILED") << std::endl; }
       else if (input == "DISABLE_FAIL") { engine.can_disable=false; std::cout << "ACK" << std::endl; }
       else if (input == "STOP") { (void)scheduler.command("STOP"); std::cout << "ACK" << std::endl; }
       else if (input.starts_with("CONFIG ")) { std::cout << scheduler.command(input) << std::flush; }
@@ -158,6 +162,8 @@ int main(int argc, char **argv) {
       }
       else if (input == "DUMP") {
         wsprrypico::standalone::Store reload{flash};
+        wsprrypico::standalone::SignalJournal restored(signal_flash);
+        reload.signal_journal(restored);
         const bool healthy = reload.load();
         std::string config = "null", digest;
         if (reload.config()) {
@@ -170,7 +176,9 @@ int main(int argc, char **argv) {
           redacted.password.clear(); config = wsprrypico::standalone::serialize_config(redacted);
         }
         std::string flash_digest;
-        for (const auto byte : wsprrypico::execution::sha256(flash.bytes)) { flash_digest += "0123456789abcdef"[byte >> 4]; flash_digest += "0123456789abcdef"[byte & 15]; }
+        std::vector<std::uint8_t> contents(flash.bytes.begin(), flash.bytes.end());
+        contents.insert(contents.end(), signal_flash.bytes.begin(), signal_flash.bytes.end());
+        for (const auto byte : wsprrypico::execution::sha256(contents)) { flash_digest += "0123456789abcdef"[byte >> 4]; flash_digest += "0123456789abcdef"[byte & 15]; }
         const auto status_text = scheduler.status();
         const auto status = wsprrypico::execution::json::parse(status_text);
         std::cout << "DUMP {\"healthy\":" << (healthy ? "true" : "false") << ",\"config\":" << config

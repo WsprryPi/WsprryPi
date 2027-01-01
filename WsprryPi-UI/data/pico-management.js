@@ -45,23 +45,59 @@
     let configReview = false, resourceReview = false, lastAttempt = null;
     const originalHints = new Map();
     function failure(message) { const error = new Error(message); error.operatorMessage = true; return error; }
+    const binding = root.managementProfile;
+    let loadingSaved = false;
+    async function loadSavedSettings() {
+        loadingSaved = true;
+        try {
+            const reads = [
+                () => request("member/application"),
+                () => request("member/configuration"),
+                () => stationProgress("load"),
+                root.readSignalStatus,
+                () => grayLineEditor?.load(),
+                () => driveEditor?.load(),
+                () => timingEditor?.load(),
+                () => filterEditor?.load(),
+                root.readLogging,
+                () => managementCarrier === "usb_physical" && root.readUsbSettings(),
+                () => request("network")
+            ];
+            for (const read of reads) {
+                if (!available || !root.canLoadSettings()) break;
+                await read();
+            }
+        } finally {
+            loadingSaved = false;
+            render();
+        }
+    }
     function render() {
         if (!byId("pico-management")) return;
         byId("pico-management").hidden = false;
         resourceRender();
         const carrier = byId("pico-management-carrier");
+        if (binding) {
+            carrier.value = binding.carrier;
+            byId("pico-management-host").value = binding.host;
+        }
         const consumer = carrier && carrier.value.startsWith("consumer_");
         for (const id of ["pico-management-host-field", "pico-management-password-field"]) if (byId(id)) byId(id).hidden = !consumer;
         for (const id of ["pico-management-carrier", "pico-management-host", "pico-management-password", "pico-management-connect", "pico-management-disconnect", "pico-management-state"])
-            if (byId(id)) byId(id).disabled = busy || !canSelect || (id === "pico-management-connect" && consumerConnected);
+            if (byId(id)) byId(id).disabled = busy || loadingSaved || !canSelect || (id === "pico-management-connect" && consumerConnected)
+                || Boolean(binding && (id === "pico-management-carrier" || (id === "pico-management-disconnect" && !consumerConnected)
+                    || (!consumer && ["pico-management-password","pico-management-host"].includes(id))));
+        if (binding) byId("pico-management-recovery").inert = !consumer;
         if (byId("pico-management-recovery")) byId("pico-management-recovery").hidden = !consumer;
-        if (byId("pico-management-inspect")) byId("pico-management-inspect").disabled = busy || !canSelect;
-        if (byId("pico-management-retire")) byId("pico-management-retire").disabled = busy || !canSelect || !retirement || !byId("pico-management-target").value;
-        byId("pico-management").setAttribute("aria-busy", String(busy));
-        root.document.querySelectorAll("[data-pico-remote]").forEach(input => { input.disabled = busy || !available || !loaded; });
-        for (const id of ["pico-remote-load", "pico-network-load"]) byId(id).disabled = busy || !available;
-        for (const id of ["pico-remote-save", "pico-schedules-save"]) byId(id).disabled = busy || !available || !configRevision;
-        byId("pico-network-disable").disabled = busy || !available || !networkRevision;
+        if (byId("pico-management-inspect")) byId("pico-management-inspect").disabled = busy || loadingSaved || !canSelect;
+        if (byId("pico-management-retire")) byId("pico-management-retire").disabled = busy || loadingSaved || !canSelect || !retirement || !byId("pico-management-target").value;
+        byId("pico-management").setAttribute("aria-busy", String(busy || loadingSaved));
+        root.document.querySelectorAll("[data-pico-remote]").forEach(input => { input.disabled = busy || loadingSaved || !available || !loaded; });
+        if (root.finishTransmission && field("enabled"))
+            field("enabled").disabled = busy || loadingSaved || !available || !saved || !configRevision || configReview;
+        for (const id of ["pico-remote-load", "pico-network-load"]) byId(id).disabled = busy || loadingSaved || !available;
+        for (const id of ["pico-remote-save", "pico-schedules-save"]) byId(id).disabled = busy || loadingSaved || !available || !configRevision;
+        byId("pico-network-disable").disabled = busy || loadingSaved || !available || !networkRevision;
         const availability = byId("pico-management-availability");
         if (availability) {
             availability.hidden = available;
@@ -146,12 +182,12 @@
     }
     function progressRender() {
         if (!progressControl("load")) return;
-        progressControl("load").disabled = busy || !available;
+        progressControl("load").disabled = busy || loadingSaved || !available;
         const ready = available && progressRevision && progress;
-        progressControl("save").disabled = busy || !ready || progressTargetMismatch;
+        progressControl("save").disabled = busy || loadingSaved || !ready || progressTargetMismatch;
         const profileOwned = managementCarrier.startsWith("consumer_") && !progressLiveStation;
-        progressControl("apply").disabled = busy || !ready || progressTargetMismatch || profileOwned || progress.draft_revision === "0" || progress.apply_domains.station !== true;
-        if (progressControl("discard")) progressControl("discard").disabled = busy || !ready;
+        progressControl("apply").disabled = busy || loadingSaved || !ready || progressTargetMismatch || profileOwned || progress.draft_revision === "0" || progress.apply_domains.station !== true;
+        if (progressControl("discard")) progressControl("discard").disabled = busy || loadingSaved || !ready;
         if (progressLoaded) member("station-hint").textContent = "Save valid station fields independently; incomplete fields remain drafts. Apply saved station progress separately. Complete station save remains available. Reported WSPR power is message metadata, separate from drive and measured RF output.";
     }
     function progressSummary(value) {
@@ -229,7 +265,7 @@
                 if (!contextReply.ok || context.schema !== "member-resources" || context.carrier !== managementCarrier ||
                     JSON.stringify(context.target) !== JSON.stringify(result.target) || contextReply.headers.get("ETag") !== etag ||
                     typeof context.profile_owned_station !== "boolean") throw new Error("Station application authority changed. Read saved progress again; your draft is preserved.");
-                progressLiveStation = context.profile_owned_station === false && result.applied_station !== null;
+                progressLiveStation = context.profile_owned_station === false;
             }
             progress = result; progressLoaded = true;
             if (action === "load") {
@@ -297,24 +333,24 @@
         const progressReady = available && progressRevision && progress;
         const writable = available && resourceRevision && h?.saved && h.storage_healthy && resources.application.station.storage_healthy && !h.application_error;
         root.document.querySelectorAll("[data-pico-resource]").forEach(input => {
-            input.disabled = busy || (input.dataset.picoResource === "station" ? (!progressReady && (!(writable || (previewReady && resources?.carrier === "usb_physical" && resources.application.station.storage_healthy)) || resources.profile_owned_station)) : !previewReady);
+            input.disabled = busy || loadingSaved || (input.dataset.picoResource === "station" ? (!progressReady && (!(writable || (previewReady && resources?.carrier === "usb_physical" && resources.application.station.storage_healthy)) || resources.profile_owned_station)) : !previewReady);
         });
-        member("amplifier-polarity").disabled = busy || !previewReady || member("amplifier").value === "";
-        member("station-save").disabled = busy || !writable || resources?.profile_owned_station;
+        member("amplifier-polarity").disabled = busy || loadingSaved || !previewReady || member("amplifier").value === "";
+        member("station-save").disabled = busy || loadingSaved || !writable || resources?.profile_owned_station;
         progressRender();
         const si=member('engine')?.value==='i2c';
         if(member('engine')?.options) for(const option of member('engine').options)
             if(option.value==='i2c') option.disabled=!siEditor || !root.WsprryControl?.supported('si5351',resources?.control_capabilities?.si5351);
-        siEditor?.show(si);siEditor?.enable(!busy && Boolean(writable));
-        const gpsWritable = !busy && Boolean(writable) && root.WsprryControl?.supported('gps',resources?.control_capabilities?.gps);
+        siEditor?.show(si);siEditor?.enable(!busy && !loadingSaved && Boolean(writable));
+        const gpsWritable = !busy && !loadingSaved && Boolean(writable) && root.WsprryControl?.supported('gps',resources?.control_capabilities?.gps);
         gpsEditor?.enable(gpsWritable);
         if (member('beacon-save')) member('beacon-save').disabled = !gpsWritable || !gpsObservation;
         if(member('direct-rf')) member('direct-rf').hidden=si;
         if(si) member('rf').disabled=true;
         if(byId('gpio-drive-form')) byId('gpio-drive-form').hidden=si;
-        member("validate").disabled = busy || !previewReady;
-        member("hardware-save").disabled = busy || !writable || !validatedPlan || validatedPlan !== JSON.stringify(hardwareCandidate());
-        for (const name of ["indicator-gp", "polarity"]) member(name).disabled = busy || !previewReady || member("indicator").value !== "external";
+        member("validate").disabled = busy || loadingSaved || !previewReady;
+        member("hardware-save").disabled = busy || loadingSaved || !writable || !validatedPlan || validatedPlan !== JSON.stringify(hardwareCandidate());
+        for (const name of ["indicator-gp", "polarity"]) member(name).disabled = busy || loadingSaved || !previewReady || member("indicator").value !== "external";
         const roles = si ? {button:"button", amplifier:"amplifier", "indicator-gp":"indicator"} : {rf:"RF", button:"button", amplifier:"amplifier", "indicator-gp":"indicator"};
         for (const [name, role] of Object.entries(roles)) for (const option of member(name).options || []) {
             const owner = Object.keys(roles).find(other => other !== name && option.value !== "" && member(other).value === option.value &&
@@ -428,7 +464,7 @@
         feedback.textContent = "Contacting this Pico…";
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 180000);
-        let refreshNetwork = false;
+        let refreshNetwork = false, loadSaved = false;
         try {
             if (resource === 'member/configuration' && method === 'POST' && (body?.config?.pins || beacon)) {
                 // The complete configuration coordinator has its own read binding.
@@ -466,11 +502,16 @@
                     throw failure(message);
                 }
                 if (resource === "member/management") {
-                    if (code === "management_session_already_selected") {
+                    if (code === "management_session_already_selected" || code === "management_context_already_connected") {
                         selectionObserved = false;
                         throw failure("A management session is already active. Read its connection state or disconnect it before selecting another connection.");
                     }
                     consumerConnected = false; explicitDisconnected = true; available = false;
+                    if (code === "target_mismatch") throw failure("Connection refused. Check the device ID and address in the saved profile.");
+                    if (code === "management_busy" || code === "capacity") throw failure("The Pi is busy managing this Pico. Wait for the current request to finish before connecting again.");
+                    if (code === "management_deadline_or_cancelled") throw failure("The connection timed out or was cancelled. Read connection state before trying again.");
+                    if (code === "management_negotiation_failed") throw failure("Pico settings negotiation failed. Check firmware compatibility before reconnecting.");
+                    if (code === "consumer_authentication_or_connection_failed") throw failure("Pico could not confirm the login. Check the saved Wi-Fi password and network connection.");
                     throw failure(code === "radio_session_capacity"
                         ? "All three Pico radio sessions are in use. Inspect occupied logins and explicitly retire the affected login. Older firmware may require its own logout or expiry."
                         : code === "radio_login_pending"
@@ -563,7 +604,7 @@
             } else if (resource === "member/management") {
                 managementCarrier = data.carrier || (body?.action === "connect" ? body.carrier : ["engineering_mtls","usb_physical","disconnect"].includes(body?.action) ? body.action : managementCarrier);
                 consumerConnected = data.connected === true;
-                if (method === "GET") {
+                if (method === "GET" || binding) {
                     if (!["engineering_mtls", "consumer_station", "consumer_ap", "usb_physical", "unsupported", "disconnected"].includes(data.carrier) || typeof data.connected !== "boolean" || typeof data.host !== "string")
                         throw failure("Management connection state could not be read. Select a connection explicitly.");
                     selectionId = data.selection_id; nativeSession = data.session || null;
@@ -575,7 +616,14 @@
                 } else explicitDisconnected = body.action === "disconnect";
                 available = canSelect && (consumerConnected || (!explicitDisconnected && ["network","usb"].includes(root.DeviceCatalogUi?.read().Transport)));
                 invalidateEditors();
-                feedback.textContent = data.carrier === "usb_physical" || body?.action === "usb_physical"
+                if (binding) {
+                    selectionObserved = true;
+                    root.PicoManagement.setAvailability(consumerConnected, canSelect);
+                    loadSaved = consumerConnected && body?.action !== "reconcile" && root.canLoadSettings();
+                    const label = byId("pico-management-carrier").selectedOptions[0]?.textContent || "Pico";
+                    feedback.textContent = consumerConnected ? `${label} connected.`
+                        : `${label} disconnected. ${binding.carrier.startsWith("consumer_") ? "Enter the Pico password and select Connect." : "Select Connect to reconnect."}`;
+                } else feedback.textContent = data.carrier === "usb_physical" || body?.action === "usb_physical"
                     ? "USB management selected. Load saved Pico settings before editing. Wi-Fi and a network password are not required."
                     : consumerConnected && data.carrier?.startsWith("consumer_")
                     ? "Consumer management authenticated for this Pico and boot. Load saved Pico settings before editing. The login password has been cleared."
@@ -599,7 +647,7 @@
                     configReview = keepDraft;
                     saved = data.config;
                     populate(saved, keepDraft);
-                    loaded = true; reconcile = false;
+                    loaded = true; reconcile = loadingSaved && keepDraft;
                     feedback.textContent = keepDraft
                         ? "Saved Pico settings read. Your draft and password entry are preserved. Review the saved values before saving again."
                         : saved ? `Saved Pico settings loaded. Changes preserve settings outside the edited fields.`
@@ -618,15 +666,23 @@
             if (shared) invalidateResources();
             if (resource !== "network" || method !== "GET") { configRevision = ""; target = null; reconcile = loaded; }
             if (resource === "network") networkRevision = "";
-            if (resource === "member/management" && !error.operatorMessage) selectionObserved = false;
+            if (resource === "member/management" && !error.operatorMessage) {
+                selectionObserved = false;
+                if (binding && !recoveryAction) {
+                    feedback.textContent = "The Pi could not confirm the Pico connection. Check connection state before retrying. If the session expired, manage this Pico again.";
+                    return;
+                }
+            }
             feedback.textContent = error.name === "AbortError"
                 ? "Pico request timed out. Its result is unconfirmed. Your draft is preserved; read saved settings before retrying a change."
                 : error.operatorMessage ? error.message
                     : "Pico request or response could not be confirmed. Your draft is preserved; load saved settings before saving again.";
         } finally {
             if (resource === "member/management" && method === "POST" && byId("pico-management-password")) byId("pico-management-password").value = "";
-            clearTimeout(timeout); busy = false; render();
-            if (available && !networkRevision && refreshNetwork)
+            clearTimeout(timeout); busy = false;
+            if (loadSaved) await loadSavedSettings();
+            else render();
+            if (!binding && available && !networkRevision && refreshNetwork)
                 await request("network");
         }
     }
@@ -640,7 +696,7 @@
             if (!onlySchedules) {
                 const expiry = Number(field("expiry").value), power = Number(field("power").value);
                 if (!Number.isSafeInteger(expiry) || expiry < 0 || expiry > 2147483647 || !Number.isInteger(power)) throw new Error("Enter whole-number power and expiry values; expiry must be at most 2147483647.");
-                config = changes(saved, { enabled: field("enabled").checked,
+                config = changes(saved, { enabled: root.finishTransmission ? (saved?.enabled ?? false) : field("enabled").checked,
                     station: { callsign: field("callsign").value, locator: field("locator").value, power_dbm: power },
                     wifi: { ssid: field("ssid").value, ntp_ipv4: field("ntp").value,
                         password: field("password").value || (saved ? null : "") },
@@ -656,6 +712,14 @@
         const result={...value}; delete result.contract; return result;
     }
     const grayLineEditor = root.WsprryGrayLine?.mount(byId('pico-gray-line-controls'), {bootstrap:true,
+        basicHost:byId('pico-basic-wspr'),
+        showBasic:()=>{
+            const view=byId('pico-cw-view');
+            view.value='wspr';
+            view.dispatchEvent(new Event('change'));
+            byId('pico-combined-settings').open=true;
+            byId('pico-basic-wspr').ownerDocument.getElementById('radio-tab').click();
+        },
         onPolicy:active=>{
             for(const key of ['beacon-controls','beacon-saved','beacon-save','beacon-feedback'])
                 if(member(key)) member(key).hidden=active;
@@ -704,7 +768,14 @@
         },afterSave:()=>invalidateEditors()
     }) : null;
     let driveSelection = "";
-    root.PicoManagement = { cancelSolar:()=>grayLineEditor?.cancel?.(), invalidate:invalidateEditors, setAvailability(value, selectable = value) {
+    root.PicoManagement = { cancelSolar:()=>grayLineEditor?.cancel?.(), invalidate() {
+        invalidateEditors();
+        if (binding) {
+            selectionObserved = explicitDisconnected = consumerConnected = false;
+            retirement = nativeSession = null;
+            managementCarrier = "";
+        }
+    }, setAvailability(value, selectable = value) {
         const selectedDrive = root.DeviceCatalogUi?.read?.() || {};
         const key = JSON.stringify(['Transport','Endpoint','USB Serial','Device ID','Hostname','TCP Port'].map(k=>selectedDrive[k]));
         if (driveSelection && key !== driveSelection) { invalidateEditors(); progressLoaded = false; }
@@ -722,6 +793,20 @@
     } };
     function init() {
         if (!byId("pico-management")) return;
+        if (binding) {
+            byId("pico-management-connect").textContent = "Connect";
+            const selector = byId("pico-management-carrier");
+            for (const option of Array.from(selector.options)) if (option.value !== binding.carrier) option.remove();
+            byId("pico-management-host").readOnly = true;
+            byId("pico-management-host-hint").textContent = "To change the address, edit the saved device.";
+            byId("pico-management-carrier-hint").textContent = "This connection is set by the saved device.";
+            byId("pico-management-connection-feedback").textContent = "Checking connection…";
+            byId("pico-management-password").addEventListener("keydown", event => {
+                if (event.key !== "Enter" || event.isComposing) return;
+                event.preventDefault();
+                if (!event.repeat && binding.carrier.startsWith("consumer_")) byId("pico-management-connect").click();
+            });
+        }
         for (const id of Object.keys(values(null))) originalHints.set(id, byId(`pico-remote-${id}-hint`)?.textContent || "");
         byId("pico-management-carrier")?.addEventListener("change", () => {
             if (byId("pico-management-password")) byId("pico-management-password").value = "";
@@ -737,10 +822,10 @@
             render();
         });
         byId("pico-management-connect")?.addEventListener("click", () => {
-            const carrier = byId("pico-management-carrier").value;
+            const carrier = binding?.carrier || byId("pico-management-carrier").value;
             return request("member/management", "POST", ["engineering_mtls","usb_physical"].includes(carrier)
                 ? { action: carrier }
-                : { action: "connect", carrier, host: byId("pico-management-host").value,
+                : { action: "connect", carrier, host: binding?.host || byId("pico-management-host").value,
                     password: byId("pico-management-password").value });
         });
         byId("pico-management-inspect")?.addEventListener("click", () => {
@@ -790,6 +875,22 @@
         });
         byId("pico-remote-load").addEventListener("click", () => request("member/configuration"));
         byId("pico-network-load").addEventListener("click", () => request("network"));
+        if (root.finishTransmission) field("enabled").addEventListener("change", async () => {
+            const enable = field("enabled").checked;
+            field("enabled").checked = !!saved?.enabled;
+            if (!configRevision || !target || !saved || configReview || busy) return;
+            if (!enable) {
+                await root.finishTransmission();
+                configRevision = "";
+                configReview = true;
+                field("enabled").disabled = true;
+                byId("pico-remote-enabled-hint").textContent = "Check Transmitter Status and read saved settings before enabling again.";
+                render();
+                return;
+            }
+            await request("member/configuration", "POST", {schema:"pico-settings", target,
+                operation:"save", config:{enabled:true}}, configRevision);
+        });
         byId("pico-remote-save").addEventListener("click", () => save(false));
         byId("pico-schedules-save").addEventListener("click", () => save(true));
         byId("pico-network-disable").addEventListener("click", () => request("network", "PUT", { enabled: false }, networkRevision));

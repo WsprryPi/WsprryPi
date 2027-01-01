@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "output_runtime_bridge.hpp"
 #include "browser_admission.hpp"
 #include "application_control/local_transport.hpp"
 #include "backend_http_guard.hpp"
@@ -65,6 +66,7 @@ Json RecoveryBrowserAdmission::issue(const std::string &host,bool secure){
     const auto id=random(),csrf=random();retained.push_back({{"host",host},{"created_utc",timestamp},
         {"cookie_sha256",PiManagementJournal::digest(id)},{"csrf_sha256",PiManagementJournal::digest(csrf)}});value["leases"]=std::move(retained);
     const auto expected=PiManagementJournal::read_private_record(impl_->path);
+    if(runtime_firmware_busy())throw LocalCommandRefused(LocalRefusal::Busy);
     (void)PiManagementJournal::publish_private_record(impl_->path,expected,value.dump());
     return {{"schema","recovery-browser-admission/1"},{"csrf",csrf},{"cookie",std::string(cookie)+"="+id+
         "; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400"+(secure?"; Secure":"")}};
@@ -73,6 +75,7 @@ bool RecoveryBrowserAdmission::permits(const httplib::Request &request){
     for(const auto *header:{"Host","Origin","Cookie","Content-Type","X-WsprryPi-Recovery-CSRF"})if(request.get_header_value_count(header)>1)return false;
     const auto id=selected_cookie(request);if(id.empty())return false;
     const bool read=request.method=="GET"||request.method=="HEAD";
+    if(!read&&runtime_firmware_busy())return false;
     if(!read&&(request.method!="POST"||request.get_header_value("Content-Type")!="application/json"||
         !request.has_header("Origin")||!hex(Json(request.get_header_value("X-WsprryPi-Recovery-CSRF")))))return false;
     const auto origin=request.has_header("Origin")?std::optional(request.get_header_value("Origin")):std::nullopt;

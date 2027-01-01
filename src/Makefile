@@ -2280,6 +2280,18 @@ $(addprefix $(BIN_DIR)/,pi_managed_main_fixture native_recurrence_main_fixture p
 scheduling-autonomy-test: $(BIN_DIR)/scheduling_autonomy_fixture
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/scheduling_autonomy_test.py --fixture "$(abspath $(BIN_DIR)/scheduling_autonomy_fixture)" --output "$(abspath ../build/scheduling-autonomy)"
 
+# Isolated Linux only. Mount empty tmpfs directories at /var/lib/wsprrypi
+# and /var/lib/wsprrypi-apt in a disposable container for the real hold paths.
+.PHONY: pi-firmware-resume-test
+pi-firmware-resume-test:
+	$(Q)$(MAKE) --no-print-directory BACKENDS=simulated ANCILLARY_GPIO=0 WSPRRYPI_PACKAGED=1 SUDO= $(BIN_DIR)/pi_firmware_resume_fixture
+	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/pi_managed_main_test.py --fixture "$(BIN_DIR)/pi_firmware_resume_fixture" --firmware-resume
+
+# Keep the pause out of the application and the ordinary managed-main fixture.
+$(BIN_DIR)/pi_firmware_resume_fixture: tests/pi_managed_main_fixture.cpp tests/software_control_runtime.hpp config_handler.cpp $(OBJ_DIR_DEBUG)/tests/pi_managed_production_main.o $(SEMANTICS_TEST_DEPS)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)$(CXX) $(CXX_DEBUG_FLAGS) -Itests -DWSPRRYPI_FIRMWARE_RESUME_FIXTURE $(filter-out %/config_handler.o,$(filter %.cpp %.o,$^)) -o $@ $(LDFLAGS)
+
 pi-managed-main-test: $(BIN_DIR)/pi_managed_main_fixture
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/pi_managed_main_test.py --fixture "$(BIN_DIR)/pi_managed_main_fixture"
 	$(Q)WSPRRYPI_DISABLE_HARDWARE_ACCESS=1 python3 -B tests/pi_managed_main_test.py --fixture "$(BIN_DIR)/pi_managed_main_fixture" --network-safety-off

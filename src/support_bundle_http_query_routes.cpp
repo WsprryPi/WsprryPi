@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "support_bundle_http_internal.hpp"
 
 #include <string>
@@ -22,6 +23,7 @@ void register_query_routes(
                 return;
             }
 
+            if (runtime_firmware_busy()) { set_error(response, 409, "pico_firmware_maintenance"); return; }
             switch (manager.delete_download(id).status) {
             case SupportBundleDownloadDeletionStatus::removed:
             case SupportBundleDownloadDeletionStatus::already_removed:

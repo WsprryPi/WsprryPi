@@ -79,10 +79,10 @@ PicoHttpResponse DeviceBrowserApi::handle_control(const BrowserRequest &r,bool p
     if (r.method == "POST") { usb_resource_reads_.clear(); member_context_.clear(); member_revision_.clear(); legacy_read_required_ = true; alias_reads_required_ = {"network"}; }
     return management_("member/management", r.method, r.body, {}, {});
   }
-  for (const std::string resource : {"status","wifi","hostname","logging","udp-logging","udp-logging/capabilities","udp-logging/test","udp-logging/test/capabilities","restart","ap","schedules/stop","progress","progress/update","progress/apply","gpio-drive","gpio-drive-progress","amplifier-timing","filter-selector","si5351","gps","gray-line","solar"}) {
+  for (const std::string resource : {"status","wifi","hostname","logging","udp-logging","udp-logging/capabilities","udp-logging/test","udp-logging/test/capabilities","restart","ap","schedules/stop","message-schedule","progress","progress/update","progress/apply","gpio-drive","gpio-drive-progress","amplifier-timing","filter-selector","si5351","gps","gray-line","solar"}) {
     if (r.path != "/api/control/v1/member/" + resource) continue;
-    const bool read = r.method == "GET" && (resource == "status" || resource == "schedules/stop" || resource == "gps" || resource == "si5351" || resource == "wifi" || resource == "hostname" || resource == "logging" || resource == "udp-logging" || resource == "udp-logging/capabilities" || resource == "udp-logging/test/capabilities" || resource == "progress" || (resource == "gpio-drive" || resource == "amplifier-timing" || resource == "filter-selector" || resource == "gray-line" || resource == "solar") || resource == "gpio-drive-progress");
-    const bool write = (r.method == "PUT" && (resource == "wifi" || resource == "hostname" || resource == "logging" || resource == "udp-logging" || (resource == "gpio-drive" || resource == "amplifier-timing" || resource == "filter-selector" || resource == "gray-line" || resource == "solar") || resource == "gpio-drive-progress")) ||
+    const bool read = r.method == "GET" && (resource == "status" || resource == "message-schedule" || resource == "schedules/stop" || resource == "gps" || resource == "si5351" || resource == "wifi" || resource == "hostname" || resource == "logging" || resource == "udp-logging" || resource == "udp-logging/capabilities" || resource == "udp-logging/test/capabilities" || resource == "progress" || (resource == "gpio-drive" || resource == "amplifier-timing" || resource == "filter-selector" || resource == "gray-line" || resource == "solar") || resource == "gpio-drive-progress");
+    const bool write = (r.method == "PUT" && (resource == "message-schedule" || resource == "wifi" || resource == "hostname" || resource == "logging" || resource == "udp-logging" || (resource == "gpio-drive" || resource == "amplifier-timing" || resource == "filter-selector" || resource == "gray-line" || resource == "solar") || resource == "gpio-drive-progress")) ||
         (r.method == "DELETE" && resource == "wifi") ||
         (r.method == "POST" && (resource == "schedules/stop" || resource == "udp-logging/test" || resource == "gpio-drive-progress" || resource == "restart" || resource == "ap" || resource == "progress/update" || resource == "progress/apply"));
     if (!read && !write) return error(404,"not_found");
@@ -93,14 +93,16 @@ PicoHttpResponse DeviceBrowserApi::handle_control(const BrowserRequest &r,bool p
       const auto state=management_("member/management","GET",{},{},{});
       if (state.status!=200) return error(409,"member_read_required");
       const auto value=strict_browser_json(state.body);
-      if (resource != "status" && resource != "schedules/stop" && !resource.starts_with("udp-logging") && resource != "gpio-drive" && resource != "amplifier-timing" && resource != "filter-selector" && resource != "si5351" && resource != "gps" && resource != "gray-line" && resource != "solar" && resource != "gpio-drive-progress" && !resource.starts_with("progress") && value.value("carrier","")!="usb_physical") return error(409,"usb_management_required");
+      if (resource != "status" && resource != "message-schedule" && resource != "schedules/stop" && !resource.starts_with("udp-logging") && resource != "gpio-drive" && resource != "amplifier-timing" && resource != "filter-selector" && resource != "si5351" && resource != "gps" && resource != "gray-line" && resource != "solar" && resource != "gpio-drive-progress" && !resource.starts_with("progress") && value.value("carrier","")!="usb_physical") return error(409,"usb_management_required");
       selection=value.at("selection_id").get<std::string>();
     } catch (...) { return error(409,"member_read_required"); }
     const auto key=resource=="udp-logging/test"?"udp-logging":resource.starts_with("progress/")?"progress":(resource=="restart" || resource=="ap")?"hostname":resource;
     if (write) {
       const auto found=usb_resource_reads_.find(key);
       if (r.revision.empty()) return error(428,"revision_required");
-      if (found==usb_resource_reads_.end() || found->second!=std::pair{selection,r.revision}) return error(409,"member_read_required");
+      if (found==usb_resource_reads_.end()) return error(428,"revision_required");
+      if (found->second.first!=selection) return error(409,"connection_changed");
+      if (found->second.second!=r.revision) return error(412,"revision_conflict");
       try { if (!strict_browser_json(r.body).is_object()) return error(400,"invalid_json"); }
       catch (...) { return error(400,"invalid_json"); }
       // A mutation can change the global revision. Every editor must read again.
@@ -129,8 +131,9 @@ PicoHttpResponse DeviceBrowserApi::handle_control(const BrowserRequest &r,bool p
     } catch (...) { return error(409,"member_read_required"); }
     if (!read) {
       if (r.revision.empty()) return error(428,"revision_required");
-      if (member_context_.empty() || r.member_context != member_context_ || r.revision != member_revision_ || selection != member_selection_)
+      if (member_context_.empty() || r.member_context != member_context_ || selection != member_selection_)
         return error(409,"member_read_required");
+      if (r.revision != member_revision_) return error(412,"revision_conflict");
     }
     if (!preview) { member_context_.clear(); member_revision_.clear(); }
     if (write) { legacy_read_required_ = true; alias_reads_required_ = {"network"}; }

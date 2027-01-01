@@ -15,6 +15,7 @@ PersistentConfiguration recovery_destination_settings(const PersistentConfigurat
     if(source.role==StateRole::Pi){
         result.configuration["WSPR"]=from.configuration["WSPR"];
         result.configuration["CW"]=from.configuration["CW"];
+        result.private_settings.cw_profiles=from.private_settings.cw_profiles;
         for(const auto *field:{"Mode","Transmit","Enable on Boot"})result.configuration["Operation"][field]=from.configuration["Operation"][field];
         result.private_settings.startup_loop_tx=from.private_settings.startup_loop_tx;
         result.private_settings.startup_tx_iterations=from.private_settings.startup_tx_iterations;

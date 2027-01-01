@@ -527,6 +527,8 @@ class Store:
                 records.append((path.parent,value))
         complete, unchanged, pending = [],[],[]
         for path,record in records:
+            if record.get('recover_update') is True and record.get('stage') == 'complete' and not record['recovery_required']:
+                continue  # Keep both sides of the correction for recovery review.
             (pending if record['recovery_required'] else complete if record.get('stage') == 'complete' else unchanged).append(path)
         if retain_history:
             return len(pending)

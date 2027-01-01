@@ -243,7 +243,7 @@ std::string canonical_pi_management_json(const nlohmann::json &value) {
 }
 PicoHttpResponse controller_target_error(unsigned status,std::string_view requested) {
     static const auto definitions=Json::parse(controller_document_definitions());
-    const auto &codes=definitions["target-operation"]["properties"]["error"]["anyOf"][1]["properties"]["code"]["enum"];
+    const auto &codes=definitions["target-error"]["properties"]["error"]["properties"]["code"]["enum"];
     std::string code(requested);
     if(std::find(codes.begin(),codes.end(),code)==codes.end()) {
         switch(status) {

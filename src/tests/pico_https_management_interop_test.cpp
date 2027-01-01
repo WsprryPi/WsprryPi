@@ -9,6 +9,29 @@ using namespace wsprrypi;
 using namespace std::chrono_literals;
 #define CHECK(x) do { if (!(x)) throw std::runtime_error(std::string(#x) + " at " + std::to_string(__LINE__)); } while (false)
 namespace {
+struct ConsumerReply : byte_stream::ByteStream {
+  unsigned reads{}, writes{};
+  bool extra{}, broken{}, unsent{}, partial{};
+  byte_stream::IoResult read(std::span<std::uint8_t> dest) override {
+    if (partial && reads) return {byte_stream::IoState::Failed};
+    if (broken) return {byte_stream::IoState::Closed};
+    if (++reads == 1) {
+      const std::string data="HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: application/octet-stream\r\n\r\nOK";
+      const auto size = data.size() - (partial ? 1 : 0);
+      std::copy_n(data.begin(),size,dest.begin());
+      return {byte_stream::IoState::Progress,size};
+    }
+    if (reads == 2) return {byte_stream::IoState::WouldBlock};
+    if (extra) return {byte_stream::IoState::Progress,1};
+    return {byte_stream::IoState::Closed};
+  }
+  byte_stream::IoResult write(std::span<const std::uint8_t> data) override {
+    ++writes;
+    if (unsent) return {byte_stream::IoState::Failed};
+    return {byte_stream::IoState::Progress,data.size()};
+  }
+  void close() noexcept override {}
+};
 struct Resolver : TlsResolver {
   std::vector<std::string> addresses{"127.0.0.1"};
   std::string host;
@@ -27,6 +50,32 @@ struct Clock {
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
   try {
+    for (bool unsent : {false,true}) {
+      ConsumerReply stream;
+      stream.unsent=unsent;
+      stream.broken=true;
+      const auto reply=json_http_exchange(stream,[]{return Clock{}.now_ms();},"POST",Clock{}.now_ms()+2000,true,true);
+      CHECK(reply.status==503 && stream.writes==1);
+      CHECK(std::string_view(reply.trace.stage)==(unsent?"send_failed":"receive_eof"));
+      CHECK(reply.trace.sent==(unsent?0u:4u) && !reply.trace.received && !reply.trace.wire_status);
+      CHECK(reply.loss==(unsent ? HttpLoss::BeforeSend : HttpLoss::AwaitingReply));
+    }
+    {
+      ConsumerReply stream;
+      stream.partial=true;
+      const auto reply=json_http_exchange(stream,[]{return Clock{}.now_ms();},"POST",Clock{}.now_ms()+2000,true,true);
+      CHECK(reply.status==503 && reply.trace.wire_status==200);
+      CHECK(reply.trace.received+1==reply.trace.expected && std::string_view(reply.trace.stage)=="receive_failed");
+      const auto expired=json_http_exchange(stream,[]{return 1;},"POST",1,true,true);
+      CHECK(!expired.trace.sent && std::string_view(expired.trace.stage)=="exchange_deadline");
+    }
+    for (bool extra : {false,true}) {
+      ConsumerReply stream;
+      stream.extra=extra;
+      const auto reply=json_http_exchange(stream,[]{return Clock{}.now_ms();},"POST",Clock{}.now_ms()+2000,true,true);
+      CHECK(std::string_view(reply.trace.stage)==(extra?"trailing_bytes":"complete"));
+      CHECK(reply.loss==HttpLoss::None && stream.reads==3 && stream.writes==1 && reply.status==(extra?502u:200u));
+    }
     Clock clock;
     const std::string directory = argv[1];
     const std::string hostname = "wsprrypico-" + std::string(32, 'a') + ".local";

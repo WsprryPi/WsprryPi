@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "pi_band_selector_hardware.hpp"
 #include "pi_band_selector_domain.hpp"
 #include "pi_band_selector_allocation.hpp"
@@ -102,11 +103,14 @@ void apply_profile(WsprTransmitter &tx, const Json &document, const Json &ptt,
         const bool unchanged = d.active == document && d.ptt == ptt &&
             !d.activation_held.load() && d.fault.empty() &&
             (!runtime || runtime->status().at("fault") == "");
+        const bool previous_hold = d.activation_held.load();
         d.busy = true;
         d.activation_held.store(true);
         lock.unlock();
+        bool persisted = false;
         try {
             persist();
+            persisted = true;
             if (!unchanged) {
                 if (runtime) {
                     runtime->shutdown(true);
@@ -162,7 +166,11 @@ void apply_profile(WsprTransmitter &tx, const Json &document, const Json &ptt,
         } catch (const std::exception &error) {
             if (!lock.owns_lock()) lock.lock();
             d.busy = false;
-            d.fault = error.what();
+            // Only a known pre-journal refusal leaves the old route intact.
+            if (!persisted && dynamic_cast<const FirmwareMaintenance *>(&error))
+                d.activation_held.store(previous_hold);
+            else
+                d.fault = error.what();
             throw;
         }
     });

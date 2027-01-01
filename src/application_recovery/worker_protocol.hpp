@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "output_runtime_bridge.hpp"
 #include "application_control/local_transport.hpp"
 #include <set>
 #include <vector>
 namespace wsprrypi::recovery_worker_protocol {
 inline void require(bool valid){if(!valid)throw LocalControlError(LocalControlError::Code::Protocol);}
 inline std::string request_frame(const nlohmann::json &value){auto bytes=value.dump()+"\n";require(bytes.size()<=144*1024);return bytes;}
+// Browser and administrator commands share the same worker pipe. Check under
+// its mutex after serialization, before sending any byte or poisoning the pipe.
+inline bool maintenance_blocks(const nlohmann::json &command){
+    if(!runtime_firmware_busy())return false;
+    if(!command.is_object()||!command.contains("action"))return true;
+    const auto &action=command.at("action");
+    return action!="list" && action!="list.summary" && action!="status" &&
+        !(action=="review" && command.contains("review") &&
+          command.at("review")==nlohmann::json{{"action","read"}});
+}
 inline std::string configuration_frame(const nlohmann::json &value){
     const auto bytes=value.dump();require(bytes.size()<=32768);std::string frame(4,'\0');
     for(unsigned index=0;index<4;++index)frame[index]=static_cast<char>((bytes.size()>>(24-index*8))&255);

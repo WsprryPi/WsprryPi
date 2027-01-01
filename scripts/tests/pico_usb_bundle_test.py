@@ -366,6 +366,52 @@ class DistributionTests(unittest.TestCase):
         with patch.object(bundle,'Network',side_effect=AssertionError('recovery requested network')):
             code,result=self.invoke('recover','--transaction',str(path))
         self.assertEqual(code,0);self.assertEqual(result['marker'],'0.1.1');self.assertEqual(result['saved'],'untouched')
+    def test_recover_update_requires_private_wifi_validation(self):
+        manifest,payload=fixture()
+        payload['usb_installer.py'] += b'\ndef recover_update_checkpoint(): pass\n'
+        code,result=entry.invoke(manifest,payload,['recover-update'])
+        self.assertEqual(code,2)
+        self.assertTrue(result['recovery_required'])
+        self.assertNotIn('marker',result)
+        payload['usb_installer.py'] += b'def private_migration_progress(data, public): pass\n'
+        code,result=entry.invoke(manifest,payload,['recover-update'])
+        self.assertEqual((code,result['marker']),(0,manifest['installer_version']))
+
+    def test_recover_update_uses_checked_successor_and_preserves_original(self):
+        original=self.select()
+        old=self.store.snapshot(self.state,original)/(SERIAL+'-failed')
+        old.mkdir(mode=0o700)
+        tx=old/'transaction.json'
+        tx.write_text(json.dumps(dict(schema='wsprrypico-usb-transaction/1',serial=SERIAL,
+                                      recovery_required=True,stage='failed')))
+        evidence=tx.read_bytes()
+        self.store.refresh(Network(*fixture(101,'0.1.2')),force=True)
+        plan=self.cache/('2'*32)
+        self.invoke('plan','--output',str(plan))
+        args=['recover-update','--transaction',str(tx),'--bundle',str(plan)]
+        code,result=self.invoke(*args)
+        self.assertEqual(code,2)
+        self.assertTrue(result['recovery_required'])
+        with patch.object(entry,'invoke',return_value=(0,{})) as core:
+            self.invoke(*args)
+            manifest,_,argv=core.call_args.args
+            self.assertEqual(manifest['installer_version'],'0.1.2')
+            self.assertEqual(argv[:len(args)],args)
+            self.assertEqual(Path(argv[-1]).name,self.store.planned(plan.name))
+            with self.assertRaises(ValueError):
+                self.invoke('recover-update','--bundle',str(plan))
+            core.assert_called_once()
+            self.invoke(*args[:3],'--local-bundle',str(plan))
+            self.assertEqual(core.call_args.args[2][3:5],['--local-bundle',str(plan)])
+            with self.assertRaises(ValueError):
+                self.invoke(*args[:3],'--local-bundle',str(self.base/'unplanned'))
+        link=old.parent/('.successor-'+old.name+'.json')
+        link.write_text('{}')
+        with self.assertRaisesRegex(ValueError,'linked correction'):
+            self.invoke('recover','--transaction',str(tx))
+        self.assertEqual(tx.read_bytes(),evidence)
+        self.assertEqual(self.store.recovery(tx,self.state)[0]['installer_version'],'0.1.1')
+
     def test_lost_snapshot_refuses_instead_of_substituting_current_tool(self):
         identity=self.select();bucket=self.store.snapshot(self.state,identity)
         tx=bucket/(SERIAL+'-pending')/'transaction.json';tx.parent.mkdir();tx.write_text('{}')

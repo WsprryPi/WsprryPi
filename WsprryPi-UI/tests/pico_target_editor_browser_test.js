@@ -4,6 +4,12 @@
 const os=require('node:os'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),net=require('node:net');
 const {waitForPhp,createBrowserProfile,freePort,waitFor,launchBrowser,finishFixture,spawnFixtureChild,waitForSpawn,closeServer}=require('./browser_harness.js');
 module.exports=async function exercise({backendOrigin,socketPort,profiles,failA,repairA,dumpA}) {
+ const {nextCwStart}=require('../data/pico-target-editors.js');
+ const ns=stamp=>BigInt(Date.parse('2027-01-'+stamp+'Z'))*1000000n;
+ for(const [now,lead,expected] of [['01T23:59:57',2,'01T23:59:59'],['01T23:59:58',2,'02T00:06:59'],
+   ['01T23:59:57',3,'02T00:06:59'],['01T23:59:59',2,'02T00:06:59']])
+   assert.equal(nextCwStart(ns(now),BigInt(lead)*1000000000n,59,59,7),ns(expected));
+ assert.equal(nextCwStart(ns('01T10:59:59'),2000000000n,0,5,7),ns('01T11:03:05'));
  const ui=path.resolve(__dirname,'..'),backend=new URL(backendOrigin),phpPort=await freePort(),sockets=new Set(),requests=[];
  let php,proxy,chrome,client,profile,failure,delay=false,release,held,dropStop=false;
  const output=process.env.WSPRRYPI_EDITOR_SCREENSHOTS||path.join(os.tmpdir(),'issue473-target-editor-ui');fs.mkdirSync(output,{recursive:true});
@@ -45,7 +51,7 @@ module.exports=async function exercise({backendOrigin,socketPort,profiles,failA,
    await waitFor(()=>run(`document.getElementById('pico-target-identity').textContent.includes('${id.repeat(32)}') && document.getElementById('pico-remote-load') && !document.getElementById('pico-remote-load').disabled && document.getElementById('pico-management').getAttribute('aria-busy')==='false'`),'bound '+id+' editor',30000);
    assert.equal(await run("document.activeElement.id"),'setup-device','Device selection preserves keyboard focus');
   };
-  const load=async()=>{await run("document.getElementById('scheduling-tab').click();document.getElementById('pico-combined-settings').open=true;document.getElementById('pico-remote-load').click()");await waitFor(()=>run("!document.getElementById('pico-remote-save').disabled && document.getElementById('pico-management').getAttribute('aria-busy')==='false'"),'saved target settings',30000);};
+  const load=async()=>{await run("document.getElementById('radio-tab').click();document.getElementById('pico-combined-settings').open=true;document.getElementById('pico-remote-load').click()");await waitFor(()=>run("!document.getElementById('pico-remote-save').disabled && document.getElementById('pico-management').getAttribute('aria-busy')==='false'"),'saved target settings',30000);};
   const draft=async value=>run(`document.getElementById('pico-remote-callsign').value='${value}';document.getElementById('pico-remote-callsign').dispatchEvent(new Event('input',{bubbles:true}));`);
   await client.send('Page.navigate',{url:origin+'/index.php?page=operation'});
   await waitFor(()=>run("window.ControllerMode?.ready && TargetOperation.options().length===2"),'two production controller targets in Operation',20000);
@@ -55,10 +61,10 @@ module.exports=async function exercise({backendOrigin,socketPort,profiles,failA,
    await waitFor(()=>run(`document.getElementById('operationTargetIdentity').textContent.includes('${id.repeat(32)}') && document.getElementById('operationTargetFeedback').textContent.includes('Current device status read')`),'verified Operation target '+id,30000);
    assert(await run("document.getElementById('controllerHostIdentity').textContent.includes('cccccccccccccccccccccccccccccccc') && document.getElementById('operationLocalView').hidden"));
   }
-  await navigate();await manage('a');await load();await draft('K1ABC');
+  await navigate();await manage('a');assert(await run("!document.getElementById('pico-remote-save').disabled"),'automatic configuration read');await load();await draft('K1ABC');
   assert.equal(await run("document.getElementById('setup-device').closest('form,[role=tablist]')"),null);
   assert.equal(await run("document.getElementById('pico-remote-callsign').closest('form')"),null);
-  assert.equal(await run("document.getElementById('pico-remote-callsign').closest('[role=tabpanel]').id"),'setup-pico-scheduling');
+  assert.equal(await run("document.getElementById('pico-remote-callsign').closest('[role=tabpanel]').id"),'setup-pico-signal');
   assert.equal(await run("document.getElementById('pico-member-rf').closest('[role=tabpanel]').id"),'setup-pico-io');
   assert.equal(await run("document.getElementById('gpio-drive-select').closest('[role=tabpanel]').id"),'setup-pico-transmitter');
   assert.equal(await run("document.getElementById('pi-hardware-tab').textContent.trim()"),'Device I/O');
@@ -67,6 +73,75 @@ module.exports=async function exercise({backendOrigin,socketPort,profiles,failA,
 
   assert.equal(await run("document.getElementById('setup-pico-scheduling').textContent.includes('Keyed-message')"),true);
   assert.equal(await run("document.getElementById('pico-gray-line-controls').closest('[role=tabpanel]').id"),'setup-pico-scheduling');
+  assert.equal(await run("document.querySelectorAll('[data-solar=basic]').length"),1);
+  await run("document.getElementById('scheduling-tab').click()");
+  await waitFor(()=>run("document.getElementById('setup-pico-scheduling').classList.contains('show')"),'Solar pane visible');
+  await run("document.querySelector('#pico-gray-line-controls [data-edit-basic]').click()");
+  await waitFor(()=>run("document.querySelector('#pico-basic-wspr [data-solar=basic]').getClientRects().length>0"),'Basic editor in Signal Setup');
+  for(const width of [1440,390]){
+   await client.send('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:width<768});
+   await run("document.getElementById('pico-basic-wspr').scrollIntoView({behavior:'instant'});window.scrollBy(0,-100)");
+   await client.settleRendering();
+   assert(await run('document.documentElement.scrollWidth<=innerWidth'),'Basic frequencies fit viewport');
+   const shot=await client.send('Page.captureScreenshot',{format:'png'});
+   fs.writeFileSync(path.join(output,'basic-'+width+'.png'),Buffer.from(shot.data,'base64'));
+  }
+  await run("document.getElementById('pico-cw-view').value='cw';document.getElementById('pico-cw-view').dispatchEvent(new Event('change'));document.getElementById('pico-cw-read').click()");
+  await waitFor(()=>run("!document.getElementById('pico-cw-fields').disabled"),'authenticated CW profile read',30000);
+  assert.match(await run("document.getElementById('pico-cw-preview').textContent"),/^CW start preview .* UTC/);
+  for(const width of [1440,390]){
+   await client.send('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<768});
+   await run("document.getElementById('pico-cw-preview').scrollIntoView({behavior:'instant',block:'center'})");
+   await client.settleRendering();
+   assert(await run('document.documentElement.scrollWidth<=innerWidth'));
+   const shot=await client.send('Page.captureScreenshot',{format:'png'});
+   fs.writeFileSync(path.join(output,'cw-preview-'+width+'.png'),Buffer.from(shot.data,'base64'));
+  }
+  assert.equal(await run(`(()=>{
+    const field=name=>document.getElementById('pico-cw-'+name);
+    field('text').value='ET';
+    field('speed-3').click();
+    const result=field('duration').textContent;
+    field('text').value='';
+    field('text').dispatchEvent(new Event('input',{bubbles:true}));
+    return result;
+  })()`),'Transmission length: 21.000001 seconds including copies and gaps.');
+  await run(`(()=>{
+    const field=name=>document.getElementById('pico-cw-'+name);
+    field('mark').value='14096900';
+    field('text').value='ET';
+    field('text').dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await waitFor(()=>run("!document.getElementById('pico-cw-restore').hidden"),'saved QRSS draft',15000);
+  assert.deepEqual(await run(`(()=>{
+    const field=name=>document.getElementById('pico-cw-'+name);
+    const choose=value=>{
+      field('mode').value=value;
+      for(const type of ['input','change'])field('mode').dispatchEvent(new Event(type,{bubbles:true}));
+    };
+    const confirm=window.confirm;
+    let prompts=0;
+    try {
+      window.confirm=()=>{prompts++;return false;};
+      choose('fskcw');
+      field('text').value='KEEP';
+      field('text').dispatchEvent(new Event('input',{bubbles:true}));
+      choose('qrss');
+      const cancelled=[prompts,field('mode').value,field('text').value,field('space').disabled];
+      window.confirm=()=>true;
+      choose('qrss');
+      return [...cancelled,field('mode').value,field('text').value,field('space').disabled];
+    } finally { window.confirm=confirm; }
+  })()`),[1,'fskcw','KEEP',false,'qrss','ET',true]);
+  for(const width of [1440,390]){
+   await client.send('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:width<768});
+   await run("document.getElementById('pico-mode-editor').scrollIntoView({behavior:'instant'});window.scrollBy(0,-90)");
+   await client.settleRendering();
+   assert(await run('document.documentElement.scrollWidth<=innerWidth'),'Pico CW settings fit viewport');
+   const shot=await client.send('Page.captureScreenshot',{format:'png'});
+   fs.writeFileSync(path.join(output,'cw-'+width+'.png'),Buffer.from(shot.data,'base64'));
+  }
+  await run("document.getElementById('pico-cw-view').value='wspr';document.getElementById('pico-cw-view').dispatchEvent(new Event('change'));document.getElementById('scheduling-tab').click()");
   for(const theme of ['light','dark'])for(const width of [1440,390]){
    await client.send('Emulation.setDeviceMetricsOverride',{width,height:1100,deviceScaleFactor:1,mobile:width<768});
    await run(`applyThemePreference('${theme}');document.getElementById('setup-pico-scheduling').scrollIntoView({behavior:'instant'});window.scrollBy(0,-120)`);await client.settleRendering();

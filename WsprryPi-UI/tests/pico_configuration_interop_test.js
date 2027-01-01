@@ -88,7 +88,11 @@ function lines(process) {
     persisted=await dump(); assert.equal(persisted.config.wifi.ssid,'draft-network');
     assert.equal(persisted.config.expires_utc_s,1900000000);
     assert.equal(persisted.password_sha256,crypto.createHash('sha256').update('explicit-new-password').digest('hex'));
-    // Ordinary enable/time-server edits and explicit reset preserve other fields.
+    // Commit the time server before explicitly enabling the applied profile.
+    b.element('pico-remote-ntp').value='192.0.2.2';
+    await b.click('pico-remote-save');
+    assert.equal(calls.at(-1).result.status,200);
+    assert.equal((await dump()).config.enabled,false);
     for (const enabled of [true,false]) {
       b.element('pico-remote-enabled').checked=enabled;
       b.element('pico-remote-ntp').value=enabled?'192.0.2.2':loaded.wifi.ntp_ipv4;

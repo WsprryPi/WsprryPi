@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #ifdef _WIN32
 #include "native_windows_file.hpp"
 #endif
@@ -1148,6 +1149,7 @@ void PiManagedStore::publish(const Json &proposed,const std::string &ini,const s
             if(!legacy_.is_null())images.push_back({"legacy",expected("legacy"),legacy_.dump()});
             if(!progress_initialization_.is_null()&&!before_files.at("progress"))images.push_back({"progress",std::nullopt,progress_initialization_.dump()});
             if(checkpoint_)checkpoint_(PiManagedWritePoint::BeforePrepare);
+            FirmwareMutation::check();
             journal_.prepare(images,initial_rollback_);
             if(checkpoint_)checkpoint_(PiManagedWritePoint::Prepared);
             journal_.commit();
@@ -1158,6 +1160,7 @@ void PiManagedStore::publish(const Json &proposed,const std::string &ini,const s
         });
         load();require(settings_==saved&&operations_==operations);
         if(retained.evicted)++context_epoch_;
-    }catch(...){held_=true;throw;}
+    }catch(const FirmwareMaintenance &){throw;} // No journal decision was prepared.
+    catch(...){held_=true;throw;}
 }
 } // namespace wsprrypi

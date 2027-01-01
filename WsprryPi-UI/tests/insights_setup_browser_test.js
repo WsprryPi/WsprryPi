@@ -180,7 +180,16 @@ const stations = new Map([a,b].map(id => [id, {
         assert.match(moved,/Enrollment pending/); assert.match(moved,/from https:\/\/insights\.example/);
         assert.equal(stations.get(b).pending,null);
         local=true;offline=false;stations.get(a).reassignment=false;stations.get(a).revision=null;
-        await open(); await read();
+        await open();
+        await js("el('read').click();PicoFirmwareSafety.begin()");
+        await h.waitFor(()=>js("el('message').textContent.includes('Status read finished')"),'Insights read during maintenance');
+        assert(await js("PicoFirmwareSafety.locked && el('read').disabled"));
+        await js("PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})");
+        assert(await js("!el('read').disabled && el('stations').querySelector('input').checked"),
+            'Restore selected station actions after the hold without another read');
+        assert.match(await js("el('stations').firstChild.textContent"),/Current forwarding state unknown/,
+            'A response that crossed the hold cannot authorize a change');
+        await read();
         assert.match(await js("el('stations').firstChild.textContent"),/This Pi.*Station package installed/);
         await js("el('address').value="+JSON.stringify(collector)); await click('reassign'); await h.waitFor(() => js("el('stations').textContent.includes('does not support')"),'unsupported enrollment');
         assert.deepEqual(writes,[a,a,a]);

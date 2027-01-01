@@ -66,7 +66,12 @@ const sample=name=>structuredClone(vectors.find(item=>item.name===name).value);
   lost=true;await click('Stop');await h.waitFor(()=>run('!TargetOperation.busy&&!!TargetOperation.selected.client.operation'),'lost Pi stop reply');const count=writes.length;
   await choose(pico);await choose(pi);assert.equal(writes.length,count);assert.equal(await run("document.getElementById('operationTargetStop').disabled"),true,'uncertain Pi operation remains fenced after switching');
   lost=false;await click('Check');await h.waitFor(()=>run('!TargetOperation.busy&&!TargetOperation.selected.client.operation&&!!TargetOperation.selected.status'),'Pi receipt recovery');assert.equal(writes.length,count,'receipt check does not replay stop');
-  delayed=true;await click('Read');await h.waitFor(()=>!!releaseStatus,'delayed Pi read');await run(`document.getElementById('operationDevice').value='target:${pico}';document.getElementById('operationDevice').dispatchEvent(new Event('change'))`);assert.equal(await run('TargetOperation.selected.target.device_id'),pi,'selection frozen through an in-flight read');delayed=false;releaseStatus();await h.waitFor(()=>run('!TargetOperation.busy'),'delayed read settled');
+  delayed=true;await click('Read');await h.waitFor(()=>!!releaseStatus,'delayed Pi read');await run(`document.getElementById('operationDevice').value='target:${pico}';document.getElementById('operationDevice').dispatchEvent(new Event('change'))`);assert.equal(await run('TargetOperation.selected.target.device_id'),pi,'selection frozen through an in-flight read');await run('PicoFirmwareSafety.begin()');
+  delayed=false;releaseStatus();await h.waitFor(()=>run('!TargetOperation.busy'),'delayed read settled');
+  assert(await run("PicoFirmwareSafety.locked && document.getElementById('operationTargetRead').disabled"));
+  await run("PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})");
+  assert(await run("!document.getElementById('operationTargetRead').disabled && TargetOperation.selected.target.device_id==='"+pi+"'"),
+    'Settled read is available on the original target after release');
   await choose(pico);picoLost=true;await click('Stop');await h.waitFor(()=>run('!TargetOperation.busy&&TargetOperation.selected.unknown'),'lost Pico stop reply');const picoCount=writes.length;
   await click('Read');await h.waitFor(()=>run('!TargetOperation.busy'),'ordinary Pico read');assert.equal(await run('TargetOperation.selected.unknown'),true,'ordinary status cannot clear stop hold');
   picoLost=false;await click('StopRead');await h.waitFor(()=>run('!TargetOperation.busy&&!TargetOperation.selected.unknown'),'explicit Pico stop readback');assert.equal(writes.length,picoCount,'stop readback never replays mutation');

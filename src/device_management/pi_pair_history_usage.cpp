@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "output_runtime_bridge.hpp"
 #include "pi_pair_history.hpp"
 #include "pi_pair_usage.hpp"
 #include "pi_pair_records.hpp"
@@ -84,7 +85,7 @@ std::optional<Json> PiPairHistory::management_authorization(const PiPairPrincipa
 }
 bool PiPairHistory::observe_management(const PiPairPrincipal &principal,const std::function<void()> &observe){
     try{
-        PiPairPolicyAdmission policy;require(policy.allowed()&&bool(observe));
+        PiPairPolicyAdmission policy;require(policy.observation_allowed()&&bool(observe));
         std::unique_lock guard(mutex_,std::try_to_lock);require(guard.owns_lock()&&running_marked_&&service_permits());
         verify_selection();const auto state=store_->snapshot();const auto catalog=parse_pi_pair_catalog(state.catalog.bytes,self_);
         require(current(catalog["active"],principal,self_));
@@ -96,7 +97,7 @@ bool PiPairHistory::observe_management(const PiPairPrincipal &principal,const st
 bool PiPairHistory::observe_outgoing_management(const std::string &profile,const std::string &generation,
     const PiPairPrincipal &principal,const std::function<void()> &observe){
     try{
-        PiPairPolicyAdmission policy;require(policy.allowed()&&bool(observe));
+        PiPairPolicyAdmission policy;require(policy.observation_allowed()&&bool(observe));
         std::unique_lock guard(mutex_,std::try_to_lock);require(guard.owns_lock()&&running_marked_&&service_permits());
         verify_selection();const auto state=store_->snapshot();require(state.peers.has_value());const auto peers=parse_pi_pair_peers(state.peers->bytes,self_);
         for(const auto &row:peers["profiles"])if(row["profile_id"]==profile&&row["profile_generation"]==generation&&row["stage"]=="active"){
@@ -112,6 +113,7 @@ bool PiPairHistory::observe_outgoing_management(const std::string &profile,const
 }
 std::optional<PiPairMutationGuard> PiPairHistory::admit_mutation(const PiPairPrincipal &principal,bool checkpoint_counters){
     try{
+        if(runtime_firmware_busy())return {};
         std::unique_lock configuration(config_update_mutex(),std::try_to_lock);require(configuration.owns_lock());
         std::unique_lock admission(privileged_network_admission_mutex(),std::try_to_lock);require(admission.owns_lock());
         std::unique_lock history(mutex_,std::try_to_lock);require(history.owns_lock()&&running_marked_&&service_permits());
@@ -120,7 +122,9 @@ std::optional<PiPairMutationGuard> PiPairHistory::admit_mutation(const PiPairPri
         require(current(catalog["active"],principal,self_));reconcile_usage(state);require(!usage_->due(principal.identity()));
         // Counter checkpoint is part of this local mutation admission, never
         // a connection/read. It grants no settings/output authority itself.
+        if(runtime_firmware_busy()||FirmwareMutation::blocked())return {};
         if(checkpoint_counters)checkpoint(PiPairCatalogStore::Checkpoint::Preserve);
+        if(runtime_firmware_busy()||FirmwareMutation::blocked())return {};
         return PiPairMutationGuard(std::move(configuration),std::move(admission),std::move(history));
     }catch(...){return {};}
 }
@@ -134,7 +138,9 @@ std::optional<PiPairMutationGuard> PiPairHistory::admit_outgoing_mutation(const 
             row["target_id"]==principal.peer_id()&&row["pair"]["pair_id"]==principal.identity().pair_id&&row["pair"]["authorization_generation"]==principal.identity().authorization_generation&&
             row["pair"]["current"]["epoch"]==principal.identity().epoch&&row["pair"]["pending"].is_null()&&row["pair"]["previous"].is_null())matched=true;
         require(matched);reconcile_usage(state);require(!usage_->due(principal.identity()));
+        if(runtime_firmware_busy()||FirmwareMutation::blocked())return {};
         if(checkpoint_counters)checkpoint(PiPairCatalogStore::Checkpoint::Preserve);
+        if(runtime_firmware_busy()||FirmwareMutation::blocked())return {};
         return PiPairMutationGuard(std::move(policy.configuration),std::move(policy.admission),std::move(history));
     }catch(...){return {};}
 }

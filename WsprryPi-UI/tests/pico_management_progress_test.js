@@ -65,7 +65,10 @@ async function tests() {
     await b.click("pico-usb-progress-load");
     assert(b.element("pico-usb-progress-apply").disabled,"profile station application belongs to transactional Pico setup");
     assert(!b.element("pico-usb-progress-save").disabled,"independent draft saves remain available");
-    profileOwnedStation=false;state.applied_station=structuredClone(state.station);
+    profileOwnedStation=false;
+    await b.click("pico-usb-progress-load");
+    assert(!b.element("pico-usb-progress-apply").disabled,"live station authority permits the first complete draft after migration");
+    state.applied_station=structuredClone(state.station);
     await b.click("pico-usb-progress-load");
     assert(!b.element("pico-usb-progress-apply").disabled,"established Config station can apply without recommissioning");
     const retainedDraft=b.element("pico-member-callsign").value;

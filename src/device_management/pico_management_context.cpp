@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
+#include "output_runtime_bridge.hpp"
 #include "pico_management_context.hpp"
 #include "control_contract.hpp"
 #include "controller_contract.hpp"
@@ -36,6 +38,10 @@ PicoManagementContext::PicoManagementContext(DeviceConnectionSettings settings,s
         if(operation_.empty()||reserved_)return refuse(409,"recovery_required");
         // This callback runs after native validation/revision checks, immediately
         // before the sole outbound mutation. Failure cannot dispatch a write.
+        if(FirmwareMutation::blocked()){
+            gate_error_=refuse(409,"authority_pending");
+            return gate_error_;
+        }
         std::optional<nlohmann::json> replay;
         try {replay=journal_.reserve(dispatch_principal_,route_,method_,binding_,dispatch_authorization_,operation_,request_digest_);}
         catch(const std::runtime_error &error) {
@@ -112,7 +118,10 @@ PicoHttpResponse PicoManagementContext::disconnect() {
     auto admission=journal_.target_admission();if(!admission)return refuse(409,"capacity");
     std::unique_lock lock(mutex_,std::try_to_lock);if(!lock.owns_lock())return refuse(409,"capacity");
     const auto response=target_.disconnect();
-    if(response.status==200){binding_=nullptr;read_revision_.clear();read_resource_.clear();}
+    if(response.status==200){
+        id_=context_id();connection_=random_generation();browser_.retire_management_reads();
+        binding_=nullptr;read_revision_.clear();read_resource_.clear();
+    }
     return response;
 }
 nlohmann::json PicoManagementContext::receipt(const std::string &operation) {
@@ -165,6 +174,8 @@ PicoHttpResponse PicoManagementContext::request_impl(const BrowserRequest &reque
     sync_target_epoch();
     const bool paired=principal&&history;
     if(paired&&(principal->self_id()!=controller_||!history->management_authorization(*principal)||target_.binding()["carrier"]!="usb_physical"))return refuse(403,"unauthorized");
+    if(request.method!="GET"&&runtime_firmware_busy())return refuse(409,"authority_pending");
+    const FirmwareMutation mutation_scope(request.method!="GET"?runtime_firmware_busy:nullptr);
     recovery_operation_.clear();recovery_resource_.clear();gate_error_.reset();
     if(context!=id_||binding_.is_null()||target_.binding()["connected"]!=true)return refuse(409,"connection_changed");
     read_revision_.clear();read_resource_.clear();read_content_.clear();read_scope_.clear();
@@ -298,6 +309,8 @@ PicoHttpResponse PicoManagementContext::reconcile_impl(const std::string &operat
     auto target_admission=journal_.target_admission();if(!target_admission)return refuse(409,"capacity");
     std::unique_lock lock(mutex_,std::try_to_lock);if(!lock.owns_lock())return refuse(409,"capacity");
     sync_target_epoch();
+    if(runtime_firmware_busy())return refuse(409,"authority_pending");
+    const FirmwareMutation mutation_scope(runtime_firmware_busy);
     if(read_revision_.empty()||revision!=read_revision_||target_.binding()["connected"]!=true)return refuse(409,"recovery_required");
     if(principal&&(!history||principal->self_id()!=controller_||!history->management_authorization(*principal)||target_.binding()["carrier"]!="usb_physical"))return refuse(403,"unauthorized");
     try {
@@ -329,6 +342,7 @@ PicoHttpResponse PicoManagementContext::reconcile_impl(const std::string &operat
         // Readback is evidence, not continuing authorization. A revoked native
         // session must not release the durable hold after that read.
         if(target_.request("management","GET").status!=200)return refuse(401,"unauthenticated");
+        if(FirmwareMutation::blocked())return refuse(409,"authority_pending");
         (void)journal_.reconcile(operation,binding_,revision);
         sync_target_epoch();
         read_revision_.clear();read_resource_.clear();return {200,journal_.receipt(operation).dump(),{}};}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_hold.hpp"
 #include "arg_parser.hpp"
 #include "config_handler.hpp"
 #include "config_handler_deserialization.hpp"
@@ -106,7 +107,12 @@ int main(){
   check(!chmod(ini.c_str(),0600),"Private INI");iniFile.set_filename(ini);iniFile.set_raw_passthrough_keys({{"Security","Privileged Network Safety"}});json_to_ini();
   patch_all_from_web({{"WSPR",{{"Grid Square","EM18"},{"Call Sign","AA0NT"}}}});
   check_drive_contract(jConfig, ini);
-  DeviceCatalog catalog(ini+".devices.json");PiManagedStore store(ini,self,catalog.pi_management_anchor(self,{}));store.recover();store.initialize(jConfig);
+  DeviceCatalog catalog(ini+".devices.json");bool interrupt_save=false;
+  std::optional<wsprrypi::testing::FirmwareHold> late_hold;
+  PiManagedStore store(ini,self,catalog.pi_management_anchor(self,{}),[&](PiManagedWritePoint point){
+      if(interrupt_save && point==PiManagedWritePoint::BeforePrepare)late_hold.emplace();
+  });
+  store.recover();store.initialize(jConfig);
   set_config_persistence_owner([&](const auto &internal,const auto &persist){store.persist(internal,persist);},
       [&](const auto &internal){store.validate_snapshot(internal);},[&](const auto &internal,const auto &image){store.persist_stock(internal,image);});
   iniFile.set_file_writer([&](const std::string &path,const std::string &image){check(path==ini,"Fixed owning INI publication");store.write_committed_ini(image);});
@@ -186,6 +192,20 @@ int main(){
   negative(invalid);
   check(call("settings","PUT",invalid,revision).status==400,"An unreadable complete candidate is rejected before persistence");
   check(call("enable","POST",save,revision).status==404&&call("stop","POST",save,revision).status==400,"Malformed activation and Stop cannot gain authority");
+  {
+    wsprrypi::testing::FirmwareHold hold;
+    check(call("settings").etag==revision,"Maintenance permits settings reads");
+    check(call("settings","PUT",save,revision).status==409,"Maintenance refuses direct service save");
+    check(bytes(ini)==original&&store.settings()==original_saved&&authority.snapshot().remote==output_before.remote&&
+          call("operations/"+save["operation_id"].get<std::string>()).status==404,"No publication, output transfer or receipt");
+  }
+  interrupt_save=true;
+  const auto late=call("settings","PUT",save,revision);
+  interrupt_save=false;
+  check(late_hold && late.status==409 && bytes(ini)==original && store.settings()==original_saved &&
+        call("operations/"+save["operation_id"].get<std::string>()).status==404,
+        "Maintenance at journal preparation cannot publish settings or a receipt");
+  late_hold.reset();
   const auto committed=call("settings","PUT",save,revision);check(committed.status==200,"Validated service save");
   const auto receipt=Json::parse(committed.body);check(receipt["state"]=="committed"&&receipt["binding"]==context["binding"]&&store.settings()["configuration"]["CW"]["Message"]=="SERVICE SAVE","Durable receipt and saved configuration");
   const auto after=bytes(ini);check(call("settings","PUT",save,revision).body==committed.body&&bytes(ini)==after,"Exact replay does not repeat a write");
@@ -361,10 +381,12 @@ int main(){
       command["candidate"]["scheduling"]={{"solar",candidate.at("solar")}};
       return call("settings","PUT",command,"\""+saved["revision"].get<std::string>()+"\"");
   };
+  const auto signal_before=store.settings().at("configuration");
   const auto draft_saved=save_draft(draft);
   if(draft_saved.status!=200)std::cerr<<draft_saved.status<<" "<<draft_saved.body<<"\n";
   check(draft_saved.status==200,"Valid disabled solar draft saved through production service");
   check(store.settings()["scheduling"]==draft&&!config.transmit,"Exact stored draft cannot activate output");
+  check(store.settings().at("configuration")==signal_before,"Solar save preserves mode, permission and public signal settings");
   auto retained_metadata=draft;retained_metadata["solar"]["evening"]["wspr_override"]["Frequency"]="20m@5H 0 30m";
   const auto typed=parse_solar_configuration(retained_metadata,config);
   auto moved=config;

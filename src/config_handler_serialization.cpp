@@ -272,6 +272,7 @@ nlohmann::json public_config_from_internal_json(const nlohmann::json &source)
         si5351_addresses.push_back(
             config_serialization_si5351_i2c_address(address));
     public_json["Platform"] = {
+        {"Last CW Modulation", source.contains("CW Profiles") ? source.at("CW Profiles").at("Last") : nlohmann::json("QRSS")},
         {"Machine Reboot Supported", machine_power_control_supported()},
         {"Machine Power Off Supported", machine_power_control_supported()},
 #ifdef WSPRRYPI_SI5351_TRANSPORT

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "application_storage/controller_settings.hpp"
 #include "application_control/advanced_settings.hpp"
 #include <filesystem>
@@ -35,6 +36,12 @@ int main(){
         refuses([&]{owner.persist_network_safety(after.revision,static_cast<SavedNetworkSafety>(90));});
         check(database->snapshot()==before,"Stale and invalid policy requests preserve state");
         const nlohmann::json edit{{"Meta.debug_logging",false},{"Operation.Web Port",32002},{"Operation.Socket Port",32001}};
+        {
+            wsprrypi::FirmwareMutation late(+[]() noexcept{return true;});
+            refuses([&]{owner.persist_network_safety(after.revision,SavedNetworkSafety::Enforced);});
+            refuses([&]{owner.persist_advanced(after.revision,edit);});
+            check(database->snapshot()==before,"Controller firmware hold preserves policy, settings and revision");
+        }
         const auto advanced=owner.persist_advanced(after.revision,edit);
         const auto edited=owner.snapshot();
         check(edited.revision==advanced&&advanced_values(edited.settings)==edit&&

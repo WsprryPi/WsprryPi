@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "application_recovery/restore_hold.hpp"
 /**
  * @file scheduling_test_tone.cpp
@@ -348,6 +349,10 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         }
     }
 
+    if (wsprrypi::FirmwareMutation::blocked()) {
+        result.message = "Pico firmware maintenance is active.";
+        return result;
+    }
     if (!pi_begin_test_tone())
     {
         result.message = "Local output is busy or has not been confirmed idle.";
@@ -505,6 +510,7 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
         apply_test_tone_rp1_development_confirmation_bridge(
             tone_request.rp1_development, config, request);
     }
+    wsprrypi::FirmwareMutation::check();
     commit_execution_request(request);
     result.actual_rf_frequency_hz = static_cast<std::uint64_t>(actual_rf_freq);
     result.selector_gpio_enabled = request.selector_gpio_enabled;
@@ -518,6 +524,7 @@ static TestToneStartResult start_test_tone_locked(const TestToneRequest &tone_re
 
     checkpoint("before_start_async");
     if (exiting_wspr.load()) throw std::runtime_error("Application is stopping.");
+    wsprrypi::FirmwareMutation::check();
     if (!suppress_scheduler_execution_for_test)
     {
         assert_transmit_gpio_outputs("Test Tone start");
@@ -870,7 +877,8 @@ StopTransmissionResult stop_transmission_by_user_request(bool persist_transmit)
     }
 
     const bool output_inactive = stop_tone_output();
-    wsprrypi::finish_native_occurrence(output_inactive&&remote_stopped);
+    result.output_inactive = output_inactive && remote_stopped;
+    wsprrypi::finish_native_occurrence(result.output_inactive);
     transmitter_set_callbacks(transmitter_cb);
     transmitter_clear_execution_state_after_stop();
     clear_committed_execution_request();

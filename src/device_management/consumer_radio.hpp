@@ -13,7 +13,9 @@ public:
   using Transport =
       std::function<PicoHttpResponse(const std::string &, const std::string &,
                                      const std::string &, const std::string &)>;
-  ConsumerRadioClient(Transport, TlsStream::Clock);
+  using Diagnostic = std::function<void(std::string_view)>;
+  ConsumerRadioClient(Transport, TlsStream::Clock, bool managed_session = false,
+                      Diagnostic diagnostic = {});
   ~ConsumerRadioClient();
   ConsumerRadioClient(const ConsumerRadioClient &) = delete;
   ConsumerRadioClient &operator=(const ConsumerRadioClient &) = delete;
@@ -47,6 +49,8 @@ private:
   PicoHttpResponse handshake(const std::string &, const std::string &,
                              std::string_view, const nlohmann::json &);
   nlohmann::json lost_session_ = nullptr;
+  bool managed_session_;
+  Diagnostic diagnostic_;
   Transport transport_;
   TlsStream::Clock clock_;
   std::string device_, boot_, generation_, carrier_;
@@ -58,7 +62,7 @@ private:
   bool authenticated_{};
   std::string seal(std::string_view, std::span<const unsigned char, 32>,
                    std::uint64_t);
-  std::optional<std::string> open(std::string_view, std::uint64_t);
+  std::optional<std::string> open(std::string_view, std::uint64_t, const char **phase = nullptr);
 };
 PicoHttpResponse consumer_http_request(PlainTcpStream &, TlsStream::Clock,
                                        const std::string &host,

@@ -2,6 +2,12 @@
 (function (root) {
     'use strict';
     const identity = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+    function nextCwStart(now, lead, minute, second, interval) {
+        const hour = 3600000000000n, period = BigInt(interval) * 60000000000n;
+        const start = now - now % hour + BigInt(minute * 60 + second) * 1000000000n;
+        const first = now + lead;
+        return start >= first ? start : start + ((first - start + period - 1n) / period) * period;
+    }
     function create(host) {
         const client = host.PicoTargetClient.create({base:host.WSPRRYPI_PATHS?.sharedApiPath || '/api/control/v1'});
         const entries = new Map();
@@ -88,14 +94,14 @@
             if (busy(entry)) return;
             const saved = entries.get(key);if (!saved || saved === entry) return;
             entry.restoreObserver.disconnect();entry.restoreObserver = null;
-            entry.paused = true;++entry.epoch;entry.panel.remove();
+            entry.paused = true;++entry.epoch;detachPanel(entry);
             if (entries.get(entry.key) === entry) entries.delete(entry.key);
             saved.handle = entry.handle;saved.paused = false;++saved.epoch;
             saved.management.invalidate();saved.usb.invalidate();saved.udp.invalidate();
-            active = saved;node('pico-target-panel').append(saved.panel);
+            active = saved;attachPanel(saved);
             saved.management.setAvailability(saved.handle.state.connected,true);
             saved.usb.setAvailability(saved.handle.state.carrier === 'usb_physical');saved.udp.setAvailability(saved.handle.state.connected);
-            node('pico-target-feedback').textContent = 'Connected to this Pico. Its retained draft is restored; read current saved settings before another change.';
+            node('pico-target-feedback').textContent = 'Connected to this Pico. Its retained draft is restored.';
             recovery(saved);ledger();retained();notify();
         }
         function response(result) {
@@ -124,7 +130,7 @@
                         tracked?.state === 'unconfirmed' || result.response.status >= 500);
                 if (uncertain || result.recovery && !result.response.ok)
                     hold(entry,result.recovery || {device:handle.device,operation:result.operation,resource,read:host.WsprryControl.controllerRecoveryRead(resource)});
-                if (result.data?.schema === 'target-error' && ['profile_changed','connection_changed','capability_changed','unauthenticated','unauthorized'].includes(result.data.error?.code)) {
+                if (result.data?.schema === 'target-error' && ['profile_changed','connection_changed','capability_changed','unauthenticated','unauthorized','consumer_login_required','consumer_session_unconfirmed'].includes(result.data.error?.code)) {
                     entry.paused = true;++entry.epoch;handle.retire();entry.panel.inert = true;
                     if (active === entry) node('pico-target-feedback').textContent = 'This Pico connection changed or permission was withdrawn. Its draft is preserved. Manage the intended saved Pico again before editing.';
                 }
@@ -154,6 +160,7 @@
             if(node('pico-native-stop'))node('pico-native-stop').disabled=!available || !!entry?.nativeStopUnknown || !!entry?.nativeStopUnsupported;
             if(node('pico-native-stop-read'))node('pico-native-stop-read').disabled=!available;
             if(node('pico-native-status-read'))node('pico-native-status-read').disabled=!available || !!entry?.nativeStatusBusy;
+            if(node('pico-signal-required'))node('pico-signal-required').hidden=!available || !entry?.setupRequired;
             if(node('pico-native-status'))node('pico-native-status').textContent=entry?.nativeStatusMessage || '';
             if(node('pico-native-stop-status'))node('pico-native-stop-status').textContent=entry?.nativeStopMessage || (available ? 'Stop applies to this Pico only. Your settings drafts are preserved.' : 'Connect to the intended Pico first.');
         }
@@ -169,13 +176,22 @@
                 if(!result.response.ok || !value || value.contract!==host.WsprryControl.contract ||
                     !value.job || !value.standalone || !identity(value.job.boot_id) || value.job.boot_id!==value.standalone.boot_id ||
                     typeof value.job.state!=='string' || typeof value.job.output_active!=='boolean')throw Error('Invalid status.');
+                entry.setupRequired=false;
+                if (value.standalone.storage_healthy && !entry.nativeStopUnknown) {
+                    const cw=await entry.handle.request('message-schedule');
+                    if (entry.paused || entry.epoch!==epoch || !cw.response.ok ||
+                        cw.data?.target?.boot_id!==value.job.boot_id || cw.data.target.device_id!==entry.handle.device) throw Error();
+                    entry.observeCw(cw,value.standalone);
+                    entry.setupRequired=!cw.data.selection?.wspr_applied && cw.data.state==='not_configured';
+                }
                 entry.nativeStatusMessage=entry.nativeStopUnknown ? 'Output and ownership remain unknown for the unconfirmed stop. Read stop status to reconcile it; this ordinary observation does not resolve that hold.' : `Device status: ${value.job.state}. Output ${value.job.output_active?'active':'inactive'}; ${value.job.owner_id?'owned':'unowned'}. This observation does not change schedules or settings.`;
             } catch(error) {entry.nativeStatusMessage='Device status is unavailable. Output state is unknown. Reconnect to this Pico and read again; a lost connection does not confirm a stop.';}
             finally {entry.nativeStatusBusy=false;notify();}
         }
         function checkedStop(entry,result,target) {
             const value=result.data;
-            if(!result.response.ok || !value || Object.keys(value).sort().join(',')!=='contract,message_enabled,output_active,owned,schema,stopped,target,wspr_enabled' ||
+            if(!result.response.ok || !value || (Object.hasOwn(value,'disable_pending') && (value.disable_pending!==true || value.stopped)) ||
+            Object.keys(value).filter(key=>key!=='disable_pending').sort().join(',')!=='contract,message_enabled,output_active,owned,schema,stopped,target,wspr_enabled' ||
                 value.contract!==host.WsprryControl.contract || value.schema!=='schedule-stop' || !value.target ||
                 Object.keys(value.target).sort().join(',')!=='boot_id,device_id,scope' || value.target.scope!=='member' ||
                 value.target.device_id!==entry.handle.device || !identity(value.target.boot_id) ||
@@ -186,7 +202,7 @@
                 throw Error('Stop status could not be verified for this Pico.');
             return value;
         }
-        async function nativeStop(readOnly) {
+        async function nativeStop(readOnly,finish=false) {
             const entry=active;
             if(!entry || entry.paused || !entry.handle?.state.connected || entry.nativeStopBusy || !readOnly && entry.nativeStopUnknown)return;
             const epoch=entry.epoch;
@@ -204,19 +220,19 @@
                 if(entry.paused || entry.epoch!==epoch)throw Error('This Pico connection changed. Reconnect and read stop status.');
                 if(!readOnly) {
                     entry.nativeStopUnknown=true;entry.nativeStatusMessage='Output and ownership are unknown while the stop is unconfirmed.';
-                    const result=await entry.handle.request('schedules/stop',{method:'POST',revision:before.response.headers.get('ETag'),body:{schema:'schedule-stop',target:value.target,stop:true}});
+                    const result=await entry.handle.request('schedules/stop',{method:'POST',revision:before.response.headers.get('ETag'),body:{schema:'schedule-stop',target:value.target,stop:finish?'after_current':true}});
                     entry.nativeStopOperation=result.operation;
                     value=checkedStop(entry,result,value.target);
-                    if(!value.stopped)throw Error('Inactive and unowned output was not confirmed.');
+                    if(!value.stopped && !(finish && value.disable_pending))throw Error('Inactive and unowned output was not confirmed.');
                 }
                 if(entry.paused || entry.epoch!==epoch)throw Error('This Pico connection changed. Reconnect and read stop status.');
                 if(entry.nativeStopOperation)client.reviewed(entry.nativeStopOperation,entry.handle.device);
                 entry.nativeStopUnknown=false;entry.nativeStatusMessage='';
-                entry.nativeStopMessage=value.stopped?'Both native schedules are disabled; output is confirmed inactive and unowned. Your drafts are preserved. Read saved settings before explicitly enabling again.':'Current status read: a native schedule remains enabled or output is not confirmed inactive and unowned. Stop explicitly or use local Console recovery.';
+                entry.nativeStopMessage=value.disable_pending?'Finishing the current transmission. Further starts are blocked. Keep the Pico powered and read stop status to confirm the saved disable.':value.stopped?'Both native schedules are disabled; output is confirmed inactive and unowned. Your drafts are preserved. Read saved settings before explicitly enabling again.':'Current status read: a native schedule remains enabled or output is not confirmed inactive and unowned. Stop explicitly or use local Console recovery.';
             } catch(error) {
                 entry.nativeStopUnknown=true;entry.nativeStatusMessage='Output and ownership are unknown for the unconfirmed stop. Read stop status to reconcile it.';
                 entry.nativeStopMessage='Stop is refused or unconfirmed. Read stop status before another action. A lost connection does not confirm inactive output; use local USB Console recovery if this Pico cannot be reached.';
-            } finally {entry.nativeStopBusy=false;ledger();notify();}
+            } finally {entry.invalidateCw?.();entry.nativeStopBusy=false;ledger();notify();}
         }
         function notify() { stopControls();host.SetupTargets?.editorChanged?.(); }
         function organize(panel) {
@@ -246,17 +262,276 @@
             const jump = host.document.createElement('button');jump.type = 'button';jump.className = 'btn btn-outline-secondary mb-3';jump.textContent = 'Edit RF engine and pins';
             jump.addEventListener('click',() => {host.bootstrap.Tab.getOrCreateInstance(node('pi-hardware-tab')).show();node('pi-hardware-tab').focus();});
             transmitter.prepend(hint,jump);
-            io.append(hardware,find('pico-usb-settings'),find('member-udp-logging-controls').closest('details'),find('pico-management-carrier').closest('.row'));
+            io.append(find('pico-management-carrier').closest('.row'),hardware,find('pico-usb-settings'),find('member-udp-logging-controls').closest('details'));
             const network = host.document.createElement('section');network.className = 'mt-4';
             const networkTitle = host.document.createElement('h4');networkTitle.className = 'cw-control-section__title';networkTitle.textContent = 'Wi-Fi Radio';
             const feedback = find('pico-network-feedback'),explanation = feedback.nextElementSibling;
             network.append(networkTitle,find('pico-network-load'),find('pico-network-disable'),feedback,explanation);io.append(network);
-            scheduling.append(find('pico-gray-line-controls').parentElement,find('pico-combined-settings'));
-            const limits=host.document.createElement('p');limits.className='form-text';limits.textContent='WSPR recurrence and keyed-message recurrence are separate. The WSPR control below changes only WSPR. Stop native schedules disables both schedules and confirms inactive, unowned output. Keyed-message enable/pause state and editing are unavailable through this verified adapter; use the Pico’s own controls.';scheduling.prepend(limits);
-            signal.append(member);
-            const unavailable = host.document.createElement('p');unavailable.className = 'form-text';unavailable.textContent = 'Pi CW profiles are unavailable on this Pico. Its station controls retain their separate save and apply actions. WSPR recurrence and Solar Scheduling are in Solar.';signal.prepend(unavailable);
+            scheduling.append(find('pico-gray-line-controls').parentElement);
+            const limits=host.document.createElement('p');limits.className='form-text';limits.textContent='Only one mode can transmit. Keyed-message settings are in Signal Setup under CW. Turning off Transmit Enabled lets the current transmission finish. Stop transmission cancels it immediately. Check the saved permission before disconnecting power.';scheduling.prepend(limits);
+            signal.append(member,find('pico-mode-editor'),find('pico-combined-settings'),find('pico-cw-panel'));
             const panes = host.document.createElement('div');panes.className = 'tab-content';panes.append(signal,scheduling,transmitter,io);
             panel.append(common,panes);
+        }
+        // Bind controls to the same editor lifetime as the rest of the form.
+        function attachPanel(entry) {
+            node('pico-target-panel').append(entry.panel);
+            node('pico-permission-slot').replaceChildren(entry.actions['pico-remote-enabled'].parentElement,
+                entry.actions['pico-cw-enable'].parentElement);
+            node('pico-reset-slot').replaceChildren(entry.actions['pico-usb-restart']);
+        }
+        function detachPanel(entry) {
+            entry.panel.append(entry.actions['pico-remote-enabled'].parentElement,
+                entry.actions['pico-cw-enable'].parentElement, entry.actions['pico-usb-restart']);
+            entry.panel.remove();
+        }
+        function mountCw(entry) {
+            const field = name => entry.actions['pico-cw-' + name] || entry.panel.querySelector('#pico-cw-' + name);
+            const timing = ['dot_ns','dash_ns','intra_gap_ns','character_gap_ns','word_gap_ns'];
+            const decimal = value => String(value).padStart(10,'0').replace(/(.{9})$/,'.$1').replace(/0+$/,'').replace(/\.$/,'');
+            const nano = name => {
+                const value = field(name).value;
+                if (!/^\d+(\.\d{1,9})?$/.test(value)) throw Error('Enter a decimal with at most nine fractional digits.');
+                const [integer,fraction=''] = value.split('.');
+                return BigInt(integer + fraction.padEnd(9,'0')).toString();
+            };
+            let observed, dirty = false, pending = false;
+            let displayedMode = field('mode').value;
+            function preview() {
+                const clock = entry.clock;
+                const output = field('preview');
+                if (!clock || clock.boot_id !== observed?.data.target.boot_id ||
+                    !/^[1-9]\d{0,19}$/.test(observed?.data.preparation_lead_ns) ||
+                    !['synchronized','holdover'].includes(clock.clock_state) || !/^\d{1,20}$/.test(clock.utc_now_ns)) {
+                    output.textContent = 'Refresh Transmitter Status for a Pico UTC preview.';
+                    return;
+                }
+                if (['minute','second','interval'].some(key => !field(key).validity.valid)) {
+                    output.textContent = 'Enter a valid start time and repeat interval.';
+                    return;
+                }
+                const next = nextCwStart(BigInt(clock.utc_now_ns), BigInt(observed.data.preparation_lead_ns),
+                    field('minute').valueAsNumber, field('second').valueAsNumber, field('interval').valueAsNumber);
+                const stamp = ns => new Date(Number(ns / 1000000n)).toISOString().slice(0,19).replace('T',' ') + ' UTC';
+                const confirmed = observed.data.next_start_utc_ns;
+                output.textContent = next >= 4102444800000000000n ? 'Next start exceeds the Pico clock range.' :
+                    'CW start preview · ' + stamp(next) + ', subject to station readiness and Solar Scheduling.';
+                if (confirmed) output.textContent += ' Pico scheduled start: ' + stamp(BigInt(confirmed)) + '.';
+            }
+            const editorMode = () => field('view').value === 'cw' ? field('mode').value : 'wspr';
+            function render() {
+                const saved = observed?.data.saved;
+                const selected = observed?.data.selection, mode = editorMode();
+                const applied = mode === 'wspr' ? selected?.wspr_applied : observed?.data.profiles?.[mode];
+                preview();
+                const modulation = field('mode').value;
+                field('frequency-help').textContent = modulation === 'qrss' ? 'QRSS uses the base frequency. Gaps turn RF off.' :
+                    modulation === 'dfcw' ? 'Dots use the base frequency. Dashes use base plus shift.' :
+                    'Space uses the base frequency. Mark uses base plus shift.';
+                try {
+                    const message = field('text').value;
+                    const plan = host.picoCwMessagePlan(message,modulation.toUpperCase(),{
+                        dotSeconds:field('dot_ns').valueAsNumber,
+                        intraElementGapSeconds:field('intra_gap_ns').valueAsNumber,
+                        interCharacterGapSeconds:field('character_gap_ns').valueAsNumber,
+                        interWordGapSeconds:field('word_gap_ns').valueAsNumber,
+                        exactNs:Object.fromEntries(timing.map(key=>[key,BigInt(nano(key))]))
+                    });
+                    if (!plan.ok) throw Error(plan.reason);
+                    const count = BigInt(field('count').valueAsNumber);
+                    if (count < 1n) throw Error();
+                    const duration = plan.duration * count + BigInt(nano('gap')) * (count-1n) + 1000n;
+                    field('duration').textContent = 'Transmission length: ' + decimal(duration) + ' seconds including copies and gaps.';
+                } catch (error) {
+                    field('duration').textContent = 'Enter a message and valid timing to calculate transmission length.';
+                }
+                const cwSelected = !!selected && selected.mode !== 'wspr';
+                field('enable').parentElement.hidden = !cwSelected;
+                entry.actions['pico-remote-enabled'].parentElement.hidden = cwSelected;
+                field('selection').textContent = !selected ? 'Read saved settings to verify selection.' :
+                    selected.mode === 'wspr' && !selected.wspr_applied ? 'Signal setup required.' : 'Selected: ' + selected.mode.toUpperCase();
+                field('select').disabled = pending || !applied || selected?.mode === mode || entry.nativeStopUnknown ||
+                    observed?.data.pause_pending || observed?.data.state === 'recovery_required';
+                const locked = pending || !observed?.data.writable || observed.data.pause_pending ||
+                    observed.data.state === 'recovery_required' || entry.nativeStopUnknown;
+                field('read').disabled = pending;
+                field('restore').hidden = !observed?.data.drafts[field('mode').value];
+                field('restore').disabled = locked || !!saved?.enabled;
+                field('fields').disabled = pending || !observed || entry.nativeStopUnknown;
+                field('apply').disabled = locked || !!selected?.enabled;
+                field('space').disabled = field('mode').value === 'qrss';
+                field('enable').checked = !!saved?.enabled;
+                field('enable').disabled = pending || entry.nativeStopUnknown || !saved ||
+                    (!saved.enabled && (locked || dirty || selected?.mode !== saved.message.mode || mode !== selected.mode));
+            }
+            function adopt(saved) {
+                if (saved) {
+                    const m = saved.message;
+                    field('mode').value = m.mode;
+                    displayedMode = m.mode;
+                    field('text').value = m.message;
+                    const mark = BigInt(m.frequency_nhz), space = BigInt(m.space_frequency_nhz);
+                    field('mark').value = decimal(m.mode === 'fskcw' ? space : mark);
+                    if (m.mode !== 'qrss') field('space').value = decimal(m.mode === 'fskcw' ? mark-space : space-mark);
+                    for (const key of timing) field(key).value = decimal(m.timing[key]);
+                    field('adjust').checked = m.allow_frequency_adjustment;
+                    field('count').value = m.repeat_count;
+                    field('gap').value = decimal(m.repeat_gap_ns);
+                    field('minute').value = saved.start_minute;
+                    field('second').value = saved.start_second;
+                    field('interval').value = saved.repeat_minutes;
+                }
+                dirty = false;
+            }
+            function candidate() {
+                const mode = field('mode').value;
+                const base = BigInt(nano('mark')), shift = mode === 'qrss' ? 0n : BigInt(nano('space'));
+                if (mode !== 'qrss' && !shift) throw Error('Enter a positive frequency shift.');
+                return {enabled:false,start_minute:+field('minute').value,start_second:+field('second').value,
+                    repeat_minutes:+field('interval').value,message:{mode,message:field('text').value,
+                    frequency_nhz:String(mode === 'fskcw' ? base+shift : base),
+                    space_frequency_nhz:mode === 'qrss' ? '0' : String(mode === 'dfcw' ? base+shift : base),
+                    timing:Object.fromEntries(timing.map(key=>[key,nano(key)])),repeat_count:+field('count').value,
+                    repeat_gap_ns:nano('gap'),allow_frequency_adjustment:field('adjust').checked}};
+            }
+            let timer;
+            async function sync(schedule,draft=false,select=false) {
+                clearTimeout(timer);
+                if (active !== entry || pending || entry.paused || entry.nativeStopUnknown) return;
+                const epoch = entry.epoch;
+                field('profile-feedback').textContent = select ? 'Selecting saved ' + schedule.mode.toUpperCase() + ' profile…'
+                    : !schedule ? 'Reading saved settings…' : '';
+                pending = true;entry.pending++;render();notify();
+                try {
+                    const reply = await entry.handle.request('message-schedule',schedule ? {method:'PUT',
+                        revision:observed.response.headers.get('ETag'),body:{schema:'message-schedule',target:observed.data.target,[select?'select':draft?'draft':'schedule']:schedule}} : {});
+                    if (active === entry && entry.epoch === epoch && !entry.paused &&
+                        ((reply.response.status === 412 && reply.data?.error?.code === 'revision_conflict') ||
+                         (reply.response.status === 428 && reply.data?.error?.code === 'revision_required'))) {
+                        observed = null;
+                        field('profile-feedback').textContent = 'Settings changed or need a fresh read. Refresh Transmitter Status and review the saved settings before trying again.';
+                        return;
+                    }
+                    if (active !== entry || entry.epoch !== epoch || entry.paused || !reply.response.ok ||
+                        reply.data?.target?.device_id !== entry.handle.device || !identity(reply.data.target.boot_id) ||
+                        !reply.response.headers.get('ETag') || reply.data.schema !== 'message-schedule') throw Error();
+                    if (select && (reply.data.selection.mode !== schedule.mode || reply.data.selection.enabled)) throw Error();
+                    observed = reply;
+                    if (select) {
+                        field('profile-feedback').textContent = 'Saved ' + schedule.mode.toUpperCase() + ' profile selected. Transmission is disabled.';
+                        field('feedback').textContent = '';
+                        return;
+                    }
+                    if (draft) {
+                        field('feedback').textContent = 'CW draft saved. Apply it before enabling transmission.';
+                        return;
+                    }
+                    field('profile-feedback').textContent = '';
+                    adopt(reply.data.saved);
+                    field('feedback').textContent = reply.data.saved?.enabled ? 'CW transmission enabled.' :
+                        reply.data.saved ? 'CW settings saved. Transmission is disabled.' : 'No CW settings saved. Enter a message and frequency.';
+                } catch {
+                    if (select && schedule.stop) entry.nativeStopUnknown = true;
+                    observed = null;
+                    field('profile-feedback').textContent = select ? 'Profile selection unconfirmed. Read saved settings before trying again.'
+                        : 'Settings unconfirmed. Read saved settings before trying again.';
+                } finally { pending = false;entry.pending--;render();notify(); }
+            }
+            function standardSpacing() {
+                const dot = BigInt(nano('dot_ns')), dfcw = field('mode').value === 'dfcw';
+                if (dfcw && dot % 1000000n) throw Error('Standard DFCW spacing requires a whole number of milliseconds.');
+                field('intra_gap_ns').value = decimal(dfcw ? dot*333333n/1000000n : dot);
+                field('character_gap_ns').value = decimal(dfcw ? dot : dot*3n);
+                field('word_gap_ns').value = decimal(dfcw ? dot*3n : dot*7n);
+            }
+            for (const speed of [1,3,6]) field('speed-'+speed).onclick = () => {
+                field('dot_ns').value = speed;
+                field('dash_ns').value = speed*3;
+                standardSpacing();
+                field('dot_ns').dispatchEvent(new host.Event('input',{bubbles:true}));
+            };
+            field('spacing').onclick = () => {
+                try {
+                    standardSpacing();
+                    field('dot_ns').dispatchEvent(new host.Event('input',{bubbles:true}));
+                } catch (error) { field('feedback').textContent = error.message; }
+            };
+            field('fields').oninput = event => {
+                if (event.target === field('mode')) return;
+                clearTimeout(timer);
+                dirty = true;render();
+                field('feedback').textContent = 'Unapplied CW changes.';
+                if (!observed?.data.writable || observed.data.selection.enabled) {
+                    field('feedback').textContent = 'Local CW draft. Disable transmission before applying changes.';
+                    return;
+                }
+                const before = observed, epoch = entry.epoch;
+                timer = setTimeout(() => {
+                    if (!before || before !== observed || epoch !== entry.epoch || entry.nativeStopBusy ||
+                        !dirty || field('fields').disabled || field('panel').hidden) return;
+                    for (const input of field('fields').querySelectorAll('input')) if (!input.validity.valid) return;
+                    try { sync(candidate(),true); } catch { /* Keep partial decimals in the editor. */ }
+                },800);
+            };
+            field('mode').onchange = () => {
+                const mode = field('mode').value;
+                const profile = observed?.data.drafts[mode] || observed?.data.profiles[mode];
+                if (profile && !host.confirm('Load this modulation’s saved settings and replace the displayed edits?')) {
+                    field('mode').value = displayedMode;
+                    return;
+                }
+                clearTimeout(timer);
+                displayedMode = mode;
+                if (profile) adopt(profile);
+                field('feedback').textContent = 'Unapplied CW changes.';
+                dirty = true;
+                render();
+            };
+            field('restore').onclick = () => {
+                if (!host.confirm('Replace the displayed settings with the saved CW draft?')) return;
+                clearTimeout(timer);
+                adopt(observed.data.drafts[field('mode').value]);
+                dirty = true;render();
+                field('feedback').textContent = 'CW draft restored. Apply it before enabling transmission.';
+            };
+            field('read').onclick = () => { if (!dirty || host.confirm('Replace your CW edits with saved settings?')) sync(); };
+            field('apply').onclick = () => {
+                for (const input of field('fields').querySelectorAll('input')) if (!input.reportValidity()) return;
+                try { sync(candidate()); } catch (error) { field('feedback').textContent = error.message; }
+            };
+            field('enable').onchange = async () => {
+                if (field('enable').checked) return sync({...observed.data.saved,enabled:true});
+                await nativeStop(false,true);
+                if (!entry.nativeStopUnknown) await sync();
+            };
+            entry.prepareRestart = () => {
+                if (active !== entry || entry.paused || pending || entry.nativeStopBusy || entry.nativeStopUnknown) return false;
+                entry.invalidateCw();
+                return true;
+            };
+            entry.observeCw = (reply,clock) => {
+                entry.clock = clock;
+                if (!pending && reply.data.selection && reply.response.headers.get('ETag')) {
+                    observed = reply;
+                    if (!dirty) adopt(reply.data.saved);
+                    render();
+                }
+            };
+            entry.invalidateCw = () => { clearTimeout(timer);observed = null;render();field('feedback').textContent = 'Read CW settings to verify the saved permission.'; };
+            field('select').onclick = () => {
+                if (!observed || field('select').disabled) return;
+                const mode = editorMode(), stop = observed.data.selection.enabled;
+                if (stop && !host.confirm('Stop transmission immediately and select saved ' + mode.toUpperCase() + ' settings? Transmission will stay disabled.')) return;
+                sync({mode,stop},false,true);
+            };
+            field('view').onchange = () => {
+                render();
+                field('panel').hidden = field('view').value !== 'cw';
+                entry.panel.querySelector('#pico-combined-settings').hidden = !field('panel').hidden;
+            };
+        }
+        function panelLabel(transport) {
+            return {usb:'USB',network:'Engineering HTTPS',network_plain:'Consumer Wi-Fi'}[transport] || 'Unknown connection';
         }
         function mount(profile, handle, key) {
             const panel = template.content.firstElementChild.cloneNode(true);
@@ -268,14 +543,25 @@
                 connection.before(source);
             }
             const entry = {profile,signature:fingerprint(profile),panel,handle,key,pending:0,epoch:0,paused:false,hold:null,observed:null,recovering:false};
+            entry.actions = Object.fromEntries(['pico-remote-enabled','pico-cw-enable','pico-usb-restart']
+                .map(id => [id,panel.querySelector('#' + id)]));
+            mountCw(entry);
             const scoped = new Proxy(host.document,{get(document,property) {
-                if (property === 'getElementById') return id => id === panel.id ? panel : panel.querySelector('#' + host.CSS.escape(id));
+                if (property === 'getElementById') return id => id === panel.id ? panel : entry.actions[id] || panel.querySelector('#' + host.CSS.escape(id));
                 if (property === 'querySelector') return selector => panel.querySelector(selector);
                 if (property === 'querySelectorAll') return selector => panel.querySelectorAll(selector);
                 if (property === 'readyState') return 'complete';
                 const value = document[property];return typeof value === 'function' ? value.bind(document) : value;
             }});
-            const environment = {document:scoped,crypto:host.crypto,confirm:host.confirm.bind(host),targetManagement:true,
+            const {Transport,Hostname} = profile.settings;
+            const carrier = {usb:'usb_physical',network:'engineering_mtls',
+                network_plain:Hostname === '192.168.4.1' ? 'consumer_ap' : 'consumer_station'}[Transport];
+            const environment = {managementProfile:{carrier,host:Hostname || ''},document:scoped,crypto:host.crypto,confirm:host.confirm.bind(host),targetManagement:true,
+                canLoadSettings:() => active === entry && entry.handle?.state.connected && !entry.paused && !entry.hold &&
+                    !entry.restoreObserver && !entry.nativeStopBusy && !entry.nativeStopUnknown,
+                readLogging:()=>entry.udp.read(), readSignalStatus:nativeStatus, readUsbSettings:() => entry.usb.load(),
+                preparePicoRestart:entry.prepareRestart,
+                finishTransmission:()=>{if(entry===active && !entry.paused)return nativeStop(false,true);},
                 WSPRRYPI_PATHS:host.WSPRRYPI_PATHS,DeviceCatalogUi:{read:() => profile.settings,selected:() => true},
                 fetch:(...args) => exchange(entry,...args)};
             for (const name of ['WsprryControl','WsprryAmplifierTiming','WsprryFilters','WsprryGpioDrive','WsprryGps','WsprryGrayLine','WsprrySi5351']) environment[name] = host[name];
@@ -316,11 +602,11 @@
             profile = structuredClone(profile);Object.freeze(profile.settings);Object.freeze(profile);
             const working = Array.from(entries.values()).find(entry => entry.profile.settings['Device ID'] === profile.settings['Device ID'] && busy(entry));
             const epoch = ++selection;
-            if (active) {active.paused = true;++active.epoch;active.restoreObserver?.disconnect();active.restoreObserver = null;active.handle.retire();active.panel.remove();}
+            if (active) {active.paused = true;++active.epoch;active.restoreObserver?.disconnect();active.restoreObserver = null;active.handle.retire();detachPanel(active);}
             active = null;
             retained();
             node('pico-target-panel').replaceChildren();node('pico-target-recovery').hidden = true;
-            node('pico-target-identity').textContent = `${profile.name} · ${profile.settings.Transport} · device ${profile.settings['Device ID']}`;
+            node('pico-target-identity').textContent = `${profile.name} · ${profile.managed ? 'USB through paired Pi' : panelLabel(profile.settings.Transport)} · device ${profile.settings['Device ID']}`;
             if (working) {node('pico-target-feedback').textContent = 'A request is still finishing on this Pico. Its result is tracked here; wait before reconnecting its editor.';notify();return;}
             node('pico-target-feedback').textContent = 'Checking this Pico. The transmitter backend and accepted jobs remain unchanged.';
             let handle;
@@ -341,12 +627,12 @@
                     if (entries.size >= 64) throw Error('The browser is retaining 64 Pico drafts. Open a new page to manage another device; existing drafts stay on this page.');
                     entry = mount(profile,handle,key);entries.set(key,entry);
                 } else {
-                    entry.handle = handle;entry.paused = false;++entry.epoch;
+                    entry.handle = handle;entry.paused = false;++entry.epoch;entry.invalidateCw?.();
                     entry.management.invalidate();entry.usb.invalidate();entry.udp.invalidate();
                 }
                 active = entry;entry.generation = generation;
-                node('pico-target-panel').append(entry.panel);entry.panel.open = true;
-                node('pico-target-feedback').textContent = profile.managed ? 'Settings are bound to this Pico through its paired Pi. Read saved settings before editing. Drafts stay with this device and connection.' : 'Settings are bound to this Pico. Read saved settings before editing. Drafts stay with their device and saved profile.';
+                attachPanel(entry);entry.panel.open = true;
+                node('pico-target-feedback').textContent = profile.managed ? 'Settings are bound to this Pico through its paired Pi. Drafts stay with this device and connection.' : 'Settings are bound to this Pico. Drafts stay with their device and saved profile.';
                 entry.management.setAvailability(handle.state.connected,true);
                 entry.usb.setAvailability(handle.state.connected && handle.state.carrier === 'usb_physical');
                 entry.udp.setAvailability(handle.state.connected);
@@ -433,6 +719,7 @@
             template = node('pico-target-template');if (!template) return;
             node('pico-native-stop')?.addEventListener('click',()=>nativeStop(false));
             node('pico-native-stop-read')?.addEventListener('click',()=>nativeStop(true));
+            node('pico-open-signal')?.addEventListener('click',()=>node('radio-tab')?.click());
             node('pico-native-status-read')?.addEventListener('click',nativeStatus);
             node('pico-target-read-recovery').addEventListener('click',readRecovery);
             node('pico-target-review-recovery').addEventListener('click',reviewRecovery);
@@ -440,17 +727,17 @@
         }
         function leave() {
             ++selection;
-            if (active) {active.paused = true;++active.epoch;active.restoreObserver?.disconnect();active.restoreObserver = null;active.handle.retire();active.panel.remove();}
+            if (active) {active.paused = true;++active.epoch;active.restoreObserver?.disconnect();active.restoreObserver = null;active.handle.retire();detachPanel(active);}
             active = null;node('pico-target-panel')?.replaceChildren();
             if (node('pico-target-recovery')) node('pico-target-recovery').hidden = true;
             retained();ledger();notify();
         }
         return Object.freeze({init,select,leave,catalogChanged,managedTargetsChanged:profiles=>catalogChanged(profiles,true),operations:() => client.operations(),
             retainedProfiles:() => Array.from(new Map(Array.from(entries.values()).map(entry => [(entry.profile.managed ? "paired:" : "local:")+entry.profile.id,entry.profile])).values()),
-            get state() {return active ? {device:active.profile.settings['Device ID'],profile:active.profile.id,connected:!!active.handle?.state.connected,
+            get state() {return active ? {device:active.profile.settings['Device ID'],profile:active.profile.id,connected:!active.paused && !!active.handle?.state.connected,
                 pending:active.pending,paused:active.paused,unconfirmed:!!active.hold,generation:active.generation} : null;}});
     }
-    if (typeof module !== 'undefined' && module.exports) module.exports = {create};
+    if (typeof module !== 'undefined' && module.exports) module.exports = {create,nextCwStart};
     if (!root.document) return;
     root.PicoTargetEditors = create(root);
     if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded',root.PicoTargetEditors.init);

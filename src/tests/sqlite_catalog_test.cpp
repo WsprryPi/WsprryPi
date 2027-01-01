@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "application_storage/sqlite_catalog.hpp"
 #include "device_connection_json.hpp"
 #include <cassert>
@@ -64,6 +65,12 @@ int main() {
     settings.vendor_id=11914;settings.product_id=10;settings.device_id=std::string(32,'d');
     Json add{{"operation","add"},{"name","USB device"},{"method","manual"},{"discovery_id",""},
         {"consent_plain",false},{"settings",management_profile_settings_json(settings)}};
+    {
+        const auto before_hold=store->snapshot();
+        wsprrypi::FirmwareMutation late(+[]() noexcept{return true;});
+        refuses([&]{catalog.mutate(add,anchored.second,{});});
+        assert(store->snapshot()==before_hold);
+    }
     const auto changed=catalog.mutate(add,anchored.second,{});
     assert(changed.first.at("profiles").size()==1);
     assert(store->snapshot().records.at(StateRecord::Operations)=="coordinated receipt");

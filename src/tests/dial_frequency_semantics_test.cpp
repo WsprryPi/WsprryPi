@@ -985,6 +985,44 @@ int main(int argc, char *argv[])
 {
     if (const auto inventory_exit = si5351_inventory_process::helper_main(argc, argv))
         return *inventory_exit;
+    if (argc == 2 && std::string(argv[1]) == "--signal-recurrence-only")
+    {
+        // Same UTC reference as the Pico message schedule tests, plus both US DST transitions.
+        for (const auto mode : {ModeType::QRSS, ModeType::FSKCW, ModeType::DFCW})
+        {
+            ArgParserConfig candidate;
+            candidate.mode = mode;
+            candidate.schedule_start_minute = 0;
+            candidate.schedule_start_second = 5;
+            for (const auto start : {1793001605LL, 1772953205LL, 1793512805LL})
+            {
+                const std::time_t epoch = start;
+                std::tm local{};
+                require(localtime_r(&epoch, &local) != nullptr, "Station calendar available");
+                const auto reference = std::chrono::system_clock::from_time_t(epoch);
+                const auto anchor = reference - std::chrono::minutes(local.tm_min);
+                if (local.tm_min == 30)
+                {
+                    candidate.schedule_repeat_minutes = 7;
+                    require(next_non_wspr_schedule_time_for_test(candidate, reference) ==
+                                reference + std::chrono::minutes(5),
+                            "Half-hour station offset must use the local minute grid");
+                }
+                for (const int interval : {7, 20, 90})
+                {
+                    candidate.schedule_repeat_minutes = interval;
+                    const auto next = next_non_wspr_schedule_time_for_test(candidate, anchor);
+                    require(next == anchor + std::chrono::minutes(interval), "Exact CW start must advance");
+                    if (interval != 7) continue;
+                    const auto first = next_non_wspr_schedule_time_for_test(candidate, anchor + std::chrono::seconds(3594));
+                    require(first == anchor + std::chrono::minutes(63), "Seven-minute CW hour crossing");
+                    require(next_non_wspr_schedule_time_for_test(candidate, first) == anchor + std::chrono::minutes(67),
+                            "Recalculate CW recurrence from the new station hour");
+                }
+            }
+        }
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--native-transient-ini-only")
     {
         ScopedTemporaryFile ini("/tmp/wsprrypi-native-transient-XXXXXX");
@@ -999,6 +1037,13 @@ int main(int argc, char *argv[])
             {"Allow Non-Amateur Frequency", "true"}};
 
         write_managed_ini_file(ini.path(), data);
+        for (const auto *mode : {"QRSS", "FSKCW", "DFCW"})
+        {
+            require_cli_parse_rejected({"--mode", mode, "-i", ini.path()},
+                                       "CLI mode before saved configuration must be refused");
+            require_cli_parse_rejected({"-i", ini.path(), "--mode", mode},
+                                       "CLI mode after saved configuration must be refused");
+        }
         reset_getopt_state();
         std::vector<std::string> args = {
             "wsprrypi", "--backend", "simulated",

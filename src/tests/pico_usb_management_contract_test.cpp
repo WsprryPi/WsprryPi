@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "device_management/usb_management.hpp"
 #include "device_management/browser_api.hpp"
 #include "privileged_network_policy.hpp"
@@ -67,6 +68,11 @@ int main() {
   CHECK(client.request("/api/usb/v1/wifi","DELETE","{}","\"r1\"").status==200 && device.mutations==1);
   {
     const auto operations=device.operations.size();unsigned admissions=0;
+    {
+      FirmwareMutation late(+[]() noexcept{return true;});
+      CHECK(client.request("/api/usb/v1/wifi","DELETE","{}","\"r1\"").status==409);
+      CHECK(device.operations.size()==operations && device.input.empty() && client.connected());
+    }
     const auto cancelled=client.request_guarded("/api/usb/v1/wifi","DELETE","{}","\"r1\"",1000,
       [&]()->std::optional<PiPairMutationGuard>{++admissions;return {};},[]{return true;});
     CHECK(cancelled.status==409&&admissions==0&&device.operations.size()==operations&&device.input.empty()&&client.connected()&&!device.closed);
@@ -204,10 +210,10 @@ int main() {
     const std::string path="/api/control/v1/member/"+std::string(resource);
     CHECK(classify_privileged_http_operation("GET",path)==PrivilegedOperationClass::protected_operation);
     CHECK(api.handle({"PUT",path,R"({"contract":"Wsprry-Control/1"})","\"r1\"",false}).status==403);
-    CHECK(api.handle({"PUT",path,R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==409);
+    CHECK(api.handle({"PUT",path,R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==428);
     CHECK(api.handle({"GET",path,{},{},false}).status==200);
     CHECK(api.handle({"PUT",path,R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==200);
-    CHECK(api.handle({"PUT",path,R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==409);
+    CHECK(api.handle({"PUT",path,R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==428);
   }
   CHECK(api.handle({"GET","/api/control/v1/member/wifi",{},{},false}).status==200);selection="selection2";
   CHECK(api.handle({"DELETE","/api/control/v1/member/wifi",R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==409 && writes==2);
@@ -215,10 +221,10 @@ int main() {
   CHECK(classify_privileged_http_operation("DELETE","/api/control/v1/member/hostname")==PrivilegedOperationClass::reject);
   CHECK(classify_privileged_http_operation("GET","/api/control/v1/member/progress")==PrivilegedOperationClass::protected_operation);
   CHECK(classify_privileged_http_operation("POST","/api/control/v1/member/progress/apply")==PrivilegedOperationClass::protected_operation);
-  CHECK(api.handle({"POST","/api/control/v1/member/progress/update",R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==409);
+  CHECK(api.handle({"POST","/api/control/v1/member/progress/update",R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==428);
   CHECK(api.handle({"GET","/api/control/v1/member/progress",{},{},false}).status==200);
   CHECK(api.handle({"POST","/api/control/v1/member/progress/update",R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==200);
-  CHECK(api.handle({"POST","/api/control/v1/member/progress/apply",R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==409);
+  CHECK(api.handle({"POST","/api/control/v1/member/progress/apply",R"({"contract":"Wsprry-Control/1"})","\"r1\"",true}).status==428);
   {
     Device accepted;bool stop=false;UsbManagementClient observed(accepted,[&]{return now;},[&](unsigned n){now+=n;});
     CHECK(observed.hello(std::string(32,'a')));

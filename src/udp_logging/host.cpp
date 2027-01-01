@@ -4,6 +4,7 @@
 #else
 #define WSPRRYPI_UDP_LOGGING_PREFIX "/usr/local"
 #endif
+#include "firmware_mutation.hpp"
 #include "udp_logging/host.hpp"
 #include "logging.hpp"
 #include "udp_logging/contract.hpp"
@@ -194,6 +195,7 @@ PicoHttpResponse udp_logging_api(const std::string &method,
         return error(429, "udp_test_rate_limited");
       if (!native_journal_available())
         return error(409, "udp_native_journal_unavailable");
+      if (wsprrypi::FirmwareMutation::blocked()) return error(409, "authority_pending");
       last = now;
       llog.logS(INFO, "UDP logging test event");
       return {200,
@@ -321,6 +323,7 @@ PicoHttpResponse udp_logging_api(const std::string &method,
                               {"collector", saved["collector"]}};
       udp::atomic_file(path, disk.dump(), 0640,
                        group ? group->gr_gid : static_cast<gid_t>(-1));
+      if (wsprrypi::FirmwareMutation::blocked()) return error(409, "authority_pending");
       if (!apply_service(policy_ini))
         return error(503, "udp_save_unconfirmed_read_required");
     } else if (method != "GET")

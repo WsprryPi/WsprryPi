@@ -136,7 +136,14 @@ function setRebootBehaviorFromBackend(value) {
     operationSnapshot.enableOnBoot = rebootBehaviorConfigValueFromRadio(radioValue);
 }
 
+let rebootBehaviorDisabled = true;
+function refreshOperationControlsAfterMaintenance() {
+    syncStopButtonState();
+    setRebootBehaviorUiDisabled(rebootBehaviorDisabled);
+}
+
 function setRebootBehaviorUiDisabled(disabled) {
+    rebootBehaviorDisabled = !!disabled;
     $('input[name="operation_reboot_behavior"]').prop("disabled", !!disabled || rebootBehaviorChangePending || localOperationBlocked());
 }
 
@@ -712,8 +719,10 @@ function handleStopCommandResponse(message) {
     stopRequestInFlight = false;
     syncStopButtonState();
 
-    if (!stopSucceeded) {
-        showBackendStatus("The controller did not confirm the stop action. Check runtime state and try again.", "warning", "runtime");
+    if (!stopSucceeded || response.output_inactive !== true) {
+        showBackendStatus("Output shutdown is unconfirmed. Check transmitter status and try Stop again.", "warning", "runtime");
+    } else if (response.persisted !== true) {
+        showBackendStatus("Output stopped. The disable was not confirmed saved. Transmission may resume after restart.", "warning", "runtime");
     }
 }
 

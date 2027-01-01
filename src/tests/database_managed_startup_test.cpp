@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MIT
+#include "runtime_config_bridge.hpp"
+#include "firmware_mutation.hpp"
+#include "firmware_hold.hpp"
+#include "application_control/advanced_runtime.hpp"
 #include "application_storage/application_state.hpp"
 #include "application_storage/sqlite_catalog.hpp"
 #include "config_handler.hpp"
@@ -60,7 +64,11 @@ int main(int argc,char **argv){
         config.simulated_backend_override=true;config.transmit_backend=TransmitBackendKind::SIMULATED;
         config.callsign="AA0NT";config.grid_square=native?"EM18":"ZZ99";config.power_dbm=20;config.frequencies="20m";
         resolve_backend_specific_config(config);config_to_json();
+        jConfig["CW Profiles"]={{"Last","QRSS"},{"FSKCW",jConfig.at("CW")},{"DFCW",jConfig.at("CW")}};
+        jConfig["CW Profiles"]["FSKCW"]["Message"]="FSK STORED";
+        jConfig["CW Profiles"]["DFCW"]["Message"]="DF STORED";
         const auto internal=jConfig;
+        const auto profiles=internal.at("CW Profiles");
         const auto bytes=serialize_config_ini_projection_for_management(internal);
         put(source,bytes);put(source+".stock",bytes);
         PiManagedStore::DatabaseImportImage image;
@@ -144,15 +152,25 @@ int main(int argc,char **argv){
             }
             check(owner.configuration_validated()&&!owner.admission_ready(),"Validation remains separate from activation");
             check(owner.draft().has_value(),"Saved database draft is observed without file parsing");
+            bool interrupt_save=false;
+            std::optional<wsprrypi::testing::FirmwareHold> late_hold;
             unsigned gates=0;
             bool refuse_before_save=false, lose_response=false;
             owner.activate([&](const auto &action){
                 ++gates;
+                if(interrupt_save)late_hold.emplace();
                 if (refuse_before_save) throw std::runtime_error("Fixture refused admission");
                 action();
                 if (lose_response) throw std::runtime_error("Fixture lost save acknowledgement");
             });
             check(owner.admission_ready(),"Explicit startup activation opens only owner readiness");
+            const auto check_profiles=[&] {
+                const auto saved=database_configuration_input().settings;
+                check(saved.private_settings.cw_profiles==profiles &&
+                      saved.configuration.at("Operation").at("Mode")==internal.at("Operation").at("Mode"),
+                      "Shared writes preserve the migrated profile bank and selected mode");
+            };
+            check_profiles();
             if (!native) {
                 const auto saved=database_configuration_input().settings.configuration;
                 check(saved["WSPR"]["Grid Square"]=="ZZ99" && !config.transmit,
@@ -162,12 +180,48 @@ int main(int argc,char **argv){
                 check(edited["WSPR"]["Grid Square"]=="EM18" && edited["Operation"]["Transmit"]==false,
                     "Operator can save a valid grid while remaining idle");
             }
+            const auto before_patch=database->snapshot();
+            interrupt_save=true;
+            refuses([&]{patch_all_from_web({{"CW",{{"Message","HYBRID SQL SETTINGS"}}}});});
+            check(late_hold && database->snapshot()==before_patch && owner.admission_ready(),
+                  "Firmware hold after validation preserves SQLite records and owner readiness");
+            late_hold.reset();
+            interrupt_save=false;
             patch_all_from_web({{"CW",{{"Message","HYBRID SQL SETTINGS"}}}});
             check(gates>0&&owner.store().settings()["configuration"]["CW"]["Message"]=="HYBRID SQL SETTINGS",
                 "Production local save uses the native lifecycle gate and SQL owner");
             check(database_configuration_input().settings.configuration["CW"]["Message"]=="HYBRID SQL SETTINGS",
                 "Runtime, saved configuration and managed settings agree");
             check(!owner.draft(),"Successful save retires earlier draft observation");
+            const auto debug=database_configuration_input().settings.private_settings.debug_logging;
+            const auto before_write=database_configuration_input().record_revision;
+            const LocalRequest write{LocalOperation::SettingsWrite,{{"expected_revision",before_write},
+                {"changes",{{"Meta.debug_logging",!debug}}}}};
+            {
+                wsprrypi::testing::FirmwareHold hold;
+                bool busy=false;
+                try{backend_local_request(database,LocalPeer::Administrator,write,{});}
+                catch(const LocalCommandRefused &error){busy=error.reason()==LocalRefusal::Busy;}
+                check(busy && database_configuration_input().record_revision==before_write &&
+                      database_configuration_input().settings.private_settings.debug_logging==debug,
+                      "Firmware hold blocks the administrator before publication");
+            }
+            {
+                interrupt_save=true;
+                bool busy=false;
+                try{backend_local_request(database,LocalPeer::Administrator,write,{});}
+                catch(const LocalCommandRefused &error){busy=error.reason()==LocalRefusal::Busy;}
+                check(late_hold && busy && database_configuration_input().record_revision==before_write,
+                      "Late maintenance refuses validated administrator settings");
+                late_hold.reset();
+                interrupt_save=false;
+            }
+            backend_local_request(database,LocalPeer::Administrator,write,{});
+            check(database_configuration_input().settings.private_settings.debug_logging!=debug,
+                  "Advanced logging change committed");
+            check_profiles();
+            persist_owned_advanced_settings(database_configuration_input().record_revision,
+                                            {{"Meta.debug_logging",debug}});
             const auto policy_file=root+"/apache-policy.conf";put(policy_file,"previous policy\n");
             initialize_privileged_network_runtime("enforced");
             const auto gates_before=gates;
@@ -190,7 +244,15 @@ int main(int argc,char **argv){
                 gates==gates_before&&reloads==4,"Reload failure restores the prior SQL policy through its owner");
             refuses([&]{persist_owned_network_safety_setting(stable_revision,false);});
             const auto runtime=jConfig;jConfig["CW"]["Message"]="UNSAVED RUNTIME";
-            check(persist_owned_transmit_disabled(),"Existing Stop persists through database owner");
+            {
+                FirmwareMutation late(+[]() noexcept{return true;});
+                const auto before_stop=database->record(StateRecord::ManagedSettings).record_revision;
+                persist_runtime_transmit_disabled();
+                check(database->record(StateRecord::ManagedSettings).record_revision!=before_stop &&
+                      database_configuration_input().settings.configuration["Operation"]["Transmit"]==false &&
+                      FirmwareMutation::blocked(),"An accepted Stop still persists disable during maintenance");
+            }
+            check_profiles();
             jConfig=runtime;
             check(database_configuration_input().settings.configuration["CW"]["Message"]=="HYBRID SQL SETTINGS"&&
                 database_configuration_input().settings.private_settings.network_safety==SavedNetworkSafety::InsecureDisabled,
@@ -240,6 +302,13 @@ int main(int argc,char **argv){
             const auto saved_schedule = owner.store().settings().at("scheduling");
             if (native) check(saved_schedule.at("enabled")==true,"Native fixture retains its enabled schedule");
             check(local_band_selector_settings().at("edit_blocked")=="","Disabled, idle Pi allows editing with its saved schedule intact");
+            {
+                interrupt_save=true;
+                refuses([&]{save_selector(view.at("revision"));});
+                check(late_hold && local_band_selector_settings()==view && !fixture->writes.load(),"Selector unchanged on late maintenance");
+                late_hold.reset();
+                interrupt_save=false;
+            }
             refuse_before_save=true;
             refuses([&]{save_selector(view.at("revision"));});
             refuse_before_save=false;
@@ -262,6 +331,7 @@ int main(int argc,char **argv){
             check(!owner.store().settings()["configuration"].contains("band_selector"),"Private selector never enters the shared contract");
             patch_all_from_web({{"CW",{{"Message","UNRELATED"}}}});
             check(database_configuration_input().settings.private_settings.band_selector==selector,"Unrelated save preserves the selector");
+            check_profiles();
             refuses([&]{patch_all_from_web({{"Operation",{{"Amp Pin",22}}}});});
             view=local_band_selector_settings();
             selector["route"]="native";ptt["enabled"]=false;selector["confirmation"]=nullptr;
@@ -290,6 +360,7 @@ int main(int argc,char **argv){
             save_selector(local_band_selector_settings()["revision"]);
             const auto repaired=database_configuration_input().settings;
             persist_stock_configuration(true);
+            check_profiles();
             check(database_configuration_input().settings==repaired,"Repair preserves every current supported saved field");
             persist_stock_configuration(false);
             const auto reset=database_configuration_input().settings;
@@ -311,10 +382,27 @@ int main(int argc,char **argv){
                 if (!start_pi_output_runtime(config, &start_error)) throw std::runtime_error(start_error);
                 struct StopRuntime { ~StopRuntime() { stop_pi_output_runtime(); } } stop_runtime;
                 restarted.activate(pi_with_configuration);
+                {
+                    const auto saved = native_output_status_json();
+                    static thread_local unsigned probes;
+                    probes = 0;
+                    FirmwareMutation late(+[]() noexcept { ++probes; return true; });
+                    check(!reconcile_native_output() && probes == 1 &&
+                          native_output_status_json() == saved, "Late hold prevents local output reconciliation");
+                }
                 ::alarm(15); // Bound a regression that wedges inside a synchronous managed save.
                 patch_all_from_web({{"WSPR", {{"Call Sign", "AA0NT"}, {"Grid Square", "EM18"}, {"TX Power", 20}}}});
                 const auto before = get_public_config_snapshot();
                 const auto durable = database_configuration_input().record_revision;
+                const auto prior_settings = database_configuration_input().settings;
+                const auto check_permission = [&](bool enabled) {
+                    const auto saved = database_configuration_input().settings;
+                    check(saved.private_settings.cw_profiles == prior_settings.private_settings.cw_profiles &&
+                          saved.configuration.at("Operation").at("Mode") == prior_settings.configuration.at("Operation").at("Mode") &&
+                          saved.configuration.at("CW") == prior_settings.configuration.at("CW") &&
+                          saved.configuration.at("Operation").at("Transmit") == enabled && config.transmit == enabled,
+                          "Permission changes preserve mode and all CW records");
+                };
                 const auto output = native_output_status_json();
                 const nlohmann::json enable{{"Operation", {{"Transmit", true}}}};
                 pi_selector::domain().activation_held = true;
@@ -332,7 +420,9 @@ int main(int argc,char **argv){
                 patch_all_from_web_revision(enable, before.second, LocalEnableAction::EndNow);
                 check(config.transmit && database_configuration_input().settings.configuration["Operation"]["Transmit"] == true,
                       "The same managed save succeeds after the hold clears");
+                check_permission(true);
                 patch_all_from_web({{"Operation", {{"Transmit", false}}}});
+                check_permission(false);
                 ::alarm(0);
             }
         }

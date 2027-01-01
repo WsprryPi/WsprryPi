@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "pico_usb_policy.hpp"
+#include "firmware_mutation.hpp"
 #include "http_domain.hpp"
 #include "backend_capabilities.hpp"
 #include "http_contract.hpp"
@@ -134,6 +136,7 @@ void ApplicationHttpRouter::initialize_domain_capture(){
 
 }
 std::unique_ptr<BrowserHttpResource> ApplicationHttpRouter::dispatch(BrowserHttpInput input){
+        const FirmwareMutation mutation(pico_usb_http_mutation(input.method,input.path)?runtime_firmware_busy:nullptr);
         validate(input);require(!capture_);std::unique_ptr<httplib::Response> response;
         capture_=&response;struct Reset{~Reset(){capture_=nullptr;}}reset;
         DomainStream stream(input);bool closed=false;

@@ -13,11 +13,39 @@
 #include <openssl/kdf.h>
 #include <openssl/rand.h>
 #include <thread>
+#include <atomic>
+#include <cstdio>
 #include <set>
 namespace wsprrypi {
 namespace {
 using Json = nlohmann::json;
 using Bytes = std::vector<unsigned char>;
+// Never log an endpoint, arbitrary route, peer text, identifier, or exception.
+// The local counter correlates retry and cleanup without exposing a login.
+std::atomic<unsigned> next_trace{};
+const char *diagnostic_resource(std::string_view name) {
+  for (const auto *fixed : {"management","capabilities","status","config","config/update",
+                            "message-schedule","application","consumer/logout","network",
+                            "solar","gray-line","progress","station","hardware","schedules/stop"})
+    if (name == fixed) return fixed;
+  return "other";
+}
+const char *peer_reason(const PicoHttpResponse &response) noexcept {
+  if (!response.trace.wire_status || response.status == 200 || response.body.size() > 512 ||
+      response.media_type != "application/json") return "none";
+  try {
+    const auto value = strict_browser_json(response.body);
+    const auto &code = value.at("error").at("code");
+    for (const auto *fixed : {"radio_authentication_required","radio_authentication_failed",
+          "radio_session_context_mismatch","radio_transaction_reused","radio_response_unavailable",
+          "radio_session_unavailable","consumer_radio_unavailable","setup_pending",
+          "setup_response_pending","busy","radio_body_too_large","forbidden","invalid_http",
+          "management_deadline_or_cancelled","authority_pending"})
+      if (code == fixed) return fixed;
+  } catch (...) {}
+  return "other";
+}
+
 PicoHttpResponse error(unsigned status, const char *code) {
   return {status, Json{{"error", {{"code", code}}}}.dump(), {}};
 }
@@ -238,8 +266,9 @@ bool valid_management_contract(const Json &j, const std::string &carrier,
   }
 }
 ConsumerRadioClient::ConsumerRadioClient(Transport transport,
-                                         TlsStream::Clock clock)
-    : transport_(std::move(transport)), clock_(std::move(clock)) {}
+                                         TlsStream::Clock clock, bool managed_session,
+                                         Diagnostic diagnostic)
+    : managed_session_(managed_session), diagnostic_(std::move(diagnostic)), transport_(std::move(transport)), clock_(std::move(clock)) {}
 ConsumerRadioClient::~ConsumerRadioClient() { clear(); }
 void ConsumerRadioClient::clear() noexcept {
   wipe(request_key_);
@@ -295,12 +324,15 @@ std::string ConsumerRadioClient::seal(std::string_view plain,
   return packet;
 }
 std::optional<std::string> ConsumerRadioClient::open(std::string_view packet,
-                                                     std::uint64_t seq) {
+                                                     std::uint64_t seq, const char **phase) {
+  if (phase) *phase = "packet_length";
   if (packet.size() < 44 || packet.size() > 32768)
     return {};
   const auto h = header(session_, seq);
+  if (phase) *phase = "session_or_sequence";
   if (CRYPTO_memcmp(h.data(), packet.data(), h.size()))
     return {};
+  if (phase) *phase = "authenticate_reply";
   std::array<unsigned char, 12> nonce{};
   std::copy(h.begin() + 20, h.end(), nonce.begin() + 4);
   std::array<unsigned char, 60> aad{};
@@ -580,7 +612,32 @@ PicoHttpResponse ConsumerRadioClient::request_once(const std::string &resource,
                                                    const std::string &revision,
                                                    bool refresh_policy) {
   const bool mutation = method != "GET";
+  const unsigned trace_id = managed_session_ ? ++next_trace : 0;
+  const char *phase = "lifetime";
+  const char *leg = "encrypted";
+  unsigned attempt = 1;
+  PicoHttpResponse reply{0, {}, {}};
+  const auto report = [&](const char *event) noexcept {
+    if (!managed_session_) return;
+    const auto &t = reply.trace;
+    char line[512];
+    const int n = std::snprintf(line, sizeof(line),
+        "PicoRadio id=%u event=%s resource=%s op=%s leg=%s attempt=%u phase=%s transport=%s "
+        "wire=%u peer=%s loss=%s errno=%d sent=%zu received=%zu expected=%zu elapsed_ms=%llu budget_ms=%llu",
+        trace_id, event, diagnostic_resource(resource), mutation ? "write" : "read",
+        leg, attempt, phase, t.stage, t.wire_status, peer_reason(reply),
+        reply.loss == HttpLoss::BeforeSend ? "before_send" :
+        reply.loss == HttpLoss::AwaitingReply ? "awaiting_reply" : "none", t.socket_error,
+        t.sent, t.received, t.expected, static_cast<unsigned long long>(t.elapsed_ms),
+        static_cast<unsigned long long>(t.budget_ms));
+    if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(line)) return;
+    try {
+      if (diagnostic_) diagnostic_(line);
+      else std::fprintf(stderr, "%s\n", line);
+    } catch (...) {} // Diagnostics must not affect session handling.
+  };
   if (!active()) {
+    report("inactive");
     clear();
     return error(401, "consumer_login_required");
   }
@@ -599,23 +656,51 @@ PicoHttpResponse ConsumerRadioClient::request_once(const std::string &resource,
     catch (...) { return error(400,"invalid_consumer_request"); }
   }
   try {
+    phase = "sequence";
     require(sequence_ != UINT64_MAX);
-    const auto seq = sequence_++;
+    auto seq = sequence_++;
     Json envelope = {
         {"method", method},
         {"path", "/api/control/v1/" + resource},
         {"if_match", revision.empty() ? Json(nullptr) : Json(revision)},
         {"body", parsed}};
+    phase = "seal";
     auto plain = envelope.dump();
     auto packet = seal(plain, request_key_, seq);
     wipe(plain);
-    const auto r = transport_("/api/consumer/v1/request", "POST", packet,
-                              "application/octet-stream");
-    require(r.status == 200 && r.media_type == "application/octet-stream");
-    auto opened = open(r.body, seq);
+    const bool observation = managed_session_ && !mutation &&
+        (resource == "management" || resource == "capabilities" ||
+         resource == "config" || resource == "status" || resource == "application" ||
+         resource == "message-schedule");
+    phase = "exchange";
+    reply = transport_("/api/consumer/v1/request", "POST", packet,
+                        "application/octet-stream");
+    if (observation && reply.loss != HttpLoss::None && active()) {
+      report("retry");
+      ++attempt;
+      // Only a failed open or zero-byte write proves the packet was never sent.
+      // Otherwise issue a new GET at the next sequence. The peer must accept
+      // that exact sequence; never rewind, replay, or infer a write outcome.
+      if (reply.loss == HttpLoss::AwaitingReply) {
+        require(sequence_ != UINT64_MAX);
+        seq = sequence_++;
+        auto fresh = envelope.dump();
+        packet = seal(fresh, request_key_, seq);
+        wipe(fresh);
+      }
+      reply = transport_("/api/consumer/v1/request", "POST", packet,
+                     "application/octet-stream");
+    }
+    phase = "outer_status";
+    require(reply.status == 200);
+    phase = "media_type";
+    require(reply.media_type == "application/octet-stream");
+    auto opened = open(reply.body, seq, &phase);
     require(opened.has_value());
+    phase = "reply_json";
     auto result = strict_browser_json(*opened);
     wipe(*opened);
+    phase = "reply_shape";
     require(fields(result, {"status", "etag", "body"}) &&
             result["status"].is_number_integer() && result["status"] >= 200 &&
             result["status"] <= 599 &&
@@ -628,34 +713,58 @@ PicoHttpResponse ConsumerRadioClient::request_once(const std::string &resource,
     seen_ = clock_(); // Only the authenticated reply renews idle time.
     if (resource == "management" && method == "GET" &&
         result["status"] == 200) {
-      const auto identity_reply = transport_("/api/consumer/v1/identity", "GET",
-                                             {}, "application/json");
-      const auto identity = identity_reply.status == 200
-                                ? strict_browser_json(identity_reply.body)
-                                : Json(nullptr);
+      if (attempt > 1) report("recovered");
+      leg = "identity";
+      phase = "identity_exchange";
+      attempt = 1;
+      reply = transport_("/api/consumer/v1/identity", "GET", {}, "application/json");
+      if (observation && reply.loss != HttpLoss::None && active()) {
+        report("retry");
+        ++attempt;
+        reply = transport_("/api/consumer/v1/identity", "GET", {}, "application/json");
+      }
+      phase = "identity_status";
+      require(reply.status == 200);
+      phase = "identity_json";
+      const auto identity = strict_browser_json(reply.body);
+      phase = "identity_shape";
       require(fields(identity, {"version", "device_id", "boot_id", "generation",
                                 "authentication"}) &&
               identity["version"].is_number_integer() &&
-              identity["version"] == 1 && identity["device_id"] == device_ &&
-              identity["boot_id"] == boot_ &&
+              identity["version"] == 1 &&
               identity["authentication"] == "saved_wifi_passphrase" &&
               decimal(identity["generation"]) &&
               result["body"].contains("profile_generation") &&
               decimal(result["body"]["profile_generation"]));
+      phase = "device_binding";
+      require(identity["device_id"] == device_);
+      phase = "boot_binding";
+      require(identity["boot_id"] == boot_);
+      phase = "management_contract";
       require(valid_management_contract(
           result["body"], carrier_, device_, boot_,
           result["body"]["profile_generation"].get<std::string>()));
       if (result["body"]["profile_generation"] != identity["generation"]) {
         // At most one read-only reread bridges the single station transfer.
         // Never retry a mutation or change the original crypto transcript.
+        phase = "generation";
         require(refresh_policy);
+        report("policy_reread");
         return request_once(resource, method, body, revision, false);
       }
       // This is observed policy generation, never a replacement transcript.
       generation_ = identity["generation"].get<std::string>();
     }
+    if (attempt > 1) report("recovered");
     return {result["status"].get<unsigned>(), result["body"].dump(), etag};
   } catch (...) {
+    report("failed");
+    // Only close our own volatile login, with a fresh sequence. A lost
+    // mutation remains unknown even if logout succeeds. Never resend it.
+    if (managed_session_ && resource != "consumer/logout" && active() && sequence_ != UINT64_MAX) {
+      const auto closed = request("consumer/logout", "POST", Json{{"contract",std::string(control_contract)}}.dump());
+      report(closed.status == 200 ? "logout_confirmed" : "logout_unconfirmed");
+    }
     clear();
     return error(503, mutation ? "management_outcome_unknown"
                                : "consumer_session_unconfirmed");
@@ -746,8 +855,22 @@ consumer_http_request(PlainTcpStream &stream, TlsStream::Clock clock,
        path != "/api/consumer/v1/request" && path != "/api/consumer/v1/recovery" &&
        path != "/api/consumer/v1/recovery/start" && path != "/api/consumer/v1/recovery/finish"))
     return error(400, "invalid_consumer_endpoint");
+  const auto started = clock();
+  const auto finish = [&](PicoHttpResponse response) {
+    response.trace.socket_error = stream.socket_error();
+    response.trace.elapsed_ms = clock() - started;
+    response.trace.budget_ms = operation_deadline && *operation_deadline <= started ? 0 :
+        std::min<std::uint64_t>(8000, operation_deadline.value_or(UINT64_MAX) - started);
+    return response;
+  };
+  const auto unavailable = [&] {
+    auto response = error(503, "network_unavailable");
+    response.loss = HttpLoss::BeforeSend;
+    response.trace.stage = stream.open_stage();
+    return finish(std::move(response));
+  };
   if (!stream.begin_open(host, 80))
-    return error(503, "network_unavailable");
+    return unavailable();
   struct Close {
     PlainTcpStream &stream;
     ~Close() { stream.close(); }
@@ -758,7 +881,7 @@ consumer_http_request(PlainTcpStream &stream, TlsStream::Clock clock,
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   if (!stream.ready())
-    return error(503, "network_unavailable");
+    return unavailable();
   std::string request = method + " " + path + " HTTP/1.1\r\nHost: " + host +
                         "\r\nConnection: close\r\n";
   if (method == "POST")
@@ -766,7 +889,6 @@ consumer_http_request(PlainTcpStream &stream, TlsStream::Clock clock,
                "\r\nX-WsprryPico-Radio: 1\r\nContent-Type: " + media +
                "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
   request += "\r\n" + body;
-  return json_http_exchange(stream, clock, request, deadline,
-                                method == "POST", true);
+  return finish(json_http_exchange(stream, clock, request, deadline, method == "POST", true));
 }
 } // namespace wsprrypi

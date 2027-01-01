@@ -25,6 +25,11 @@
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
+// Standalone HTTP fixture. Start maintenance in the network policy callback
+// after the outer server would have admitted the request.
+static std::atomic<bool> arm_hold{false}, held{false};
+bool runtime_firmware_busy() noexcept { return held.load(); }
+
 namespace {
 std::string job_id(char value) {
     return std::string(32, value);
@@ -276,6 +281,7 @@ int main(int argc, char **argv) {
                                 {"Access-Control-Allow-Headers", "Content-Type"}});
     register_support_bundle_http_routes(server, manager, [provider_calls] {
         ++*provider_calls;
+        if (arm_hold.exchange(false)) held = true;
         return SupportRequestGuardSnapshot{true, "test-pi", {}, {}};
     }, [&] {
         ++intake_calls;
@@ -307,6 +313,7 @@ int main(int argc, char **argv) {
     intake_result.bundle_key_id = "wsprrypi-bundle-2026-01";
     intake_result.direct_issue_upload = true;
     intake_result.user_message = "Support intake is available.";
+    const auto active_policy = intake_result;
     const auto active_intake = require_response(client.Get("/api/support-intake", headers));
     const auto active_body = response_json(active_intake);
     assert(active_intake.status == 200 && active_body.size() == 9);
@@ -424,6 +431,16 @@ int main(int argc, char **argv) {
     assert_restrictive(denied_storage);
     assert(chmod(storage_root.c_str(), 0700) == 0);
     *provider_calls = 0;
+    const auto refuse_late = [&](auto request) {
+        assert(!held && !arm_hold);
+        arm_hold = true;
+        const auto response = request();
+        assert(held && response.status == 409 && response_json(response)["error"] == "pico_firmware_maintenance");
+        held = false;
+    };
+    refuse_late([&] { return require_response(client.Post("/api/support-bundles", headers, "{}", "application/json")); });
+    assert(id_index == 0);
+    *provider_calls = 0;
     const auto created = require_response(client.Post(
         "/api/support-bundles", headers, "{}", "ApPlIcAtIoN/JsOn ; ChArSeT = UtF-8"));
     assert(created.status == 202);
@@ -500,6 +517,7 @@ int main(int argc, char **argv) {
     assert_no_private_download_leak(guarded_delete, storage_root);
     assert(get_download(client, headers, first_id).status == 200);
 
+    refuse_late([&] { return delete_bundle(client, headers, first_id); });
     const auto deleted_after_download = delete_bundle(client, headers, first_id);
     assert(deleted_after_download.status == 204 && deleted_after_download.body.empty());
     assert_restrictive(deleted_after_download);
@@ -615,6 +633,7 @@ int main(int argc, char **argv) {
         "/api/support-bundles/" + private_id + "/finalize", headers, "{}",
         "application/json"));
     assert(body_finalize.status == 400);
+    refuse_late([&] { return finalize_bundle(client, headers, private_id); });
     const auto finalized = finalize_bundle(client, headers, private_id);
     assert(finalized.status == 200);
     assert(response_json(finalized)["workflow_state"] == "finalized");
@@ -639,12 +658,18 @@ int main(int argc, char **argv) {
             R"({"consent":true,"generation":"32"})"}) {
         assert(require_response(client.Post(submit_path, headers, bad, "application/json")).status == 400);
     }
+    const auto previous_intake = intake_result;
+    intake_result = active_policy;
+    intake_result.bundle_key_id = std::string(kSupportBundleProductionKeyId);
+    refuse_late([&] { return require_response(client.Post("/api/support-bundles/" + private_id + "/encrypt", headers)); });
+    intake_result = previous_intake;
     const auto encrypted = manager.encrypt_candidate(
         private_id, std::string(kSupportBundleProductionKeyId),
         std::string(kSupportBundleProductionAgeRecipient), fake_age);
     assert(encrypted.status == SupportBundleEncryptionStatus::encrypted);
     assert(manager.receipt_reference(private_id).status ==
            SupportBundleDownloadReferenceStatus::available);
+    refuse_late(submit);
     const std::string upload_report_path =
         "/api/support-bundles/" + private_id + "/upload-reported-complete";
     const auto premature_upload_report =

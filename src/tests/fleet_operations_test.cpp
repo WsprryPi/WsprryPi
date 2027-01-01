@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "device_management/fleet_store.hpp"
 #include "device_management/controller_retirement.hpp"
 #include "device_management/controller_contract.hpp"
@@ -53,7 +54,16 @@ void concurrent_pause_publication(const std::string& ini,const std::string& self
 }
 void unbound_takeover_observation(const std::string& ini,const std::string& self) {
     auto row=assignment('a');row["enabled"]=false;
-    FleetStore store(ini+".assignments.json",self);const auto saved=store.update({},[&](Json& d){d["assignments"].push_back(row);});
+    FleetStore store(ini+".assignments.json",self);
+    {
+        const auto before=store.reload();
+        FirmwareMutation late(+[]() noexcept{return true;});
+        bool blocked=false;
+        try{store.update({},[&](Json& d){d["assignments"].push_back(row);});}
+        catch(const FirmwareMaintenance &){blocked=true;}
+        check(blocked && store.reload()==before,"Late maintenance preserves Fleet storage");
+    }
+    const auto saved=store.update({},[&](Json& d){d["assignments"].push_back(row);});
     unsigned contacts=0;FleetTestHooks hooks;
     hooks.before_execution_contact=[&]{++contacts;throw std::runtime_error("Unexpected transmitter contact during management");};
 
@@ -583,6 +593,8 @@ int main(){
     // Exercise the actual worker shutdown against a saved crash marker. The
     // target cannot be contacted with the test target's hardware-free guard.
     const auto ini=root+"/runtime.ini";
+    const std::string native_signal="[Operation]\nMode = QRSS\nTransmit = false\n[CW]\nMessage = CQ TEST\n";
+    {std::ofstream file(ini);file<<native_signal;}
     FleetStore crash(ini+".assignments.json",self);
     b["enabled"]=false;b["in_flight"]=true;
     // A bare {b} can select JSON's copy constructor on older Clang versions.
@@ -605,6 +617,9 @@ int main(){
           Json::parse(rejected_transport.body).at("error").at("code")=="migration_required",
           "documented seven-field UI assignment reaches guarded transport inspection");
     device_stop_fleet();
+    std::ifstream native_file(ini);
+    check(std::string(std::istreambuf_iterator<char>(native_file),{})==native_signal,
+          "Fleet startup, selection, refused assignment and shutdown preserve native settings");
     FleetStore stopped(ini+".assignments.json",self);
     check(stopped.snapshot().first.at("assignments")[0].at("in_flight")==true,
           "stopping an unconnected controller preserves prior-process dispatch uncertainty");

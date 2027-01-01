@@ -173,6 +173,7 @@ bool RecoveryWorkerProcess::alive(){
 Json RecoveryWorkerProcess::request(const Json &request){
     std::lock_guard lock(impl_->mutex);if(impl_->poisoned)throw LocalControlError(LocalControlError::Code::UnknownOutcome);
     const auto bytes=recovery_worker_protocol::request_frame(request);
+    if(recovery_worker_protocol::maintenance_blocks(request))return {{"ok",false},{"error","busy"}};
     try{
         return impl_->exchange(bytes,std::chrono::steady_clock::now()+std::chrono::seconds(5));
     }catch(...){impl_->poisoned=true;impl_->stop();throw LocalControlError(LocalControlError::Code::UnknownOutcome);}

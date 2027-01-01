@@ -48,7 +48,8 @@
     });
   }
   function solarSettings(s,applied=false){
-    return keys(s,'enabled,day,night,ordinary_gps,windows,lists')&&
+    return keys(s,'enabled,day,night,ordinary_gps,windows,lists,day_message_nhz,night_message_nhz')&&
+      ['day_message_nhz','night_message_nhz'].every(k=>s[k]===null||decimal(s[k]))&&
       ['enabled','day','night','ordinary_gps'].every(k=>typeof s[k]==='boolean')&&
       valid(s.windows)&&['morning','evening'].every(k=>s.windows[k].wspr_dial_frequency_hz===null)&&
       keys(s.lists,'basic,day,night,morning,evening')&&owners.every(k=>
@@ -57,10 +58,10 @@
   function same(a,b) {
     if(a===b)return true;
     if(!a||!b)return false;
-    return ['enabled','day','night','ordinary_gps'].every(k=>a[k]===b[k])&&
+    return ['enabled','day','night','ordinary_gps','day_message_nhz','night_message_nhz'].every(k=>a[k]===b[k])&&
       owners.every(k=>a.lists[k]===b.lists[k])&&sameSettings(a.windows,b.windows);
   }
-  function mountSolar(container,{exchange,expectedTarget=()=>null,bootstrap=false,onPolicy=()=>{},run=fn=>fn(),afterSave=()=>{}}) {
+  function mountSolar(container,{exchange,basicHost,showBasic,expectedTarget=()=>null,bootstrap=false,onPolicy=()=>{},run=fn=>fn(),afterSave=()=>{}}) {
     if(!container)return null;
     const id='solar-'+(++sequence);
     const check=(key,label)=>`<label class="${bootstrap?'d-flex align-items-center gap-2':'check'}"><input data-solar="${key}" type="checkbox"> ${label}</label>`;
@@ -68,20 +69,22 @@
     const source=(key,label)=>`<label>${label}<select data-solar="${key}"><option value="manual">Station grid</option><option value="gps">Fresh GPS position</option></select></label>`;
     container.innerHTML=`<fieldset><legend>Solar Scheduling</legend>
       <p id="${id}-help">Each list holds up to 32 bands or dial frequencies in 512 characters, including spaces and commas. For example, 20m 40m 0 30m or 14095600, 14.0956MHz. Each 0 skips one WSPR start. Rotation restarts after reboot.</p>
-      ${field('basic','Basic WSPR frequencies')}
-      <p>Leaving Basic blank saves 0. A blank period uses Basic and shares its rotation.</p>
+      <div data-basic-list>${field('basic','Basic WSPR frequencies')}
+      <p>Leaving Basic blank saves 0. A blank period uses Basic and shares its rotation.</p></div>
       ${check('enabled','Enable Solar scheduling')}
       <p data-current></p><p data-summary></p>
       <div class="fields">${source('ordinary','Day and Night location')}${source('location','Gray line location')}</div>
-      <p>Enabled gray line windows take priority. Disabled windows use Day or Night. These periods also govern keyed messages, which keep their own frequencies and timing.</p>
+      <p>Enabled gray line windows take priority. Disabled windows use Day or Night. CW frequencies belong to the last applied CW modulation. Leave a frequency blank to use its Basic setting.</p>
       ${periods.map((name,i)=>`<fieldset><legend>${['Day','Night','Morning Gray Line','Evening Gray Line'][i]}</legend>
       ${check(name,'Enable '+name)}<div class="fields">${field(name+'List','WSPR frequencies')}
-      ${i<2?'':field(name+'Mark','Keyed-message Mark (Hz, blank to inherit)')+field(name+'Lower','Lower angle (°)')+field(name+'Upper','Upper angle (°)')}</div><p data-inherit="${name}"></p></fieldset>`).join('')}
+      ${field(name+'Mark','CW Mark (Hz, blank to inherit)')}${i<2?'':field(name+'Lower','Lower angle (°)')+field(name+'Upper','Upper angle (°)')}</div><p data-inherit="${name}"></p></fieldset>`).join('')}
       </fieldset><p>Changes save as a draft. Apply to use them for future occurrences. This does not enable either schedule. Applying replaces the single dial and beacon policy. Check inherited frequencies before applying.</p>
       <p id="${id}-status" role="status" aria-live="polite">Read Solar settings to begin.</p><div class="buttons">
       <button type="button" data-action="read">Read Solar settings</button><button type="button" data-action="migrate" hidden>Save current settings as draft</button><button type="button" data-action="save">Apply saved draft</button>
       <button type="button" data-action="discard">Discard local edits</button><button type="button" data-action="adopt" hidden>Review and save my edits</button></div>`;
-    const q=selector=>container.querySelector(selector), input=k=>q('[data-solar="'+k+'"]'), button=k=>q('[data-action="'+k+'"]');
+    const q=selector=>container.querySelector(selector);
+    const basic=q('[data-solar="basic"]');
+    const input=k=>k==='basic'?basic:q('[data-solar="'+k+'"]'), button=k=>q('[data-action="'+k+'"]');
     const status=q('[role=status]'), fields=q('fieldset');
     if(bootstrap){
       for(const e of container.querySelectorAll('[data-solar]'))e.classList.add(e.type==='checkbox'?'form-check-input':e.tagName==='SELECT'?'form-select':'form-control');
@@ -91,11 +94,40 @@
       for(const e of container.querySelectorAll('button'))e.classList.add('btn',e===button('save')?'btn-primary':'btn-outline-secondary');
     }
     for(const e of container.querySelectorAll('button'))e.id=id+'-'+e.dataset.action;
+    // Keep a single editor and transaction even when Basic is in Signal Setup.
+    const inputs=[...container.querySelectorAll('[data-solar]')];
+    let basicStatus;
+    if(basicHost && basicHost.ownerDocument && basic?.parentElement) {
+      const group=q('[data-basic-list]');
+      const jump=container.ownerDocument.createElement('button');
+      jump.type='button';
+      jump.textContent='Edit Basic WSPR frequencies';
+      jump.dataset.editBasic='';
+      fields.before(jump);
+      jump.onclick=()=>{
+        showBasic();
+        basicHost.scrollIntoView({block:'center'});
+        (basic.disabled?basicHost.querySelector('button'):basic).focus();
+      };
+      basicHost.append(group);
+      basicHost.insertAdjacentHTML('beforeend','<p>Basic and Solar Scheduling share a draft. Review both before applying.</p><div class="buttons"><button type="button">Read Basic and Solar</button> <button type="button">Apply Basic and Solar draft</button></div><p role="status"></p>');
+      basicStatus=basicHost.querySelector('[role=status]');
+      const [readBasic,applyBasic]=basicHost.querySelectorAll('button');
+      readBasic.onclick=()=>button('read').click();
+      applyBasic.onclick=()=>button('save').click();
+      if(bootstrap){
+        group.querySelector('label').classList.add('w-100');
+        for(const control of [readBasic,applyBasic,jump])control.classList.add('btn',control===applyBasic?'btn-primary':'btn-outline-secondary');
+      }
+      basic.addEventListener('input',edited);
+      basic.addEventListener('change',edited);
+      new MutationObserver(()=>{basicStatus.textContent=status.textContent;}).observe(status,{childList:true});
+    }
     let staging=false,edits=0,pending=false;
     let readable=false,writable=false,busy=false,dirty=false,conflict=false,epoch=0,timer,observed,revision='',basicEdited=false;
     const identity=t=>t.device_id+'/'+t.boot_id;
     function fill(s){
-      for(const e of container.querySelectorAll('[aria-invalid]'))e.removeAttribute('aria-invalid');
+      for(const e of inputs)e.removeAttribute('aria-invalid');
       basicEdited=false;
       input('basic').value=s.lists.basic??'';
       input('enabled').checked=s.enabled;
@@ -105,10 +137,11 @@
         const p=s.windows[name];
         input(name).checked=p?p.enabled:s[name];
         input(name+'List').value=s.lists[name];
-        if(!p)continue;
+        if(p){
         input(name+'Lower').value=String(p.lower_mdeg/1000);
         input(name+'Upper').value=String(p.upper_mdeg/1000);
-        const n=p.message_frequency_nhz;
+        }
+        const n=p?p.message_frequency_nhz:s[name+'_message_nhz'];
         input(name+'Mark').value=n===null?'':String(BigInt(n)/1000000000n)+('.'+String(BigInt(n)%1000000000n).padStart(9,'0')).replace(/\.?0+$/,'');
       }
     }
@@ -118,24 +151,29 @@
         if(!basicEdited&&observed?.applied?.lists.basic===null&&!observed.draft)throw Error('Enter Basic frequencies or enter 0 to skip.');
         lists.basic='0';
       }
+      const ordinary={day_message_nhz:null,night_message_nhz:null};
       const windows=defaults();windows.location=input('location').value;
       for(const name of periods){
         lists[name]=input(name+'List').value;
-        const p=windows[name];if(!p)continue;
+        const p=windows[name];
+        if(p){
         p.enabled=input(name).checked;
         for(const k of ['Lower','Upper']){
           const text=input(name+k).value;
           if(!/^-?\d+(\.\d{1,3})?$/.test(text))throw Error('Enter each angle with up to three decimal places.');
           p[k.toLowerCase()+'_mdeg']=Math.round(Number(text)*1000);
         }
+        }
         const text=input(name+'Mark').value;
         if(text){
           if(!/^\d{1,11}(\.\d{1,9})?$/.test(text))throw Error('Enter a positive Mark frequency in Hz.');
           const [whole,frac='']=text.split('.');
-          p.message_frequency_nhz=String(BigInt(whole)*1000000000n+BigInt(frac.padEnd(9,'0')));
+          const frequency=String(BigInt(whole)*1000000000n+BigInt(frac.padEnd(9,'0')));
+          if(p)p.message_frequency_nhz=frequency;
+          else ordinary[name+'_message_nhz']=frequency;
         }
       }
-      const s={enabled:input('enabled').checked,day:input('day').checked,night:input('night').checked,ordinary_gps:input('ordinary').value==='gps',windows,lists};
+      const s={enabled:input('enabled').checked,day:input('day').checked,night:input('night').checked,ordinary_gps:input('ordinary').value==='gps',...ordinary,windows,lists};
       if(!solarSettings(s))throw Error('Check each list (32 entries and 512 characters maximum), positive Mark values, and angle limits. Each lower angle must be below its upper angle within −90° to 90°.');
       return s;
     }
@@ -166,8 +204,15 @@
       button('save').disabled=busy||fields.disabled||!writable||dirty||!observed?.draft||conflict;
       button('discard').disabled=busy||!observed?.applied;
       button('adopt').hidden=!conflict;button('adopt').disabled=busy||!revision||!writable;
+      if(basicStatus){
+        input('basic').disabled=fields.disabled;
+        const [readBasic,applyBasic]=basicHost.querySelectorAll('button');
+        readBasic.disabled=button('read').disabled;
+        applyBasic.disabled=button('save').disabled;
+        basicStatus.textContent=status.textContent;
+      }
       const basic=input('basic').value||(observed?.applied?.lists.basic===null&&!basicEdited?'not configured':'0');
-      q('[data-summary]').textContent=!observed?.applied?'':!input('enabled').checked?'Solar off. WSPR uses Basic. Both schedules can start outside Solar periods.':periods.some(n=>input(n).checked)?'Solar on. Only enabled periods allow scheduled starts.':'All periods are off. WSPR and keyed messages will be held.';
+      q('[data-summary]').textContent=!observed?.applied?'':!input('enabled').checked?'Solar off. WSPR uses Basic. Only the selected mode can transmit.':periods.some(n=>input(n).checked)?'Solar on. Only enabled periods allow scheduled starts.':'All periods are off. WSPR and keyed messages will be held.';
       for(const name of periods)q('[data-inherit="'+name+'"]').textContent=input(name+'List').value.trim()?'':basic.length>50?'Uses the Basic list.':'Uses Basic ('+basic+').';
     }
     function verify(r,target){
@@ -243,10 +288,10 @@
     function edited(e){
       if(!e.target.dataset.solar||fields.disabled)return;
       if(e.target===input('basic'))basicEdited=true;
-      const key=JSON.stringify([...container.querySelectorAll('[data-solar]')].map(i=>i.type==='checkbox'?i.checked:i.value));
+      const key=JSON.stringify(inputs.map(i=>i.type==='checkbox'?i.checked:i.value));
       if(dirty&&key===last)return;
       last=key;++edits;pending=false;dirty=true;clearTimeout(timer);render();
-      try{draft();for(const i of container.querySelectorAll('[aria-invalid]'))i.removeAttribute('aria-invalid');}catch(err){e.target.setAttribute('aria-invalid','true');status.textContent=err.message;return;}
+      try{draft();for(const i of inputs)i.removeAttribute('aria-invalid');}catch(err){e.target.setAttribute('aria-invalid','true');status.textContent=err.message;return;}
       if(!writable||conflict){status.textContent='Local edits preserved. Read and review before saving.';return;}
       status.textContent='Waiting to save draft…';
       const ticket=epoch;

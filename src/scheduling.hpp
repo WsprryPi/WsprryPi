@@ -342,6 +342,7 @@ std::string websocket_tx_state_for_message(
 
 struct StopTransmissionResult
 {
+    bool output_inactive = false;
     bool transmission_active = false;
     bool stop_performed = false;
     bool transmit_disabled = false;

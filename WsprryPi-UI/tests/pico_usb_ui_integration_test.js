@@ -146,7 +146,7 @@ async function main() {
         // Actual shared editor and Pi wrapper produce the current protected
         // resource request; the paired suite separately exercises its real carrier.
         await evaluate(`(() => {
-            const previous=window.fetch;window.__graySettings={enabled:false,day:true,night:true,ordinary_gps:false,windows:WsprryGrayLine.defaults(),lists:{basic:'20m',day:'',night:'',morning:'',evening:''}};window.__draft=null;window.__grayRevision=1;window.__grayWrites=[];
+            const previous=window.fetch;window.__graySettings={enabled:false,day:true,night:true,ordinary_gps:false,day_message_nhz:null,night_message_nhz:null,windows:WsprryGrayLine.defaults(),lists:{basic:'20m',day:'',night:'',morning:'',evening:''}};window.__draft=null;window.__grayRevision=1;window.__grayWrites=[];
             window.fetch=async(url,options={})=>{
                 if(!String(url).endsWith('/member/solar'))return previous(url,options);
                 if(options.method==='PUT') {

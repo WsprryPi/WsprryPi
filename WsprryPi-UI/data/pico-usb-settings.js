@@ -12,6 +12,7 @@
         const section = byId("settings");
         if (!section) return;
         section.hidden = root.DeviceCatalogUi?.read().Transport !== "usb";
+        byId("restart").hidden = section.hidden;
         section.setAttribute("aria-busy", String(busy));
         byId("load").disabled = busy || !available;
         for (const field of ["hostname", "ssid", "password", "time-server"]) byId(field).disabled = busy || !available || !hostname || !wifi;
@@ -73,6 +74,10 @@
     byId("logging-save")?.addEventListener("click", () => loggingAction(true));
     async function perform(action) {
         if (busy || !available) return;
+        if (action === "restart") {
+            if (!hostname || !nameRevision || !root.confirm("Reset " + hostname.active + "? The Pico will restart and disconnect. This does not apply drafts.")) return;
+            if (root.preparePicoRestart && !root.preparePicoRestart()) return;
+        }
         busy = true; render();
         try {
             if (action === "load") {
@@ -119,7 +124,7 @@
             byId("feedback").textContent = error.message || "Request unconfirmed. Read back before another change; your draft is preserved.";
         } finally { busy = false; render(); }
     }
-    root.PicoUsbSettings = {invalidate() { invalidate(); render(); }, setAvailability(value) { if (!value) invalidate(); available = value; render(); }};
+    root.PicoUsbSettings = {load:()=>perform("load"), invalidate() { invalidate(); render(); }, setAvailability(value) { if (!value) invalidate(); available = value; render(); }};
     function init() {
         if (!byId("settings")) return;
         for (const action of ["load", "name-save", "wifi-save", "wifi-remove", "restart", "ap"])

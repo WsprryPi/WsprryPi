@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include "optional"
+#include "firmware_hold.hpp"
+#include "application_recovery/maintenance_domain.hpp"
 #include "application_recovery/worker_process.hpp"
 #include "application_control/local_transport.hpp"
 #include <csignal>
@@ -27,9 +30,59 @@ int main(int argc,char **argv){try{
         RecoveryWorkerProcess worker(paths,std::string(32,'a'),"controller");
         auto result=worker.request({{"action","list"}});check(result["ok"]==true&&result["value"]["jobs"].empty());
         check(worker.alive());
+        {
+            std::optional<testing::FirmwareHold> hold;
+            bool arm = false;
+            RecoveryBrowserAdmission admission(root.string(),std::string(32,'a'),[&]{
+                // The admission check has sampled maintenance before obtaining the network snapshot.
+                if(arm)hold.emplace();
+                return SupportRequestGuardSnapshot{true,"wsprrypi",{},{{"192.168.50.10","255.255.255.0"}}};
+            });
+            const auto lease=admission.issue("wsprrypi:31415",false);
+            const auto cookie=lease.at("cookie").get<std::string>();
+            RecoveryMaintenanceDomain domain(paths,worker,admission);
+            auto refuse=[&](std::string operation,std::string path,nlohmann::json body){
+                BrowserHttpInput input;
+                input.operation=operation;input.method="POST";input.target=input.path=path;
+                input.peer="192.168.50.42";input.body=body.dump();
+                input.headers={{"Host","wsprrypi:31415"},{"Origin","http://wsprrypi:31415"},
+                    {"Cookie",cookie.substr(0,cookie.find(';'))},{"Content-Type","application/json"},
+                    {"X-WsprryPi-Recovery-CSRF",lease.at("csrf").get<std::string>()}};
+                arm=true;
+                auto response=domain.dispatch(input);
+                check(hold && response->metadata()["status"]==409);
+                check(nlohmann::json::parse(response->read(0,4096)).at("error")=="busy");
+                response->complete(true);
+                arm=false;hold.reset();
+                check(worker.request({{"action","list"}})==result);
+            };
+            refuse("recovery.jobs","/api/recovery/jobs",{{"kind","restore"},{"request_id",std::string(32,'b')},{"size","8"}});
+            refuse("recovery.jobs","/api/recovery/jobs",{{"kind","backup"},{"request_id",std::string(32,'c')},{"passphrase","secret"},{"confirmation","secret"}});
+            refuse("recovery.review","/api/recovery/review",{{"action","release"},{"digest",std::string(64,'a')},{"release_local",true},{"release_remote",false}});
+            for(const auto *action:{"chunk","finish","validate","confirm","resume","cancel"})
+                refuse("recovery.mutate","/api/recovery/jobs/"+std::string(32,'b')+"/"+action,nlohmann::json::object());
+        }
+        {
+            testing::FirmwareHold hold;
+            for(const auto *action:{"backup.create","restore.upload.start","restore.upload.chunk","restore.upload.finish",
+                                    "restore.validate","restore.confirm","restore.resume","cancel","review"}){
+                auto command=nlohmann::json{{"action",action},{"review",{{"action","release"}}}};
+                check(worker.request(command).at("error")=="busy");
+            }
+            check(worker.request({{"action","list"}})==result && worker.alive());
+            check(worker.request({{"action","list.summary"}}).at("ok")==true);
+        }
         const auto job=worker.request({{"action","restore.upload.start"},{"request_id",std::string(32,'b')},{"size","8"}});
         check(job["ok"]==true&&job["value"]["state"]=="uploading");const auto id=job["value"]["job_id"];
         const auto chunk=nlohmann::json{{"action","restore.upload.chunk"},{"job_id",id},{"offset","0"},{"bytes","MTIzNDU2Nzg="}};
+        {
+            const nlohmann::json status={{"action","status"},{"job_id",id}};
+            const auto before=worker.request(status);
+            testing::FirmwareHold hold;
+            check(worker.request(chunk).at("error")=="busy");
+            check(worker.request({{"action","cancel"},{"job_id",id}}).at("error")=="busy");
+            check(before.at("ok")==true && worker.request(status)==before);
+        }
         check(worker.request(chunk)["value"]["offset"]=="8");check(worker.request(chunk)["value"]["offset"]=="8");
         check(worker.request({{"action","restore.upload.chunk"},{"job_id",id},{"offset","0"},{"bytes","OTIzNDU2Nzg="}})["ok"]==false);
         check(worker.request({{"action","backup.create"},{"request_id",std::string(32,'c')},{"passphrase","secret"},{"confirmation","secret"}})["error"]=="busy");

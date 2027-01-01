@@ -151,14 +151,16 @@ inline int poll_write(Handle fd) noexcept {
   return ::poll(&descriptor, 1, 0);
 #endif
 }
-inline bool connected(Handle fd) noexcept {
+inline bool connected(Handle fd, int *failure = nullptr) noexcept {
   int value = 0;
   Length length = sizeof(value);
 #ifdef _WIN32
-  return getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&value), &length) == 0 && !value;
+  const auto result = getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&value), &length);
 #else
-  return getsockopt(fd, SOL_SOCKET, SO_ERROR, &value, &length) == 0 && !value;
+  const auto result = getsockopt(fd, SOL_SOCKET, SO_ERROR, &value, &length);
 #endif
+  if (failure) *failure = result == 0 ? value : error();
+  return result == 0 && !value;
 }
 inline auto receive(Handle fd, void *bytes, std::size_t size) noexcept {
   return recv(fd, static_cast<char *>(bytes), static_cast<int>(std::min(size, static_cast<std::size_t>(INT_MAX))), 0);

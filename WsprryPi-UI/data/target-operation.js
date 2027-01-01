@@ -62,7 +62,8 @@
     }
     function checkedStop(item,result,boot=null){
         const value=result.data;
-        if(!result.response.ok||!value||Object.keys(value).sort().join(',')!=='contract,message_enabled,output_active,owned,schema,stopped,target,wspr_enabled'||
+        if(!result.response.ok||!value||(Object.hasOwn(value,'disable_pending') && (value.disable_pending!==true || value.stopped)) ||
+            Object.keys(value).filter(key=>key!=='disable_pending').sort().join(',')!=='contract,message_enabled,output_active,owned,schema,stopped,target,wspr_enabled'||
             value.contract!==root.WsprryControl.contract||value.schema!=='schedule-stop'||!value.target||Object.keys(value.target).sort().join(',')!=='boot_id,device_id,scope'||
             value.target.device_id!==item.target.device_id||value.target.scope!=='member'||!identity(value.target.boot_id)||boot&&value.target.boot_id!==boot||
             !['message_enabled','output_active','owned','stopped','wspr_enabled'].every(key=>typeof value[key]==='boolean')||

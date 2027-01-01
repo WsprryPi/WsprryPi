@@ -3,6 +3,7 @@
  * @brief Adapts JSON-backed configuration transactions to a narrow interface.
  */
 
+#include "firmware_mutation.hpp"
 #include "runtime_config_bridge.hpp"
 
 #include "config_handler.hpp"
@@ -49,6 +50,7 @@ void commit_runtime_config_candidate(const RuntimeConfigCandidate &candidate)
 
 void persist_runtime_transmit_disabled()
 {
+    const wsprrypi::FirmwareMutation::Completion accepted_stop;
     if(persist_owned_transmit_disabled())return;
     iniFile.set_bool_value("Operation", "Transmit", false);
     iniFile.commit_changes();

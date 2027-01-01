@@ -41,6 +41,7 @@ let pendingPersistedMode = "";
 let currentConfigModeSelection = "WSPR";
 let pendingModeChange = null;
 let modeChangeGuardBusy = false;
+let modeGuardSequence = 0;
 let suppressModeChangeGuard = false;
 let disabledModeSwitchReloadFailureSuppression = null;
 let suppressNextConfigDraftRestore = false;
@@ -1051,6 +1052,10 @@ function stopTransmission(options = {}) {
 
 function handleStopCommandResponse(message) {
     const response = message && typeof message === "object" ? message : {};
+    // Only the acknowledgement for this guard may release its mode change.
+    const guardId = pendingModeChange?.awaitingGuardedStop ? pendingModeChange.stopId : null;
+    if ((guardId || response.client_request_id?.startsWith?.("mode-guard-")) &&
+        response.client_request_id !== guardId) return;
     const stopSucceeded =
         response.transmit_disabled === true ||
         response.stop_performed === true ||
@@ -1058,11 +1063,17 @@ function handleStopCommandResponse(message) {
     clearStopRequestTimeout();
 
     if (pendingModeChange && pendingModeChange.awaitingGuardedStop === true) {
-        if (stopSucceeded) {
+        if (response.status === "ok" && response.transmit_disabled === true &&
+            response.output_inactive === true && response.persisted === true &&
+            response.disabled_mode === pendingModeChange.previousMode &&
+            typeof response.disabled_revision === "string" && response.disabled_revision.length > 0) {
+            window.DeviceCatalogUi?.setHostRevision(response.disabled_revision);
             completeGuardedActiveModeChange();
         } else {
             failGuardedActiveModeChange(
-                response.message || "Failed to disable transmissions before switching modes."
+                response.output_inactive !== true
+                    ? "Output shutdown is unconfirmed. Check transmitter status before switching modes."
+                    : "Could not confirm the saved disable. Check Transmit Enabled before switching modes."
             );
         }
     } else if (
@@ -1418,8 +1429,13 @@ function picoCwMessagePlan(message, mode, timing) {
             if (value <= 0n || value > 9223372036854775807n) throw new Error("Timing is outside the finite nanosecond range");
             return value;
         };
-        const dot=ns(timing.dotSeconds), dash=mode==="DFCW"?dot:dot*3n;
-        const intra=ns(timing.intraElementGapSeconds), character=ns(timing.interCharacterGapSeconds), word=ns(timing.interWordGapSeconds);
+        const exact = timing.exactNs;
+        const dot = exact?.dot_ns ?? ns(timing.dotSeconds);
+        const dash = mode === "DFCW" ? dot : (exact?.dash_ns ?? dot*3n);
+        const intra = exact?.intra_gap_ns ?? ns(timing.intraElementGapSeconds);
+        const character = exact?.character_gap_ns ?? ns(timing.interCharacterGapSeconds);
+        const word = exact?.word_gap_ns ?? ns(timing.interWordGapSeconds);
+        if ([dot,dash,intra,character,word].some(n => n <= 0n)) throw new Error("Use positive timing values");
         if (dash>9223372036854775807n) throw new Error("Dash timing is outside the finite nanosecond range");
         let duration=0n, events=0;
         for (let i=0;i<message.length;++i) {
@@ -1613,6 +1629,8 @@ function setModeChangeGuardActionBusy(busy, label = "Disable & switch") {
     const cancelBtn = document.getElementById("modeChangeGuardCancelBtn");
     const modalEl = document.getElementById("modeChangeGuardModal");
 
+    const draftEditor = document.getElementById("modeDraftEditor");
+    if (draftEditor) draftEditor.inert = !!busy;
     if (confirmBtn) {
         confirmBtn.disabled = !!busy;
         confirmBtn.textContent = busy ? "Working..." : label;
@@ -1699,6 +1717,9 @@ function persistDisabledModeChange(targetMode, previousMode = currentConfigModeS
         contentType: "application/merge-patch+json",
         timeout: CONFIG_REQUEST_TIMEOUT_MS,
         data: JSON.stringify({
+            ...(localModeDrafts.has(normalizedTargetMode) ? {
+                [normalizedTargetMode === "WSPR" ? "WSPR" : "CW"]: localModeDrafts.get(normalizedTargetMode),
+            } : {}),
             Operation: {
                 "Mode": normalizedTargetMode,
                 "Transmit": false,
@@ -1707,6 +1728,7 @@ function persistDisabledModeChange(targetMode, previousMode = currentConfigModeS
     })
         .done(function (data, textStatus, xhr) {
             window.DeviceCatalogUi?.setHostRevision(xhr?.getResponseHeader?.("ETag"));
+            localModeDrafts.delete(normalizedTargetMode);
             lastSaveTimestamp = Date.now();
             pendingPersistedMode = "";
             configAutosaveNeedsRuntimeRefresh = true;
@@ -1799,6 +1821,71 @@ function revertConfigModeSelection() {
     suppressModeChangeGuard = false;
 }
 
+// Separate inputs keep a preview out of the active form and its autosave.
+const localModeDrafts = new Map();
+function prepareModeDraft(mode, modal) {
+    const editor = document.getElementById("modeDraftEditor");
+    if (!editor) return;
+    editor.hidden = !mode;
+    if (!mode) return;
+    const fields = document.getElementById("modeDraftFields");
+    const keep = document.getElementById("modeDraftKeep");
+    const previous = localModeDrafts.get(mode) || {};
+    editor.open = localModeDrafts.has(mode);
+    fields.replaceChildren();
+    document.getElementById("modeDraftHelp").textContent =
+        mode + " changes stay in this tab until reload. Blank fields keep saved values. Switching applies the displayed changes with transmission disabled.";
+    const inputs = new Map();
+    function add(key, label, type = "number", min = 1, max = null, step = 1) {
+        const row = document.createElement("label");
+        row.className = type === "text" ? "col-12" : "col-12 col-sm-6";
+        row.textContent = label;
+        const input = document.createElement("input");
+        input.className = "form-control";
+        input.type = type;
+        if (type === "number") {
+            input.min = min;
+            input.step = step;
+            if (max !== null) input.max = max;
+        }
+        input.value = previous[key] ?? "";
+        row.append(input);
+        fields.append(row);
+        inputs.set(key, input);
+    }
+    if (mode === "WSPR") {
+        add("Frequency", "Frequencies", "text");
+    } else {
+        add("Message", "Message", "text");
+        add("Base Frequency", "Base Frequency (Hz)", "number", 1, null, "any");
+        if (mode !== "QRSS") add("Shift Hz", "Shift (Hz)");
+        add("Dot Seconds", "Dot Length (seconds)", "number", 0.000001, null, "any");
+        add("Start Minute", "Start Minute", "number", 0, 59);
+        add("Start Second", "Start Second", "number", 0, 59);
+        add("Repeat Minutes", "Repeat Interval (minutes)");
+    }
+    function capture() {
+        const changes = {};
+        for (const [key, input] of inputs) {
+            if (!input.checkValidity()) {
+                editor.open = true;
+                input.reportValidity();
+                return false;
+            }
+            if (input.value.trim()) changes[key] = input.type === "number" ? input.valueAsNumber : input.value.trim();
+        }
+        if (Object.keys(changes).length) localModeDrafts.set(mode, changes);
+        else localModeDrafts.delete(mode);
+        return true;
+    }
+    keep.onclick = () => {
+        if (!capture()) return;
+        modal.hide();
+        showBackendStatus(localModeDrafts.has(mode) ? mode + " draft kept in this tab. Select it again to review." : "Local draft cleared.", "info", "runtime");
+    };
+    return capture;
+}
+
 function showModeChangeGuardModal(options) {
     const modalEl = document.getElementById("modeChangeGuardModal");
     const modal = modeChangeGuardModalInstance();
@@ -1820,9 +1907,11 @@ function showModeChangeGuardModal(options) {
         closeBtn.disabled = false;
     }
 
+    const captureDraft = prepareModeDraft(options.draftMode, modal);
     $(confirmBtn)
         .off("click.modeGuard")
         .on("click.modeGuard", function () {
+            if (captureDraft && !captureDraft()) return;
             options.onConfirm();
         });
     $(cancelBtn)
@@ -1919,6 +2008,7 @@ function startGuardedActiveModeChange() {
     }
 
     modeChangeGuardBusy = true;
+    pendingModeChange.stopId = `mode-guard-${Date.now()}-${++modeGuardSequence}`;
     pendingModeChange.awaitingGuardedStop = true;
     pendingModeChange.awaitingRuntimeIdle = true;
     setModeChangeGuardActionBusy(true);
@@ -1935,7 +2025,9 @@ function startGuardedActiveModeChange() {
     ws.send(
         JSON.stringify({
             command: "stop",
-            persist_transmit: false,
+            persist_transmit: true,
+            mode_guard: true,
+            client_request_id: pendingModeChange.stopId,
         })
     );
 }
@@ -1989,6 +2081,7 @@ function requestConfigModeChange(targetMode) {
             awaitingRuntimeIdle: false,
         };
         showModeChangeGuardModal({
+            draftMode: normalizedTargetMode,
             title: "Disable transmissions to change mode",
             message: "Disable transmissions before switching modes.",
             confirmLabel: "Disable & switch",
@@ -2011,6 +2104,7 @@ function requestConfigModeChange(targetMode) {
             prerequisite: "disable",
         };
         showModeChangeGuardModal({
+            draftMode: normalizedTargetMode,
             title: "Disable transmissions to change mode",
             message: "Disable transmissions before switching modes.",
             confirmLabel: "Disable & switch",
@@ -2032,7 +2126,28 @@ function requestConfigModeChange(targetMode) {
         return;
     }
 
-    applyCommittedConfigMode(normalizedTargetMode);
+    if (localModeDrafts.has(normalizedTargetMode)) {
+        revertConfigModeSelection();
+        pendingModeChange = {targetMode: normalizedTargetMode, previousMode, prerequisite: "disable"};
+        showModeChangeGuardModal({
+            draftMode: normalizedTargetMode,
+            title: "Review " + normalizedTargetMode + " draft",
+            message: "Transmission will stay disabled.",
+            confirmLabel: "Apply & switch",
+            confirmClass: "btn btn-primary",
+            onConfirm() {
+                modeChangeGuardBusy = true;
+                modeChangeGuardModalInstance()?.hide();
+                finalizePendingModeChange(normalizedTargetMode);
+            },
+            onCancel: clearPendingModeChange,
+        });
+        return;
+    }
+    // Send only the selection. A full form autosave would copy the old
+    // modulation's controls over the destination profile before readback.
+    revertConfigModeSelection();
+    persistDisabledModeChange(normalizedTargetMode, previousMode);
 }
 
 function updateRuntimeControlStatusFromForm(mode) {

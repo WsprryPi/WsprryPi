@@ -31,6 +31,8 @@ void PlainTcpStream::fail(const char *why) {
 bool PlainTcpStream::begin_open(const std::string &host, unsigned port) {
   close();
   { std::lock_guard lock(mutex_); status_ = {}; }
+  socket_error_ = 0;
+  open_stage_ = "open";
   if (access_ == Access::Production) {
     if (hardware_access_disabled()) {
       fail("Hardware access disabled; network transmitter access is prohibited");
@@ -41,6 +43,7 @@ bool PlainTcpStream::begin_open(const std::string &host, unsigned port) {
   if (!canonical || !port || port > 65535) { fail("Invalid plain TCP endpoint"); return false; }
   port_ = port;
   deadline_ = clock_() + resolve_timeout_ms;
+  open_stage_ = "resolve";
   if (!resolver_->begin(*canonical, port)) { fail("Resolver unavailable"); return false; }
   state("resolving");
   return true;
@@ -67,22 +70,28 @@ void PlainTcpStream::connect_next() {
       fail("Test TCP transport requires loopback addresses"); return;
     }
     fd_ = native_socket::open_stream(storage.ss_family);
-    if (fd_ == native_socket::invalid) continue;
+    if (fd_ == native_socket::invalid) { socket_error_ = native_socket::error(); continue; }
     { std::lock_guard lock(mutex_); status_.address = address; }
     const auto result = ::connect(fd_, reinterpret_cast<sockaddr *>(&storage), length);
     if (result == 0 || native_socket::pending(native_socket::error())) { state("connecting"); return; }
+    socket_error_ = native_socket::error();
     native_socket::close(fd_); fd_ = native_socket::invalid;
   }
   fail("TCP endpoint connection failed");
 }
 void PlainTcpStream::poll_open() {
   if (!opening()) return;
-  if (clock_() >= deadline_) { fail("TCP resolution or connection deadline exceeded"); return; }
+  if (clock_() >= deadline_) {
+    open_stage_ = observation().state == "resolving" ? "resolve_timeout" : "connect_timeout";
+    fail("TCP resolution or connection deadline exceeded");
+    return;
+  }
   if (observation().state == "resolving") {
     auto result = resolver_->poll();
     if (!result) return;
     resolver_->cancel();
     addresses_ = std::move(*result);
+    if (!addresses_.empty()) open_stage_ = "connect";
     next_address_ = 0;
     deadline_ = clock_() + connect_timeout_ms;
     connect_next();
@@ -90,9 +99,12 @@ void PlainTcpStream::poll_open() {
   }
   const auto result = native_socket::poll_write(fd_);
   if (!result || (result < 0 && native_socket::interrupted(native_socket::error()))) return;
-  if (result < 0 || !native_socket::connected(fd_)) {
+  int reason = 0;
+  if (result < 0 || !native_socket::connected(fd_, &reason)) {
+    socket_error_ = result < 0 ? native_socket::error() : reason;
     connect_next(); return;
   }
+  socket_error_ = 0;
   state("ready");
 }
 bool PlainTcpStream::opening() const {
@@ -111,7 +123,9 @@ byte_stream::IoResult PlainTcpStream::read(std::span<std::uint8_t> bytes) {
   const auto count = native_socket::receive(fd_, bytes.data(), bytes.size());
   if (count > 0) return {byte_stream::IoState::Progress, static_cast<std::size_t>(count)};
   if (!count) return {byte_stream::IoState::Closed};
-  if (native_socket::retry(native_socket::error())) return {byte_stream::IoState::WouldBlock};
+  const int reason = native_socket::error();
+  if (native_socket::retry(reason)) return {byte_stream::IoState::WouldBlock};
+  socket_error_ = reason;
   return {byte_stream::IoState::Failed};
 }
 byte_stream::IoResult PlainTcpStream::write(std::span<const std::uint8_t> bytes) {
@@ -120,8 +134,10 @@ byte_stream::IoResult PlainTcpStream::write(std::span<const std::uint8_t> bytes)
   if (bytes.empty()) return {byte_stream::IoState::WouldBlock};
   const auto count = native_socket::send(fd_, bytes.data(), bytes.size());
   if (count > 0) return {byte_stream::IoState::Progress, static_cast<std::size_t>(count)};
-  if (count < 0 && (native_socket::retry(native_socket::error())))
+  const int reason = count < 0 ? native_socket::error() : 0;
+  if (count < 0 && native_socket::retry(reason))
     return {byte_stream::IoState::WouldBlock};
+  socket_error_ = reason;
   return {byte_stream::IoState::Failed};
 }
 } // namespace wsprrypi

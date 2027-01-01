@@ -1,3 +1,4 @@
+#include "firmware_mutation.hpp"
 #include "NativeExecution/include/native_execution/observation.hpp"
 #include "local_output/runtime.hpp"
 #ifdef _WIN32
@@ -647,6 +648,7 @@ bool reconcile_native_output() {
     std::shared_ptr<Runtime> current;
     { std::lock_guard lock(runtime_mutex); current = runtime; }
     if (!current) return false;
+    if (FirmwareMutation::blocked()) return false;
     return current->authority()->reconcile_output(transmitter_output_inactive_confirmed);
 }
 #else

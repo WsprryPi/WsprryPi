@@ -25,7 +25,7 @@ async function cases(carrier, failure="storage") {
       server=spawn(path.join(build,'pico_tls_server'),['0','a',failure==='blank'?'blank':'settings'],{stdio:['pipe','pipe','inherit']});
       serverLine=lines(server); assert.match(await serverLine(),/^READY /);
     }
-    client=spawn(path.join(build,consumer?'consumer_interop':'pico_management_config_client'),consumer?['--stdio',(carrier==='consumer_ap'?'ap':'station')+(failure==='blank'?'-blank':'')]:[path.join(build,'credentials-v3')],{stdio:['pipe','pipe','inherit']});
+    client=spawn(path.join(build,consumer?'consumer_interop':'pico_management_config_client'),consumer?['--stdio',(carrier==='consumer_ap'?'ap':'station')+(failure==='blank'?'-blank':failure==='solar'?'-solar':'')]:[path.join(build,'credentials-v3')],{stdio:['pipe','pipe','inherit']});
     const next=lines(client),calls=[];
     if (consumer) assert.match(await next(),/^READY /);
     const call=async request=>{request=controlRequest(request);trace(carrier,request.method||request.control,request.path||request.corruption);if(request.headers){request.headers={...request.headers};if(Object.hasOwn(request,'revision'))request.headers['If-Match']=request.revision;if(Object.hasOwn(request,'member_context'))request.headers['X-WsprryPi-Member-Context']=request.member_context;}client.stdin.write(JSON.stringify(request)+'\n');const result=JSON.parse(await next());calls.push({request,result});return result;};
@@ -97,7 +97,7 @@ async function cases(carrier, failure="storage") {
         ['application','/station/saved_generation',9007199254740993],
         ['application','/station/saved_generation','18446744073709551616'],
         ['application','/station/saved_generation','01'],
-        ['application','/station/saved_generation','2'],
+        ['application','/station/saved_generation',String(BigInt(a.station.saved_generation)+1n)],
         ['application','/hardware/storage_healthy',false],
         ['application','/hardware/active_revision',null],
         ['application','/hardware/pending_restart',false],

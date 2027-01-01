@@ -81,6 +81,26 @@ int main(int argc,char *argv[]){
             ++mutations;return Json{{"saved",17}};
         });
         server.start();
+        // A managed USB save can finish after a frame timeout. The web
+        // process must still receive the committed result without replay.
+        {
+            auto http=options;http.channel=LocalChannel::Http;
+            std::atomic<int> writes{0};
+            LocalControlServer backend(http,std::string(32,'a'),[&](LocalPeer,const LocalRequest &request){
+                if(request.operation==LocalOperation::HttpDispatch){
+                    ++writes;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5300));
+                    return Json{{"status",200}};
+                }
+                return Json::object();
+            });
+            backend.start();
+            LocalControlConnection web(http);
+            check(web.request({LocalOperation::HttpOpen,Json::object()})["ok"]==true,"HTTP open");
+            const auto result=web.request({LocalOperation::HttpDispatch,Json::object()});
+            check(result["value"]["status"]==200&&writes==1,"Delayed HTTP dispatch acknowledged exactly once");
+            check(web.request({LocalOperation::HttpComplete,Json::object()})["ok"]==true,"HTTP complete");
+        }
         auto event_options=options;event_options.channel=LocalChannel::Events;
         LocalControlServer events(event_options,std::string(32,'a'),[](LocalPeer,const LocalRequest &request){
             check(request.operation==LocalOperation::EventsRead&&request.arguments.empty(),"Events endpoint has a closed operation set");

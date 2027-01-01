@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
+#include "application_control/local_transport.hpp"
 #include "application_recovery/browser_admission.hpp"
+#include "firmware_hold.hpp"
 #include "device_management/pi_management_journal.hpp"
 #include <filesystem>
 #include <iostream>
@@ -25,6 +27,15 @@ int main(){try{
     check(sessions.permits(request));
     request.method="POST";check(!sessions.permits(request));request.set_header("Origin","http://wsprrypi:31415");
     request.set_header("Content-Type","application/json");request.set_header("X-WsprryPi-Recovery-CSRF",admission["csrf"].get<std::string>());check(sessions.permits(request));
+    {
+        wsprrypi::testing::FirmwareHold hold;
+        check(!sessions.permits(request));
+        try { (void)sessions.issue("wsprrypi:31415",false);check(false); }
+        catch(const LocalCommandRefused &error){check(error.reason()==LocalRefusal::Busy);}
+        check(PiManagementJournal::read_private_record((root/"browser-leases.json").string())->signature==file->signature);
+        auto read=request;read.method="GET";check(sessions.permits(read));
+    }
+    check(sessions.permits(request));
     request.remote_addr="192.168.51.42";check(!sessions.permits(request));request.remote_addr="192.168.50.42";
     request.headers.erase("Origin");request.set_header("Origin","http://evil.example");check(!sessions.permits(request));
     request.headers.erase("Origin");request.set_header("Origin","http://wsprrypi:31415");

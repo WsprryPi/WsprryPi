@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_hold.hpp"
+#include "device_management/pi_pair_policy_admission.hpp"
 #include "device_management/pi_pair_history.hpp"
 #include "device_management/pi_pair_service_lifetime.hpp"
 #include "device_management/pi_pair_records.hpp"
@@ -221,6 +223,12 @@ int main(int argc,char **argv){try{
         establish(client,server);const auto &principal=*server.principal();
         check(closing->accept_finished(principal)==PiPairHistory::ManagementAccess::Current);
         check(closing->management_authorization(principal).has_value());
+        {
+            wsprrypi::testing::FirmwareHold hold;
+            check(!closing->admit_mutation(principal,false));
+            PiPairPolicyAdmission policy;check(policy.observation_allowed()&&!policy.allowed());
+        }
+        {PiPairPolicyAdmission policy;check(policy.allowed());}
         {auto guard=closing->admit_mutation(principal,false);check(guard.has_value());}
         const auto before_close=closing->snapshot().authority->signature;
         lifetime.close();

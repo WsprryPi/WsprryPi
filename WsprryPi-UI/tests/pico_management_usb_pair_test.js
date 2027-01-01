@@ -28,6 +28,15 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
   const operation=()=>crypto.randomBytes(16).toString('hex');
   const before=await call({control:'status'});assert.equal(before.status,200);assert.equal(before.body.job.owner_id,null);assert.equal(before.body.job.output_active,false);
   if(!mode){
+   const signalSnapshot=async()=>{
+    const reply=await call({control:'signal-readback'});
+    assert.equal(reply.status,200);
+    const {selection,profiles,drafts}=reply.body;
+    assert.equal(typeof selection.enabled,'boolean');
+    assert.ok(profiles && drafts);
+    return {selection,profiles,drafts};
+   };
+   const beforeTime=await signalSnapshot();
    const waitTime=async predicate=>{const deadline=Date.now()+8000;for(;;){const observed=await call({control:'time-status'});if(predicate(observed.body.time))return observed;assert(Date.now()<deadline,'Management time-owner deadline: '+JSON.stringify(observed.body));await new Promise(resolve=>setTimeout(resolve,50));}};
    await call({control:'time-owner',qualified:false});
    await waitTime(time=>time?.reason==='host_utc_unqualified');
@@ -37,8 +46,10 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
    const native=await call({control:'operations'});assert.equal(native.status,200);
    assert(['synchronized','holdover'].includes(native.body.standalone.clock_state),JSON.stringify(native.body));
    assert.equal(native.body.job.owner_id,null);assert.equal(native.body.job.output_active,false);
+   assert.deepEqual(await signalSnapshot(),beforeTime,'UTC qualification must preserve signal profiles and permission');
    await call({control:'time-owner',qualified:false});
    await waitTime(time=>time?.reason==='host_utc_unqualified');
+   assert.deepEqual(await signalSnapshot(),beforeTime,'UTC loss must preserve signal profiles and permission');
    console.log('PASS: independent management owner supplies actual Pico UTC without browser access or transmitter selection; loss of host qualification refuses new samples without output');
   }
   if(mode){
@@ -219,11 +230,74 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
    body:JSON.stringify({...stopBody,target:{...stopBody.target,boot_id:'9'.repeat(32)}})});
   assert.equal(wrongStop.status,409,JSON.stringify(wrongStop));
   stopRead=await call({resource:'schedules/stop',method:'GET'});assert.equal(stopRead.status,200);
+  const finish=await call({resource:'schedules/stop',method:'POST',revision:stopRead.etag,context:stopRead.context,operation_id:operation(),
+   body:JSON.stringify({...stopBody,stop:'after_current'})});
+  assert.equal(finish.status,200,JSON.stringify(finish));assert.equal(finish.body.stopped,true);
+  stopRead=await call({resource:'schedules/stop',method:'GET'});assert.equal(stopRead.status,200);
   const stopRequest={resource:'schedules/stop',method:'POST',revision:stopRead.etag,context:stopRead.context,operation_id:operation(),body:JSON.stringify(stopBody)};
   const stopped=await call(stopRequest);assert.equal(stopped.status,200,JSON.stringify(stopped));assert.equal(stopped.body.stopped,true);
   assert.equal(stopped.body.wspr_enabled,false);assert.equal(stopped.body.message_enabled,false);assert.equal(stopped.body.owned,false);assert.equal(stopped.body.output_active,false);
   const stopReplay=await call(stopRequest);assert.equal(stopReplay.status,200,JSON.stringify(stopReplay));assert.deepEqual(stopReplay.body,stopped.body);
   const stopConfirmed=await call({resource:'schedules/stop',method:'GET'});assert.equal(stopConfirmed.etag,stopped.etag,'Retained stop reply must not dispatch another stop');
+  const applyProgress=async (resource,makeBody)=>{
+   const current=await call({resource:'progress',method:'GET'});
+   assert.equal(current.status,200,JSON.stringify(current));
+   const result=await call({resource,method:'POST',revision:current.etag,context:current.context,
+    operation_id:operation(),body:JSON.stringify({contract:'Wsprry-Control/1',schema:'progress',
+     target:current.body.target,...makeBody(current.body)})});
+   assert.equal(result.status,200,JSON.stringify(result));
+  };
+  await applyProgress('progress/update',()=>({request_id:operation(),fields:{callsign:'K1ABC',locator:'EM18',power_dbm:20}}));
+  await applyProgress('progress/apply',current=>({application:{draft_revision:current.draft_revision,domain:'station'}}));
+  let cwRead=await call({resource:'message-schedule',method:'GET'});
+  assert.equal(cwRead.status,200,JSON.stringify(cwRead));
+  const cw={enabled:false,start_minute:1,start_second:5,repeat_minutes:10,message:{
+   mode:'qrss',message:'E',frequency_nhz:'10140000000000000',space_frequency_nhz:'0',
+   timing:{dot_ns:'1000000000',dash_ns:'3000000000',intra_gap_ns:'1000000000',character_gap_ns:'3000000000',word_gap_ns:'7000000000'},
+   repeat_count:1,repeat_gap_ns:'0',allow_frequency_adjustment:true}};
+  const writeCw=(schedule,key="schedule")=>call({resource:'message-schedule',method:'PUT',revision:cwRead.etag,
+   context:cwRead.context,operation_id:operation(),body:JSON.stringify({contract:'Wsprry-Control/1',
+   schema:'message-schedule',target:cwRead.body.target,[key]:schedule})});
+  assert.equal((await writeCw({...cw,start_second:60})).status,400);
+  assert.equal((await call({resource:'message-schedule',method:'GET'})).etag,cwRead.etag);
+  const draftCw=await writeCw(cw,'draft');
+  assert.equal(draftCw.status,200,JSON.stringify(draftCw));
+  assert.deepEqual(draftCw.body.drafts.qrss,cw);
+  assert.deepEqual(draftCw.body.saved,cwRead.body.saved);
+  assert.deepEqual(draftCw.body.profiles,cwRead.body.profiles);
+  const latestCw=await call({resource:'message-schedule',method:'GET'});
+  assert.equal(latestCw.etag,draftCw.etag);
+  const conflictCw=await writeCw(cw);
+  assert.equal(conflictCw.status,412,JSON.stringify(conflictCw));
+  assert.equal(conflictCw.body.error.code,'revision_conflict');
+  cwRead=await call({resource:'message-schedule',method:'GET'});
+  assert.deepEqual(cwRead.body,latestCw.body);
+  const appliedCw=await writeCw(cw);
+  assert.equal(appliedCw.status,200,JSON.stringify(appliedCw));
+  assert.deepEqual(appliedCw.body.saved,cw);
+  assert.deepEqual(appliedCw.body.profiles,{qrss:cw,fskcw:null,dfcw:null});
+  assert.equal(appliedCw.body.selection.mode,'qrss');
+  cwRead=await call({resource:'message-schedule',method:'GET'});
+  const enabledCw=await writeCw({...cw,enabled:true});
+  assert.equal(enabledCw.status,200,JSON.stringify(enabledCw));
+  cwRead=await call({resource:'message-schedule',method:'GET'});
+  const lockedRevision=cwRead.etag;
+  assert.equal((await writeCw({...cw,start_second:9},'draft')).status,409);
+  cwRead=await call({resource:'message-schedule',method:'GET'});
+  assert.equal(cwRead.etag,lockedRevision);
+  assert.equal(cwRead.body.selection.enabled,true);
+  assert.equal((await writeCw({mode:'qrss',stop:false},'select')).status,409);
+  cwRead=await call({resource:'message-schedule',method:'GET'});
+  assert.equal(cwRead.body.selection.enabled,true);
+  const selectedCw=await writeCw({mode:'qrss',stop:true},'select');
+  assert.equal(selectedCw.status,200,JSON.stringify(selectedCw));
+  assert.equal(selectedCw.body.selection.enabled,false);
+  assert.deepEqual(selectedCw.body.saved,cw);
+  const readSignal=async()=>cwRead=await call({resource:'message-schedule',method:'GET'});
+  await require('./signal_profile_pair_cases')(readSignal,async (body,key)=>{
+      await readSignal();
+      return writeCw(body,key);
+  },cw);
   let network=await call({resource:'network',method:'GET'});assert.equal(network.status,200,JSON.stringify(network));
   const enabled=await call({resource:'network',method:'PUT',revision:network.etag,context:network.context,operation_id:operation(),body:JSON.stringify({contract:'Wsprry-Control/1',enabled:true})});
   assert.equal(enabled.status,200,JSON.stringify(enabled));assert.equal(enabled.body.requested_enabled,true);
@@ -232,8 +306,14 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
   const networkRequest={resource:'network',method:'PUT',revision:network.etag,context:network.context,operation_id:networkOperation,body:JSON.stringify({contract:'Wsprry-Control/1',enabled:false})};
   const disabled=await call(networkRequest);assert.equal(disabled.status,200,JSON.stringify(disabled));
   assert.equal(disabled.body.requested_enabled,false,'Acceptance retains the requested transition');
+  const beforeReplay=await readSignal();
+  assert.equal(beforeReplay.status,200);
   const replayedNetwork=await call(networkRequest);assert.equal(replayedNetwork.status,200,JSON.stringify(replayedNetwork));
   assert.deepEqual(replayedNetwork.body,disabled.body,'Network replay returns the original observation');
+  const afterReplay=await readSignal();
+  assert.equal(afterReplay.status,200);
+  assert.deepEqual(afterReplay.body,beforeReplay.body,'Exact replay preserves the complete applied signal and drafts');
+  assert.equal(afterReplay.etag,beforeReplay.etag,'Replay cannot advance the signal revision');
   network=await call({resource:'network',method:'GET'});assert.equal(network.status,200);assert.equal(network.body.enabled,false);
   let name=await call({resource:'hostname',method:'GET'});assert.equal(name.status,200,JSON.stringify(name));
   const nameSave=await call({resource:'hostname',method:'PUT',revision:name.etag,context:name.context,operation_id:operation(),body:JSON.stringify({contract:'Wsprry-Control/1',schema:'hostname',target:name.body.target,hostname:'Independent.local'})});
@@ -242,12 +322,19 @@ const [binary,driver,mode]=process.argv.slice(2);if(!binary||!driver||mode&&mode
   const secret='synthetic-private-password';
   const wifiBody={contract:'Wsprry-Control/1',schema:'wifi',target:wifi.body.target,wifi:{ssid:'Independent radio',password:secret,time_server:'pool.ntp.org'}};
   const saveRequest={resource:'wifi',method:'PUT',revision:wifi.etag,context:wifi.context,operation_id:operation(),body:JSON.stringify(wifiBody)};
+  if(!mode){
+   const held=await call({...saveRequest,hold_at_publication:true});
+   assert.equal(held.status,409);assert.equal(held.body.error.code,'authority_pending');
+   const unchanged=await call({resource:'wifi',method:'GET'});
+   assert.equal(unchanged.etag,wifi.etag);assert.equal(unchanged.body.wifi,null);
+  }
   const saved=await call(saveRequest);assert.equal(saved.status,200,JSON.stringify(saved));assert.equal(saved.body.wifi.password,null);assert(!JSON.stringify(saved).includes(secret));
   if(mode){const own=await call({resource:'operations/'+saveRequest.operation_id,method:'GET'});assert.equal(own.status,200,JSON.stringify(own));assert.equal(own.body.operation_id,saveRequest.operation_id);assert.equal(own.body.state,'committed');}
   const repeated=await call(saveRequest);assert.equal(repeated.status,saved.context===wifi.context?200:409);
   wifi=await call({resource:'wifi',method:'GET'});assert.equal(wifi.body.generation,saved.body.generation,'Replay must not dispatch another native write');assert.equal(wifi.body.wifi.ssid,'Independent radio');
   let journal=await call({control:'journal'});assert(!JSON.stringify(journal.body).includes(secret));if(mode){const actual=journal.body.receipts.find(entry=>entry.receipt.operation_id===saveRequest.operation_id);assert.equal(actual.principal_id,'c'.repeat(32));assert.equal(actual.authorization_generation,'1');}const count=journal.body.receipts.length;
   const invalid=await call({resource:'wifi',method:'PUT',revision:wifi.etag,operation_id:operation(),body:JSON.stringify({...wifiBody,wifi:{...wifiBody.wifi,password:'short'}})});assert.equal(invalid.status,400);
+  wifi=await call({resource:'wifi',method:'GET'});
   const wrong=await call({resource:'wifi',method:'PUT',revision:wifi.etag,operation_id:operation(),body:JSON.stringify({...wifiBody,target:{...wifiBody.target,boot_id:'0'.repeat(32)}})});assert.equal(wrong.status,409);
   journal=await call({control:'journal'});assert.equal(journal.body.receipts.length,count,'Native validation refusals must not create operation records');
   let log=await call({resource:'logging',method:'GET'});assert.equal(log.status,200,JSON.stringify(log));

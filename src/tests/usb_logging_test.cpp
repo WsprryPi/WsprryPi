@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "device_management/usb_logging.hpp"
 #include <cassert>
 #include "device_connection_json.hpp"
@@ -154,6 +155,11 @@ int main() {
   assert(usb_logging_api("PUT", policy.dump(), "stale").status == 412);
   auto wrong = policy; wrong["collector_id"] = std::string(32, 'f');
   assert(usb_logging_api("PUT", wrong.dump(), read.etag).status == 409);
+  {
+    wsprrypi::FirmwareMutation late(+[]() noexcept{return true;});
+    assert(usb_logging_api("PUT", policy.dump(), read.etag).status == 409);
+    assert(usb_logging_api("GET", "", "").etag == read.etag);
+  }
   auto saved = usb_logging_api("PUT", policy.dump(), read.etag);
   assert(saved.status == 200 && saved.etag != read.etag);
   struct stat metadata{};

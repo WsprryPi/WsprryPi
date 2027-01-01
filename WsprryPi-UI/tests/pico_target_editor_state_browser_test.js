@@ -19,18 +19,21 @@ const {freePort,createBrowserProfile,spawnFixtureChild,waitForSpawn,waitForPhp,l
    configAutosaveSuspended=true;clearPendingPopulateConfigRetry();clearWebSocketReconnectTimer();
    window.__generation='1';window.__editorCalls=[];window.__reviews=0;
    window.__profiles=Object.fromEntries(['a','b'].map(id=>[id,{id:id.repeat(32),name:'Consumer '+id,settings:{Transport:'network_plain',Endpoint:'',Hostname:'pico-'+id+'.local','Device ID':id.repeat(32),'TCP Port':48123}}]));
+   window.__profiles.usb={id:'e'.repeat(32),name:'USB Pico',settings:{Transport:'usb',Hostname:'','Device ID':'e'.repeat(32)}};
    window.__profiles.a.name='A'.repeat(80);
    // Inject at construction, rather than adding a production transport setter.
    window.PicoTargetClient={create:()=>({operations:()=>[],reviewed:()=>{++window.__reviews;},open:async profile=>{
     const device=profile.settings['Device ID'];let retired=false;
-    const state={contract:'Wsprry-Control/1',carrier:profile.managed?'usb_physical':'consumer_station',connected:Boolean(profile.managed),host:profile.settings.Hostname||'',selection_id:device,session:null};
+    const state={contract:'Wsprry-Control/1',carrier:profile.settings.Transport==='usb'||profile.managed?'usb_physical':'consumer_station',connected:profile.settings.Transport==='usb'||Boolean(profile.managed),host:profile.settings.Hostname||'',selection_id:device,session:null};
     const recovery={device,operation:'9'.repeat(32),resource:'configuration',read:'configuration'};
     const handle={device,profileId:profile.id,managed:Boolean(profile.managed),parentDevice:'d'.repeat(32),scope:profile.managed?(window.__pairedScope||'paired-controller-a'):profile.id,state,context:device,
      review:async()=>{++window.__fencedReviews;return {data:{},response:new Response('{}',{status:200})};},retire(){retired=true;},generation:async()=>window.__generation,
      lookup:async()=>{if(window.__receiptState==='missing')throw Object.assign(Error('Receipt expired'),{status:404});return {data:{state:window.__receiptState},recovery};},
      request:async(resource,options={})=>{
       if(retired)throw Error('Retired handle');window.__editorCalls.push({device,resource,method:options.method||'GET'});
+      if(resource==='configuration'&&window.__expiredLogin)return {data:{schema:'target-error',error:{code:'consumer_session_unconfirmed'}},response:new Response('{}',{status:503})};
       if(resource==='configuration'&&options.method==='POST'&&window.__refuseSave)return {data:{schema:'target-operation',state:'unknown'},response:new Response('{}',{status:503}),recovery,operation:recovery.operation};
+      if(resource==='management'&&options.method==='POST'&&window.__rejectLogin)return {data:{schema:'target-error',error:{code:window.__rejectLogin}},response:new Response('{}',{status:409})};
       if(resource==='management'&&options.method==='POST')state.connected=options.body.action==='connect';
       const data=resource==='management'?{...state}:resource==='configuration'?{contract:'Wsprry-Control/1',schema:'pico-settings',target:{scope:'member',device_id:device,boot_id:'1'.repeat(32)},config:{enabled:false,station:{callsign:'W1AW',locator:'EM18',power_dbm:20},wifi:{ssid:'network',password:null,ntp_ipv4:'192.0.2.1'},schedules:[{period_s:120,phase_s:0}],expires_utc_s:0},reboot_required:false}:{enabled:true};
       return {data,response:new Response(JSON.stringify(data),{headers:{ETag:'"1"'}}),readback:'1'.repeat(64)};
@@ -40,15 +43,54 @@ const {freePort,createBrowserProfile,spawnFixtureChild,waitForSpawn,waitForPhp,l
   })()`);
   await run(fs.readFileSync(path.join(ui,'data/pico-target-editors.js'),'utf8'));
   // Re-evaluation initializes immediately on the already loaded document.
-  const select=async id=>{await run(`PicoTargetEditors.select(window.__profiles.${id})`);await waitFor(()=>run("!!document.getElementById('pico-management-connect') && !document.getElementById('pico-management-connect').disabled"),'consumer selection');};
-  const login=async()=>{
+  const select=async id=>{await run(`SetupTargets.selectProfile(window.__profiles.${id})`);await waitFor(()=>run("!!document.getElementById('pico-management-connect') && !document.getElementById('pico-management-connect').disabled"),'consumer selection');};
+  const inspectConnection=async (kind)=>{
+   await run("bootstrap.Tab.getOrCreateInstance(document.getElementById('pi-hardware-tab')).show()");
+   await waitFor(()=>run("document.getElementById('setup-pico-io').classList.contains('active')"),'Device I/O');
+   for(const width of [1440,390]){
+    await client.send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<768});
+    await run("document.getElementById('pico-management-carrier').closest('.row').scrollIntoView({behavior:'instant',block:'center'})");
+    await client.settleRendering();
+    assert(await run("document.documentElement.scrollWidth<=innerWidth"));
+    if(process.env.WSPRRYPI_MANAGED_PICO_SCREENSHOTS){
+     const shot=await client.send('Page.captureScreenshot',{format:'png'});
+     fs.writeFileSync(path.join(process.env.WSPRRYPI_MANAGED_PICO_SCREENSHOTS, `${kind}-${width}.png`),Buffer.from(shot.data,'base64'));
+    }
+   }
+  };
+  const login=async(enter=false)=>{
    await waitFor(()=>run("document.getElementById('pico-management').getAttribute('aria-busy')==='false'"),'consumer inspection finished');
-   await run("document.getElementById('pico-management-carrier').value='consumer_station';document.getElementById('pico-management-carrier').dispatchEvent(new Event('change'));document.getElementById('pico-management-password').value='fixture password';document.getElementById('pico-management-connect').click()");
+   assert(await run("document.getElementById('pico-management-carrier').options.length===1 && document.getElementById('pico-management-carrier').value==='consumer_station' && document.getElementById('pico-management-host').readOnly"));
+   const posts="window.__editorCalls.filter(c=>c.resource==='management' && c.method==='POST').length";
+   const before=await run(posts);
+   await run("document.getElementById('pico-management-password').value='fixture password'");
+   if(enter) await run("document.getElementById('pico-management-password').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',cancelable:true}))");
+   else await run("document.getElementById('pico-management-connect').click()");
    await waitFor(()=>run("document.getElementById('pico-management').getAttribute('aria-busy')==='false' && !document.getElementById('pico-remote-load').disabled"),'authenticated editor');
+   assert.equal(await run(posts),before+1);
+   assert(await run("document.getElementById('pico-management-password').value==='' && document.getElementById('pico-management-connection-feedback').textContent.includes('Wi-Fi connected')"));
   };
   const load=async()=>{await run("document.getElementById('pico-remote-load').click()");await waitFor(()=>run("!document.getElementById('pico-remote-save').disabled"),'consumer settings read');};
-  await select('a');await login();await load();
+  await run("SetupTargets.catalogChanged(Object.values(window.__profiles),[]);SetupTargets.selectProfile(window.__profiles.usb)");
+  await waitFor(()=>run("document.getElementById('pico-management-connection-feedback')?.textContent.includes('USB cable connected')"),'USB verified');
+  assert(await run(`['host-field','password-field','recovery'].every(id=>document.getElementById('pico-management-'+id).hidden)
+   && document.getElementById('pico-management-password').disabled && document.getElementById('pico-management-recovery').inert
+   && document.getElementById('pico-management-carrier').options.length===1 && document.getElementById('pico-management-carrier').disabled
+   && document.getElementById('pico-cw-profile-feedback').closest('#pico-mode-editor')!==null`));
+  await inspectConnection('usb');
+  await run("document.getElementById('pico-cw-read').click()");
+  await waitFor(()=>run("document.getElementById('pico-cw-profile-feedback').textContent.includes('Settings unconfirmed') && document.getElementById('pico-cw-panel').hidden"),'WSPR read failure outside CW panel');
+  await select('a');await inspectConnection('wifi');
+  await run("window.__rejectLogin='radio_session_capacity';document.getElementById('pico-management-password').value='fixture';document.getElementById('pico-management-connect').click()");
+  await waitFor(()=>run("document.getElementById('pico-management-connection-feedback').textContent.includes('All three') && !document.getElementById('pico-management').closest('[inert]')"),'login capacity without retiring editor');
+  await run("window.__rejectLogin='target_mismatch';document.getElementById('pico-management-password').value='fixture';document.getElementById('pico-management-connect').click()");
+  await waitFor(()=>run("document.getElementById('pico-management-connection-feedback').textContent.includes('Connection refused') && document.getElementById('pico-management-password').value===''"),'refusal feedback');
+  await run("window.__rejectLogin=false");
+  await login(true);assert(await run("!document.getElementById('pico-remote-save').disabled"),'automatic load after login');
   await run("document.getElementById('pico-remote-callsign').value='K1ABC';document.getElementById('pico-remote-callsign').dispatchEvent(new Event('input'));window.__firstEditor=document.getElementById('pico-management')");
+  await run("window.__expiredLogin=true;document.getElementById('pico-remote-load').click()");
+  await waitFor(()=>run("PicoTargetEditors.state.paused && !PicoTargetEditors.state.connected && document.getElementById('pico-management').inert"),'expired login disables editing and clears connected status');
+  await run("window.__expiredLogin=false");
   await select('b');await login();await load();
   await run("document.getElementById('pico-target-retained').open=true");
   assert(await run('document.documentElement.scrollWidth<=innerWidth'),'A maximum-length retained profile name must fit mobile width');
@@ -56,7 +98,7 @@ const {freePort,createBrowserProfile,spawnFixtureChild,waitForSpawn,waitForPhp,l
   await waitFor(()=>run("document.getElementById('pico-management')===window.__firstEditor"),'same-generation authenticated draft restoration');
   assert.equal(await run("document.getElementById('pico-remote-callsign').value"),'K1ABC');
   assert.equal(await run("document.getElementById('pico-management-password').value"),'');
-  assert.equal(await run("document.getElementById('pico-remote-save').disabled"),true,'Restored draft requires a fresh resource revision');
+  assert.equal(await run("document.getElementById('pico-remote-save').disabled"),false,'Restored draft automatically receives a fresh resource revision');
   await load();assert.equal(await run("document.getElementById('pico-remote-callsign').value"),'K1ABC');
   await select('b');await login();await run("window.__generation='2'");await select('a');await login();await load();
   assert.equal(await run("document.getElementById('pico-remote-callsign').value"),'W1AW','A new profile generation cannot inherit an older draft');

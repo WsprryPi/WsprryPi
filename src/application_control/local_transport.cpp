@@ -41,7 +41,7 @@ void ready(int fd,short events,Deadline deadline){
         require(remaining>0,Code::Unavailable);
         pollfd item{fd,events,0};
         const auto result=::poll(&item,1,static_cast<int>(std::min<std::int64_t>(remaining,5000)));
-        if(result<0&&errno==EINTR)continue;
+        if(result==0||(result<0&&errno==EINTR))continue;
         require(result>0&&(item.revents&events),Code::Unavailable);return;
     }
 }

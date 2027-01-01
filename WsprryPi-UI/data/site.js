@@ -2097,6 +2097,10 @@ function populateConfig(callback = null) {
                     // Load form elements
                     //
                     if (typeof applyConfigModeSelection === "function") {
+                        const lastCw = configJson.Platform?.["Last CW Modulation"];
+                        if (mode === "WSPR" && ["QRSS", "FSKCW", "DFCW"].includes(lastCw)) {
+                            $(`input[name="qrss_type"][value="${lastCw}"]`).prop("checked", true);
+                        }
                         applyConfigModeSelection(mode);
                     } else if (mode === "WSPR") {
                         $('input[name="mode_toggle"][value="WSPR"]')

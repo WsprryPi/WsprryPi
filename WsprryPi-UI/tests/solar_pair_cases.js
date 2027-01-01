@@ -13,6 +13,8 @@ module.exports = async function solarCases(request) {
     const target = before.body.target;
     const settings = structuredClone(before.body.applied);
     settings.enabled = true;
+    settings.day_message_nhz = '10140000000000000';
+    settings.night_message_nhz = '14096900000000000';
     settings.day = false;
     settings.night = true;
     settings.windows.morning.enabled = false;
@@ -62,5 +64,14 @@ module.exports = async function solarCases(request) {
     const result=await read();
     assert.deepEqual(result.body.applied,settings);
     assert.equal(result.body.draft,null);
+    assert.equal(before.body.selection,'unconfigured');
+    const baseline=before.body.applied;
+    assert((await put('restore_unconfigured',baseline,result.etag)).status>=400);
+    assert.equal((await read()).etag,result.etag);
+    assert.equal((await put('stage',baseline,result.etag)).status,200);
+    const review=await read();
+    const restored=await put('restore_unconfigured',baseline,review.etag);
+    assert.equal(restored.status,200,JSON.stringify(restored).slice(0,350));
+    assert.deepEqual((await read()).body,before.body);
     console.log('Solar protected stage, refusal, 5 x 32 mixed-unit exact readback and explicit Apply passed');
 };

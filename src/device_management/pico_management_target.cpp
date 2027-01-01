@@ -53,7 +53,7 @@ void PicoManagementTarget::mutation_gate(MutationGate gate) {
 nlohmann::json PicoManagementTarget::binding() const {
     std::lock_guard lock(mutex_);
     return {{"device_id",settings_.device_id},{"boot_id",boot_},{"carrier",carrier_},
-        {"authorization_generation",generation_},{"connected",connected_ && !cancel_requested()},
+        {"authorization_generation",generation_},{"connected",connected_ && !cancel_requested() && (!consumer_ || consumer_->active())},
         {"session",consumer_?consumer_->lost_session():nlohmann::json(nullptr)},
         {"capability_revision",PicoManagementJournal::digest(capabilities_+"\n"+management_)}};
 }
@@ -75,6 +75,7 @@ nlohmann::json PicoManagementTarget::gateway_resources() const {
     for(const auto *resource:{"udp-logging","udp-logging/capabilities","udp-logging/test","udp-logging/test/capabilities"})add(resource,true);
     for(const auto *resource:{"network","wifi","hostname"})add(resource,feature("network"));
     add("ap",feature("softap"));add("restart",feature("restart"));add("logging",caps.contains("logging"));
+    add("message-schedule",caps.contains("message_schedule"));
     add("schedules/stop",caps.contains("schedule_stop"));
     return result;
 }
@@ -161,9 +162,14 @@ PicoHttpResponse PicoManagementTarget::connect(const std::string &carrier,std::s
             if (host.empty() || (carrier=="consumer_station" && host=="192.168.4.1")) return refusal(400,"invalid_consumer_endpoint");
             consumer_=std::make_unique<ConsumerRadioClient>([this,host](const auto &path,const auto &verb,const auto &payload,const auto &media) {
                 if (fixtures_.consumer) return fixtures_.consumer(path,verb,payload,media);
-                if (cancel_requested() || now()>=deadline_) return refusal(503,"management_deadline_or_cancelled");
+                const bool cancelled = cancel_requested();
+                if (cancelled || now()>=deadline_) {
+                    auto response = refusal(503,"management_deadline_or_cancelled");
+                    response.trace.stage = cancelled ? "cancelled" : "operation_deadline";
+                    return response;
+                }
                 return consumer_http_request(tcp_,now,host,path,verb,payload,media,deadline_);
-            },now);
+            },now,true);
             auto login=consumer_->login(settings_.device_id,carrier,password);
             if (login.status!=200) {consumer_->clear();return login;}
         } else return refusal(400,"unsupported_management_carrier");
@@ -175,8 +181,13 @@ PicoHttpResponse PicoManagementTarget::connect(const std::string &carrier,std::s
             }
         }
         connected_=negotiate(true);
+        if (!connected_ && consumer_) consumer_->logout();
         return connected_ ? PicoHttpResponse{200,binding().dump(),{}} : refusal(409,"management_negotiation_failed");
-    } catch (...) {connected_=false;return refusal(503,"management_unavailable");}
+    } catch (...) {
+        connected_=false;
+        if (consumer_) consumer_->logout();
+        return refusal(503,"management_unavailable");
+    }
 }
 PicoHttpResponse PicoManagementTarget::disconnect() {
     std::unique_lock lock(mutex_,std::try_to_lock);
@@ -297,7 +308,7 @@ PicoHttpResponse PicoManagementTarget::request_impl(const std::string &resource,
         if (resource=="configuration") return pico_configuration_request(io,settings_.device_id,boot_,method,body,revision,carrier_,generation);
         if (resource=="status" || resource=="application" || resource=="station" || resource=="hardware" || resource=="gpio-drive" ||
             resource=="amplifier-timing" || resource=="filter-selector" || resource=="si5351" || resource=="gps" ||
-            resource=="gray-line" || resource=="solar" || resource=="gpio-drive-progress" || resource=="pins" || resource=="pins/validate" || resource=="schedules/stop")
+            resource=="message-schedule" || resource=="gray-line" || resource=="solar" || resource=="gpio-drive-progress" || resource=="pins" || resource=="pins/validate" || resource=="schedules/stop")
             return pico_resource_request(io,settings_.device_id,boot_,resource,method,body,revision,carrier_,generation);
         if (resource=="progress" || resource=="progress/update" || resource=="progress/apply")
             return pico_progress_request(io,settings_.device_id,boot_,resource,method,body,revision,carrier_,generation);

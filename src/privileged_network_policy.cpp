@@ -146,7 +146,8 @@ PrivilegedOperationClass classify_privileged_http_operation(
             return PrivilegedOperationClass::protected_operation;
         if ((path == "/api/control/v1/member/configuration" || path == "/api/control/v1/member/management") && (method == "GET" || method == "POST"))
             return PrivilegedOperationClass::protected_operation;
-        if((path=="/api/control/v1/member/status" && method=="GET") ||
+        if((path=="/api/control/v1/member/message-schedule" && (method=="GET"||method=="PUT")) ||
+           (path=="/api/control/v1/member/status" && method=="GET") ||
            (path=="/api/control/v1/member/schedules/stop" && (method=="GET"||method=="POST")))
             return PrivilegedOperationClass::protected_operation;
         if (method == "GET" && (path == "/api/control/v1/status" || path == "/api/control/v1/capabilities"))

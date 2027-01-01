@@ -4,13 +4,16 @@
             <p id="pico-target-identity" class="visually-hidden">Choose a saved Pico with the Device selector. This does not select a transmitter backend.</p>
             <p id="pico-target-feedback" class="form-text" role="status" aria-live="polite"></p>
             <section class="mb-3" aria-labelledby="pico-native-stop-heading">
-                <h5 id="pico-native-stop-heading" class="cw-control-section__title">Native Schedule Safety</h5>
-                <p class="form-text">Stop this Pico’s WSPR and keyed-message schedules. A confirmed stop disables both saved schedules and confirms inactive, unowned output. Enable a schedule explicitly to run it again.</p>
+                <h5 id="pico-native-stop-heading" class="cw-control-section__title">Transmitter Status</h5>
+                <p class="form-text">Turn off Transmit Enabled to finish the current transmission. Stop transmission ends it immediately and disables future transmissions.</p>
                 <div class="d-flex flex-wrap gap-2">
-                    <button id="pico-native-stop" type="button" class="btn btn-outline-danger" disabled>Stop native schedules</button>
-                    <button id="pico-native-status-read" type="button" class="btn btn-outline-secondary" disabled>Read device status</button>
+                    <div id="pico-permission-slot" class="d-flex align-items-center"></div>
+                    <button id="pico-native-stop" type="button" class="btn btn-outline-danger" disabled>Stop transmission</button>
+                    <button id="pico-native-status-read" type="button" class="ms-auto btn btn-outline-secondary" disabled>Refresh</button>
+                    <div id="pico-reset-slot"></div>
                     <button id="pico-native-stop-read" type="button" class="btn btn-outline-secondary" disabled>Read stop status</button>
                 </div>
+                <p id="pico-signal-required" role="status" hidden>Signal setup required. <button type="button" class="btn btn-link p-0" id="pico-open-signal">Open Signal Setup</button> to apply a profile before enabling transmission.</p>
                 <p id="pico-native-status" class="form-text" role="status" aria-live="polite"></p>
                 <p id="pico-native-stop-status" class="form-text" role="status" aria-live="polite">Connect to the intended Pico first.</p>
             </section>
@@ -30,6 +33,9 @@
         </section>
         <template id="pico-target-template">
         <div id="pico-management" class="device-status mt-3" data-manual-save>
+                    <label hidden><input role="switch" type="checkbox" id="pico-cw-enable" disabled> Transmit Enabled</label>
+                    <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pico-remote-enabled" role="switch" data-pico-remote disabled><label class="form-check-label" for="pico-remote-enabled">Transmit Enabled</label></div>
+                    <button type="button" class="btn btn-outline-secondary" id="pico-usb-restart" hidden disabled title="Read USB Name and Wi-Fi before restarting this Pico">Reset Pico</button>
             <p id="pico-management-availability" class="form-text mt-2" role="status" aria-live="polite" hidden></p>
             <details class="mb-4"><summary>UDP Logging on This Pico</summary><div id="member-udp-logging-controls"></div></details>
             <section id="pico-usb-settings" class="mb-4" aria-labelledby="pico-usb-settings-heading" hidden>
@@ -68,7 +74,6 @@
                     </div>
                 </div>
                 <div class="d-flex flex-wrap gap-2 mt-3">
-                    <button type="button" class="btn btn-outline-secondary" id="pico-usb-restart" disabled>Restart Pico to apply</button>
                     <button type="button" class="btn btn-outline-secondary" id="pico-usb-ap" disabled>Open setup Wi-Fi for ten minutes</button>
                 </div>
                 <p id="pico-usb-feedback" class="form-text mt-2" role="status" aria-live="polite">Read name and Wi-Fi before editing.</p>
@@ -123,7 +128,7 @@
                     <div><dt>Active at boot</dt><dd id="pico-member-active">Unknown</dd></div>
                     <div><dt>Restart required</dt><dd id="pico-member-restart">Unknown</dd></div>
                 </dl>
-                <h5 class="cw-control-section__title">Standalone Station Defaults</h5>
+                <h5 class="cw-control-section__title">Station Identity</h5>
                 <p class="form-text" id="pico-member-station-hint">Read saved progress, save valid station fields, then apply the saved progress separately. Complete station save is an alternative below. The Pico automatically selects WSPR Type 1, 2 or 3; reported power is metadata, not measured RF output.</p>
                 <div class="row gx-3 gy-3">
                     <div class="col-12 col-lg-4 config-stacked-field">
@@ -224,6 +229,63 @@
                 </details>
                 </details>
             </section>
+            <div id="pico-mode-editor" class="mb-3">
+                <label for="pico-cw-view" class="form-label">Modes</label>
+                <select id="pico-cw-view" class="form-select"><option value="wspr">WSPR</option><option value="cw">CW</option></select>
+                <button id="pico-cw-read" type="button" class="btn btn-outline-secondary">Read saved settings</button>
+                <button id="pico-cw-select" type="button" class="btn btn-outline-secondary" disabled>Select saved profile</button>
+                <span id="pico-cw-selection" role="status"></span>
+                <p class="form-text">Switching editors keeps the current transmission settings. Apply a profile while disabled before enabling it.</p>
+                <p class="form-text" role="status" id="pico-cw-profile-feedback"></p>
+            </div>
+            <section id="pico-cw-panel" hidden class="mt-3">
+
+                <p class="form-text" role="status" id="pico-cw-feedback">Read the Pico before applying changes. Applying leaves transmission disabled.</p>
+                <p class="form-text" role="status" id="pico-cw-preview">Refresh Transmitter Status for a Pico UTC preview.</p>
+                <p class="form-text" role="status" id="pico-cw-duration"></p>
+                <fieldset id="pico-cw-fields" disabled>
+                    <div class="row gx-3 gy-3">
+                        <div class="col-12 col-lg-4"><label for="pico-cw-mode" class="form-label">Modulation</label>
+                            <select class="form-select" id="pico-cw-mode"><option value="qrss">QRSS</option><option value="fskcw">FSKCW</option><option value="dfcw">DFCW</option></select>
+                        </div>
+                        <div class="col-12 col-lg-8"><label for="pico-cw-text" class="form-label">Message</label>
+                            <input class="form-control" id="pico-cw-text" maxlength="32" required>
+                        </div>
+                        <?php foreach ([
+                            'mark'=>['Base Frequency (Hz)', '', '0.000000001', 1],
+                            'space'=>['Frequency Shift (Hz)', '5', '0.000000001', 0],
+                            'minute'=>['Start Minute (UTC)', '0', 1, 0, 59],
+                            'second'=>['Start Second', '5', 1, 0, 59],
+                            'interval'=>['Repeat Interval (minutes)', '10', 1, 1, 307445734],
+                            'dot_ns'=>['Dot (seconds)', '3', '0.000000001', '0.000000001'],
+                            'dash_ns'=>['Dash (seconds)', '9', '0.000000001', '0.000000001'],
+                            'intra_gap_ns'=>['Element Gap (seconds)', '3', '0.000000001', '0.000000001'],
+                            'character_gap_ns'=>['Character Gap (seconds)', '9', '0.000000001', '0.000000001'],
+                            'word_gap_ns'=>['Word Gap (seconds)', '21', '0.000000001', '0.000000001'],
+                            'count'=>['Message Count', '1', 1, 1, 512],
+                            'gap'=>['Repeat Gap (seconds)', '0', '0.000000001', 0]
+                        ] as $field=>$spec): ?>
+                        <div class="col-12 col-lg-4">
+                            <label class="form-label" for="pico-cw-<?= $field ?>"><?= $spec[0] ?></label>
+                            <input class="form-control" type="number" id="pico-cw-<?= $field ?>" value="<?= $spec[1] ?>" step="<?= $spec[2] ?>" min="<?= $spec[3] ?>" <?= isset($spec[4]) ? 'max="'.$spec[4].'"' : '' ?> required>
+                        </div>
+                        <?php endforeach ?>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                        <span>Speed</span>
+                        <?php foreach ([1,3,6] as $speed): ?>
+                            <button type="button" id="pico-cw-speed-<?= $speed ?>" class="btn btn-outline-secondary">QRSS<?= $speed ?></button>
+                        <?php endforeach ?>
+                        <button type="button" id="pico-cw-spacing" class="btn btn-outline-secondary">Standard spacing</button>
+                    </div>
+                    <p class="form-text" id="pico-cw-frequency-help"></p>
+                    <label class="my-3"><input type="checkbox" id="pico-cw-adjust" checked> Allow frequency adjustment</label>
+                </fieldset>
+                <div class="d-flex flex-wrap align-items-center gap-3">
+                    <button type="button" id="pico-cw-restore" hidden class="btn btn-outline-secondary">Restore CW draft</button>
+                    <button type="button" id="pico-cw-apply" disabled class="btn btn-primary">Apply CW settings</button>
+                </div>
+            </section>
             <details id="pico-combined-settings" class="mt-4">
             <summary>Standalone Schedules and Combined Settings</summary>
             <p class="form-text mt-2">For station edits, use saved progress in Signal Setup; USB name and Wi-Fi controls are in Device I/O. This form also supports network management and firmware without those separate editors. Save schedules only changes recurrence; Save combined settings can also change station, Wi-Fi, expiry, and WSPR recurrence.</p>
@@ -266,10 +328,10 @@
                     <div class="form-text" id="pico-remote-expiry-hint">0 means no expiry. Existing values are preserved until you change them.</div>
                 </div>
                 <div class="col-12">
-                    <div class="form-check"><input class="form-check-input" type="checkbox" id="pico-remote-enabled" data-pico-remote disabled><label class="form-check-label" for="pico-remote-enabled">Enable Pico WSPR Recurrence</label></div>
                     <div class="form-text" id="pico-remote-enabled-hint"></div>
                 </div>
                 <div class="col-12 config-stacked-field">
+                    <div id="pico-basic-wspr" class="mb-3"></div>
                     <label class="form-label" for="pico-remote-schedules">WSPR Schedule Periods and Phases (Seconds)</label>
                     <textarea class="form-control" id="pico-remote-schedules" rows="3" data-pico-remote disabled aria-describedby="pico-remote-schedules-hint"></textarea>
                     <div class="form-text" id="pico-remote-schedules-hint">One period and phase per line, separated by a space. Example: 120 0. Up to eight nonoverlapping schedules; values must be multiples of 120 seconds.</div>

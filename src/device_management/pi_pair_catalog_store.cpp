@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "firmware_mutation.hpp"
 #include "pi_pair_catalog_store.hpp"
 #include "pi_pair_records.hpp"
 #include "pi_pair_operations.hpp"
@@ -187,6 +188,7 @@ void PiPairCatalogStore::publish(const Snapshot &expected,const nlohmann::json &
     }catch(...){held_=true;throw;}
     // A stale caller does not poison otherwise sound storage.
     if(!same(current,expected))throw std::invalid_argument("pairing_catalog_conflict");
+    FirmwareMutation::check();
     owned_decision_.reset();owned_completed_.reset();
     try{
         std::vector<PiManagementJournal::Image> images{{"pair",PiManagementJournal::digest(current.catalog.bytes),next,current.catalog.signature},

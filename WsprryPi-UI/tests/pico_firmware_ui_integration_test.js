@@ -144,6 +144,16 @@ async function main() {
         assert.equal(await evaluate(banner + ".hidden"), true);
         await evaluate(`(() => {
             const original = window.fetch.bind(window);
+            // Exercise the four guarded DOM types in both directions. No
+            // identifiers, navigation exceptions or editor-specific hooks.
+            window.transitions = ['button','input','select','textarea'].flatMap(tag =>
+                [true,false].map(disabled => {
+                    const field = document.createElement(tag);
+                    field.disabled = disabled;
+                    field.hidden = true;
+                    document.body.append(field);
+                    return field;
+                }));
             window.fixtureStatus = true;
             window.failedReads = 0;
             window.fetch = async (url, options) => {
@@ -163,6 +173,9 @@ async function main() {
         // Simulate another renderer re-enabling a protected setting.
         await evaluate("document.getElementById('callsign').disabled = false");
         await waitFor(async () => evaluate("document.getElementById('callsign').disabled"), "protected setting");
+        assert(await evaluate("transitions.every(control=>control.disabled)"));
+        await evaluate("transitions.forEach((control,i)=>control.disabled=!!(i%2))");
+        await waitFor(()=>evaluate("transitions.every(control=>control.disabled)"),"hold after owner state changes");
         await evaluate("window.fixtureStatus = null");
         await waitFor(async () => evaluate("window.failedReads > 0"), "unavailable status");
 
@@ -191,6 +204,77 @@ async function main() {
         }
         await evaluate("window.fixtureStatus = false");
         await waitFor(async () => evaluate(`!PicoFirmwareSafety.locked && ${banner}.hidden`), "host maintenance release");
+        assert.deepEqual(await evaluate("transitions.map(control=>control.disabled)"),
+            [false,true,false,true,false,true,false,true],"Restore the latest requested state across all guarded control types");
+        // Probe event admission after the guard's capture listener, before any
+        // target handler. No event in this test can run an operator action.
+        for (const [view, guarded, independent] of [
+            ["config", ["fleet-add","local-output-recover","callsign","transmit_backend","confirmActionBtn","rebootButton","shutdownButton"],
+                ["fleet-refresh","radio-tab","hostRoleRetry","aboutCheckNow","updateCheckToggle"]],
+            ["logs", ["btn-clear","btn-reconnect","logs-pause","logs-source","logs-export","logs-collect"], []],
+            ["spots", ["spotsSource"], []],
+            ["maintenance", ["networkSafetyEnforced","repairConfigButton","restoreConfigButton","supportBundleContact","finalizeSupportBundleButton",
+                "confirmCreateSupportBundleButton"], ["pairingRefresh","backupPassphrase","backupCreate"]]
+        ]) {
+            if (view !== "config") await client.send("Page.navigate",{url:url.replace("page=config","page="+view)});
+            await waitFor(()=>evaluate(`location.search==='?page=${view}' && document.readyState==='complete' &&
+                window.ControllerMode?.transmitter && window.PicoFirmwareSafety?.locked===false`),view+" ready");
+            await evaluate(`(() => {
+                window.admitted = (element, type) => {
+                    if (!element) throw Error('Missing '+type+' target');
+                    let reached = false;
+                    const intercept = event => { reached = true; event.preventDefault(); event.stopImmediatePropagation(); };
+                    document.addEventListener(type,intercept,true);
+                    try {
+                        if (type==='submit') {
+                            const previous=element.noValidate;
+                            try { element.noValidate=true; element.requestSubmit(); }
+                            finally { element.noValidate=previous; }
+                        } else element.dispatchEvent(new Event(type,{bubbles:true,cancelable:true}));
+                    }
+                    finally { document.removeEventListener(type,intercept,true); }
+                    return reached;
+                };
+                PicoFirmwareSafety.begin();
+            })()`);
+            for (const id of guarded) {
+                assert.deepEqual(await evaluate(`(() => {
+                    const item=document.getElementById('${id}');
+                    return [item.disabled, ...['click','input','change'].map(type=>admitted(item,type))];
+                })()`),[true,false,false,false],view+" hold on "+id);
+            }
+            for (const id of independent)
+                assert(await evaluate(`admitted(document.getElementById('${id}'),'click')`),view+" independent "+id);
+            if (view==="config") {
+                for (const selector of [".navbar-toggler","#confirmModal .btn-close","[data-bs-toggle=tab]"])
+                    assert(await evaluate(`admitted(document.querySelector('${selector}'),'click')`),selector+" available");
+            }
+            if (view==="spots") {
+                // Only the local fixture responds. Its unavailable endpoint makes
+                // the shipped renderer insert a retry button after the hold begins.
+                await evaluate("document.getElementById('callsign').value='AA0NT';fetchSpots()");
+                await waitFor(()=>evaluate("document.getElementById('spotsRetryButton')?.disabled===true"),"dynamic Spots retry held");
+                guarded.push("spotsRetryButton");
+                assert.equal(await evaluate("admitted(document.getElementById('spotsRetryButton'),'click')"),false);
+            }
+            if (view==="logs") {
+                await waitFor(()=>evaluate("!!document.querySelector('#host-udp-logging-controls form')"),"UDP form mounted");
+                assert.equal(await evaluate("admitted(document.querySelector('#host-udp-logging-controls form'),'submit')"),false,
+                    "A submit delivered to the logging form must not bypass maintenance");
+            }
+            if (view==="maintenance") {
+                for (const id of ["pairingConnectForm","backupCreateForm","restoreUploadForm","restoreValidateForm"])
+                    assert(await evaluate(`admitted(document.getElementById('${id}'),'submit')`),id+" independent submit");
+            }
+            await evaluate("PicoFirmwareSafety.observeFirmware({running:false,maintenance:false})");
+            assert(await evaluate("!PicoFirmwareSafety.locked"));
+            if (view==="logs")
+                assert(await evaluate("admitted(document.querySelector('#host-udp-logging-controls form'),'submit')"),
+                    "Logging form admission returns after release");
+            if (view==="spots") assert(await evaluate("!document.getElementById('spotsRetryButton').disabled"));
+            for (const id of guarded)
+                assert(await evaluate(`admitted(document.getElementById('${id}'),'click')`),view+" release "+id);
+        }
         fs.writeFileSync(path.join(output, "checks.json"), JSON.stringify(findings, null, 2) + "\n");
         console.log("Firmware maintenance hold, failed status read, recovery and desktop/mobile light/dark layouts passed");
     } finally {
