@@ -51,7 +51,7 @@ Json PiPairHistory::stage_outgoing_initial(const BrowserRequest &request,const L
     require(hello["controller_id"]==self_&&hello["target_id"]==intent["expected_device_id"]&&
         discovery["discovery_id"]==intent["discovery_id"]&&discovery["device_id"]==hello["target_id"]&&discovery["boot_id"]==hello["target_boot_id"]);
     PiPairPolicyAdmission policy;require(policy.allowed());
-    std::unique_lock guard(mutex_,std::try_to_lock);require(guard.owns_lock()&&service_permits()&&principal.matches(request)&&sessions.owns(principal));verify_selection();const auto before=store_->snapshot();
+    auto guard=lock_for_admission();require(guard.owns_lock()&&service_permits()&&principal.matches(request)&&sessions.owns(principal));verify_selection();const auto before=store_->snapshot();
     auto peers=parse_pi_pair_peers(before.peers->bytes,self_),book=parse_pi_pair_operations(before.operations.bytes,self_);
     const auto op=intent["operation_id"].get<std::string>();require(!operation(book,op));
     Json *old=nullptr;for(auto &row:peers["profiles"])if(row["target_id"]==hello["target_id"])old=&row;
@@ -137,7 +137,8 @@ std::shared_ptr<const PiPairTlsCredential> PiPairHistory::initial_credential(con
 }
 std::optional<PiPairMutationGuard> PiPairHistory::admit_initial_commit(const std::string &op){
     try{
-        PiPairPolicyAdmission policy;require(policy.allowed());std::unique_lock history(mutex_,std::try_to_lock);require(history.owns_lock()&&service_permits());
+        PiPairPolicyAdmission policy;require(policy.allowed());
+        auto history=lock_for_admission();require(history.owns_lock()&&service_permits());
         verify_selection();const auto saved=store_->snapshot();auto peers=parse_pi_pair_peers(saved.peers->bytes,self_),book=parse_pi_pair_operations(saved.operations.bytes,self_);
         const Json *row=nullptr;for(const auto &candidate:peers["profiles"])if(candidate["initial_operation_id"]==op)row=&candidate;
         const auto *entry=operation(book,op);require(row&&entry&&(*row)["stage"]=="awaiting_commit"&&(*entry)["state"]=="pending"&&(*entry)["unresolved"]==true);

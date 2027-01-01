@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <system_error>
+#include <chrono>
+#include <thread>
 #include "pi_pair_history.hpp"
 #include "pi_pair_records.hpp"
 #include "pi_pair_operations.hpp"
@@ -215,6 +217,19 @@ std::optional<std::string> PiPairHistory::recovery_generation() noexcept {
         catch(...){return "0";}
     }catch(...){return {};}
 }
+// Maintenance snapshots briefly own the history mutex. Bound the wait to
+// local lock acquisition before validating authority or touching counters.
+// Never retry a failed validation, checkpoint, or transport operation.
+std::unique_lock<std::mutex> PiPairHistory::lock_for_admission(){
+    using namespace std::chrono;
+    const auto deadline=steady_clock::now()+milliseconds(50);
+    std::unique_lock lock(mutex_,std::try_to_lock);
+    while(!lock.owns_lock()&&steady_clock::now()<deadline){
+        std::this_thread::sleep_for(milliseconds(1));
+        if(lock.try_lock())break;
+    }
+    return lock;
+}
 PiPairCatalogStore::Snapshot PiPairHistory::snapshot(){
     std::lock_guard guard(mutex_);
     try{verify_selection();return store_->snapshot();}catch(...){store_.reset();throw;}
@@ -365,7 +380,7 @@ PiPairCommitResult PiPairHistory::commit_pair(const PiPairCommitApproval &approv
     using Reason=PiPairCommitRefusal::Reason;
     const auto admit=[](bool value,Reason reason){if(!value)throw PiPairCommitRefusal(reason);};
     PiPairPolicyAdmission policy;admit(policy.allowed(),Reason::Unavailable);
-    std::unique_lock guard(mutex_,std::try_to_lock);admit(guard.owns_lock()&&service_permits(),Reason::Unavailable);
+    auto guard=lock_for_admission();admit(guard.owns_lock()&&service_permits(),Reason::Unavailable);
     admit(approval.valid(),Reason::Expired);verify_selection();const auto before=store_->snapshot();
     auto catalog=parse_pi_pair_catalog(before.catalog.bytes,self_),operations=parse_pi_pair_operations(before.operations.bytes,self_);
     const auto &hello=approval.hello();const auto pair=hello["pair_id"].get<std::string>(),peer=hello["controller_id"].get<std::string>();

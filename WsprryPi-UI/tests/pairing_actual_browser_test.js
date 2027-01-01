@@ -130,13 +130,16 @@ const {waitForExit}=require('./browser_fixture_process.js');
   assert.equal(await run("document.getElementById('schedule-enable')"),null);
   assert(await run("!document.getElementById('schedule-save')"));
   await waitFor(()=>run("SchedulingEditor.state.pending&&!document.getElementById('schedule-check').disabled"),'actual lost policy save');
+  assert.equal(dropSave,false,'Only an accepted Solar PUT may exercise lost-response recovery');
   await waitFor(async()=>{
    const state=await run("({pending:SchedulingEditor.state.pending,paused:SchedulingEditor.state.paused,check:!document.getElementById('schedule-check').disabled})");
    if(Date.now()-lastRecovery<500)return false;lastRecovery=Date.now();
    if(state.pending&&state.check)await run("document.getElementById('schedule-check').click()");
+   // A confirmed receipt can precede a transiently unavailable readback.
+   // Use the offered read-only action without submitting another save.
+   if(!state.pending&&state.paused)await run("document.querySelector('#schedule-retry:not([hidden]):enabled')?.click()");
    return !state.pending&&!state.paused&&await run("!document.getElementById('schedule-fields').inert && !SchedulingEditor.state.changed");
   },'actual policy receipt-only recovery',15000);
-  assert.equal(dropSave,false,'Only an accepted Solar PUT may exercise lost-response recovery');
   assert.equal(requests.filter(item=>item.method==='PUT'&&item.path.endsWith('/settings')).length,policyWrites+1);
   assert.equal(await run("document.querySelector('#schedule-fields input[type=checkbox]').checked"),advanced);
   assert(!requests.some(item=>item.method==='POST'&&/\/(enable|disable|migration)$/.test(item.path)));

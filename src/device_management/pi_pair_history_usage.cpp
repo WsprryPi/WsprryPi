@@ -86,7 +86,7 @@ std::optional<Json> PiPairHistory::management_authorization(const PiPairPrincipa
 bool PiPairHistory::observe_management(const PiPairPrincipal &principal,const std::function<void()> &observe){
     try{
         PiPairPolicyAdmission policy;require(policy.observation_allowed()&&bool(observe));
-        std::unique_lock guard(mutex_,std::try_to_lock);require(guard.owns_lock()&&running_marked_&&service_permits());
+        auto guard=lock_for_admission();require(guard.owns_lock()&&running_marked_&&service_permits());
         verify_selection();const auto state=store_->snapshot();const auto catalog=parse_pi_pair_catalog(state.catalog.bytes,self_);
         require(current(catalog["active"],principal,self_));
         // No transport, settings action, counter checkpoint or ordinary write
@@ -98,7 +98,7 @@ bool PiPairHistory::observe_outgoing_management(const std::string &profile,const
     const PiPairPrincipal &principal,const std::function<void()> &observe){
     try{
         PiPairPolicyAdmission policy;require(policy.observation_allowed()&&bool(observe));
-        std::unique_lock guard(mutex_,std::try_to_lock);require(guard.owns_lock()&&running_marked_&&service_permits());
+        auto guard=lock_for_admission();require(guard.owns_lock()&&running_marked_&&service_permits());
         verify_selection();const auto state=store_->snapshot();require(state.peers.has_value());const auto peers=parse_pi_pair_peers(state.peers->bytes,self_);
         for(const auto &row:peers["profiles"])if(row["profile_id"]==profile&&row["profile_generation"]==generation&&row["stage"]=="active"){
             const auto &pair=row["pair"];
@@ -116,7 +116,7 @@ std::optional<PiPairMutationGuard> PiPairHistory::admit_mutation(const PiPairPri
         if(runtime_firmware_busy())return {};
         std::unique_lock configuration(config_update_mutex(),std::try_to_lock);require(configuration.owns_lock());
         std::unique_lock admission(privileged_network_admission_mutex(),std::try_to_lock);require(admission.owns_lock());
-        std::unique_lock history(mutex_,std::try_to_lock);require(history.owns_lock()&&running_marked_&&service_permits());
+        auto history=lock_for_admission();require(history.owns_lock()&&running_marked_&&service_permits());
         const auto policy=privileged_network_runtime_state();require(policy.active_known&&policy.active==PrivilegedNetworkMode::enforced&&policy.configured==PrivilegedNetworkMode::enforced);
         verify_selection();const auto state=store_->snapshot();const auto catalog=parse_pi_pair_catalog(state.catalog.bytes,self_);
         require(current(catalog["active"],principal,self_));reconcile_usage(state);require(!usage_->due(principal.identity()));
@@ -131,7 +131,8 @@ std::optional<PiPairMutationGuard> PiPairHistory::admit_mutation(const PiPairPri
 std::optional<PiPairMutationGuard> PiPairHistory::admit_outgoing_mutation(const std::string &profile,const std::string &generation,
     const PiPairPrincipal &principal,bool checkpoint_counters){
     try{
-        PiPairPolicyAdmission policy;require(policy.allowed()&&!restored_remote_authority_held());std::unique_lock history(mutex_,std::try_to_lock);require(history.owns_lock()&&running_marked_&&service_permits());
+        PiPairPolicyAdmission policy;require(policy.allowed()&&!restored_remote_authority_held());
+        auto history=lock_for_admission();require(history.owns_lock()&&running_marked_&&service_permits());
         require(principal.self_id()==self_&&principal.identity().purpose==PiPairTlsPurpose::Management);verify_selection();const auto state=store_->snapshot();
         const auto peers=parse_pi_pair_peers(state.peers->bytes,self_);bool matched=false;
         for(const auto &row:peers["profiles"])if(row["profile_id"]==profile&&row["profile_generation"]==generation&&row["stage"]=="active"&&

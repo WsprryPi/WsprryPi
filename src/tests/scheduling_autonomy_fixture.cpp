@@ -50,7 +50,10 @@ int main(int argc,char **argv){
     if(web)return pi_managed_production_main(argc-2,argv+2);
     wsprrypi::testing::set_pi_private_state_path(argv[1]);
     WsprTransmitter::SimulatedRuntimeConfig simulation;simulation.trace_path=std::string(argv[1])+".simulated-trace.json";
-    if(simulated)wsprrypi::testing::set_application_simulation_fixture(simulation);webServer.bind_loopback_for_test();
+    if (simulated) {
+        wsprrypi::testing::set_application_simulation_fixture(simulation);
+    }
+    webServer.bind_loopback_for_test();
     wsprrypi::testing::set_native_clock_reader([](bool){
         wsprrypi::SolarClockObservation result;result.state=wsprrypi::SolarClockState::Synchronized;
         result.utc_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();

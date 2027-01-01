@@ -166,6 +166,7 @@ private:
     std::unique_ptr<PiPairUsage> usage_;
     std::string directory_,self_;
     std::optional<PiManagementJournal::Observation> selected_;
+    std::unique_lock<std::mutex> lock_for_admission();
     std::mutex mutex_;
     bool unclean_start_{},running_marked_{};
     // RAM-only exclusive service lease, including unavailable-history recovery.

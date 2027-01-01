@@ -12,6 +12,7 @@
 #include <arpa/inet.h>
 #include <chrono>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -230,6 +231,19 @@ int main(int argc,char **argv){try{
         }
         {PiPairPolicyAdmission policy;check(policy.allowed());}
         {auto guard=closing->admit_mutation(principal,false);check(guard.has_value());}
+        // A brief snapshot must not turn a valid admission into a refusal.
+        std::promise<void> capturing;
+        auto started=capturing.get_future();
+        std::thread snapshot([&]{
+            closing->with_backup_files([&](const auto &){
+                capturing.set_value();
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            });
+        });
+        started.wait();
+        const bool admitted=closing->admit_mutation(principal,false).has_value();
+        snapshot.join();
+        check(admitted);
         const auto before_close=closing->snapshot().authority->signature;
         lifetime.close();
         check(!closing->management_credential(next)&&!closing->management_authorization(principal));
