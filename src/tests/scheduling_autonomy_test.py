@@ -192,6 +192,13 @@ def main():
                     assert configuration_bytes(owner)==owner['configuration_bytes'],'No controller-side sunrise/config writes'
                 if complete:break
                 time.sleep(.04)
+            for owner, log in zip(owners, logs):
+                if len(owner['events']) != 2:
+                    progress = json.loads(owner['progress'].read_text())['record']
+                    print('Autonomy failure:', owner['locator'], 'plans:', list(owner['events']),
+                          'reservations:', list(owner['admissions']), 'consumed through:',
+                          progress['consumed_through_utc_ns'], file=sys.stderr)
+                    print('\n'.join(Path(log.name).read_text().splitlines()[-16:]), file=sys.stderr)
             assert all(len(o['events'])==2 for o in owners),'Two target-owned executions required during controller absence'
             # Let completion settle into the next future reservation, then prove
             # reconnect does not replace it or replay either completed plan.

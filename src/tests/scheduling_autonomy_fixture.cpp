@@ -10,7 +10,11 @@
 #include "web_server.hpp"
 #include "native_recurrence.hpp"
 #include "application_simulation_fixture.hpp"
+#include "config_handler.hpp"
+#include <algorithm>
 #include <chrono>
+#include <iostream>
+#include <thread>
 namespace {std::string fixture_self;}
 namespace wsprrypi {
 std::string pi_device_id(){return fixture_self;}
@@ -30,6 +34,36 @@ public:
 #include "../main.cpp"
 #undef main
 #undef SingletonProcess
+// Each simulated target waits for its own real slot, without a release from
+// the controller. Acquire the recursive configuration lock before the
+// nonblocking launch guard so a short owner poll cannot lose the occurrence.
+// Both deadline checks still sample the real clock.
+class AutonomyLaunchClock final : public WsprTransmitter::SimulatedLaunchClock {
+public:
+    bool wait_for_slot(Clock::time_point slot, const std::function<bool()> &interrupted) override {
+        using namespace std::chrono;
+        while (!interrupted() && Clock::now() < slot)
+            std::this_thread::sleep_until(std::min(slot, Clock::now() + milliseconds(5)));
+        std::unique_lock lock(config_update_mutex(), std::defer_lock);
+        while (!interrupted() && Clock::now() - slot <= milliseconds(50)) {
+            if (lock.try_lock()) {
+                configuration_ = std::move(lock);
+                return true;
+            }
+            std::this_thread::yield();
+        }
+        if (interrupted()) return false;
+        std::cerr << "Autonomy fixture missed the launch deadline before admission.\n";
+        return true; // Let the normal launch guard record the late refusal.
+    }
+    Clock::time_point now() const noexcept override { return Clock::now(); }
+    void admission_complete() noexcept override {
+        if (configuration_.owns_lock()) configuration_.unlock();
+    }
+private:
+    std::unique_lock<std::recursive_mutex> configuration_;
+};
+
 int main(int argc,char **argv){
     if(argc<4)return 2;
     fixture_self=argv[2];
@@ -51,6 +85,7 @@ int main(int argc,char **argv){
     wsprrypi::testing::set_pi_private_state_path(argv[1]);
     WsprTransmitter::SimulatedRuntimeConfig simulation;simulation.trace_path=std::string(argv[1])+".simulated-trace.json";
     if (simulated) {
+        simulation.launch_clock = std::make_shared<AutonomyLaunchClock>();
         wsprrypi::testing::set_application_simulation_fixture(simulation);
     }
     webServer.bind_loopback_for_test();

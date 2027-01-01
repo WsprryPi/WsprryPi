@@ -41,7 +41,7 @@ PicoHttpResponse PiPairHistory::remove_access(const BrowserRequest &request,cons
     try{intent=strict_browser_json(request.body,8);}catch(...){return controller_target_error(400,"invalid_json");}
     if(!valid_controller_document(intent,"pair-remove")||!identity(boot))return controller_target_error(400,"invalid_shape");
     PiPairPolicyAdmission policy;if(!policy.allowed())return controller_target_error(403,"unauthorized");
-    std::unique_lock guard(mutex_,std::try_to_lock);if(!guard.owns_lock()||!service_permits())return controller_target_error(409,"authority_pending");
+    auto guard=lock_for_admission();if(!guard.owns_lock()||!service_permits())return controller_target_error(409,"authority_pending");
     try{
         verify_selection();const auto before=store_->snapshot();
         auto catalog=parse_pi_pair_catalog(before.catalog.bytes,self_),book=parse_pi_pair_operations(before.operations.bytes,self_);
