@@ -1,0 +1,50 @@
+# Pico C conducted RF qualification
+
+**Procedure only. No station access, setup changes, or RF authorized.** Use the [hardware qualification plan](common-signal-setup-hardware-qualification.md) for the mandatory run card, abort rules, and C1–C6 acceptance matrix. Use the candidate WsprryPico engineering/development/pico-rf-qualification.md and si5351.md for waveform and engine limits. Keep Gate D fault injection separate. No Pi-local RF.
+
+## Hold points
+
+1. Obtain read-only preflight authority first. Match the host, physical board, USB serial, authenticated device, current boot, and normal firmware hash against the private inventory and installer evidence. Match installed Pi binary and assets. Check both transmitters disabled, idle, no pending jobs or recovery, synchronized UTC, healthy storage, stack guards and reference counter. Save redacted configuration, profiles, drafts, Solar, drive, correction and routing. Verify actual Si5351 CLK0 path and CLK2 to GP7. A running feedback clock can exist with transmission disabled.
+2. Obtain separate approval for the physical measurement setup and any temporary receiver resources. Retain the rated dummy load on the verified output path. Use a characterized directional sample port or equivalent isolated sampler ahead of the load, fixed protection and a terminated receiver input. Identify whether the plane includes a filter or amplifier. A post-filter measurement qualifies only that connector. Never connect raw CLK0 to a receiver or tee into the production antenna. Verify impedance, DC protection, load and pad ratings, maximum peak and aggregate levels, instrument limits and linear headroom from measured data and equipment specifications. Compute worst receiver input as maximum source dBm less minimum coupling loss, attenuation and cable loss across the entire received band. Reported WSPR power and drive mA cannot establish this. Verify independent cutoff of every Pico and RF supply, including backfeed, without interrupting the host or the receivers.
+3. Require a signed, finite run card before each exposure. Record the actual settings and limits below. Missing numbers, inadequate isolation, uncertain control, or unavailable monitoring block the run. Do not enable a recurring schedule for the tone. Use normal firmware only.
+
+## Protect OHFD
+
+Use existing radiod front ends for sequential narrowband checks wherever safe and feasible. Keep production OHFD streams running as continuity witnesses. Confirm the recorded RSPduo 40/30 m and RSP1B 20 m topology and resampler. Record five minutes before setup, continuously through all work and five minutes after removal. At two-second intervals log service identities, guard and heartbeat, RTP gaps and drops by production SSRC, raw and corrected continuity, queues, overload, gain, decoder and reporting health. Compare delivery when traffic exists. Log observation gaps. No test reports or uploads.
+
+The 14.085 MHz audio stream cannot qualify 14.0971 MHz or wideband leakage. Use the existing front end for one temporary narrow IQ channel at a time only if a safe isolated sample already reaches it, passband and dynamic range suffice, and separately authorized. Require the station supervisor and guard, unique private loopback multicast group and SSRC, TTL zero, finite lifetime, no advertisement or decoder feed. Verify actual usable bandwidth, sample rate, calibration and CPU margin. Apply frequency correction once. No manual channel requests, production retuning, antenna, gain, AGC, clock, service or routing changes. Map each spot to a verified usable passband at the existing hardware tuning. Change only the temporary digital channel between trials. For an unreachable spot, record it as unmeasured or use a separately authorized independent receiver. Incidental pickup alone cannot establish conducted leakage.
+
+## Measurement sequence
+
+- Example C1 run card. One native finite Test Tone at **14,097,100 Hz absolute**, existing verified CLK0 drive and filter, 10 s hard job duration, exact-job Stop at elapsed 5 s. Confirm supported duration, absolute frequency and finite expiry in Review before Start. No automatic retry. Capture 30 s before and after. Record job ID and independent envelope trace. Require a predeclared Stop latency bound and cut power at that bound if output persists, or immediately on unexpected behavior. Reject an unsupported card. Additional exposures or repeats require additional budget.
+- Before any tone, measure receiver terminated, then connected with CLK0 idle and verified CLK2 counting. Keep receiver settings fixed. Record the instrument floor and pickup with sample disconnected and terminated at the same location. Repeat idle after Stop. Keep the main load connected throughout. Make connection changes only under the approved safe setup procedure.
+- WsprryPico src/rf/si5351_plan.cpp programs PLLB loopback nominally at **1 MHz**, independent of applied transmit correction. Measure actual reference frequency R from qualified counting or an isolated reference observation. Use measured carrier F. Check one narrow window at a time, allowing for drift, frequency uncertainty and adjacent noise bins. No continuous sweep or simultaneous multiband capture is required.
+
+| Order | Center | Nominal MHz | Check |
+|---|---|---|---|
+| 1 | F | 14.0971 | Carrier level and close-in lines |
+| 2 | 14R | 14.0000 | Fixed harmonic with CLK0 idle and active |
+| 3 | F − R | 13.0971 | Lower mixing product |
+| 4 | F + R | 15.0971 | Upper mixing product |
+| 5 | R | 1.0000 | Direct leakage with CLK0 idle and active |
+| 6 | F | 14.0971 | Repeat carrier level to bound drift |
+
+- At each available spot verify digital tuning and settling before Start. Capture idle, steady tone and post-Stop at that same center. Keep independent output monitoring active even when listening away from CLK0. Budget one finite exposure per active row, including the closing carrier check. C1 covers only the first row. Additional harmonics and mixing products can be sampled individually under their own cards.
+- Record calibrated gain, window, effective resolution bandwidth, detector, integration time, clipping flags and frequency-dependent path loss. Compare equal steady intervals excluding keying edges. Preserve time-domain data for transitions. Use the bracketing carrier measurements for dBc only if stable within the predeclared tolerance. Otherwise report absolute levels and leave relative results unresolved. Limit conclusions to the sampled windows.
+- For a suspect line, repeat under a separate card with additional known receiver-side attenuation and unchanged source. Check loss-corrected levels and rule out overload, images, ambient signals and direct pickup. If supported, move the carrier to a second explicitly approved frequency with identical routing to distinguish fixed lines from moving sidebands.
+- For attribution, separately authorize a matched CLK2 on / off / on comparison, including configuration saves and restarts. Use only supported loopback None if safe with the installed reference policy. Keep wiring, load, drive, PLLA strategy, correction and receiver fixed. Verify actual CLK2 absence independently and restore feedback and lock afterward. If losing the counter changes calibration or prevents operation, do not bypass protection. Record association only. A repeatable change beyond combined uncertainty with recovery on re-enable supports CLK2 coupling. A peak at 14 MHz alone does not establish its origin.
+- Report corrected power at the sample plane for each line in dBm and subtract corrected active carrier dBm for dBc. For idle use absolute dBm. Include local noise, detection threshold, uncertainty and upper bounds for undetected lines. Freeze the acceptable spur limit and measurement sensitivity before RF. If sensitivity is inadequate, coverage incomplete or no limit exists, report characterization only. Do not infer an absence of leakage.
+
+### Pending CLK2 calibration proposal
+
+Evaluate GPS-based time calibration, PPS-based calibration, and CLK2 feedback calibration together. Reserve a clear calibration window between transmissions. Disable CLK2 before CLK0 starts transmitting, keep it off throughout the transmission, and resume feedback afterward. Check correction stability, counter recovery, and CLK2 bleed-through on CLK0. This proposal remains unqualified and requires separate review.
+
+## Continue only after C1 review
+
+Use separate cards for C2–C6. Acquire one complete WSPR, QRSS, FSKCW and DFCW job per native, managed network and managed USB path (12 minimum). Confirm exact WSPR tone plan including offsets before enabling, decode offline with wsprd, and compare CW timing and shifts to the independent expected waveform. Exercise Disable versus Stop, paired frames and copy gaps, mode cancellation and confirmation, Basic and Solar rotations, clock and stack service under the parent matrix. Budget every additional start and observe the next eligible slot silent. Keep cold starts and interruption tests separately gated.
+
+**Abort** on unplanned RF, loss of control or observation, excess level, receiver degradation, unexpected spotting, reference fault or guard failure. Use independent cutoff immediately for unexpected or continuing output. Otherwise Stop the identified job and verify silence independently. Do not retry ambiguous operations. Preserve failed traces. Remove only test resources, restore saved settings with both transmitters disabled, verify fresh readback and no scheduled launch, compare receiver baseline and retain checksummed evidence.
+
+## Per-exposure record
+
+Record operator and cutoff observer, authorization, UTC start and expiry, target and boot, transport, job ID, mode, payload, exact frequencies, drive, path and loss budget, receiver ID, limits and uncertainty, maximum starts and cumulative seconds, Stop and cutoff deadlines, measured first and last RF, durable disabled time, stack and clock diagnostics, OHFD continuity, raw capture hashes, restoration comparison and pass/fail/blocked/unmeasured verdict by spot and case.
