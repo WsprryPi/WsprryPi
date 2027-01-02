@@ -142,7 +142,7 @@ inline bool decimal(const Json &v) {
                      [](char c) { return c >= '0' && c <= '9'; }) &&
          (s.size() < 20 || s <= "18446744073709551615");
 }
-inline bool calibration(const Json &v) {
+inline bool calibration(const Json &v, bool synthesizer = false) {
   if (v.is_null())
     return true;
   if (!fields(v, {"oscillator_error_ppb", "uncertainty_ppb", "observed_raw_ns",
@@ -158,8 +158,9 @@ inline bool calibration(const Json &v) {
   const auto span = std::stoull(v["span_ns"].get<std::string>());
   const auto raw = std::stoull(v["observed_raw_ns"].get<std::string>());
   const auto age = std::stoull(v["age_ns"].get<std::string>());
-  return raw && v["generation"] != "0" && span >= 10000000000ULL &&
-         span <= 60000000000ULL && raw <= UINT64_MAX - age;
+  return raw && v["generation"] != "0" && raw <= UINT64_MAX - age &&
+         ((synthesizer && span == 5000000000ULL) ||
+          (span >= 10000000000ULL && span <= 60000000000ULL));
 }
 inline bool runtime(const Json &v) {
   if (v.is_null())
@@ -247,6 +248,6 @@ inline bool runtime(const Json &v) {
       return false;
   }
   return calibration(v["timer_calibration"]) &&
-         calibration(v["synthesizer_calibration"]);
+         calibration(v["synthesizer_calibration"], true);
 }
 } // namespace wsprrypi::gps_contract

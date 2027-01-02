@@ -65,11 +65,12 @@
     if(!container)return null;
     const id='solar-'+(++sequence);
     const check=(key,label)=>`<label class="${bootstrap?'d-flex align-items-center gap-2':'check'}"><input data-solar="${key}" type="checkbox"> ${label}</label>`;
-    const field=(key,label)=>`<label>${label}<input type="text" data-solar="${key}" autocomplete="off" aria-describedby="${id}-help ${id}-status"></label>`;
+    const field=(key,label,help=id+'-help')=>`<label>${label}<input type="text" data-solar="${key}" autocomplete="off" aria-describedby="${help} ${id}-status"></label>`;
     const source=(key,label)=>`<label>${label}<select data-solar="${key}"><option value="manual">Station grid</option><option value="gps">Fresh GPS position</option></select></label>`;
     container.innerHTML=`<fieldset><legend>Solar Scheduling</legend>
       <p id="${id}-help">Each list holds up to 32 bands or dial frequencies in 512 characters, including spaces and commas. For example, 20m 40m 0 30m or 14095600, 14.0956MHz. Each 0 skips one WSPR start. Rotation restarts after reboot.</p>
-      <div data-basic-list>${field('basic','Basic WSPR frequencies')}
+      <div data-basic-list>${field('basic','Basic WSPR frequencies',id+'-basic-help')}
+      <small id="${id}-basic-help">Try <code>20m 20m 0</code> to transmit twice on 20 m, skip the next scheduled WSPR start, then repeat. Each 0 skips one start. Enter up to 32 bands or dial frequencies in 512 characters, including spaces or commas between entries. The list restarts at the first entry after reboot.</small>
       <p>Leaving Basic blank saves 0. A blank period uses Basic and shares its rotation.</p></div>
       ${check('enabled','Enable Solar scheduling')}
       <p data-current></p><p data-summary></p>
@@ -94,7 +95,7 @@
       for(const e of container.querySelectorAll('button'))e.classList.add('btn',e===button('save')?'btn-primary':'btn-outline-secondary');
     }
     for(const e of container.querySelectorAll('button'))e.id=id+'-'+e.dataset.action;
-    // Keep a single editor and transaction even when Basic is in Signal Setup.
+    // Keep a single editor and transaction even when Basic is in WSPR Configuration.
     const inputs=[...container.querySelectorAll('[data-solar]')];
     let basicStatus;
     if(basicHost && basicHost.ownerDocument && basic?.parentElement) {

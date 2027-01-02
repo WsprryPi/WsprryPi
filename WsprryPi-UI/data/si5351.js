@@ -124,11 +124,12 @@
   function create(container, {changed = ()=>{}, bootstrap = false, compact = false} = {}) {
     const profile = root.WsprryControl?.descriptors?.si5351?.measurement_profile;
     const introduction = 'Standard firmware supports a 25 or 27 MHz external clock into XA or a passive crystal across XA/XB.';
-    container.innerHTML = `${compact ? '<h3 data-si-heading>Si5351 I²C setup</h3>' : ''}
-      <p>${introduction}</p><p data-si-profile>${profileDescription(profile)}</p>
+    const guidance = `<p>${introduction}</p><p data-si-profile>${profileDescription(profile)}</p>`;
+    container.innerHTML = `${compact ? '<details id="i2c-setup"><summary>I2C Setup</summary>' : guidance}
       <div class="fields">
       <label>I²C SDA/SCL pair<select data-si="pair" required><option value="">Choose a pair</option>${pairs.map((p,i)=>`<option value="${i}">I²C${i<6?0:1}: GP${p[0]} / GP${p[1]}</option>`).join('')}</select></label>
       <label>Device address<select data-si="address"><option value="96">0x60 (supported address)</option></select></label>
+      ${compact ? `</div></details><details id="si5351-setup"><summary>Si5351 Setup</summary>${guidance}<div class="fields">` : ''}
       <label>Reference frequency (Hz)<select data-si="reference_hz" required><option value="">Choose the fitted reference</option><option value="25000000">25,000,000 Hz</option><option value="27000000">27,000,000 Hz</option></select></label>
       <label>Reference source<select data-si="reference_source" required><option value="">Choose reference wiring</option><option value="crystal">Passive crystal</option><option value="external_xa">External clock / TCXO into XA</option></select></label>
       <label data-si-group="crystal">Crystal load<select data-si="crystal_load_pf" required><option value="">Choose the crystal load</option><option value="6">6 pF</option><option value="8">8 pF</option><option value="10">10 pF</option></select></label>
@@ -140,13 +141,11 @@
       <label data-si-group="trusted">Declared reference uncertainty (ppb)<input data-si="trusted_uncertainty_ppb" type="number" min="1" max="100000" step="1" required></label>
       <label>Manual Si5351 correction (ppb)<input data-si="manual_correction_ppb" type="number" min="-100000" max="100000" step="1" value="0" required></label>
       <label>Automatic Si5351 correction<select data-si="automatic_calibration"><option value="false">Disabled</option><option value="true">Use GPS/PPS and loopback</option></select></label>
-      <label>Independent RF gate GPIO<select data-si="rf_gate_gp"><option value="">None wired</option>${[...Array(23).keys(),26,27,28].map(p=>`<option value="${p}">GP${p}</option>`).join('')}</select></label>
-      <label data-si-group="gate">RF gate polarity<select data-si="rf_gate_active_high"><option value="true">Active-high</option><option value="false">Active-low</option></select></label>
       </div>
       ${compact ? '' : `
       <p>External XA requires compatible module wiring, levels and grounding. It does not select CLKIN. A gate requires an inactive hardware bias. Output drive is electrical current, not RF power or reported WSPR dBm.</p>
       <p>Positive correction lowers programmed RF for a fast reference. Loopback measures a clock ratio; it does not establish UTC or absolute RF accuracy. Trusted use can reduce timer drift after NTP or phone time is accepted. It requires a known reference uncertainty and does not extend time validity. Automatic correction requires enabled GPS with a validated UTC/PPS association and a separate loopback measurement.</p>`}
-      <p data-si-status role="status" aria-live="polite">Reference measurements have not been read.</p>`;
+      <p data-si-status role="status" aria-live="polite">Reference measurements have not been read.</p>${compact ? '</details>' : ''}`;
     if(bootstrap) {
       container.querySelector('.fields').className='row g-3';
       for(const label of container.querySelectorAll('label')) label.className='form-label col-12 col-lg-6';
@@ -154,7 +153,10 @@
       for(const p of container.querySelectorAll('p')) p.className='form-text text-break';
     }
     const input = name => container.querySelector(`[data-si="${name}"]`);
-    for (const name of ['pair',...fields.split(',')]) {
+    // The gate is engineering-only. Retain the loaded wiring for conflict checks and saves.
+    let gate = {rf_gate_gp:null,rf_gate_active_high:true};
+    const editable = fields.split(',').filter(key=>!Object.hasOwn(gate,key));
+    for (const name of ['pair',...editable]) {
       const field = input(name);
       if (field) {
         field.id = `${container.id}-${name}`;
@@ -167,7 +169,7 @@
     function sync() {
       if(input('loopback_output').value==='' && input('reference_use').value==='trusted_local') input('reference_use').value='measurement_only';
       if (input('reference_source').value === 'external_xa') input('crystal_load_pf').value = '';
-      const groups = {crystal:input('reference_source').value==='crystal',loopback:input('loopback_output').value!=='',trusted:input('reference_use').value==='trusted_local',gate:input('rf_gate_gp').value!==''};
+      const groups = {crystal:input('reference_source').value==='crystal',loopback:input('loopback_output').value!=='',trusted:input('reference_use').value==='trusted_local'};
       for (const [name,shown] of Object.entries(groups)) {
         const group = container.querySelector(`[data-si-group="${name}"]`);
         group.hidden = !shown;
@@ -181,11 +183,12 @@
     function show(enabled) { active = Boolean(enabled); container.hidden = !active; sync(); }
     function load(value,pair) {
       if (value !== null && value !== undefined && !valid(value)) throw Error('Saved Si5351 settings are malformed. Read settings again.');
+      gate = {rf_gate_gp:value?.rf_gate_gp ?? null,rf_gate_active_high:value?.rf_gate_active_high ?? true};
       input('pair').value = pair === null || pair === undefined ? '' : String(pair);
-      for (const key of fields.split(',')) {
+      for (const key of editable) {
         const field = input(key);
         if (!field) continue;
-        const fallback = {address:96,drive_ma:2,reference_use:'measurement_only',manual_correction_ppb:0,rf_gate_active_high:true,automatic_calibration:false};
+        const fallback = {address:96,drive_ma:2,reference_use:'measurement_only',manual_correction_ppb:0,trusted_uncertainty_ppb:500,automatic_calibration:false};
         field.value = value?.[key] === null || value?.[key] === undefined ? String(fallback[key] ?? '') : String(value[key]);
         field.setCustomValidity('');
       }
@@ -202,11 +205,11 @@
         const number=Number(field.value),badNumber=field.type==='number' && field.value!=='' && (!Number.isInteger(number) || field.min!=='' && number<Number(field.min) || field.max!=='' && number>Number(field.max));
         if (!field.closest('[data-si-group]')?.hidden && (field.required && field.value==='' || badNumber || !field.disabled && !field.checkValidity())) invalid(field,'Complete this Si5351 setting with a supported whole value before saving.');
       }
-      const value = {};
-      const nullable = new Set(['crystal_load_pf','loopback_output','loopback_input_gp','rf_gate_gp','trusted_uncertainty_ppb']);
-      for (const key of fields.split(',')) {
+      const value = {...gate};
+      const nullable = new Set(['crystal_load_pf','loopback_output','loopback_input_gp','trusted_uncertainty_ppb']);
+      for (const key of editable) {
         const field = input(key), text = field.value;
-        value[key] = ['rf_gate_active_high','automatic_calibration'].includes(key) ? text==='true' : ['reference_source','reference_use'].includes(key) ? text :
+        value[key] = key==='automatic_calibration' ? text==='true' : ['reference_source','reference_use'].includes(key) ? text :
             nullable.has(key) && (field.closest('[data-si-group]')?.hidden || text==='') ? null : Number(text);
       }
       if (!valid(value)) {
@@ -230,7 +233,7 @@
       validate:(pins,selectors=[])=>{const value=read();if(!allocation(value.settings,pins,selectors)) invalid(input('pair'),'The Si5351 pair, loopback, gate and other GPIO roles conflict. Choose separate pins.');return value;},
       enable:value=>{enabled=Boolean(value);sync();},element:container,
       pair:()=>input('pair').value===''?null:Number(input('pair').value),
-      pinAssignments:()=>({loopback_input_gp:input('loopback_output').value==='' || input('loopback_input_gp').value===''?null:Number(input('loopback_input_gp').value),rf_gate_gp:input('rf_gate_gp').value===''?null:Number(input('rf_gate_gp').value)})};
+      pinAssignments:()=>({loopback_input_gp:input('loopback_output').value==='' || input('loopback_input_gp').value===''?null:Number(input('loopback_input_gp').value),rf_gate_gp:gate.rf_gate_gp})};
   }
   const api = {valid,allocation,readback,validRuntime,validMeasurement,executionDescription,profileDescription,create};
   root.WsprrySi5351=api;

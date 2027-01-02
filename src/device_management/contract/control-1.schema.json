@@ -8919,8 +8919,7 @@
                 },
                 "span_ns": {
                     "type": "string",
-                    "pattern": "^(0|[1-9][0-9]{0,19})$",
-                    "x-maximum": "18446744073709551615"
+                    "pattern": "^(5000000000|[1-5][0-9]{10}|60000000000)$"
                 },
                 "generation": {
                     "type": "string",
@@ -9082,7 +9081,14 @@
                             "type": "null"
                         },
                         {
-                            "$ref": "#/$defs/gps-calibration"
+                            "$ref": "#/$defs/gps-calibration",
+                            "properties": {
+                                "span_ns": {
+                                    "not": {
+                                        "const": "5000000000"
+                                    }
+                                }
+                            }
                         }
                     ]
                 },

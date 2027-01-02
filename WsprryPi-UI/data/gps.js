@@ -63,14 +63,15 @@
     }
     return true;
   }
-  function validCalibration(v) {
+  function validCalibration(v,synthesizer=false) {
     if (v===null) return true;
     if (!keys(v,'oscillator_error_ppb,uncertainty_ppb,observed_raw_ns,age_ns,span_ns,generation,fresh') ||
         !integer(v.oscillator_error_ppb,-100000,100000) || !integer(v.uncertainty_ppb,1,4294967295) ||
         typeof v.fresh!=='boolean') return false;
     return ['observed_raw_ns','age_ns','span_ns','generation'].every(k=>decimal(v[k])) &&
       BigInt(v.observed_raw_ns)>0n && BigInt(v.generation)>0n && (!v.fresh || v.uncertainty_ppb<=100001) &&
-      BigInt(v.span_ns)>=10000000000n && BigInt(v.span_ns)<=60000000000n &&
+      ((synthesizer===true && v.span_ns==='5000000000') ||
+       (BigInt(v.span_ns)>=10000000000n && BigInt(v.span_ns)<=60000000000n)) &&
       BigInt(v.observed_raw_ns)+BigInt(v.age_ns)<=18446744073709551615n;
   }
   function validRuntime(v) {
@@ -90,7 +91,7 @@
        typeof v.position.locator!=='string' || v.position.locator!==locator(v.position) ||
        !decimal(v.position.observed_raw_ns) || v.position.observed_raw_ns==='0' || !decimal(v.position.age_ns) ||
        BigInt(v.position.observed_raw_ns)+BigInt(v.position.age_ns)>18446744073709551615n))return false;
-    return validCalibration(v.timer_calibration) && validCalibration(v.synthesizer_calibration);
+    return validCalibration(v.timer_calibration) && validCalibration(v.synthesizer_calibration,true);
   }
   function readback(input,target) {
     if(!object(input) || !keys(target,'scope,device_id,boot_id'))return false;
@@ -113,7 +114,7 @@
     const select=(name,label,values)=>`<label><span class="field-caption">${label}</span><select data-gps="${name}">${options(values)}</select></label>`;
     const number=(name,label,min,max)=>`<label><span class="field-caption">${label}</span><input data-gps="${name}" type="number" step="1" min="${min}" max="${max}" required></label>`;
     const bool=(name,label)=>select(name,label,[['false','Disabled'],['true','Enabled']]);
-    container.innerHTML=`<h3>GPS and PPS</h3><p>Use an optional GPS receiver for offline time and location. GPS serial and PPS use separate inputs. Save RF output settings, then restart to activate changes.</p>
+    container.innerHTML=`${compact ? '' : '<h3>GPS and PPS</h3>'}<p>Use an optional GPS receiver for offline time and location. GPS serial and PPS use separate inputs. Save RF output settings, then restart to activate changes.</p>
       <div class="fields control-grid">${bool('enabled','GPS input')}${select('receiver','Receiver',[['qlg3','QRP Labs QLG3 (receive only)'],['e108','E108 / GK9501 with optional configuration output']])}
       ${select('location','Station locator',[['manual','Use saved manual locator'],['gps','Use current GPS location']])}
       ${select('daylight','Automatic beacon schedule',beaconOptions)}</div>

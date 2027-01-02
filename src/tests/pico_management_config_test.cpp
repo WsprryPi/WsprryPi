@@ -533,6 +533,17 @@ void gps_resource_binding_checks() {
   };
   const auto read=[&]{return pico_resource_request(exchange,device,boot,"gps","GET");};
   CHECK(read().status==200);
+  const auto pio = Json::parse(R"({"oscillator_error_ppb":-200,"uncertainty_ppb":500,"observed_raw_ns":"2000000000","age_ns":"0","span_ns":"5000000000","generation":"1","fresh":true})");
+  resource["runtime"]["synthesizer_calibration"]=pio;
+  CHECK(read().status==200);
+  resource["runtime"]["timer_calibration"]=pio;
+  CHECK(read().status==502);
+  resource["runtime"]["timer_calibration"]=nullptr;
+  for (const auto span : {"4999999999","5000000001","9999999999","60000000001"}) {
+    resource["runtime"]["synthesizer_calibration"]["span_ns"]=span;
+    CHECK(read().status==502);
+  }
+  resource=valid;
   for (const auto key : {"saved", "boot_active"}) {
     resource[key]["minimum_message_delay_ms"]=600;
     resource[key]["maximum_message_delay_ms"]=1200;
